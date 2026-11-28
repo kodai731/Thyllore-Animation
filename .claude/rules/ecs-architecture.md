@@ -338,6 +338,9 @@ sends commands. When to use a hook and when a command is decided in `hierarchy.m
   phase writes it (`write_bone_pose`), propagation derives `GlobalTransform`, and skinning, gizmos and every
   reader take the bone's world transform from there (`bone_world_transforms`, `bone_model_transforms`). An
   edit of the skeleton asset respawns the bone entities (`rebuild_bone_entities`).
+- A user edit of an animation-driven entity is a `PendingTransformEdit` on that entity, never a direct
+  `Transform` write: the gizmo and the Inspector go through `write_edited_transform`, evaluation uses the
+  pending value in place of the curve sample, and setting a key or starting playback removes it.
 - Migration state (#272): node animation still shows its bone gizmo from `NodeAssets`
   (`displayed_bone_world_transforms`), and bone entities are hidden from the hierarchy and must not be
   reparented or deleted by generic entity code.

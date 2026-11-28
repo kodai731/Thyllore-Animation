@@ -5,6 +5,7 @@ mod constraint_set;
 mod effect_scalar_domain;
 mod meta;
 mod motion_path;
+mod pending_transform_edit;
 mod scalar_channel;
 mod spring_bone;
 
@@ -15,5 +16,6 @@ pub use constraint_set::*;
 pub use effect_scalar_domain::*;
 pub use meta::*;
 pub use motion_path::*;
+pub use pending_transform_edit::*;
 pub use scalar_channel::*;
 pub use spring_bone::*;

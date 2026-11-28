@@ -10,18 +10,18 @@ use crate::ecs::resource::CurveEditorState;
 use crate::ecs::resource::TransformGizmoHandle;
 use crate::ecs::resource::{BoneDisplayStyle, BoneGizmoData, TransformGizmoData};
 use crate::ecs::resource::{
-    BonePoseOverride, CameraFlyInput, ClipLibrary, HierarchyDisplayMode, ImGuiInputCapture,
-    KeyboardModifiers, MeshAssets, MouseInput, ObjectIdReadback, PickPurpose, TimelineState,
-    TransformGizmoMode, TransformGizmoState, UiPointerOwner, ViewportInput,
+    CameraFlyInput, ClipLibrary, HierarchyDisplayMode, ImGuiInputCapture, KeyboardModifiers,
+    MeshAssets, MouseInput, ObjectIdReadback, PickPurpose, TimelineState, TransformGizmoMode,
+    TransformGizmoState, UiPointerOwner, ViewportInput,
 };
 use crate::ecs::systems::sample_clip_to_pose;
 use crate::ecs::systems::BoneDrawSet;
 use crate::ecs::systems::{
     apply_mesh_selection, camera_anchor_pivot_to_focus, camera_move_to_pose,
-    camera_pose_looking_at, compute_local_override_from_global_rotation,
-    compute_local_override_from_global_scale, compute_local_override_from_global_translation,
-    fly_direction_is_active, hierarchy_reveal_bone, select_bone_by_mesh_ray, select_bone_by_ray,
-    transform_gizmo_systems, CameraMotion,
+    camera_pose_looking_at, compute_bone_local_from_global_rotation,
+    compute_bone_local_from_global_scale, compute_bone_local_from_global_translation,
+    edit_transform, fly_direction_is_active, hierarchy_reveal_bone, select_bone_by_mesh_ray,
+    select_bone_by_ray, transform_gizmo_systems, write_edited_bone_pose, CameraMotion,
 };
 use crate::ecs::systems::{gizmo_try_select, gizmo_update_position_with_constraint};
 use crate::ecs::world::{Entity, GlobalTransform, Parent, Transform};
@@ -861,12 +861,10 @@ fn apply_bone_translation(ctx: &mut EcsContext, bone_id: u32, new_pos: Vec3) {
     );
 
     let local_pose =
-        compute_local_override_from_global_translation(&skeleton, &globals, bone_id, skeleton_pos);
+        compute_bone_local_from_global_translation(&skeleton, &globals, bone_id, skeleton_pos);
 
     if let Some(pose) = local_pose {
-        if let Some(mut overrides) = ctx.world.get_resource_mut::<BonePoseOverride>() {
-            overrides.overrides.insert(bone_id, pose);
-        }
+        write_edited_bone_pose(ctx.world, skel_id, bone_id, &pose);
     }
 }
 
@@ -900,7 +898,7 @@ fn apply_bone_rotation(ctx: &mut EcsContext, bone_id: u32, gizmo_pos: Vec3, rota
         gizmo_pos.z * inv_scale,
     );
 
-    let local_pose = compute_local_override_from_global_rotation(
+    let local_pose = compute_bone_local_from_global_rotation(
         &skeleton,
         &globals,
         bone_id,
@@ -909,9 +907,7 @@ fn apply_bone_rotation(ctx: &mut EcsContext, bone_id: u32, gizmo_pos: Vec3, rota
     );
 
     if let Some(pose) = local_pose {
-        if let Some(mut overrides) = ctx.world.get_resource_mut::<BonePoseOverride>() {
-            overrides.overrides.insert(bone_id, pose);
-        }
+        write_edited_bone_pose(ctx.world, skel_id, bone_id, &pose);
     }
 }
 
@@ -934,12 +930,10 @@ fn apply_bone_scale(ctx: &mut EcsContext, bone_id: u32, scale: Vec3) {
     };
     let skeleton = skeleton_ref.clone();
 
-    let local_pose = compute_local_override_from_global_scale(&skeleton, &globals, bone_id, scale);
+    let local_pose = compute_bone_local_from_global_scale(&skeleton, &globals, bone_id, scale);
 
     if let Some(pose) = local_pose {
-        if let Some(mut overrides) = ctx.world.get_resource_mut::<BonePoseOverride>() {
-            overrides.overrides.insert(bone_id, pose);
-        }
+        write_edited_bone_pose(ctx.world, skel_id, bone_id, &pose);
     }
 }
 
@@ -954,21 +948,19 @@ fn apply_entity_translation(ctx: &mut EcsContext, entity: Entity, new_pos: Vec3)
         Some(inverse) => (inverse * new_pos.extend(1.0)).truncate(),
         None => new_pos,
     };
-    if let Some(transform) = ctx.world.get_component_mut::<Transform>(entity) {
-        transform.translation = local_pos;
-    }
+    edit_transform(ctx.world, entity, |transform| {
+        transform.translation = local_pos
+    });
 }
 
 fn apply_entity_rotation(ctx: &mut EcsContext, entity: Entity, rotation: Quat) {
-    if let Some(transform) = ctx.world.get_component_mut::<Transform>(entity) {
-        transform.rotation = rotation * transform.rotation;
-    }
+    edit_transform(ctx.world, entity, |transform| {
+        transform.rotation = rotation * transform.rotation
+    });
 }
 
 fn apply_entity_scale(ctx: &mut EcsContext, entity: Entity, scale: Vec3) {
-    if let Some(transform) = ctx.world.get_component_mut::<Transform>(entity) {
-        transform.scale = scale;
-    }
+    edit_transform(ctx.world, entity, |transform| transform.scale = scale);
 }
 
 /// An active bone on a visible bone gizmo owns the transform gizmo; otherwise the selected entity does.

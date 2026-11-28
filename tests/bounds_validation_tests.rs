@@ -7,7 +7,7 @@ use std::process::Command;
 
 use thyllore_anim_core::{compute_pose_global_transforms, create_pose_from_rest};
 use thyllore_animation::ecs::systems::{
-    apply_pose_overrides, compute_local_override_from_global_translation, sample_clip_to_pose,
+    apply_pending_bone_edits, compute_bone_local_from_global_translation, sample_clip_to_pose,
 };
 use thyllore_importer_core::ModelLoadResult;
 use thyllore_vulkan_core::resource::NodeData;
@@ -570,7 +570,7 @@ fn test_fbx_stickman_bone_vs_node_positions() {
 }
 
 #[test]
-fn test_bone_pose_override_roundtrip() {
+fn test_pending_bone_edit_roundtrip() {
     let model_path = "assets/models/stickman/stickman_bin.fbx";
     if !Path::new(model_path).exists() {
         eprintln!("Skipping: {} not found", model_path);
@@ -604,12 +604,8 @@ fn test_bone_pose_override_roundtrip() {
         );
         let new_pos = original_pos + Vec3::new(0.5, 0.0, 0.0);
 
-        let override_local = compute_local_override_from_global_translation(
-            skeleton,
-            &rest_globals,
-            bone.id,
-            new_pos,
-        );
+        let override_local =
+            compute_bone_local_from_global_translation(skeleton, &rest_globals, bone.id, new_pos);
         let Some(override_pose) = override_local else {
             eprintln!(
                 "  bone[{}] '{}': override computation failed",
@@ -622,7 +618,7 @@ fn test_bone_pose_override_roundtrip() {
         overrides.insert(bone.id, override_pose);
 
         let mut overridden_pose = rest_pose.clone();
-        apply_pose_overrides(&mut overridden_pose, &overrides);
+        apply_pending_bone_edits(&mut overridden_pose, &overrides);
 
         let pose_globals = compute_pose_global_transforms(skeleton, &overridden_pose);
 
@@ -720,7 +716,7 @@ fn test_bone_pose_override_roundtrip() {
 }
 
 #[test]
-fn test_gltf_bone_pose_override_roundtrip() {
+fn test_gltf_pending_bone_edit_roundtrip() {
     let model_path = "assets/models/stickman/stickman.glb";
     if !Path::new(model_path).exists() {
         eprintln!("Skipping: {} not found", model_path);
@@ -772,12 +768,8 @@ fn test_gltf_bone_pose_override_roundtrip() {
         );
         let new_pos = original_pos + Vec3::new(0.5, 0.0, 0.0);
 
-        let override_local = compute_local_override_from_global_translation(
-            skeleton,
-            &rest_globals,
-            bone.id,
-            new_pos,
-        );
+        let override_local =
+            compute_bone_local_from_global_translation(skeleton, &rest_globals, bone.id, new_pos);
         let Some(override_pose) = override_local else {
             continue;
         };
@@ -786,7 +778,7 @@ fn test_gltf_bone_pose_override_roundtrip() {
         overrides.insert(bone.id, override_pose);
 
         let mut overridden_pose = rest_pose.clone();
-        apply_pose_overrides(&mut overridden_pose, &overrides);
+        apply_pending_bone_edits(&mut overridden_pose, &overrides);
 
         let pose_globals = compute_pose_global_transforms(skeleton, &overridden_pose);
 

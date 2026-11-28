@@ -4,6 +4,7 @@ use thyllore_math_core::{euler_degrees_to_quaternion, quaternion_to_euler_degree
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::{EditorDisplay, EntityIcon};
+use crate::ecs::systems::edit_transform;
 use crate::ecs::world::{Entity, MeshRef, Name, Parent, Transform, Visibility, Visible, World};
 use thyllore_vulkan_core::resource::GraphicsResources;
 
@@ -129,16 +130,14 @@ pub fn resolve_transform_entity(world: &World, entity: Entity) -> Entity {
 
 pub fn update_entity_translation(world: &mut World, entity: Entity, translation: Vec3) {
     let target = resolve_transform_entity(world, entity);
-    if let Some(transform) = world.get_component_mut::<Transform>(target) {
-        transform.translation = translation;
-    }
+    edit_transform(world, target, |transform| {
+        transform.translation = translation
+    });
 }
 
 pub fn update_entity_rotation(world: &mut World, entity: Entity, rotation: Quat) {
     let target = resolve_transform_entity(world, entity);
-    if let Some(transform) = world.get_component_mut::<Transform>(target) {
-        transform.rotation = rotation;
-    }
+    edit_transform(world, target, |transform| transform.rotation = rotation);
 }
 
 pub fn update_entity_rotation_euler(world: &mut World, entity: Entity, euler: Vec3) {
@@ -148,9 +147,7 @@ pub fn update_entity_rotation_euler(world: &mut World, entity: Entity, euler: Ve
 
 pub fn update_entity_scale(world: &mut World, entity: Entity, scale: Vec3) {
     let target = resolve_transform_entity(world, entity);
-    if let Some(transform) = world.get_component_mut::<Transform>(target) {
-        transform.scale = scale;
-    }
+    edit_transform(world, target, |transform| transform.scale = scale);
 }
 
 pub fn update_entity_visible(world: &mut World, entity: Entity, visibility: Visibility) {

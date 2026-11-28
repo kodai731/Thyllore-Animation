@@ -5,11 +5,11 @@ use crate::ecs::component::{BoneEntity, EditorDisplay, SkeletonBoneTable, Skelet
 use crate::ecs::world::{Children, Entity, GlobalTransform, Name, Parent, Transform, World};
 use crate::hooks::model_load::LoadedModel;
 use thyllore_anim_core::{
-    compute_pose_global_transforms, create_pose_from_rest, BoneLocalPose, Skeleton, SkeletonId,
-    SkeletonPose,
+    compute_pose_global_transforms, create_pose_from_rest, BoneId, BoneLocalPose, Skeleton,
+    SkeletonId, SkeletonPose,
 };
 
-fn bone_transform(pose: &BoneLocalPose) -> Transform {
+pub(super) fn bone_transform(pose: &BoneLocalPose) -> Transform {
     Transform {
         translation: pose.translation,
         rotation: pose.rotation,
@@ -152,11 +152,17 @@ pub fn write_bone_pose(
     }
 }
 
-fn find_skeleton_owner(world: &World, skeleton_id: SkeletonId) -> Option<Entity> {
+pub fn find_skeleton_owner(world: &World, skeleton_id: SkeletonId) -> Option<Entity> {
     world
         .iter_components::<SkeletonBones>()
         .find(|(_, skeleton_bones)| skeleton_bones.table(skeleton_id).is_some())
         .map(|(owner, _)| owner)
+}
+
+pub fn find_bone_entity(world: &World, skeleton_id: SkeletonId, bone_id: BoneId) -> Option<Entity> {
+    world
+        .iter_components::<SkeletonBones>()
+        .find_map(|(_, skeleton_bones)| skeleton_bones.entity(skeleton_id, bone_id))
 }
 
 fn bone_globals_of_owner(

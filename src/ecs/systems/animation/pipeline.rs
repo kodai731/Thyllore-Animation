@@ -6,9 +6,9 @@ use glam::Mat4;
 use crate::asset::AssetStorage;
 use crate::ecs::component::ConstraintSet;
 use crate::ecs::resource::{AnimationType, ClipLibrary, PoseApplyCache};
-use crate::ecs::systems::apply_pose_overrides;
+use crate::ecs::systems::{apply_pending_bone_edits, pending_bone_edits};
 use crate::ecs::world::{Entity, World};
-use thyllore_anim_core::{BoneId, BoneLocalPose, Skeleton, SkeletonId, SkeletonPose};
+use thyllore_anim_core::{Skeleton, SkeletonId, SkeletonPose};
 use thyllore_vulkan_core::resource::{GraphicsResources, NodeData};
 
 use super::apply::{apply_node_animation_to_single_mesh, compute_node_global_transforms};
@@ -25,7 +25,6 @@ pub fn run_animation_pipeline(
     clip_library: &ClipLibrary,
     assets: &AssetStorage,
     dt: f32,
-    pose_overrides: &HashMap<BoneId, BoneLocalPose>,
     pose_apply_cache: &mut PoseApplyCache,
     sub: &mut HashMap<String, f32>,
 ) -> AnimationEvalResult {
@@ -46,7 +45,6 @@ pub fn run_animation_pipeline(
         nodes,
         assets,
         dt,
-        pose_overrides,
         pose_apply_cache,
         sub,
     )
@@ -59,7 +57,6 @@ fn apply_blended_animations(
     nodes: &mut [NodeData],
     assets: &AssetStorage,
     dt: f32,
-    pose_overrides: &HashMap<BoneId, BoneLocalPose>,
     pose_apply_cache: &mut PoseApplyCache,
     sub: &mut HashMap<String, f32>,
 ) -> AnimationEvalResult {
@@ -68,14 +65,8 @@ fn apply_blended_animations(
     let shared_constraints = find_shared_constraints(entities, world);
 
     let t = Instant::now();
-    let spring_result = compute_spring_bone_result(
-        entities,
-        world,
-        assets,
-        &shared_constraints,
-        pose_overrides,
-        dt,
-    );
+    let spring_result =
+        compute_spring_bone_result(entities, world, assets, &shared_constraints, dt);
     sub.insert(
         "pipeline.spring".to_string(),
         t.elapsed().as_secs_f32() * 1000.0,
@@ -85,7 +76,7 @@ fn apply_blended_animations(
         assets,
         constraints: &shared_constraints,
         spring_result: &spring_result,
-        pose_overrides,
+        world,
     };
     let mut pose_was_evaluated: HashMap<(Entity, SkeletonId), bool> = HashMap::new();
 
@@ -176,7 +167,7 @@ struct SharedPoseInputs<'a> {
     assets: &'a AssetStorage,
     constraints: &'a Option<ConstraintSet>,
     spring_result: &'a Option<(SkeletonId, SkeletonPose)>,
-    pose_overrides: &'a HashMap<BoneId, BoneLocalPose>,
+    world: &'a World,
 }
 
 fn evaluate_skeleton_pose(
@@ -214,9 +205,8 @@ fn evaluate_posed_blend(
         apply_constraints(constraints, skeleton, &mut pose);
     }
 
-    if !inputs.pose_overrides.is_empty() {
-        apply_pose_overrides(&mut pose, inputs.pose_overrides);
-    }
+    let pending_edits = pending_bone_edits(inputs.world, info.entity, info.skeleton_id);
+    apply_pending_bone_edits(&mut pose, &pending_edits);
 
     Some(pose)
 }

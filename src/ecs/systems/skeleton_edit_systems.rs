@@ -4,9 +4,9 @@ use thyllore_model_core::{BoneRemap, SkinData, INFLUENCES_PER_VERTEX};
 use crate::asset::AssetStorage;
 use crate::ecs::component::{Constrained, ConstraintSet, SpringBoneSetup, WithSpringBone};
 use crate::ecs::resource::{
-    AvatarSetupState, BoneGizmoData, BonePoseOverride, BoneSelectionState, ClipLibrary,
-    CurveEditorState, CurveEditorTarget, EditHistory, FbxModelCache, HierarchyState,
-    SkeletonSnapshot, SkinSnapshot, SpringBoneState, TimelineState, TransformGizmoData,
+    AvatarSetupState, BoneGizmoData, BoneSelectionState, ClipLibrary, CurveEditorState,
+    CurveEditorTarget, EditHistory, FbxModelCache, HierarchyState, SkeletonSnapshot, SkinSnapshot,
+    SpringBoneState, TimelineState, TransformGizmoData,
 };
 use crate::ecs::storage::Component;
 use crate::ecs::systems::avatar_setup_systems::{
@@ -293,9 +293,6 @@ fn drop_bone_state_beyond(world: &mut World, bone_count: BoneId) {
     if let Some(mut spring) = world.get_resource_mut::<SpringBoneState>() {
         spring.baked_bone_ids.retain(|&b| keep(b));
     }
-    if let Some(mut overrides) = world.get_resource_mut::<BonePoseOverride>() {
-        overrides.overrides.retain(|&b, _| keep(b));
-    }
     if let Some(mut curve) = world.get_resource_mut::<CurveEditorState>() {
         if let Some(CurveEditorTarget::Bone(bone)) = curve.selected_target {
             if !keep(bone) {
@@ -527,13 +524,6 @@ fn remap_editor_bone_state(world: &mut World, remap: &BoneRemap) {
             .baked_bone_ids
             .iter()
             .filter_map(|&b| remap.map(b))
-            .collect();
-    }
-    if let Some(mut overrides) = world.get_resource_mut::<BonePoseOverride>() {
-        let remapped = std::mem::take(&mut overrides.overrides);
-        overrides.overrides = remapped
-            .into_iter()
-            .filter_map(|(bone, pose)| remap.map(bone).map(|n| (n, pose)))
             .collect();
     }
     if let Some(mut curve) = world.get_resource_mut::<CurveEditorState>() {

@@ -193,7 +193,7 @@ primitive spawn / delete) it lives in `src/debugview/`.
 | `wind/` | Wind effect data, render targets, batch capture |
 | `app/` | App command and exit, message log, scene state, Vulkan validation report |
 | `model/` | FBX and glTF model caches, material texture slots, humanoid rig |
-| `animation/` | Bone pose override, pose apply cache, spring bone state, morph track playback, baked humanoid clips |
+| `animation/` | Pose apply cache, spring bone state, morph track playback, baked humanoid clips |
 | `ml/` | Auto-rig, gRPC server process, inference actor, text-to-animation / text-to-mesh state |
 
 `mod.rs` re-exports every subdirectory, so `crate::ecs::resource::X` paths stay unchanged.

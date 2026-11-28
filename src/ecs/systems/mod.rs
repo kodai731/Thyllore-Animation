@@ -17,7 +17,6 @@ mod billboard_systems;
 mod bone_draw_set;
 mod bone_entity_systems;
 mod bone_gizmo_systems;
-mod bone_pose_override_systems;
 mod camera_systems;
 mod clip_delete_systems;
 mod clip_library_systems;
@@ -70,6 +69,7 @@ mod motion_path_systems;
 mod object_picking_systems;
 mod onion_skinning_systems;
 mod panel_layout_systems;
+mod pending_transform_edit_systems;
 pub mod phases;
 mod physical_camera_systems;
 mod pointer_systems;
@@ -116,11 +116,10 @@ pub use batch_run_systems::*;
 pub use billboard_systems::*;
 pub use bone_draw_set::*;
 pub use bone_entity_systems::{
-    bone_model_transforms, bone_world_transforms, rebuild_bone_entities,
-    skeleton_owner_world_transform, write_bone_pose,
+    bone_model_transforms, bone_world_transforms, find_bone_entity, find_skeleton_owner,
+    rebuild_bone_entities, skeleton_owner_world_transform, write_bone_pose,
 };
 pub use bone_gizmo_systems::*;
-pub use bone_pose_override_systems::*;
 pub use camera_systems::*;
 pub use clip_delete_systems::*;
 pub use clip_library_systems::*;
@@ -163,6 +162,7 @@ pub use motion_path_systems::*;
 pub use object_picking_systems::*;
 pub use onion_skinning_systems::*;
 pub use panel_layout_systems::*;
+pub use pending_transform_edit_systems::*;
 pub use physical_camera_systems::*;
 pub use pointer_systems::*;
 pub use pose_blend_systems::*;

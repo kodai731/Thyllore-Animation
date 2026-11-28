@@ -3,8 +3,7 @@ use std::time::Instant;
 
 use crate::ecs::resource::BoneSelectionState;
 use crate::ecs::resource::{
-    AnimationType, BonePoseOverride, ClipLibrary, NodeAssets, PhaseSubTimings, PoseApplyCache,
-    WeightHeatmapState,
+    AnimationType, ClipLibrary, NodeAssets, PhaseSubTimings, PoseApplyCache, WeightHeatmapState,
 };
 use crate::ecs::systems::{
     apply_morph_weights, evaluate_morph_tracks, run_animation_pipeline, sync_avatar_setup,
@@ -12,7 +11,7 @@ use crate::ecs::systems::{
     write_bone_pose, PosedSkinnedMesh,
 };
 use crate::ecs::FrameContext;
-use thyllore_anim_core::{BoneId, BoneLocalPose, SkeletonId};
+use thyllore_anim_core::SkeletonId;
 
 pub struct AnimationUpdates {
     pub updated_meshes: Vec<usize>,
@@ -23,12 +22,6 @@ pub struct AnimationUpdates {
 
 pub fn run_animation_phase_ecs(ctx: &mut FrameContext) -> AnimationUpdates {
     let mut sub: HashMap<String, f32> = HashMap::new();
-
-    let pose_overrides: HashMap<BoneId, BoneLocalPose> = ctx
-        .world
-        .get_resource::<BonePoseOverride>()
-        .map(|r| r.overrides.clone())
-        .unwrap_or_default();
 
     if !ctx.world.contains_resource::<PoseApplyCache>() {
         ctx.world.insert_resource(PoseApplyCache::default());
@@ -96,7 +89,6 @@ pub fn run_animation_phase_ecs(ctx: &mut FrameContext) -> AnimationUpdates {
             &*clip_library,
             ctx.assets,
             ctx.delta_time,
-            &pose_overrides,
             &mut pose_apply_cache,
             &mut sub,
         )

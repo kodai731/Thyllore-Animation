@@ -20,8 +20,9 @@ use crate::ecs::systems::{
     apply_mesh_selection, camera_anchor_pivot_to_focus, camera_move_to_pose,
     camera_pose_looking_at, compute_bone_local_from_global_rotation,
     compute_bone_local_from_global_scale, compute_bone_local_from_global_translation,
-    edit_transform, fly_direction_is_active, hierarchy_reveal_bone, select_bone_by_mesh_ray,
-    select_bone_by_ray, transform_gizmo_systems, write_edited_bone_pose, CameraMotion,
+    edit_transform, find_bone_entity, fly_direction_is_active, hierarchy_reveal_bone,
+    select_bone_by_mesh_ray, select_bone_by_ray, transform_edit_target, transform_gizmo_systems,
+    write_edited_bone_pose, CameraMotion, TransformEditTarget,
 };
 use crate::ecs::systems::{gizmo_try_select, gizmo_update_position_with_constraint};
 use crate::ecs::world::{Entity, GlobalTransform, Parent, Transform};
@@ -979,6 +980,14 @@ fn sync_transform_gizmo(ctx: &mut EcsContext) {
         .get_resource::<BoneGizmoData>()
         .is_some_and(|bone_gizmo| bone_gizmo.visible);
 
+    if active_bone.is_some_and(|bone_index| bone_is_read_only(ctx, bone_index)) {
+        let mut tg = ctx.transform_gizmo_mut();
+        tg.visible = false;
+        tg.target_bone_id = None;
+        tg.target_entity = None;
+        return;
+    }
+
     if active_bone.is_some() && bone_gizmo_visible {
         let (transforms, offsets, mesh_scale) = {
             let bone_gizmo = ctx.world.resource::<BoneGizmoData>();
@@ -1001,6 +1010,20 @@ fn sync_transform_gizmo(ctx: &mut EcsContext) {
     }
 
     sync_transform_gizmo_to_entity(ctx);
+}
+
+fn bone_is_read_only(ctx: &EcsContext, bone_index: usize) -> bool {
+    let displayed_skeleton = ctx
+        .world
+        .get_resource::<BoneGizmoData>()
+        .and_then(|bone_gizmo| bone_gizmo.cached_skeleton_id);
+    let Some(skeleton_id) = displayed_skeleton else {
+        return false;
+    };
+
+    find_bone_entity(ctx.world, skeleton_id, bone_index as BoneId).is_some_and(|bone_entity| {
+        transform_edit_target(ctx.world, bone_entity) == TransformEditTarget::ReadOnly
+    })
 }
 
 fn sync_transform_gizmo_to_entity(ctx: &mut EcsContext) {

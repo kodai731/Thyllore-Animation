@@ -341,6 +341,8 @@ sends commands. When to use a hook and when a command is decided in `hierarchy.m
 - A user edit of an animation-driven entity is a `PendingTransformEdit` on that entity, never a direct
   `Transform` write: the gizmo and the Inspector go through `write_edited_transform`, evaluation uses the
   pending value in place of the curve sample, and setting a key or starting playback removes it.
+  A bone the spring simulation writes is read-only (`TransformEditTarget::ReadOnly`): its edit is dropped and
+  the transform gizmo is not shown for it.
 - Migration state (#272): node animation still shows its bone gizmo from `NodeAssets`
   (`displayed_bone_world_transforms`), and bone entities are hidden from the hierarchy and must not be
   reparented or deleted by generic entity code.

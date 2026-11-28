@@ -5,6 +5,7 @@ use glam::{Mat4, Quat, Vec3};
 use super::bone_entity_systems::bone_transform;
 use crate::ecs::component::{BoneEntity, PendingTransformEdit, SkeletonBones};
 use crate::ecs::systems::find_bone_entity;
+use crate::ecs::systems::spring_bone_systems::is_spring_simulated_bone;
 use crate::ecs::world::{Entity, Transform, World};
 use thyllore_anim_core::{
     compose_transform, decompose_transform, BoneId, BoneLocalPose, Skeleton, SkeletonId,
@@ -15,14 +16,40 @@ pub fn is_animation_driven(world: &World, entity: Entity) -> bool {
     world.has_component::<BoneEntity>(entity)
 }
 
-pub fn write_edited_transform(world: &mut World, entity: Entity, edited: Transform) {
-    if is_animation_driven(world, entity) {
-        world.insert_component(entity, PendingTransformEdit(edited));
-        return;
-    }
+fn is_simulation_driven(world: &World, entity: Entity) -> bool {
+    world
+        .get_component::<BoneEntity>(entity)
+        .is_some_and(|bone| is_spring_simulated_bone(world, bone.skeleton_id, bone.bone_id))
+}
 
-    if let Some(transform) = world.get_component_mut::<Transform>(entity) {
-        *transform = edited;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransformEditTarget {
+    Transform,
+    PendingEdit,
+    ReadOnly,
+}
+
+pub fn transform_edit_target(world: &World, entity: Entity) -> TransformEditTarget {
+    if is_simulation_driven(world, entity) {
+        return TransformEditTarget::ReadOnly;
+    }
+    if is_animation_driven(world, entity) {
+        return TransformEditTarget::PendingEdit;
+    }
+    TransformEditTarget::Transform
+}
+
+pub fn write_edited_transform(world: &mut World, entity: Entity, edited: Transform) {
+    match transform_edit_target(world, entity) {
+        TransformEditTarget::ReadOnly => {}
+        TransformEditTarget::PendingEdit => {
+            world.insert_component(entity, PendingTransformEdit(edited));
+        }
+        TransformEditTarget::Transform => {
+            if let Some(transform) = world.get_component_mut::<Transform>(entity) {
+                *transform = edited;
+            }
+        }
     }
 }
 
@@ -186,7 +213,9 @@ pub fn apply_pending_bone_edits(pose: &mut SkeletonPose, edits: &HashMap<BoneId,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::component::SkeletonBoneTable;
+    use crate::ecs::component::{SkeletonBoneTable, SpringBoneSetup, SpringChain, WithSpringBone};
+    use crate::ecs::resource::SpringBoneState;
+    use thyllore_anim_core::spring_bone::SpringJointParam;
 
     const SKELETON: SkeletonId = 0;
     const BONE: BoneId = 0;
@@ -262,6 +291,35 @@ mod tests {
         let pending_edits = pending_bone_edits(&world, owner, SKELETON);
         assert_eq!(pending_edits[&BONE].translation, Vec3::new(1.0, 2.0, 3.0));
         assert_eq!(pending_edits[&BONE].scale, Vec3::splat(2.0));
+    }
+
+    #[test]
+    fn an_edit_of_a_spring_simulated_bone_is_ignored() {
+        let (mut world, owner, bone) = world_with_one_bone();
+        world.insert_resource(SpringBoneState::default());
+        world.insert_component(owner, WithSpringBone);
+        world.insert_component(
+            owner,
+            SpringBoneSetup {
+                chains: vec![SpringChain {
+                    joints: vec![SpringJointParam {
+                        bone_id: BONE,
+                        ..Default::default()
+                    }],
+                    enabled: true,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        );
+
+        write_edited_transform(&mut world, bone, moved_transform());
+
+        assert_eq!(
+            transform_edit_target(&world, bone),
+            TransformEditTarget::ReadOnly
+        );
+        assert!(pending_bone_edits(&world, owner, SKELETON).is_empty());
     }
 
     #[test]

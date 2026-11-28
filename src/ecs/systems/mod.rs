@@ -115,6 +115,10 @@ pub use avatar_submesh_role_systems::*;
 pub use batch_run_systems::*;
 pub use billboard_systems::*;
 pub use bone_draw_set::*;
+pub use bone_entity_systems::{
+    bone_model_transforms, bone_world_transforms, rebuild_bone_entities,
+    skeleton_owner_world_transform, write_bone_pose,
+};
 pub use bone_gizmo_systems::*;
 pub use bone_pose_override_systems::*;
 pub use camera_systems::*;

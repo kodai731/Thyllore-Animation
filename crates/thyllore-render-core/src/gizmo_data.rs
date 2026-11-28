@@ -1,4 +1,3 @@
-use glam::Mat4;
 use thyllore_anim_core::AnimationType;
 use thyllore_model_core::SkeletonId;
 
@@ -16,7 +15,6 @@ pub struct BoneGizmoData {
     pub in_front: bool,
     pub distance_scaling_enabled: bool,
     pub distance_scaling_factor: f32,
-    pub cached_global_transforms: Vec<Mat4>,
     pub cached_skeleton_id: Option<SkeletonId>,
     pub cached_animation_type: AnimationType,
     pub bone_local_offsets: Vec<[f32; 3]>,
@@ -47,7 +45,6 @@ impl Default for BoneGizmoData {
             in_front: true,
             distance_scaling_enabled: false,
             distance_scaling_factor: 0.03,
-            cached_global_transforms: Vec::new(),
             cached_skeleton_id: None,
             cached_animation_type: AnimationType::default(),
             bone_local_offsets: Vec::new(),

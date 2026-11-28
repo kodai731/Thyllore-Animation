@@ -3,15 +3,15 @@ use glam::{Mat4, Vec3, Vec4};
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::{ColorVertex, LineMesh};
-use crate::ecs::resource::MeshAssets;
+use crate::ecs::resource::{AnimationType, MeshAssets, NodeAssets};
 use crate::ecs::resource::{
     BoneGizmoData, BoneSelectionState, ConstraintGizmoData, SpringBoneGizmoData,
 };
 use crate::ecs::systems::BoneDrawSet;
 use crate::ecs::world::World;
 use crate::hooks::model_load::LoadedModel;
-use thyllore_anim_core::Skeleton;
 use thyllore_anim_core::{compute_pose_global_transforms, create_pose_from_rest};
+use thyllore_anim_core::{Skeleton, SkeletonId};
 use thyllore_importer_core::ModelLoadResult;
 use thyllore_math_core::ScreenSpaceScale;
 use thyllore_math_core::{ray_to_triangle_barycentric, ray_to_triangle_intersection};
@@ -1870,7 +1870,44 @@ pub fn bone_gizmo_reset_for_loaded_model(
     bone_gizmo.cached_skeleton_id = Some(skeleton_asset.skeleton_id);
     bone_gizmo.mesh_scale = bone_gizmo_mesh_scale(loaded.load_result);
     bone_gizmo.bone_local_offsets = compute_bone_local_offsets(skeleton, &rest_globals);
-    bone_gizmo.cached_global_transforms = rest_globals;
+}
+
+pub fn displayed_bone_world_transforms(world: &World, assets: &AssetStorage) -> Vec<Mat4> {
+    let displayed_skeleton = world
+        .get_resource::<BoneGizmoData>()
+        .and_then(|bone_gizmo| {
+            Some((
+                bone_gizmo.cached_skeleton_id?,
+                bone_gizmo.cached_animation_type.clone(),
+            ))
+        });
+    let Some((skeleton_id, animation_type)) = displayed_skeleton else {
+        return Vec::new();
+    };
+
+    match animation_type {
+        AnimationType::Node => node_bone_world_transforms(world, assets, skeleton_id),
+        AnimationType::Skeletal | AnimationType::None => {
+            crate::ecs::systems::bone_world_transforms(world, skeleton_id)
+        }
+    }
+}
+
+fn node_bone_world_transforms(
+    world: &World,
+    assets: &AssetStorage,
+    skeleton_id: SkeletonId,
+) -> Vec<Mat4> {
+    let Some(skeleton) = assets.get_skeleton_by_skeleton_id(skeleton_id) else {
+        return Vec::new();
+    };
+    let world_from_model = crate::ecs::systems::skeleton_owner_world_transform(world, skeleton_id);
+    let nodes = world.resource::<NodeAssets>();
+
+    crate::ecs::systems::animation::apply::build_node_based_bone_transforms(&nodes.nodes, skeleton)
+        .iter()
+        .map(|model_from_node| world_from_model * *model_from_node)
+        .collect()
 }
 
 pub fn skeleton_gizmos_clear(world: &mut World) {
@@ -1878,7 +1915,6 @@ pub fn skeleton_gizmos_clear(world: &mut World) {
         let mut bone_gizmo = world.resource_mut::<BoneGizmoData>();
         bone_gizmo.visible = false;
         bone_gizmo.cached_skeleton_id = None;
-        bone_gizmo.cached_global_transforms.clear();
         bone_gizmo.bone_local_offsets.clear();
         bone_gizmo.stick_mesh.vertices.clear();
         bone_gizmo.stick_mesh.indices.clear();

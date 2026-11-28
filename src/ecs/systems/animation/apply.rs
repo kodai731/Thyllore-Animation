@@ -21,11 +21,10 @@ pub(crate) fn build_node_based_bone_transforms(
     transforms
 }
 
-pub(crate) fn apply_skinning_to_single_mesh(
+pub fn pose_skinned_mesh(
     graphics: &mut GraphicsResources,
     mesh_idx: usize,
-    global_transforms: &[Mat4],
-    skeleton: &Skeleton,
+    skin_palette: &[Mat4],
 ) -> bool {
     let Some(mesh) = graphics.meshes.get_mut(mesh_idx) else {
         return false;
@@ -33,11 +32,10 @@ pub(crate) fn apply_skinning_to_single_mesh(
     if mesh.skin_data().is_none() {
         return false;
     }
-
-    mesh.pose_skin(thyllore_model_core::build_skin_palette(
-        skeleton,
-        global_transforms,
-    ));
+    if mesh.device_skin_is_current() && mesh.skin_palette() == skin_palette {
+        return false;
+    }
+    mesh.pose_skin(skin_palette.to_vec());
 
     true
 }

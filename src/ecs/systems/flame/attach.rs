@@ -18,7 +18,7 @@ pub fn flame_bone_attach_sync(ctx: &mut FrameContext) {
         };
         (
             skeleton_id,
-            bone_gizmo.cached_global_transforms.clone(),
+            crate::ecs::systems::displayed_bone_world_transforms(ctx.world, ctx.assets),
             bone_gizmo.bone_local_offsets.clone(),
             bone_gizmo.mesh_scale,
         )

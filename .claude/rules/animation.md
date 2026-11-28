@@ -44,13 +44,15 @@ This project supports three types of animation:
 | `crates/thyllore-model-core/src/palette_skinning.rs` | `build_skin_palette`, `pack_skin`, `skin_geometry` (the palette model the device skins with, and its CPU evaluation) |
 | `shaders/skinning/compute.slang`                  | Per-frame skinning of every skinned mesh on the device                  |
 | `src/ecs/systems/animation/`                      | Per-frame pipeline: `collect` → `evaluate` → `apply` → `post_process`   |
-| `src/ecs/systems/phases/animation_phase.rs`       | `run_animation_phase_ecs` / `run_animation_phase_gpu` (called from `run_frame`) |
+| `src/ecs/systems/phases/animation_phase.rs`       | `run_animation_phase_ecs`: evaluates the pose and writes it to the bone entities |
+| `src/ecs/systems/phases/skinning_phase.rs`        | `run_skinning_phase`: skin palettes from the propagated bones, upload staging |
 | `src/ecs/systems/model_load_systems/`           | Load a model into `AssetStorage` and GPU meshes |
 
 ## Skeletal Animation Runs on the Device
 
-- The animation phase only poses a skinned mesh: `apply_skinning_to_single_mesh` stores the skin palette
-  (`MeshBuffer::pose_skin`); it never rewrites `vertex_data.vertices`, which stay as imported.
+- The skinning phase only poses a skinned mesh: `pose_skinned_mesh` stores the skin palette
+  (`MeshBuffer::pose_skin`) when it differs from the one the mesh holds; it never rewrites
+  `vertex_data.vertices`, which stay as imported.
 - `VulkanBackend::stage_animated_meshes` writes the palette of this frame slot and, when the skin changed,
   stages the rest geometry and influences; `record_animated_mesh_uploads` records the stream copies, one
   `pass.skinning` dispatch per mesh and the BLAS / TLAS updates at the head of the frame's command buffer.

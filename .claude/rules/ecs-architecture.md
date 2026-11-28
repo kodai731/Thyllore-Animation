@@ -171,9 +171,9 @@ First         → run_first_phase()            # FrameClock.frame += 1, batch sc
 Input         → run_input_phase()            # Input handling, gizmo interaction
 View          → run_view_phase_ecs()         # Camera, light gizmo, billboard
 Timeline      → run_timeline_phase()         # Timeline / clip schedule advance, motion path sync
-Animation     → run_animation_phase_ecs()    # Animation evaluation, blending
-              → run_animation_phase_gpu()    # Skinning / vertex upload
-TransformPropagate → run_transform_propagate_phase()  # Transform -> GlobalTransform, bone gizmo from propagated transforms
+Animation     → run_animation_phase_ecs()    # Animation evaluation, blending; the pose is written to the bone entities' Transform
+TransformPropagate → run_transform_propagate_phase()  # Transform -> GlobalTransform, bones included
+Skinning      → run_skinning_phase()         # Skin palette from the bones' GlobalTransform, vertex upload staging
 OnionSkin     → run_onion_skin_phase()       # Ghost frame generation
 RenderPrep    → run_render_prep_phase()      # Uniforms, gizmo meshes, frame prep hooks, TLAS refresh
                 (App::render: record, submit, present)
@@ -191,10 +191,9 @@ after).
   coordinator function
 - **Animation completes before Transform propagation**: Standard in all major engines
   (Bevy: `.before(TransformSystems::Propagate)`, Unity DOTS: animation in SimulationSystemGroup
-  before TransformSystemGroup). While current animation does not write to Entity Transforms (skinning
-  is calculated in model space and Entity transforms are applied in shaders via ObjectUBO), this order
-  ensures readiness for future features like node animation entityification or root motion where
-  animation would directly modify Entity Transforms.
+  before TransformSystemGroup). Animation writes the bone entities' `Transform`, propagation derives their
+  `GlobalTransform`, and the Skinning phase builds each skin palette from them in model space
+  (`inverse(model GlobalTransform) × bone GlobalTransform × inverse bind`).
 - **UI events are applied before the update, outputs to the platform after it**: the UI is immediate
   mode, so the events it recorded are dispatched into `World` at the start of the frame and the update
   sees them the same frame (Bevy: input and `bevy_egui` input in `PreUpdate`, Unreal: the message pump
@@ -335,10 +334,13 @@ sends commands. When to use a hook and when a command is decided in `hierarchy.m
 - `SkeletonBones` on the model entity is the one `BoneId` → `Entity` table. `BoneId` stays the persistent id
   (clip tracks, sidecars, import / export); resolve it to the entity through that table, never by name.
 - Asset or entity: if editing one copy must change the other, it is an asset; if not, it is an entity.
-- Migration state (#272): bone entities exist but carry no `Transform` yet; the pose still lives in `Animator`.
-  The pose moves to the bone entities' `Transform` (with skinning built from `GlobalTransform`) in one step,
-  so the pose is never held in two places. Until then bone entities are hidden from the hierarchy and must
-  not be reparented or deleted by generic entity code.
+- The pose of a bone is its entity's `Transform` (local to the parent bone) and nowhere else: the animation
+  phase writes it (`write_bone_pose`), propagation derives `GlobalTransform`, and skinning, gizmos and every
+  reader take the bone's world transform from there (`bone_world_transforms`, `bone_model_transforms`). An
+  edit of the skeleton asset respawns the bone entities (`rebuild_bone_entities`).
+- Migration state (#272): node animation still shows its bone gizmo from `NodeAssets`
+  (`displayed_bone_world_transforms`), and bone entities are hidden from the hierarchy and must not be
+  reparented or deleted by generic entity code.
 
 ## Reference Projects
 
@@ -422,4 +424,4 @@ sends commands. When to use a hook and when a command is decided in `hierarchy.m
 | Module depends on types only, not logic | Flecs | Platform layer reads resources, sends events only |
 | Pure domain layer (no World dependency) | Bevy (per-crate), Flecs (module independence) | `thyllore-anim-core` / `thyllore-effect-core` have no ECS dependency |
 | Contiguous memory for bulk data | Flecs, Bevy, Unreal | `Vec<Bone>`, `Vec<Keyframe>` for animation data |
-| Animation before Transform propagation | Bevy, Unity DOTS | `run_animation_phase_ecs` before `run_transform_propagate_phase` |
+| Animation before Transform propagation | Bevy, Unity DOTS | `run_animation_phase_ecs` before `run_transform_propagate_phase`, skinning after it |

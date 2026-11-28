@@ -85,14 +85,12 @@ mod tests {
     fn reset_model_world_state_forgets_applied_poses() {
         let mut world = make_world_with_model_resources();
         let mut cache = PoseApplyCache::default();
-        cache.skinned_cache.insert(6, vec![Mat4::IDENTITY]);
         cache.node_cache.insert(9, (Mat4::IDENTITY, 1.0));
         world.insert_resource(cache);
 
         reset_model_world_state(&mut world);
 
         let cache = world.resource::<PoseApplyCache>();
-        assert!(cache.skinned_cache.is_empty());
         assert!(cache.node_cache.is_empty());
     }
 

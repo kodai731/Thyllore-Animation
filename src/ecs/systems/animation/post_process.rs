@@ -34,7 +34,7 @@ pub(crate) fn compute_spring_bone_result(
     shared_constraints: &Option<ConstraintSet>,
     pose_overrides: &HashMap<BoneId, BoneLocalPose>,
     dt: f32,
-) -> Option<(SkeletonId, Vec<Mat4>, SkeletonPose)> {
+) -> Option<(SkeletonId, SkeletonPose)> {
     let info = entities
         .iter()
         .find(|e| world.has_component::<WithSpringBone>(e.entity))?;
@@ -65,7 +65,7 @@ pub(crate) fn compute_spring_bone_result(
         space,
     );
 
-    Some((info.skeleton_id, globals, pose))
+    Some((info.skeleton_id, pose))
 }
 
 fn apply_spring_bone_simulation(

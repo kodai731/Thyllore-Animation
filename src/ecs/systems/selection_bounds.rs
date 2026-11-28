@@ -87,7 +87,7 @@ pub fn bone_bounding_sphere(
 ) -> Option<BoundingSphere> {
     let bone_gizmo = world.get_resource::<BoneGizmoData>()?;
     let skeleton = assets.get_skeleton_by_skeleton_id(bone_gizmo.cached_skeleton_id?)?;
-    let globals = &bone_gizmo.cached_global_transforms;
+    let globals = &crate::ecs::systems::displayed_bone_world_transforms(world, assets);
     let bone = skeleton.get_bone(bone_id)?;
     let center = translation_of(globals.get(bone_id as usize)?);
 

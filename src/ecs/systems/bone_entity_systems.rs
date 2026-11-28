@@ -1,13 +1,36 @@
-use crate::asset::AssetStorage;
-use crate::ecs::component::{BoneEntity, EditorDisplay, SkeletonBones};
-use crate::ecs::world::{Entity, Name, Parent, World};
-use crate::hooks::model_load::LoadedModel;
-use thyllore_anim_core::Skeleton;
+use glam::Mat4;
 
-fn spawn_bone_entities(world: &mut World, owner: Entity, skeleton: &Skeleton) -> SkeletonBones {
+use crate::asset::AssetStorage;
+use crate::ecs::component::{BoneEntity, EditorDisplay, SkeletonBoneTable, SkeletonBones};
+use crate::ecs::world::{Children, Entity, GlobalTransform, Name, Parent, Transform, World};
+use crate::hooks::model_load::LoadedModel;
+use thyllore_anim_core::{
+    compute_pose_global_transforms, create_pose_from_rest, BoneLocalPose, Skeleton, SkeletonId,
+    SkeletonPose,
+};
+
+fn bone_transform(pose: &BoneLocalPose) -> Transform {
+    Transform {
+        translation: pose.translation,
+        rotation: pose.rotation,
+        scale: pose.scale,
+    }
+}
+
+fn spawn_bone_entities(world: &mut World, owner: Entity, skeleton: &Skeleton) -> SkeletonBoneTable {
+    let rest_pose = create_pose_from_rest(skeleton);
+    let rest_globals = compute_pose_global_transforms(skeleton, &rest_pose);
+    let owner_global = world
+        .get_component::<GlobalTransform>(owner)
+        .map_or(Mat4::IDENTITY, |global| global.0);
+
     let mut entities: Vec<Entity> = Vec::with_capacity(skeleton.bones.len());
 
-    for bone in &skeleton.bones {
+    for (bone, (local_pose, rest_global)) in skeleton
+        .bones
+        .iter()
+        .zip(rest_pose.bone_poses.iter().zip(&rest_globals))
+    {
         let entity = world.spawn();
 
         world.insert_component(entity, Name(bone.name.clone()));
@@ -28,6 +51,9 @@ fn spawn_bone_entities(world: &mut World, owner: Entity, skeleton: &Skeleton) ->
             },
         );
 
+        world.insert_component(entity, bone_transform(local_pose));
+        world.insert_component(entity, GlobalTransform(owner_global * *rest_global));
+
         let parent = bone
             .parent_id
             .and_then(|parent_bone_id| entities.get(parent_bone_id as usize).copied())
@@ -38,30 +64,155 @@ fn spawn_bone_entities(world: &mut World, owner: Entity, skeleton: &Skeleton) ->
         entities.push(entity);
     }
 
-    SkeletonBones {
+    SkeletonBoneTable {
         skeleton_id: skeleton.id,
         entities,
     }
 }
 
-fn bone_entities_attach_loaded(world: &mut World, assets: &AssetStorage, loaded: &LoadedModel) {
-    let Some(loaded_skeleton) = loaded.load_result.skeletons.first() else {
-        return;
-    };
-    let Some(skeleton) = assets.get_skeleton_by_skeleton_id(loaded_skeleton.id) else {
-        return;
-    };
+fn spawn_skeleton_bones(
+    world: &mut World,
+    assets: &AssetStorage,
+    owner: Entity,
+    skeleton_ids: &[SkeletonId],
+) {
+    let tables = skeleton_ids
+        .iter()
+        .filter_map(|skeleton_id| assets.get_skeleton_by_skeleton_id(*skeleton_id))
+        .map(|skeleton| spawn_bone_entities(world, owner, skeleton))
+        .collect();
 
-    let skeleton_bones = spawn_bone_entities(world, loaded.entity, skeleton);
-    world.insert_component(loaded.entity, skeleton_bones);
+    world.insert_component(owner, SkeletonBones { tables });
+}
+
+fn bone_entities_attach_loaded(world: &mut World, assets: &AssetStorage, loaded: &LoadedModel) {
+    let skeleton_ids: Vec<SkeletonId> = loaded
+        .load_result
+        .skeletons
+        .iter()
+        .map(|skeleton| skeleton.id)
+        .collect();
+
+    spawn_skeleton_bones(world, assets, loaded.entity, &skeleton_ids);
 }
 
 crate::model_load_hook!("bone_entities", Rig, bone_entities_attach_loaded);
 
+fn despawn_bone_entities(world: &mut World, owner: Entity, skeleton_bones: &SkeletonBones) {
+    let bone_entities: Vec<Entity> = skeleton_bones
+        .tables
+        .iter()
+        .flat_map(|table| table.entities.iter().copied())
+        .collect();
+
+    if let Some(children) = world.get_component_mut::<Children>(owner) {
+        children.0.retain(|child| !bone_entities.contains(child));
+    }
+    for entity in bone_entities {
+        world.despawn(entity);
+    }
+}
+
+pub fn rebuild_bone_entities(world: &mut World, assets: &AssetStorage) {
+    let owners: Vec<(Entity, SkeletonBones)> = world
+        .iter_components::<SkeletonBones>()
+        .map(|(owner, skeleton_bones)| (owner, skeleton_bones.clone()))
+        .collect();
+
+    for (owner, skeleton_bones) in owners {
+        despawn_bone_entities(world, owner, &skeleton_bones);
+
+        let skeleton_ids: Vec<SkeletonId> = skeleton_bones
+            .tables
+            .iter()
+            .map(|table| table.skeleton_id)
+            .collect();
+        spawn_skeleton_bones(world, assets, owner, &skeleton_ids);
+    }
+}
+
+pub fn write_bone_pose(
+    world: &mut World,
+    owner: Entity,
+    skeleton_id: SkeletonId,
+    pose: &SkeletonPose,
+) {
+    let Some(bone_entities) = world
+        .get_component::<SkeletonBones>(owner)
+        .and_then(|skeleton_bones| skeleton_bones.table(skeleton_id))
+        .map(|table| table.entities.clone())
+    else {
+        return;
+    };
+
+    for (entity, local_pose) in bone_entities.into_iter().zip(&pose.bone_poses) {
+        if let Some(transform) = world.get_component_mut::<Transform>(entity) {
+            *transform = bone_transform(local_pose);
+        }
+    }
+}
+
+fn find_skeleton_owner(world: &World, skeleton_id: SkeletonId) -> Option<Entity> {
+    world
+        .iter_components::<SkeletonBones>()
+        .find(|(_, skeleton_bones)| skeleton_bones.table(skeleton_id).is_some())
+        .map(|(owner, _)| owner)
+}
+
+fn bone_globals_of_owner(
+    world: &World,
+    owner: Entity,
+    skeleton_id: SkeletonId,
+) -> Option<Vec<Mat4>> {
+    let skeleton_bones = world.get_component::<SkeletonBones>(owner)?;
+    let table = skeleton_bones.table(skeleton_id)?;
+
+    table
+        .entities
+        .iter()
+        .map(|entity| {
+            world
+                .get_component::<GlobalTransform>(*entity)
+                .map(|global| global.0)
+        })
+        .collect()
+}
+
+pub fn skeleton_owner_world_transform(world: &World, skeleton_id: SkeletonId) -> Mat4 {
+    find_skeleton_owner(world, skeleton_id)
+        .and_then(|owner| world.get_component::<GlobalTransform>(owner))
+        .map_or(Mat4::IDENTITY, |global| global.0)
+}
+
+pub fn bone_world_transforms(world: &World, skeleton_id: SkeletonId) -> Vec<Mat4> {
+    find_skeleton_owner(world, skeleton_id)
+        .and_then(|owner| bone_globals_of_owner(world, owner, skeleton_id))
+        .unwrap_or_default()
+}
+
+pub fn bone_model_transforms(
+    world: &World,
+    owner: Entity,
+    skeleton_id: SkeletonId,
+) -> Option<Vec<Mat4>> {
+    let world_from_model = world
+        .get_component::<GlobalTransform>(owner)
+        .map_or(Mat4::IDENTITY, |global| global.0);
+    let model_from_world = world_from_model.inverse();
+
+    let world_transforms = bone_globals_of_owner(world, owner, skeleton_id)?;
+    Some(
+        world_transforms
+            .iter()
+            .map(|world_from_bone| model_from_world * *world_from_bone)
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::Mat4;
+    use glam::Vec3;
     use thyllore_anim_core::{Bone, BoneId};
 
     fn make_skeleton(bone_count: usize) -> Skeleton {
@@ -126,6 +277,97 @@ mod tests {
             tip_parent.unwrap().0,
             mid_entity,
             "tip bone's parent should be mid's entity"
+        );
+    }
+
+    fn spawn_owner_with_chain(world: &mut World, owner_translation: Vec3) -> (Entity, Skeleton) {
+        let owner = world.spawn();
+        world.insert_component(
+            owner,
+            Transform {
+                translation: owner_translation,
+                ..Default::default()
+            },
+        );
+        world.insert_component(
+            owner,
+            GlobalTransform(Mat4::from_translation(owner_translation)),
+        );
+
+        let mut skeleton = make_skeleton(3);
+        let bone_count = skeleton.bones.len();
+        for bone in &mut skeleton.bones {
+            bone.local_transform = Mat4::from_translation(Vec3::Y);
+            bone.children = Some(bone.id + 1)
+                .filter(|child| (*child as usize) < bone_count)
+                .into_iter()
+                .collect();
+        }
+        let table = spawn_bone_entities(world, owner, &skeleton);
+        world.insert_component(
+            owner,
+            SkeletonBones {
+                tables: vec![table],
+            },
+        );
+
+        (owner, skeleton)
+    }
+
+    #[test]
+    fn spawned_bones_stand_in_the_rest_pose_under_the_owner() {
+        let mut world = World::new();
+        let (_, skeleton) = spawn_owner_with_chain(&mut world, Vec3::new(5.0, 0.0, 0.0));
+
+        let world_from_bone = bone_world_transforms(&world, skeleton.id);
+
+        let tip_position = world_from_bone[2].w_axis.truncate();
+        assert_eq!(tip_position, Vec3::new(5.0, 3.0, 0.0));
+    }
+
+    #[test]
+    fn written_pose_reaches_model_space_transforms_after_propagation() {
+        let mut world = World::new();
+        let (owner, skeleton) = spawn_owner_with_chain(&mut world, Vec3::new(5.0, 0.0, 0.0));
+        let mut pose = create_pose_from_rest(&skeleton);
+        pose.bone_poses[1].translation = Vec3::new(0.0, 0.0, 2.0);
+
+        write_bone_pose(&mut world, owner, skeleton.id, &pose);
+        crate::ecs::systems::transform_propagation_system(&mut world);
+
+        let model_from_bone = bone_model_transforms(&world, owner, skeleton.id).unwrap();
+        assert_eq!(
+            model_from_bone,
+            compute_pose_global_transforms(&skeleton, &pose)
+        );
+    }
+
+    #[test]
+    fn rebuild_replaces_bone_entities_with_the_edited_skeleton() {
+        let mut world = World::new();
+        let mut assets = AssetStorage::default();
+        let (owner, mut skeleton) = spawn_owner_with_chain(&mut world, Vec3::ZERO);
+        let old_entities = world.get_component::<SkeletonBones>(owner).unwrap().tables[0]
+            .entities
+            .clone();
+        skeleton.bones.truncate(2);
+        skeleton.bones[1].children.clear();
+        assets.add_skeleton(crate::asset::SkeletonAsset {
+            id: 0,
+            skeleton_id: skeleton.id,
+            skeleton,
+        });
+
+        rebuild_bone_entities(&mut world, &assets);
+
+        let rebuilt = world.get_component::<SkeletonBones>(owner).unwrap().tables[0].clone();
+        assert_eq!(rebuilt.entities.len(), 2);
+        assert!(old_entities
+            .iter()
+            .all(|entity| !world.has_component::<BoneEntity>(*entity)));
+        assert_eq!(
+            world.get_component::<Children>(owner).unwrap().0,
+            vec![rebuilt.entities[0]]
         );
     }
 

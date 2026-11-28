@@ -8,13 +8,30 @@ pub struct BoneEntity {
 }
 
 #[derive(Clone, Debug)]
-pub struct SkeletonBones {
+pub struct SkeletonBoneTable {
     pub skeleton_id: SkeletonId,
     pub entities: Vec<Entity>,
 }
 
-impl SkeletonBones {
+impl SkeletonBoneTable {
     pub fn entity(&self, bone: BoneId) -> Option<Entity> {
         self.entities.get(bone as usize).copied()
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SkeletonBones {
+    pub tables: Vec<SkeletonBoneTable>,
+}
+
+impl SkeletonBones {
+    pub fn table(&self, skeleton_id: SkeletonId) -> Option<&SkeletonBoneTable> {
+        self.tables
+            .iter()
+            .find(|table| table.skeleton_id == skeleton_id)
+    }
+
+    pub fn entity(&self, skeleton_id: SkeletonId, bone: BoneId) -> Option<Entity> {
+        self.table(skeleton_id)?.entity(bone)
     }
 }

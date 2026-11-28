@@ -569,8 +569,8 @@ pub fn refresh_after_skeleton_edit(
                 skeleton,
                 &rest_globals,
             );
-        bone_gizmo.cached_global_transforms = rest_globals;
     }
+    crate::ecs::systems::rebuild_bone_entities(world, assets);
     let mut state = world.resource_mut::<AvatarSetupState>();
     state.bones = skeleton_to_bone_inputs(skeleton);
     refresh_avatar_validation(&mut state);

@@ -104,7 +104,7 @@ pub(super) unsafe fn update_constraint_gizmo_mesh(ctx: &mut FrameContext) -> Res
         let bone_gizmo = ctx.world.resource::<BoneGizmoData>();
         (
             bone_gizmo.cached_skeleton_id,
-            bone_gizmo.cached_global_transforms.clone(),
+            crate::ecs::systems::displayed_bone_world_transforms(ctx.world, ctx.assets),
             bone_gizmo.bone_local_offsets.clone(),
             bone_gizmo.mesh_scale,
         )
@@ -177,7 +177,7 @@ pub(super) unsafe fn update_spring_bone_gizmo_mesh(ctx: &mut FrameContext) -> Re
         let bone_gizmo = ctx.world.resource::<BoneGizmoData>();
         (
             bone_gizmo.cached_skeleton_id,
-            bone_gizmo.cached_global_transforms.clone(),
+            crate::ecs::systems::displayed_bone_world_transforms(ctx.world, ctx.assets),
             bone_gizmo.bone_local_offsets.clone(),
             bone_gizmo.mesh_scale,
         )

@@ -464,6 +464,48 @@ mod tests {
     }
 
     #[test]
+    fn every_skeleton_of_a_model_keeps_its_own_bone_table_across_a_rebuild() {
+        let mut world = World::new();
+        let mut assets = AssetStorage::default();
+        let owner = world.spawn();
+        let bone_counts = [3_usize, 2];
+        for (skeleton_id, bone_count) in bone_counts.into_iter().enumerate() {
+            let mut skeleton = make_skeleton(bone_count);
+            skeleton.id = skeleton_id as SkeletonId;
+            assets.add_skeleton(crate::asset::SkeletonAsset {
+                id: skeleton_id as crate::asset::AssetId,
+                skeleton_id: skeleton.id,
+                skeleton,
+            });
+        }
+        spawn_skeleton_bones(&mut world, &assets, owner, &[0, 1]);
+
+        rebuild_bone_entities(&mut world, &assets);
+
+        let skeleton_bones = world.get_component::<SkeletonBones>(owner).unwrap().clone();
+        for (skeleton_id, bone_count) in bone_counts.into_iter().enumerate() {
+            let table = skeleton_bones.table(skeleton_id as SkeletonId).unwrap();
+            assert_eq!(table.entities.len(), bone_count);
+            assert!(table.entities.iter().all(|entity| {
+                world
+                    .get_component::<BoneEntity>(*entity)
+                    .unwrap()
+                    .skeleton_id
+                    == skeleton_id as SkeletonId
+            }));
+        }
+        let skeleton_roots: Vec<Entity> = skeleton_bones
+            .tables
+            .iter()
+            .map(|table| table.root)
+            .collect();
+        assert_eq!(
+            world.get_component::<Children>(owner).unwrap().0,
+            skeleton_roots
+        );
+    }
+
+    #[test]
     fn skeleton_bones_maps_every_bone_id_to_its_entity() {
         let mut world = World::new();
         let owner = world.spawn();

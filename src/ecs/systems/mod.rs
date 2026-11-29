@@ -14,10 +14,10 @@ mod avatar_submesh_geometry_systems;
 mod avatar_submesh_role_systems;
 mod batch_run_systems;
 mod billboard_systems;
-mod bone_draw_set;
 mod bone_entity_systems;
 mod bone_gizmo_systems;
 mod bone_selection_systems;
+mod bone_visibility_systems;
 mod camera_systems;
 mod clip_delete_systems;
 mod clip_library_systems;
@@ -115,7 +115,6 @@ pub use avatar_sidecar_systems::*;
 pub use avatar_submesh_role_systems::*;
 pub use batch_run_systems::*;
 pub use billboard_systems::*;
-pub use bone_draw_set::*;
 pub use bone_entity_systems::{
     bone_model_transforms, bone_world_transforms, find_bone_entity, find_skeleton_owner,
     rebuild_bone_entities, renumber_expanded_bones, skeleton_owner_world_transform,
@@ -123,6 +122,7 @@ pub use bone_entity_systems::{
 };
 pub use bone_gizmo_systems::*;
 pub use bone_selection_systems::*;
+pub use bone_visibility_systems::*;
 pub use camera_systems::*;
 pub use clip_delete_systems::*;
 pub use clip_library_systems::*;

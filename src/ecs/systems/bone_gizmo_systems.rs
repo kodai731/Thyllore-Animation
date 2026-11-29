@@ -5,7 +5,7 @@ use crate::asset::AssetStorage;
 use crate::ecs::component::{ColorVertex, LineMesh};
 use crate::ecs::resource::MeshAssets;
 use crate::ecs::resource::{BoneGizmoData, ConstraintGizmoData, SpringBoneGizmoData};
-use crate::ecs::systems::{BoneDrawSet, BoneHighlight};
+use crate::ecs::systems::BoneHighlight;
 use crate::ecs::world::World;
 use crate::hooks::model_load::LoadedModel;
 use thyllore_anim_core::Skeleton;
@@ -30,12 +30,16 @@ const SPHERE_RADIUS_RATIO: f32 = 0.06;
 const SPHERE_RING_COUNT: usize = 6;
 const SPHERE_SEGMENT_COUNT: usize = 8;
 
+fn is_bone_shown(shown_bones: &[bool], bone_index: usize) -> bool {
+    shown_bones.get(bone_index).copied().unwrap_or(true)
+}
+
 pub fn build_bone_line_mesh(
     skeleton: &Skeleton,
     global_transforms: &[Mat4],
     mesh_scale: f32,
     skeleton_for_display: Option<&Skeleton>,
-    draw_set: &BoneDrawSet,
+    shown_bones: &[bool],
     marker_scale: &ScreenSpaceScale,
     mesh: &mut LineMesh,
 ) {
@@ -54,7 +58,7 @@ pub fn build_bone_line_mesh(
 
     for bone in &skeleton.bones {
         let bone_idx = bone.id as usize;
-        if bone_idx >= display_transforms.len() || !draw_set.is_drawn(bone_idx) {
+        if bone_idx >= display_transforms.len() || !is_bone_shown(shown_bones, bone_idx) {
             continue;
         }
 
@@ -101,7 +105,7 @@ pub fn build_octahedral_bone_meshes(
         1.0,
         mesh_scale,
         None,
-        &BoneDrawSet::all(skeleton.bones.len()),
+        &vec![true; skeleton.bones.len()],
         solid_mesh,
         wire_mesh,
     );
@@ -114,7 +118,7 @@ pub fn build_octahedral_bone_meshes_with_selection(
     visual_scale: f32,
     mesh_scale: f32,
     skeleton_for_display: Option<&Skeleton>,
-    draw_set: &BoneDrawSet,
+    shown_bones: &[bool],
     solid_mesh: &mut LineMesh,
     wire_mesh: &mut LineMesh,
 ) {
@@ -135,7 +139,7 @@ pub fn build_octahedral_bone_meshes_with_selection(
 
     for bone in &skeleton.bones {
         let bone_idx = bone.id as usize;
-        if bone_idx >= display_transforms.len() || !draw_set.is_drawn(bone_idx) {
+        if bone_idx >= display_transforms.len() || !is_bone_shown(shown_bones, bone_idx) {
             continue;
         }
 
@@ -380,7 +384,7 @@ pub fn compute_octahedral_vertices_per_bone(
     global_transforms: &[Mat4],
     mesh_scale: f32,
     skeleton_for_display: Option<&Skeleton>,
-    draw_set: &BoneDrawSet,
+    shown_bones: &[bool],
 ) -> Vec<(usize, [[f32; 3]; 6])> {
     if global_transforms.is_empty() {
         return Vec::new();
@@ -396,7 +400,7 @@ pub fn compute_octahedral_vertices_per_bone(
 
     for bone in &skeleton.bones {
         let bone_idx = bone.id as usize;
-        if bone_idx >= display_transforms.len() || !draw_set.is_drawn(bone_idx) {
+        if bone_idx >= display_transforms.len() || !is_bone_shown(shown_bones, bone_idx) {
             continue;
         }
 
@@ -462,14 +466,14 @@ pub fn select_bone_by_ray(
     global_transforms: &[Mat4],
     mesh_scale: f32,
     skeleton_for_display: Option<&Skeleton>,
-    draw_set: &BoneDrawSet,
+    shown_bones: &[bool],
 ) -> Option<(usize, f32)> {
     let bone_verts = compute_octahedral_vertices_per_bone(
         skeleton,
         global_transforms,
         mesh_scale,
         skeleton_for_display,
-        draw_set,
+        shown_bones,
     );
 
     let mut closest: Option<(usize, f32)> = None;
@@ -653,7 +657,7 @@ pub fn build_box_bone_meshes_with_selection(
     visual_scale: f32,
     mesh_scale: f32,
     skeleton_for_display: Option<&Skeleton>,
-    draw_set: &BoneDrawSet,
+    shown_bones: &[bool],
     solid_mesh: &mut LineMesh,
     wire_mesh: &mut LineMesh,
 ) {
@@ -674,7 +678,7 @@ pub fn build_box_bone_meshes_with_selection(
 
     for bone in &skeleton.bones {
         let bone_idx = bone.id as usize;
-        if bone_idx >= display_transforms.len() || !draw_set.is_drawn(bone_idx) {
+        if bone_idx >= display_transforms.len() || !is_bone_shown(shown_bones, bone_idx) {
             continue;
         }
 
@@ -787,7 +791,7 @@ pub fn build_sphere_bone_meshes_with_selection(
     visual_scale: f32,
     mesh_scale: f32,
     skeleton_for_display: Option<&Skeleton>,
-    draw_set: &BoneDrawSet,
+    shown_bones: &[bool],
     solid_mesh: &mut LineMesh,
     wire_mesh: &mut LineMesh,
 ) {
@@ -808,7 +812,7 @@ pub fn build_sphere_bone_meshes_with_selection(
 
     for bone in &skeleton.bones {
         let bone_idx = bone.id as usize;
-        if bone_idx >= display_transforms.len() || !draw_set.is_drawn(bone_idx) {
+        if bone_idx >= display_transforms.len() || !is_bone_shown(shown_bones, bone_idx) {
             continue;
         }
 

@@ -15,7 +15,6 @@ use crate::ecs::resource::{
     ObjectIdReadback, PickPurpose, TimelineState, TransformGizmoMode, TransformGizmoState,
     UiPointerOwner, ViewportInput,
 };
-use crate::ecs::systems::BoneDrawSet;
 use crate::ecs::systems::{
     apply_mesh_selection, camera_anchor_pivot_to_focus, camera_move_to_pose,
     camera_pose_looking_at, deselect_bones, displayed_bone_entity, edited_local_transform,
@@ -313,13 +312,13 @@ fn process_bone_selection(ctx: &mut EcsContext) -> Result<bool> {
 
     let (ray_origin, ray_direction) = compute_bone_pick_ray(ctx);
 
-    let (skeleton_id, transforms, mesh_scale, draw_set) = {
+    let (skeleton_id, transforms, mesh_scale, shown_bones) = {
         let bone_gizmo = ctx.world.resource::<BoneGizmoData>();
         (
             bone_gizmo.cached_skeleton_id,
             crate::ecs::systems::displayed_bone_world_transforms(ctx.world),
             bone_gizmo.mesh_scale,
-            BoneDrawSet::from_flags(bone_gizmo.drawn_bones.clone()),
+            crate::ecs::systems::displayed_bone_visibility(ctx.world),
         )
     };
 
@@ -339,7 +338,7 @@ fn process_bone_selection(ctx: &mut EcsContext) -> Result<bool> {
         &transforms,
         mesh_scale,
         None,
-        &draw_set,
+        &shown_bones,
     );
 
     let hit = widget_hit.or_else(|| {

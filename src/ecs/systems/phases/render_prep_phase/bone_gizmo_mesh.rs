@@ -5,8 +5,8 @@ use crate::ecs::resource::HierarchyState;
 use crate::ecs::resource::ProjectionData;
 use crate::ecs::resource::{BoneDisplayStyle, BoneGizmoData};
 use crate::ecs::systems::{
-    bone_highlight, chains_skinned_to_entity, compute_bone_draw_set, spring_chain_bone_indices,
-    BoneDrawSet,
+    bone_highlight, chains_skinned_to_entity, compute_shown_bones, displayed_bone_visibility,
+    spring_chain_bone_indices, write_bone_visibility,
 };
 use crate::ecs::systems::{
     build_bone_line_mesh, build_box_bone_meshes_with_selection,
@@ -48,17 +48,14 @@ pub(super) unsafe fn update_bone_gizmo_mesh(ctx: &mut FrameContext) -> Result<()
         )
     };
 
-    if !visible {
-        ctx.world
-            .resource_mut::<BoneGizmoData>()
-            .drawn_bones
-            .clear();
-        return Ok(());
-    }
-
     let Some(skel_id) = skeleton_id else {
         return Ok(());
     };
+
+    if !visible {
+        write_bone_visibility(ctx.world, skel_id, |_| false);
+        return Ok(());
+    }
 
     let Some(skeleton) = ctx.assets.get_skeleton_by_skeleton_id(skel_id) else {
         return Ok(());
@@ -76,8 +73,8 @@ pub(super) unsafe fn update_bone_gizmo_mesh(ctx: &mut FrameContext) -> Result<()
     let chain_bones = find_spring_bone_setup(ctx.world)
         .map(|setup| spring_chain_bone_indices(&setup))
         .unwrap_or_default();
-    let draw_set = compute_bone_draw_set(&skeleton, draw_mode, &selection, &chain_bones);
-    ctx.world.resource_mut::<BoneGizmoData>().drawn_bones = draw_set.flags().to_vec();
+    let shown_bones = compute_shown_bones(&skeleton, draw_mode, &selection, &chain_bones);
+    write_bone_visibility(ctx.world, skel_id, |bone_index| shown_bones[bone_index]);
 
     match display_style {
         BoneDisplayStyle::Stick => {
@@ -87,7 +84,7 @@ pub(super) unsafe fn update_bone_gizmo_mesh(ctx: &mut FrameContext) -> Result<()
                 &skeleton,
                 &transforms,
                 mesh_scale,
-                &draw_set,
+                &shown_bones,
                 &marker_scale,
             )?;
         }
@@ -98,7 +95,7 @@ pub(super) unsafe fn update_bone_gizmo_mesh(ctx: &mut FrameContext) -> Result<()
                 &transforms,
                 visual_scale,
                 mesh_scale,
-                &draw_set,
+                &shown_bones,
             )?;
         }
         BoneDisplayStyle::Box => {
@@ -108,7 +105,7 @@ pub(super) unsafe fn update_bone_gizmo_mesh(ctx: &mut FrameContext) -> Result<()
                 &transforms,
                 visual_scale,
                 mesh_scale,
-                &draw_set,
+                &shown_bones,
             )?;
         }
         BoneDisplayStyle::Sphere => {
@@ -118,7 +115,7 @@ pub(super) unsafe fn update_bone_gizmo_mesh(ctx: &mut FrameContext) -> Result<()
                 &transforms,
                 visual_scale,
                 mesh_scale,
-                &draw_set,
+                &shown_bones,
             )?;
         }
     }
@@ -146,11 +143,7 @@ pub(super) fn chains_of_selected_mesh(
 /// The spring gizmo accompanies the bone gizmo: chains and colliders show only while a bone is drawn
 /// or a skinned mesh is selected.
 pub(super) fn any_bone_drawn(world: &World) -> bool {
-    world
-        .resource::<BoneGizmoData>()
-        .drawn_bones
-        .iter()
-        .any(|&drawn| drawn)
+    displayed_bone_visibility(world).iter().any(|&shown| shown)
 }
 
 pub(super) fn find_spring_bone_setup(world: &World) -> Option<SpringBoneSetup> {
@@ -202,7 +195,7 @@ unsafe fn update_stick_bone_mesh(
     skeleton: &thyllore_anim_core::Skeleton,
     transforms: &[Mat4],
     mesh_scale: f32,
-    draw_set: &BoneDrawSet,
+    shown_bones: &[bool],
     marker_scale: &ScreenSpaceScale,
 ) -> Result<()> {
     {
@@ -212,7 +205,7 @@ unsafe fn update_stick_bone_mesh(
             transforms,
             mesh_scale,
             None,
-            draw_set,
+            shown_bones,
             marker_scale,
             &mut bone_gizmo.stick_mesh,
         );
@@ -244,7 +237,7 @@ unsafe fn update_octahedral_bone_mesh(
     transforms: &[Mat4],
     visual_scale: f32,
     mesh_scale: f32,
-    draw_set: &BoneDrawSet,
+    shown_bones: &[bool],
 ) -> Result<()> {
     let selection = bone_highlight(ctx.world, &skeleton);
 
@@ -262,7 +255,7 @@ unsafe fn update_octahedral_bone_mesh(
         visual_scale,
         mesh_scale,
         None,
-        draw_set,
+        shown_bones,
         &mut solid_mesh,
         &mut wire_mesh,
     );
@@ -289,7 +282,7 @@ unsafe fn update_box_bone_mesh(
     transforms: &[Mat4],
     visual_scale: f32,
     mesh_scale: f32,
-    draw_set: &BoneDrawSet,
+    shown_bones: &[bool],
 ) -> Result<()> {
     let selection = bone_highlight(ctx.world, &skeleton);
 
@@ -307,7 +300,7 @@ unsafe fn update_box_bone_mesh(
         visual_scale,
         mesh_scale,
         None,
-        draw_set,
+        shown_bones,
         &mut solid_mesh,
         &mut wire_mesh,
     );
@@ -334,7 +327,7 @@ unsafe fn update_sphere_bone_mesh(
     transforms: &[Mat4],
     visual_scale: f32,
     mesh_scale: f32,
-    draw_set: &BoneDrawSet,
+    shown_bones: &[bool],
 ) -> Result<()> {
     let selection = bone_highlight(ctx.world, &skeleton);
 
@@ -353,7 +346,7 @@ unsafe fn update_sphere_bone_mesh(
         visual_scale,
         mesh_scale,
         None,
-        draw_set,
+        shown_bones,
         &mut solid_mesh,
         &mut wire_mesh,
     );

@@ -313,12 +313,11 @@ fn process_bone_selection(ctx: &mut EcsContext) -> Result<bool> {
 
     let (ray_origin, ray_direction) = compute_bone_pick_ray(ctx);
 
-    let (skeleton_id, transforms, offsets, mesh_scale, draw_set) = {
+    let (skeleton_id, transforms, mesh_scale, draw_set) = {
         let bone_gizmo = ctx.world.resource::<BoneGizmoData>();
         (
             bone_gizmo.cached_skeleton_id,
             crate::ecs::systems::displayed_bone_world_transforms(ctx.world),
-            bone_gizmo.bone_local_offsets.clone(),
             bone_gizmo.mesh_scale,
             BoneDrawSet::from_flags(bone_gizmo.drawn_bones.clone()),
         )
@@ -338,7 +337,6 @@ fn process_bone_selection(ctx: &mut EcsContext) -> Result<bool> {
         ray_direction,
         &skeleton,
         &transforms,
-        &offsets,
         mesh_scale,
         None,
         &draw_set,

@@ -7,7 +7,7 @@ pub fn flame_bone_attach_sync(ctx: &mut FrameContext) {
     use crate::ecs::component::resolve_bone_index;
     use crate::ecs::resource::BoneGizmoData;
 
-    let (skeleton_id, cached_global_transforms, bone_local_offsets, mesh_scale) = {
+    let (skeleton_id, cached_global_transforms, mesh_scale) = {
         let bone_gizmo = match ctx.world.get_resource::<BoneGizmoData>() {
             Some(bg) => bg,
             None => return,
@@ -19,7 +19,6 @@ pub fn flame_bone_attach_sync(ctx: &mut FrameContext) {
         (
             skeleton_id,
             crate::ecs::systems::displayed_bone_world_transforms(ctx.world),
-            bone_gizmo.bone_local_offsets.clone(),
             bone_gizmo.mesh_scale,
         )
     };
@@ -33,7 +32,6 @@ pub fn flame_bone_attach_sync(ctx: &mut FrameContext) {
     let positions =
         crate::ecs::systems::bone_gizmo_systems::compute_display_transforms_with_skeleton(
             &cached_global_transforms,
-            &bone_local_offsets,
             mesh_scale,
             Some(&skeleton),
         );

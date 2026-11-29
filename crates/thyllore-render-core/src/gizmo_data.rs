@@ -15,7 +15,6 @@ pub struct BoneGizmoData {
     pub distance_scaling_enabled: bool,
     pub distance_scaling_factor: f32,
     pub cached_skeleton_id: Option<SkeletonId>,
-    pub bone_local_offsets: Vec<[f32; 3]>,
     pub mesh_scale: f32,
 
     pub stick_mesh: LineMesh,
@@ -44,7 +43,6 @@ impl Default for BoneGizmoData {
             distance_scaling_enabled: false,
             distance_scaling_factor: 0.03,
             cached_skeleton_id: None,
-            bone_local_offsets: Vec::new(),
             mesh_scale: 1.0,
             stick_mesh: LineMesh::default(),
             stick_render_info: RenderInfo::default(),

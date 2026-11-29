@@ -9,7 +9,6 @@ use crate::ecs::systems::{BoneDrawSet, BoneHighlight};
 use crate::ecs::world::World;
 use crate::hooks::model_load::LoadedModel;
 use thyllore_anim_core::Skeleton;
-use thyllore_anim_core::{compute_pose_global_transforms, create_pose_from_rest};
 use thyllore_importer_core::ModelLoadResult;
 use thyllore_math_core::ScreenSpaceScale;
 use thyllore_math_core::{ray_to_triangle_barycentric, ray_to_triangle_intersection};
@@ -31,17 +30,9 @@ const SPHERE_RADIUS_RATIO: f32 = 0.06;
 const SPHERE_RING_COUNT: usize = 6;
 const SPHERE_SEGMENT_COUNT: usize = 8;
 
-pub fn compute_bone_local_offsets(
-    skeleton: &Skeleton,
-    _rest_global_transforms: &[Mat4],
-) -> Vec<[f32; 3]> {
-    vec![[0.0, 0.0, 0.0]; skeleton.bones.len()]
-}
-
 pub fn build_bone_line_mesh(
     skeleton: &Skeleton,
     global_transforms: &[Mat4],
-    bone_local_offsets: &[[f32; 3]],
     mesh_scale: f32,
     skeleton_for_display: Option<&Skeleton>,
     draw_set: &BoneDrawSet,
@@ -57,7 +48,6 @@ pub fn build_bone_line_mesh(
 
     let display_transforms = compute_display_transforms_with_skeleton(
         global_transforms,
-        bone_local_offsets,
         mesh_scale,
         skeleton_for_display,
     );
@@ -99,7 +89,6 @@ pub fn build_bone_line_mesh(
 pub fn build_octahedral_bone_meshes(
     skeleton: &Skeleton,
     global_transforms: &[Mat4],
-    bone_local_offsets: &[[f32; 3]],
     mesh_scale: f32,
     solid_mesh: &mut LineMesh,
     wire_mesh: &mut LineMesh,
@@ -108,7 +97,6 @@ pub fn build_octahedral_bone_meshes(
     build_octahedral_bone_meshes_with_selection(
         skeleton,
         global_transforms,
-        bone_local_offsets,
         &default_selection,
         1.0,
         mesh_scale,
@@ -122,7 +110,6 @@ pub fn build_octahedral_bone_meshes(
 pub fn build_octahedral_bone_meshes_with_selection(
     skeleton: &Skeleton,
     global_transforms: &[Mat4],
-    bone_local_offsets: &[[f32; 3]],
     selection: &BoneHighlight,
     visual_scale: f32,
     mesh_scale: f32,
@@ -142,7 +129,6 @@ pub fn build_octahedral_bone_meshes_with_selection(
 
     let display_transforms = compute_display_transforms_with_skeleton(
         global_transforms,
-        bone_local_offsets,
         mesh_scale,
         skeleton_for_display,
     );
@@ -322,38 +308,28 @@ fn normalize(v: [f32; 3]) -> [f32; 3] {
 
 pub(crate) fn compute_display_transforms(
     global_transforms: &[Mat4],
-    bone_local_offsets: &[[f32; 3]],
     mesh_scale: f32,
 ) -> Vec<[f32; 3]> {
-    compute_display_transforms_with_skeleton(
-        global_transforms,
-        bone_local_offsets,
-        mesh_scale,
-        None,
-    )
+    compute_display_transforms_with_skeleton(global_transforms, mesh_scale, None)
 }
 
 pub(crate) fn compute_display_transforms_with_skeleton(
     global_transforms: &[Mat4],
-    bone_local_offsets: &[[f32; 3]],
     mesh_scale: f32,
     skeleton: Option<&Skeleton>,
 ) -> Vec<[f32; 3]> {
     (0..global_transforms.len())
         .map(|idx| {
-            let world_pos = if let Some(skel) = skeleton {
-                let bone = &skel.bones[idx];
-                if bone.inverse_bind_pose != Mat4::IDENTITY {
-                    let skin_matrix = global_transforms[idx] * bone.inverse_bind_pose;
-                    skin_matrix * Vec4::new(0.0, 0.0, 0.0, 1.0)
-                } else {
-                    let offset = bone_local_offsets.get(idx).copied().unwrap_or([0.0; 3]);
-                    global_transforms[idx] * Vec4::new(offset[0], offset[1], offset[2], 1.0)
-                }
+            let inverse_bind_pose = skeleton
+                .map(|skeleton| skeleton.bones[idx].inverse_bind_pose)
+                .unwrap_or(Mat4::IDENTITY);
+            let display_from_bone = if inverse_bind_pose != Mat4::IDENTITY {
+                global_transforms[idx] * inverse_bind_pose
             } else {
-                let offset = bone_local_offsets.get(idx).copied().unwrap_or([0.0; 3]);
-                global_transforms[idx] * Vec4::new(offset[0], offset[1], offset[2], 1.0)
+                global_transforms[idx]
             };
+            let world_pos = display_from_bone * Vec4::W;
+
             [
                 world_pos.x * mesh_scale,
                 world_pos.y * mesh_scale,
@@ -402,7 +378,6 @@ const OCTAHEDRAL_TRIANGLES: [[usize; 3]; 8] = [
 pub fn compute_octahedral_vertices_per_bone(
     skeleton: &Skeleton,
     global_transforms: &[Mat4],
-    bone_local_offsets: &[[f32; 3]],
     mesh_scale: f32,
     skeleton_for_display: Option<&Skeleton>,
     draw_set: &BoneDrawSet,
@@ -413,7 +388,6 @@ pub fn compute_octahedral_vertices_per_bone(
 
     let display_transforms = compute_display_transforms_with_skeleton(
         global_transforms,
-        bone_local_offsets,
         mesh_scale,
         skeleton_for_display,
     );
@@ -486,7 +460,6 @@ pub fn select_bone_by_ray(
     ray_direction: Vec3,
     skeleton: &Skeleton,
     global_transforms: &[Mat4],
-    bone_local_offsets: &[[f32; 3]],
     mesh_scale: f32,
     skeleton_for_display: Option<&Skeleton>,
     draw_set: &BoneDrawSet,
@@ -494,7 +467,6 @@ pub fn select_bone_by_ray(
     let bone_verts = compute_octahedral_vertices_per_bone(
         skeleton,
         global_transforms,
-        bone_local_offsets,
         mesh_scale,
         skeleton_for_display,
         draw_set,
@@ -677,7 +649,6 @@ fn pick_dominant_bone_from_triangle(
 pub fn build_box_bone_meshes_with_selection(
     skeleton: &Skeleton,
     global_transforms: &[Mat4],
-    bone_local_offsets: &[[f32; 3]],
     selection: &BoneHighlight,
     visual_scale: f32,
     mesh_scale: f32,
@@ -697,7 +668,6 @@ pub fn build_box_bone_meshes_with_selection(
 
     let display_transforms = compute_display_transforms_with_skeleton(
         global_transforms,
-        bone_local_offsets,
         mesh_scale,
         skeleton_for_display,
     );
@@ -813,7 +783,6 @@ fn append_box_wire_colored(mesh: &mut LineMesh, verts: &[[f32; 3]; 8], color: [f
 pub fn build_sphere_bone_meshes_with_selection(
     skeleton: &Skeleton,
     global_transforms: &[Mat4],
-    bone_local_offsets: &[[f32; 3]],
     selection: &BoneHighlight,
     visual_scale: f32,
     mesh_scale: f32,
@@ -833,7 +802,6 @@ pub fn build_sphere_bone_meshes_with_selection(
 
     let display_transforms = compute_display_transforms_with_skeleton(
         global_transforms,
-        bone_local_offsets,
         mesh_scale,
         skeleton_for_display,
     );
@@ -1001,8 +969,7 @@ fn append_sphere_wire_colored(
 mod tests {
     use super::*;
     use glam::UVec4;
-    use thyllore_anim_core::SkinData;
-    use thyllore_anim_core::{compute_pose_global_transforms, create_pose_from_rest};
+    use thyllore_anim_core::{compute_pose_global_transforms, create_pose_from_rest, SkinData};
     use thyllore_importer_core::{LoadedNode, ModelLoadResult};
     use thyllore_vulkan_core::data::{Vertex, VertexData};
     use thyllore_vulkan_core::resource::MeshBuffer;
@@ -1305,9 +1272,7 @@ mod tests {
         let skeleton = result.skeletons.first().expect("no skeleton");
         let scale = result.node_animation_scale;
         let globals = build_node_globals_for_skeleton(&result.nodes, skeleton);
-
-        let offsets = compute_bone_local_offsets(skeleton, &globals);
-        let display = compute_display_transforms(&globals, &offsets, scale);
+        let display = compute_display_transforms(&globals, scale);
 
         let mesh_centers = compute_node_mesh_center_per_bone(&result, skeleton);
 
@@ -1356,10 +1321,7 @@ mod tests {
             panic!("phoenix should have skinned mesh")
         };
         let skin_data = mesh.skin_data.as_ref().unwrap();
-
-        let offsets = compute_bone_local_offsets(skeleton, &globals);
-        let display =
-            compute_display_transforms_with_skeleton(&globals, &offsets, 1.0, Some(skeleton));
+        let display = compute_display_transforms_with_skeleton(&globals, 1.0, Some(skeleton));
 
         let mesh_centers = compute_skinned_mesh_center_per_bone(skin_data, &globals, skeleton);
 
@@ -1413,9 +1375,7 @@ mod tests {
         let skeleton = result.skeletons.first().expect("no skeleton");
         let pose = create_pose_from_rest(skeleton);
         let globals = compute_pose_global_transforms(skeleton, &pose);
-
-        let offsets = compute_bone_local_offsets(skeleton, &globals);
-        let display = compute_display_transforms(&globals, &offsets, 1.0);
+        let display = compute_display_transforms(&globals, 1.0);
 
         let mut collapsed = 0u32;
         let mut tested = 0u32;
@@ -1458,9 +1418,7 @@ mod tests {
             panic!("phoenix should have skinned mesh");
         };
         let skin_data = mesh.skin_data.as_ref().unwrap();
-
-        let offsets = compute_bone_local_offsets(skeleton, &globals);
-        let display = compute_display_transforms(&globals, &offsets, 1.0);
+        let display = compute_display_transforms(&globals, 1.0);
         let mesh_centers = compute_skinned_mesh_center_per_bone(skin_data, &globals, skeleton);
 
         let tolerance = 0.5;
@@ -1537,9 +1495,7 @@ mod tests {
         let skeleton = result.skeletons.first().expect("no skeleton");
         let scale = result.node_animation_scale;
         let transforms = simulate_runtime_node_gizmo_transforms(skeleton);
-
-        let offsets = compute_bone_local_offsets(skeleton, &transforms);
-        let display = compute_display_transforms(&transforms, &offsets, scale);
+        let display = compute_display_transforms(&transforms, scale);
 
         let mesh_centers = compute_node_mesh_center_per_bone(&result, skeleton);
 
@@ -1664,12 +1620,9 @@ pub fn bone_gizmo_reset_for_loaded_model(
         return;
     };
 
-    let skeleton = &skeleton_asset.skeleton;
-    let rest_globals = compute_pose_global_transforms(skeleton, &create_pose_from_rest(skeleton));
     bone_gizmo.visible = true;
     bone_gizmo.cached_skeleton_id = Some(skeleton_asset.skeleton_id);
     bone_gizmo.mesh_scale = bone_gizmo_mesh_scale(loaded.load_result);
-    bone_gizmo.bone_local_offsets = compute_bone_local_offsets(skeleton, &rest_globals);
 }
 
 pub fn displayed_bone_world_transforms(world: &World) -> Vec<Mat4> {
@@ -1685,7 +1638,6 @@ pub fn skeleton_gizmos_clear(world: &mut World) {
         let mut bone_gizmo = world.resource_mut::<BoneGizmoData>();
         bone_gizmo.visible = false;
         bone_gizmo.cached_skeleton_id = None;
-        bone_gizmo.bone_local_offsets.clear();
         bone_gizmo.stick_mesh.vertices.clear();
         bone_gizmo.stick_mesh.indices.clear();
         bone_gizmo.solid_mesh.vertices.clear();

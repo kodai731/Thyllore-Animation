@@ -98,12 +98,11 @@ pub(super) unsafe fn update_constraint_gizmo_mesh(ctx: &mut FrameContext) -> Res
         return Ok(());
     }
 
-    let (skeleton_id, transforms, offsets, constraint_mesh_scale) = {
+    let (skeleton_id, transforms, constraint_mesh_scale) = {
         let bone_gizmo = ctx.world.resource::<BoneGizmoData>();
         (
             bone_gizmo.cached_skeleton_id,
             crate::ecs::systems::displayed_bone_world_transforms(ctx.world),
-            bone_gizmo.bone_local_offsets.clone(),
             bone_gizmo.mesh_scale,
         )
     };
@@ -136,7 +135,6 @@ pub(super) unsafe fn update_constraint_gizmo_mesh(ctx: &mut FrameContext) -> Res
         &constraint_set,
         &skeleton,
         &transforms,
-        &offsets,
         constraint_mesh_scale,
         &mut wire_mesh,
     );
@@ -171,12 +169,11 @@ pub(super) unsafe fn update_spring_bone_gizmo_mesh(ctx: &mut FrameContext) -> Re
         return Ok(());
     }
 
-    let (skeleton_id, transforms, offsets, mesh_scale) = {
+    let (skeleton_id, transforms, mesh_scale) = {
         let bone_gizmo = ctx.world.resource::<BoneGizmoData>();
         (
             bone_gizmo.cached_skeleton_id,
             crate::ecs::systems::displayed_bone_world_transforms(ctx.world),
-            bone_gizmo.bone_local_offsets.clone(),
             bone_gizmo.mesh_scale,
         )
     };
@@ -228,14 +225,7 @@ pub(super) unsafe fn update_spring_bone_gizmo_mesh(ctx: &mut FrameContext) -> Re
         .wire_mesh
         .clone();
 
-    build_spring_bone_gizmo_mesh(
-        &setup,
-        &shown,
-        &transforms,
-        &offsets,
-        mesh_scale,
-        &mut wire_mesh,
-    );
+    build_spring_bone_gizmo_mesh(&setup, &shown, &transforms, mesh_scale, &mut wire_mesh);
 
     {
         let frame_slot = ctx.frame_slot;

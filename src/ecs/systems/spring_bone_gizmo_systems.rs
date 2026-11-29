@@ -23,7 +23,6 @@ pub fn build_spring_bone_gizmo_mesh(
     setup: &SpringBoneSetup,
     shown: &SpringGizmoSelection,
     global_transforms: &[Mat4],
-    bone_local_offsets: &[[f32; 3]],
     mesh_scale: f32,
     mesh: &mut LineMesh,
 ) {
@@ -34,8 +33,7 @@ pub fn build_spring_bone_gizmo_mesh(
         return;
     }
 
-    let display_positions =
-        compute_display_transforms(global_transforms, bone_local_offsets, mesh_scale);
+    let display_positions = compute_display_transforms(global_transforms, mesh_scale);
 
     for chain in setup
         .chains

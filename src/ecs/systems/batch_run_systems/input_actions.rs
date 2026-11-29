@@ -1,7 +1,9 @@
 use anyhow::{anyhow, Result};
 use imgui::{Key, MouseButton};
 
-use crate::ecs::resource::{InjectedClick, InjectedInput, InjectedKeyPress, KeyChordModifiers};
+use crate::ecs::resource::{
+    InjectedClick, InjectedDrag, InjectedInput, InjectedKeyPress, KeyChordModifiers,
+};
 use crate::ecs::world::World;
 
 use super::batch_action::BatchAction;
@@ -11,6 +13,7 @@ const FOCUS_WINDOW_PREFIX: &str = "focus_window=";
 const MOVE_MOUSE_PREFIX: &str = "move_mouse=";
 const CLICK_PREFIX: &str = "click=";
 const RIGHT_CLICK_PREFIX: &str = "right_click=";
+const DRAG_PREFIX: &str = "drag=";
 
 #[derive(Debug)]
 pub struct PressKey(pub InjectedKeyPress);
@@ -72,6 +75,18 @@ impl BatchAction for RightClick {
     }
     fn apply(&self, world: &mut World) {
         queue_click(world, self.0, MouseButton::Right);
+    }
+}
+
+#[derive(Debug)]
+pub struct Drag(pub InjectedDrag);
+
+impl BatchAction for Drag {
+    fn name(&self) -> &'static str {
+        "drag"
+    }
+    fn apply(&self, world: &mut World) {
+        world.resource_mut::<InjectedInput>().pending_drag = Some(self.0);
     }
 }
 
@@ -143,6 +158,18 @@ fn click_parse(text: &str) -> Option<Result<Box<dyn BatchAction>>> {
     Some(parse_mouse_position(position).map(|p| Box::new(Click(p)) as Box<dyn BatchAction>))
 }
 
+/// `640,360>700,360`: press the left button at the first position, release it at the second.
+fn drag_parse(text: &str) -> Option<Result<Box<dyn BatchAction>>> {
+    let spec = text.strip_prefix(DRAG_PREFIX)?;
+    let Some((from, to)) = spec.split_once('>') else {
+        return Some(Err(anyhow!("drag '{spec}' must be <x>,<y>><x>,<y>")));
+    };
+
+    let drag = parse_mouse_position(from)
+        .and_then(|from| parse_mouse_position(to).map(|to| InjectedDrag { from, to }));
+    Some(drag.map(|drag| Box::new(Drag(drag)) as Box<dyn BatchAction>))
+}
+
 fn right_click_parse(text: &str) -> Option<Result<Box<dyn BatchAction>>> {
     let position = text.strip_prefix(RIGHT_CLICK_PREFIX)?;
     Some(parse_mouse_position(position).map(|p| Box::new(RightClick(p)) as Box<dyn BatchAction>))
@@ -152,6 +179,7 @@ crate::batch_action!("press_key", press_key_parse);
 crate::batch_action!("focus_window", focus_window_parse);
 crate::batch_action!("move_mouse", move_mouse_parse);
 crate::batch_action!("click", click_parse);
+crate::batch_action!("drag", drag_parse);
 crate::batch_action!("right_click", right_click_parse);
 
 #[cfg(test)]

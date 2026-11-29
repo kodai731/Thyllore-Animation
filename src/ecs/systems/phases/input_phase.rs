@@ -14,20 +14,17 @@ use crate::ecs::resource::{
     MeshAssets, MouseInput, ObjectIdReadback, PickPurpose, TimelineState, TransformGizmoMode,
     TransformGizmoState, UiPointerOwner, ViewportInput,
 };
-use crate::ecs::systems::sample_clip_to_pose;
 use crate::ecs::systems::BoneDrawSet;
 use crate::ecs::systems::{
     apply_mesh_selection, camera_anchor_pivot_to_focus, camera_move_to_pose,
-    camera_pose_looking_at, compute_bone_local_from_global_rotation,
-    compute_bone_local_from_global_scale, compute_bone_local_from_global_translation,
-    edit_transform, find_bone_entity, fly_direction_is_active, hierarchy_reveal_bone,
-    select_bone_by_mesh_ray, select_bone_by_ray, transform_edit_target, transform_gizmo_systems,
-    write_edited_bone_pose, CameraMotion, TransformEditTarget,
+    camera_pose_looking_at, edit_transform, find_bone_entity, fly_direction_is_active,
+    hierarchy_reveal_bone, local_transform_after_drag, select_bone_by_mesh_ray, select_bone_by_ray,
+    transform_edit_target, transform_gizmo_systems, write_edited_transform, CameraMotion,
+    GizmoDrag, TransformEditTarget,
 };
 use crate::ecs::systems::{gizmo_try_select, gizmo_update_position_with_constraint};
 use crate::ecs::world::{Entity, GlobalTransform, Parent, Transform};
-use thyllore_anim_core::{compute_pose_global_transforms, create_pose_from_rest};
-use thyllore_anim_core::{BoneId, Skeleton, SkeletonId};
+use thyllore_anim_core::{BoneId, Skeleton};
 use thyllore_math_core::screen_to_world_ray;
 
 pub fn run_input_phase(ctx: &mut EcsContext) -> Result<()> {
@@ -656,6 +653,7 @@ fn try_select_transform_gizmo_handle(ctx: &mut EcsContext, mouse_pos: Vec2) -> b
         drag_start_position: tg.drag_start_position,
         drag_start_rotation: tg.drag_start_rotation,
         drag_start_scale: tg.drag_start_scale,
+        drag_start_target_global: tg.drag_start_target_global,
         drag_plane_normal: tg.drag_plane_normal,
         drag_initial_hit: tg.drag_initial_hit,
         drag_initial_angle: tg.drag_initial_angle,
@@ -703,6 +701,13 @@ fn try_select_transform_gizmo_handle(ctx: &mut EcsContext, mouse_pos: Vec2) -> b
         tg.target_entity
             .and_then(|e| ctx.world.get_component::<Transform>(e).map(|t| t.scale))
     };
+    let dragged_bone_global = {
+        let tg = ctx.transform_gizmo();
+        tg.target_bone_id
+            .and_then(|bone_id| displayed_bone_entity(ctx, bone_id))
+            .and_then(|bone_entity| ctx.world.get_component::<GlobalTransform>(bone_entity))
+            .map(|global| global.0)
+    };
 
     let mut tg = ctx.transform_gizmo_mut();
     tg.selectable.is_selected = true;
@@ -712,6 +717,10 @@ fn try_select_transform_gizmo_handle(ctx: &mut EcsContext, mouse_pos: Vec2) -> b
     tg.drag_initial_hit = initial_hit;
     if let Some(scale) = entity_scale {
         tg.drag_start_scale = scale;
+    }
+    if let Some(world_from_bone) = dragged_bone_global {
+        tg.drag_start_target_global = world_from_bone;
+        tg.drag_start_scale = Vec3::ONE;
     }
 
     log!("TransformGizmo selected: handle={:?}", handle);
@@ -831,111 +840,61 @@ fn process_transform_gizmo_drag(ctx: &mut EcsContext, mouse_pos: Vec2) -> Result
     Ok(())
 }
 
-fn apply_bone_translation(ctx: &mut EcsContext, bone_id: u32, new_pos: Vec3) {
-    if !ctx.world.contains_resource::<BoneGizmoData>() {
-        return;
-    }
+fn displayed_bone_entity(ctx: &EcsContext, bone_id: BoneId) -> Option<Entity> {
+    let skeleton_id = ctx
+        .world
+        .get_resource::<BoneGizmoData>()
+        .and_then(|bone_gizmo| bone_gizmo.cached_skeleton_id)?;
 
-    let (skeleton_id, mesh_scale) = {
-        let bone_gizmo = ctx.world.resource::<BoneGizmoData>();
-        (bone_gizmo.cached_skeleton_id, bone_gizmo.mesh_scale)
-    };
+    find_bone_entity(ctx.world, skeleton_id, bone_id)
+}
 
-    let Some(skel_id) = skeleton_id else { return };
-    let Some(globals) = compute_animation_globals(ctx, skel_id) else {
-        return;
-    };
-    let Some(skeleton_ref) = ctx.assets.get_skeleton_by_skeleton_id(skel_id) else {
-        return;
-    };
-    let skeleton = skeleton_ref.clone();
+/// The bone gizmo is drawn at world position x mesh scale, so a displayed position maps back by the inverse.
+fn world_from_displayed_position(ctx: &EcsContext, displayed: Vec3) -> Vec3 {
+    let mesh_scale = ctx
+        .world
+        .get_resource::<BoneGizmoData>()
+        .map_or(1.0, |bone_gizmo| bone_gizmo.mesh_scale);
 
-    let inv_scale = if mesh_scale.abs() > f32::EPSILON {
-        1.0 / mesh_scale
+    if mesh_scale.abs() > f32::EPSILON {
+        displayed / mesh_scale
     } else {
-        1.0
-    };
-    let skeleton_pos = Vec3::new(
-        new_pos.x * inv_scale,
-        new_pos.y * inv_scale,
-        new_pos.z * inv_scale,
-    );
-
-    let local_pose =
-        compute_bone_local_from_global_translation(&skeleton, &globals, bone_id, skeleton_pos);
-
-    if let Some(pose) = local_pose {
-        write_edited_bone_pose(ctx.world, skel_id, bone_id, &pose);
+        displayed
     }
 }
 
-fn apply_bone_rotation(ctx: &mut EcsContext, bone_id: u32, gizmo_pos: Vec3, rotation: Quat) {
-    if !ctx.world.contains_resource::<BoneGizmoData>() {
-        return;
-    }
-
-    let (skeleton_id, mesh_scale) = {
-        let bone_gizmo = ctx.world.resource::<BoneGizmoData>();
-        (bone_gizmo.cached_skeleton_id, bone_gizmo.mesh_scale)
-    };
-
-    let Some(skel_id) = skeleton_id else { return };
-    let Some(globals) = compute_animation_globals(ctx, skel_id) else {
+fn apply_bone_drag(ctx: &mut EcsContext, bone_id: BoneId, drag: GizmoDrag) {
+    let Some(bone_entity) = displayed_bone_entity(ctx, bone_id) else {
         return;
     };
-    let Some(skeleton_ref) = ctx.assets.get_skeleton_by_skeleton_id(skel_id) else {
-        return;
-    };
-    let skeleton = skeleton_ref.clone();
+    let world_from_parent = ctx
+        .world
+        .get_component::<Parent>(bone_entity)
+        .and_then(|parent| ctx.world.get_component::<GlobalTransform>(parent.0))
+        .map_or(Mat4::IDENTITY, |global| global.0);
+    let world_from_bone_at_drag_start = ctx.transform_gizmo().drag_start_target_global;
 
-    let inv_scale = if mesh_scale.abs() > f32::EPSILON {
-        1.0 / mesh_scale
-    } else {
-        1.0
-    };
-    let skeleton_gizmo_pos = Vec3::new(
-        gizmo_pos.x * inv_scale,
-        gizmo_pos.y * inv_scale,
-        gizmo_pos.z * inv_scale,
-    );
-
-    let local_pose = compute_bone_local_from_global_rotation(
-        &skeleton,
-        &globals,
-        bone_id,
-        skeleton_gizmo_pos,
-        rotation,
-    );
-
-    if let Some(pose) = local_pose {
-        write_edited_bone_pose(ctx.world, skel_id, bone_id, &pose);
-    }
+    let edited = local_transform_after_drag(world_from_bone_at_drag_start, world_from_parent, drag);
+    write_edited_transform(ctx.world, bone_entity, edited);
 }
 
-fn apply_bone_scale(ctx: &mut EcsContext, bone_id: u32, scale: Vec3) {
-    if !ctx.world.contains_resource::<BoneGizmoData>() {
-        return;
-    }
+fn apply_bone_translation(ctx: &mut EcsContext, bone_id: BoneId, displayed_position: Vec3) {
+    let position = world_from_displayed_position(ctx, displayed_position);
+    apply_bone_drag(ctx, bone_id, GizmoDrag::MoveTo(position));
+}
 
-    let skeleton_id = {
-        let bone_gizmo = ctx.world.resource::<BoneGizmoData>();
-        bone_gizmo.cached_skeleton_id
-    };
+fn apply_bone_rotation(
+    ctx: &mut EcsContext,
+    bone_id: BoneId,
+    displayed_pivot: Vec3,
+    rotation: Quat,
+) {
+    let pivot = world_from_displayed_position(ctx, displayed_pivot);
+    apply_bone_drag(ctx, bone_id, GizmoDrag::Rotate { pivot, rotation });
+}
 
-    let Some(skel_id) = skeleton_id else { return };
-    let Some(globals) = compute_animation_globals(ctx, skel_id) else {
-        return;
-    };
-    let Some(skeleton_ref) = ctx.assets.get_skeleton_by_skeleton_id(skel_id) else {
-        return;
-    };
-    let skeleton = skeleton_ref.clone();
-
-    let local_pose = compute_bone_local_from_global_scale(&skeleton, &globals, bone_id, scale);
-
-    if let Some(pose) = local_pose {
-        write_edited_bone_pose(ctx.world, skel_id, bone_id, &pose);
-    }
+fn apply_bone_scale(ctx: &mut EcsContext, bone_id: BoneId, scale: Vec3) {
+    apply_bone_drag(ctx, bone_id, GizmoDrag::Scale(scale));
 }
 
 /// The gizmo hands over a world position; a child entity stores it relative to its parent.
@@ -1013,15 +972,7 @@ fn sync_transform_gizmo(ctx: &mut EcsContext) {
 }
 
 fn bone_is_read_only(ctx: &EcsContext, bone_index: usize) -> bool {
-    let displayed_skeleton = ctx
-        .world
-        .get_resource::<BoneGizmoData>()
-        .and_then(|bone_gizmo| bone_gizmo.cached_skeleton_id);
-    let Some(skeleton_id) = displayed_skeleton else {
-        return false;
-    };
-
-    find_bone_entity(ctx.world, skeleton_id, bone_index as BoneId).is_some_and(|bone_entity| {
+    displayed_bone_entity(ctx, bone_index as BoneId).is_some_and(|bone_entity| {
         transform_edit_target(ctx.world, bone_entity) == TransformEditTarget::ReadOnly
     })
 }
@@ -1110,26 +1061,6 @@ fn find_animated_entity_transform(world: &crate::ecs::world::World) -> Option<Ma
     world
         .get_component::<GlobalTransform>(entity)
         .map(|gt| gt.0)
-}
-
-fn compute_animation_globals(ctx: &EcsContext, skeleton_id: SkeletonId) -> Option<Vec<Mat4>> {
-    let skeleton = ctx.assets.get_skeleton_by_skeleton_id(skeleton_id)?;
-
-    let timeline = ctx.world.resource::<TimelineState>();
-    let current_time = timeline.current_time;
-    let clip_id = timeline.current_clip_id?;
-    drop(timeline);
-
-    let clip_library = ctx.world.resource::<ClipLibrary>();
-    let asset_id = clip_library.get_asset_id_for_source(clip_id)?;
-    drop(clip_library);
-
-    let clip_asset = ctx.assets.animation_clips.get(&asset_id)?;
-
-    let mut pose = create_pose_from_rest(skeleton);
-    sample_clip_to_pose(&clip_asset.clip, current_time, skeleton, &mut pose, false);
-
-    Some(compute_pose_global_transforms(skeleton, &pose))
 }
 
 fn process_pending_mesh_selection(ctx: &mut EcsContext) {

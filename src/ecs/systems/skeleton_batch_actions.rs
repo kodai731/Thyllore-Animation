@@ -8,10 +8,23 @@ use crate::ecs::resource::{
 };
 use crate::ecs::systems::phases::event_dispatch::edit_history::EditHistoryEvent;
 use crate::ecs::systems::phases::event_dispatch::hierarchy::HierarchyEvent;
+use crate::ecs::systems::phases::event_dispatch::timeline::TimelineEvent;
 use crate::ecs::world::World;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
 use super::batch_run_systems::{unit_action_parse, BatchAction};
+
+#[derive(Debug, Default)]
+struct SetBoneKey;
+
+impl BatchAction for SetBoneKey {
+    fn name(&self) -> &'static str {
+        "set_bone_key"
+    }
+    fn apply(&self, world: &mut World) {
+        world.send_command(TimelineEvent::BoneSetKey);
+    }
+}
 
 #[derive(Debug, Default)]
 struct Undo;
@@ -183,6 +196,7 @@ crate::batch_action!("add_bone", add_bone_parse);
 crate::batch_action!("select_bone", select_bone_parse);
 crate::batch_action!("remove_bone", remove_bone_parse);
 crate::batch_action!("set_bone_offset", set_bone_offset_parse);
+crate::batch_action!("set_bone_key", unit_action_parse::<SetBoneKey>);
 crate::batch_action!("undo", unit_action_parse::<Undo>);
 crate::batch_action!("redo", unit_action_parse::<Redo>);
 

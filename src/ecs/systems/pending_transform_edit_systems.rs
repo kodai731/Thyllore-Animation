@@ -1,16 +1,9 @@
 use std::collections::HashMap;
 
-use glam::{Mat4, Quat, Vec3};
-
-use super::bone_entity_systems::bone_transform;
 use crate::ecs::component::{BoneEntity, PendingTransformEdit, SkeletonBones};
-use crate::ecs::systems::find_bone_entity;
 use crate::ecs::systems::spring_bone_systems::is_spring_simulated_bone;
 use crate::ecs::world::{Entity, Transform, World};
-use thyllore_anim_core::{
-    compose_transform, decompose_transform, BoneId, BoneLocalPose, Skeleton, SkeletonId,
-    SkeletonPose,
-};
+use thyllore_anim_core::{BoneId, BoneLocalPose, SkeletonId, SkeletonPose};
 
 pub fn is_animation_driven(world: &World, entity: Entity) -> bool {
     world.has_component::<BoneEntity>(entity)
@@ -66,17 +59,6 @@ pub fn edit_transform(world: &mut World, entity: Entity, edit: impl FnOnce(&mut 
     write_edited_transform(world, entity, edited);
 }
 
-pub fn write_edited_bone_pose(
-    world: &mut World,
-    skeleton_id: SkeletonId,
-    bone_id: BoneId,
-    local_pose: &BoneLocalPose,
-) {
-    if let Some(bone_entity) = find_bone_entity(world, skeleton_id, bone_id) {
-        write_edited_transform(world, bone_entity, bone_transform(local_pose));
-    }
-}
-
 pub fn pending_bone_edits(
     world: &World,
     owner: Entity,
@@ -113,94 +95,6 @@ pub fn discard_pending_transform_edits(world: &mut World) {
     }
 }
 
-pub fn compute_bone_local_from_global_translation(
-    skeleton: &Skeleton,
-    cached_globals: &[Mat4],
-    bone_id: BoneId,
-    new_global_pos: Vec3,
-) -> Option<BoneLocalPose> {
-    let idx = bone_id as usize;
-    if idx >= cached_globals.len() {
-        return None;
-    }
-
-    let current_global = cached_globals[idx];
-    let (_, current_rot, current_scale) = decompose_transform(&current_global);
-
-    let new_global = compose_transform(new_global_pos, current_rot, current_scale);
-    compute_local_from_global(skeleton, cached_globals, bone_id, new_global)
-}
-
-pub fn compute_bone_local_from_global_rotation(
-    skeleton: &Skeleton,
-    cached_globals: &[Mat4],
-    bone_id: BoneId,
-    gizmo_pos: Vec3,
-    rotation: Quat,
-) -> Option<BoneLocalPose> {
-    let idx = bone_id as usize;
-    if idx >= cached_globals.len() {
-        return None;
-    }
-
-    let current_global = cached_globals[idx];
-    let rot_mat = Mat4::from_quat(rotation);
-    let translate_to_origin = Mat4::from_translation(-gizmo_pos);
-    let translate_back = Mat4::from_translation(gizmo_pos);
-    let new_global = translate_back * rot_mat * translate_to_origin * current_global;
-
-    compute_local_from_global(skeleton, cached_globals, bone_id, new_global)
-}
-
-pub fn compute_bone_local_from_global_scale(
-    skeleton: &Skeleton,
-    cached_globals: &[Mat4],
-    bone_id: BoneId,
-    scale: Vec3,
-) -> Option<BoneLocalPose> {
-    let idx = bone_id as usize;
-    if idx >= cached_globals.len() {
-        return None;
-    }
-
-    let current_global = cached_globals[idx];
-    let scale_mat = Mat4::from_scale(Vec3::new(scale.x, scale.y, scale.z));
-    let new_global = current_global * scale_mat;
-
-    compute_local_from_global(skeleton, cached_globals, bone_id, new_global)
-}
-
-fn compute_local_from_global(
-    skeleton: &Skeleton,
-    cached_globals: &[Mat4],
-    bone_id: BoneId,
-    new_global: Mat4,
-) -> Option<BoneLocalPose> {
-    let bone = skeleton.get_bone(bone_id)?;
-
-    let parent_global = match bone.parent_id {
-        Some(parent_id) => {
-            let parent_idx = parent_id as usize;
-            if parent_idx < cached_globals.len() {
-                cached_globals[parent_idx]
-            } else {
-                skeleton.root_transform
-            }
-        }
-        None => skeleton.root_transform,
-    };
-
-    let parent_inverse = parent_global.try_inverse().unwrap_or(Mat4::IDENTITY);
-    let local_matrix = parent_inverse * new_global;
-    let (translation, rotation, scale) = decompose_transform(&local_matrix);
-
-    Some(BoneLocalPose {
-        translation,
-        rotation,
-        scale,
-    })
-}
-
 pub fn apply_pending_bone_edits(pose: &mut SkeletonPose, edits: &HashMap<BoneId, BoneLocalPose>) {
     for (&bone_id, local_pose) in edits {
         let idx = bone_id as usize;
@@ -215,6 +109,7 @@ mod tests {
     use super::*;
     use crate::ecs::component::{SkeletonBoneTable, SpringBoneSetup, SpringChain, WithSpringBone};
     use crate::ecs::resource::SpringBoneState;
+    use glam::Vec3;
     use thyllore_anim_core::spring_bone::SpringJointParam;
 
     const SKELETON: SkeletonId = 0;

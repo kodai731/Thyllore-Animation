@@ -5,6 +5,8 @@ use glam::{vec3, Mat4, Quat, Vec2, Vec3, Vec4};
 use crate::ecs::component::{ColorVertex, LineMesh};
 use crate::ecs::resource::TransformGizmoMode;
 use crate::ecs::resource::{TransformGizmoData, TransformGizmoHandle};
+use crate::ecs::world::Transform;
+use thyllore_anim_core::decompose_transform;
 use thyllore_math_core::{
     perspective_infinite_reverse, ray_plane_intersection, ray_to_line_segment_distance,
     ray_to_point_distance, screen_to_world_ray, view,
@@ -968,6 +970,44 @@ pub fn compute_ray_to_circle_distance(
     (dist_from_center - radius).abs()
 }
 
+/// What a drag asks of its target, in world space and measured from the start of the drag.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GizmoDrag {
+    MoveTo(Vec3),
+    Rotate { pivot: Vec3, rotation: Quat },
+    Scale(Vec3),
+}
+
+pub fn local_transform_after_drag(
+    world_from_target_at_drag_start: Mat4,
+    world_from_parent: Mat4,
+    drag: GizmoDrag,
+) -> Transform {
+    let world_from_target = match drag {
+        GizmoDrag::MoveTo(position) => {
+            let (_, rotation, scale) = decompose_transform(&world_from_target_at_drag_start);
+            Mat4::from_scale_rotation_translation(scale, rotation, position)
+        }
+        GizmoDrag::Rotate { pivot, rotation } => {
+            Mat4::from_translation(pivot)
+                * Mat4::from_quat(rotation)
+                * Mat4::from_translation(-pivot)
+                * world_from_target_at_drag_start
+        }
+        GizmoDrag::Scale(scale) => world_from_target_at_drag_start * Mat4::from_scale(scale),
+    };
+
+    let parent_from_world = world_from_parent.try_inverse().unwrap_or(Mat4::IDENTITY);
+    let (translation, rotation, scale) =
+        decompose_transform(&(parent_from_world * world_from_target));
+
+    Transform {
+        translation,
+        rotation,
+        scale,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1100,5 +1140,61 @@ mod tests {
         assert!((state.translate_snap_value - 0.5).abs() < 1e-6);
         assert!((state.rotate_snap_degrees - 15.0).abs() < 1e-6);
         assert!((state.scale_snap_value - 0.1).abs() < 1e-6);
+    }
+
+    fn parent_under_test() -> Mat4 {
+        Mat4::from_scale_rotation_translation(
+            Vec3::splat(2.0),
+            Quat::from_rotation_y(0.5),
+            vec3(1.0, 0.0, 0.0),
+        )
+    }
+
+    fn target_under_test() -> Mat4 {
+        parent_under_test() * Mat4::from_translation(vec3(0.0, 1.0, 0.0))
+    }
+
+    fn world_after(drag: GizmoDrag) -> Mat4 {
+        let local = local_transform_after_drag(target_under_test(), parent_under_test(), drag);
+        parent_under_test() * local.to_matrix()
+    }
+
+    #[test]
+    fn a_move_puts_the_target_at_the_world_position_and_keeps_its_orientation() {
+        let world_from_target = world_after(GizmoDrag::MoveTo(vec3(3.0, 4.0, 5.0)));
+
+        assert!(world_from_target
+            .w_axis
+            .abs_diff_eq(Vec4::new(3.0, 4.0, 5.0, 1.0), 1e-4));
+        assert!(world_from_target
+            .x_axis
+            .abs_diff_eq(target_under_test().x_axis, 1e-4));
+    }
+
+    #[test]
+    fn a_rotation_turns_the_target_about_the_world_pivot() {
+        let pivot = target_under_test().w_axis.truncate();
+        let rotation = Quat::from_rotation_z(PI / 2.0);
+
+        let world_from_target = world_after(GizmoDrag::Rotate { pivot, rotation });
+
+        assert!(world_from_target.w_axis.truncate().abs_diff_eq(pivot, 1e-4));
+        let expected_x_axis = rotation * target_under_test().x_axis.truncate();
+        assert!(world_from_target
+            .x_axis
+            .truncate()
+            .abs_diff_eq(expected_x_axis, 1e-4));
+    }
+
+    #[test]
+    fn a_drag_without_change_returns_the_local_transform_under_the_parent() {
+        let local = local_transform_after_drag(
+            target_under_test(),
+            parent_under_test(),
+            GizmoDrag::Scale(Vec3::ONE),
+        );
+
+        assert!(local.translation.abs_diff_eq(vec3(0.0, 1.0, 0.0), 1e-4));
+        assert!(local.scale.abs_diff_eq(Vec3::ONE, 1e-4));
     }
 }

@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use thyllore_anim_core::{
-    compute_pose_global_transforms, create_pose_from_rest, Skeleton, SkeletonPose,
+    compute_pose_global_transforms, create_pose_from_rest, BoneLocalPose, Skeleton, SkeletonPose,
 };
 use thyllore_animation::ecs::systems::{
-    apply_pending_bone_edits, compute_bone_local_from_global_translation, node_model_transform,
-    sample_clip_to_pose,
+    apply_pending_bone_edits, local_transform_after_drag, node_model_transform,
+    sample_clip_to_pose, GizmoDrag,
 };
 use thyllore_importer_core::ModelLoadResult;
 use thyllore_vulkan_core::resource::NodeData;
@@ -150,6 +150,30 @@ fn compute_skinned_bounds(load_result: &ModelLoadResult, time: f32) -> (Vec3, Ve
     }
 
     (min, max)
+}
+
+fn moved_bone_local_pose(
+    skeleton: &Skeleton,
+    rest_globals: &[Mat4],
+    bone_index: usize,
+    new_position: Vec3,
+) -> BoneLocalPose {
+    let model_from_parent = skeleton.bones[bone_index]
+        .parent_id
+        .map_or(skeleton.root_transform, |parent_id| {
+            rest_globals[parent_id as usize]
+        });
+    let moved = local_transform_after_drag(
+        rest_globals[bone_index],
+        model_from_parent,
+        GizmoDrag::MoveTo(new_position),
+    );
+
+    BoneLocalPose {
+        translation: moved.translation,
+        rotation: moved.rotation,
+        scale: moved.scale,
+    }
 }
 
 fn posed_node_transforms(
@@ -617,15 +641,7 @@ fn test_pending_bone_edit_roundtrip() {
         );
         let new_pos = original_pos + Vec3::new(0.5, 0.0, 0.0);
 
-        let override_local =
-            compute_bone_local_from_global_translation(skeleton, &rest_globals, bone.id, new_pos);
-        let Some(override_pose) = override_local else {
-            eprintln!(
-                "  bone[{}] '{}': override computation failed",
-                idx, bone.name
-            );
-            continue;
-        };
+        let override_pose = moved_bone_local_pose(skeleton, &rest_globals, idx, new_pos);
 
         let mut overrides = std::collections::HashMap::new();
         overrides.insert(bone.id, override_pose);
@@ -774,11 +790,7 @@ fn test_gltf_pending_bone_edit_roundtrip() {
         );
         let new_pos = original_pos + Vec3::new(0.5, 0.0, 0.0);
 
-        let override_local =
-            compute_bone_local_from_global_translation(skeleton, &rest_globals, bone.id, new_pos);
-        let Some(override_pose) = override_local else {
-            continue;
-        };
+        let override_pose = moved_bone_local_pose(skeleton, &rest_globals, idx, new_pos);
 
         let mut overrides = std::collections::HashMap::new();
         overrides.insert(bone.id, override_pose);

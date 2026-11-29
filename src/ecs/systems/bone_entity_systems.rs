@@ -9,7 +9,7 @@ use thyllore_anim_core::{
     BoneLocalPose, Skeleton, SkeletonId, SkeletonPose,
 };
 
-pub(super) fn bone_transform(pose: &BoneLocalPose) -> Transform {
+fn bone_transform(pose: &BoneLocalPose) -> Transform {
     Transform {
         translation: pose.translation,
         rotation: pose.rotation,

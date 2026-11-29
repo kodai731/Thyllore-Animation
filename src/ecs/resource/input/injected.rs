@@ -39,6 +39,20 @@ pub struct InjectedClick {
     pub button: MouseButton,
 }
 
+/// One left-button drag a headless run makes between two window-space pixel positions.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InjectedDrag {
+    pub from: [f32; 2],
+    pub to: [f32; 2],
+}
+
+/// Where an injected drag stands: it presses, moves on the next frame and releases on the one after.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum InjectedDragStage {
+    PressedAwaitingMove { to: [f32; 2] },
+    MovedAwaitingRelease,
+}
+
 /// Keyboard, mouse and focus input queued by batch actions; the platform layer feeds it to imgui.
 #[derive(Clone, Debug, Default)]
 pub struct InjectedInput {
@@ -48,6 +62,8 @@ pub struct InjectedInput {
     pub pending_mouse_move: Option<[f32; 2]>,
     pub pending_click: Option<InjectedClick>,
     pub held_click_button: Option<MouseButton>,
+    pub pending_drag: Option<InjectedDrag>,
+    pub drag_stage: Option<InjectedDragStage>,
 }
 
 crate::startup_resource!(InjectedInput, Editor);

@@ -4,6 +4,7 @@ use glam::{Mat4, UVec4, Vec3, Vec4};
 
 use thyllore_anim_core::{compute_pose_global_transforms, create_pose_from_rest};
 use thyllore_anim_core::{Skeleton, SkeletonPose, SkinData};
+use thyllore_animation::ecs::systems::node_model_transform;
 use thyllore_importer_core::LoadedNode;
 use thyllore_vulkan_core::resource::NodeData;
 
@@ -67,7 +68,21 @@ fn to_node_data(loaded_nodes: &[LoadedNode]) -> Vec<NodeData> {
             name: n.name.clone(),
             parent_index: n.parent_index,
             local_transform: n.local_transform,
-            global_transform: Mat4::IDENTITY,
+        })
+        .collect()
+}
+
+fn posed_node_transforms(
+    nodes: &[NodeData],
+    skeleton: &Skeleton,
+    pose: &SkeletonPose,
+) -> Vec<Mat4> {
+    let model_from_bone = compute_pose_global_transforms(skeleton, pose);
+    nodes
+        .iter()
+        .map(|node| {
+            node_model_transform(nodes, skeleton, &model_from_bone, node.index)
+                .expect("every node resolves to a transform")
         })
         .collect()
 }
@@ -117,14 +132,8 @@ fn run_node_animation(
     node_animation_scale: f32,
 ) -> Vec3 {
     let pose = rest_pose(skeleton);
-    let mut node_data = to_node_data(loaded_nodes);
-    thyllore_animation::ecs::systems::compute_node_global_transforms(
-        &mut node_data,
-        skeleton,
-        &pose,
-    );
-
-    let global_transform = node_data[mesh_node_index].global_transform;
+    let node_data = to_node_data(loaded_nodes);
+    let global_transform = posed_node_transforms(&node_data, skeleton, &pose)[mesh_node_index];
     let v4 = global_transform * Vec4::new(vertex_local.x, vertex_local.y, vertex_local.z, 1.0);
     Vec3::new(
         v4.x * node_animation_scale,
@@ -192,11 +201,8 @@ fn fbx_no_armature_node_animation() {
 
     let vertex_local = Vec3::new(0.5, 0.0, 0.0);
 
-    let mut node_data = to_node_data(&nodes);
-    node_data[0].global_transform = node_data[0].local_transform;
-    node_data[1].global_transform = node_data[0].global_transform * node_data[1].local_transform;
-
-    let global_transform = node_data[1].global_transform;
+    let node_data = to_node_data(&nodes);
+    let global_transform = node_data[0].local_transform * node_data[1].local_transform;
     let v4 = global_transform * Vec4::new(vertex_local.x, vertex_local.y, vertex_local.z, 1.0);
     let final_pos = Vec3::new(
         v4.x * node_animation_scale,
@@ -303,11 +309,8 @@ fn gltf_no_armature_node_animation() {
 
     let vertex_local_meters = Vec3::new(0.5, 0.0, 0.0);
 
-    let mut node_data = to_node_data(&nodes);
-    node_data[0].global_transform = node_data[0].local_transform;
-    node_data[1].global_transform = node_data[0].global_transform * node_data[1].local_transform;
-
-    let global_transform = node_data[1].global_transform;
+    let node_data = to_node_data(&nodes);
+    let global_transform = node_data[0].local_transform * node_data[1].local_transform;
     let v4 = global_transform
         * Vec4::new(
             vertex_local_meters.x,

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use crate::ecs::resource::BoneGizmoData;
-use crate::ecs::resource::{AnimationType, PhaseSubTimings};
+use crate::ecs::resource::PhaseSubTimings;
 use crate::ecs::systems::skeleton_gizmos_clear;
 use crate::ecs::systems::transform_propagation_system;
 use crate::ecs::FrameContext;
@@ -12,7 +12,7 @@ pub const TRANSFORM_PROPAGATE_PHASE: &str = "transform_propagate";
 
 pub fn run_transform_propagate_phase(
     ctx: &mut FrameContext,
-    displayed_skeleton: Option<(SkeletonId, AnimationType)>,
+    displayed_skeleton: Option<SkeletonId>,
 ) {
     let mut sub: HashMap<String, f32> = HashMap::new();
 
@@ -38,17 +38,15 @@ pub fn run_transform_propagate_phase(
 
 fn sync_displayed_skeleton(
     world: &mut crate::ecs::world::World,
-    displayed_skeleton: Option<(SkeletonId, AnimationType)>,
+    displayed_skeleton: Option<SkeletonId>,
 ) {
     if !world.contains_resource::<BoneGizmoData>() {
         return;
     }
 
     match displayed_skeleton {
-        Some((skeleton_id, animation_type)) => {
-            let mut bone_gizmo = world.resource_mut::<BoneGizmoData>();
-            bone_gizmo.cached_skeleton_id = Some(skeleton_id);
-            bone_gizmo.cached_animation_type = animation_type;
+        Some(skeleton_id) => {
+            world.resource_mut::<BoneGizmoData>().cached_skeleton_id = Some(skeleton_id);
         }
         None if skeleton_gizmos_are_stale(world) => skeleton_gizmos_clear(world),
         None => {}

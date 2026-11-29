@@ -3,15 +3,15 @@ use glam::{Mat4, Vec3, Vec4};
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::{ColorVertex, LineMesh};
-use crate::ecs::resource::{AnimationType, MeshAssets, NodeAssets};
+use crate::ecs::resource::MeshAssets;
 use crate::ecs::resource::{
     BoneGizmoData, BoneSelectionState, ConstraintGizmoData, SpringBoneGizmoData,
 };
 use crate::ecs::systems::BoneDrawSet;
 use crate::ecs::world::World;
 use crate::hooks::model_load::LoadedModel;
+use thyllore_anim_core::Skeleton;
 use thyllore_anim_core::{compute_pose_global_transforms, create_pose_from_rest};
-use thyllore_anim_core::{Skeleton, SkeletonId};
 use thyllore_importer_core::ModelLoadResult;
 use thyllore_math_core::ScreenSpaceScale;
 use thyllore_math_core::{ray_to_triangle_barycentric, ray_to_triangle_intersection};
@@ -1402,29 +1402,8 @@ mod tests {
         );
     }
 
-    fn to_node_data(nodes: &[LoadedNode]) -> Vec<thyllore_vulkan_core::resource::NodeData> {
-        nodes
-            .iter()
-            .map(|n| thyllore_vulkan_core::resource::NodeData {
-                index: n.index,
-                name: n.name.clone(),
-                parent_index: n.parent_index,
-                local_transform: n.local_transform,
-                global_transform: Mat4::IDENTITY,
-            })
-            .collect()
-    }
-
-    fn simulate_runtime_node_gizmo_transforms(
-        result: &ModelLoadResult,
-        skeleton: &Skeleton,
-    ) -> Vec<Mat4> {
-        let pose = create_pose_from_rest(skeleton);
-        let mut nodes = to_node_data(&result.nodes);
-        crate::ecs::systems::animation::apply::compute_node_global_transforms(
-            &mut nodes, skeleton, &pose,
-        );
-        crate::ecs::systems::animation::apply::build_node_based_bone_transforms(&nodes, skeleton)
+    fn simulate_runtime_node_gizmo_transforms(skeleton: &Skeleton) -> Vec<Mat4> {
+        compute_pose_global_transforms(skeleton, &create_pose_from_rest(skeleton))
     }
 
     #[test]
@@ -1522,7 +1501,7 @@ mod tests {
             return;
         };
         let skeleton = result.skeletons.first().expect("no skeleton");
-        let transforms = simulate_runtime_node_gizmo_transforms(&result, skeleton);
+        let transforms = simulate_runtime_node_gizmo_transforms(skeleton);
 
         let mut identity_count = 0u32;
         let mut total = 0u32;
@@ -1545,8 +1524,7 @@ mod tests {
         assert!(total > 0);
         assert!(
             identity_count == 0,
-            "{}/{} non-root bones have identity transforms. \
-             build_node_based_bone_transforms failed to match these bones to nodes.",
+            "{}/{} non-root bones have identity transforms.",
             identity_count,
             total,
         );
@@ -1560,7 +1538,7 @@ mod tests {
         };
         let skeleton = result.skeletons.first().expect("no skeleton");
         let scale = result.node_animation_scale;
-        let transforms = simulate_runtime_node_gizmo_transforms(&result, skeleton);
+        let transforms = simulate_runtime_node_gizmo_transforms(skeleton);
 
         let offsets = compute_bone_local_offsets(skeleton, &transforms);
         let display = compute_display_transforms(&transforms, &offsets, scale);
@@ -1604,7 +1582,7 @@ mod tests {
         };
         let skeleton = result.skeletons.first().expect("no skeleton");
         let scale = result.node_animation_scale;
-        let transforms = simulate_runtime_node_gizmo_transforms(&result, skeleton);
+        let transforms = simulate_runtime_node_gizmo_transforms(skeleton);
         let offsets = compute_bone_local_offsets(skeleton, &transforms);
 
         let mut gizmo = crate::ecs::resource::TransformGizmoData::default();
@@ -1700,75 +1678,6 @@ mod tests {
             failures.is_empty(),
             "Transform gizmo and bone gizmo display positions differ:\n{}",
             failures.join("\n"),
-        );
-    }
-
-    #[test]
-    fn node_index_fallback_finds_bone_transform() {
-        use thyllore_vulkan_core::resource::NodeData;
-
-        let mut skeleton = Skeleton::new("test");
-        let bone_id = skeleton.add_bone("mismatched_name", None);
-        if let Some(bone) = skeleton.get_bone_mut(bone_id) {
-            bone.node_index = Some(42);
-        }
-
-        let node_transform = Mat4::from_translation(Vec3::new(1.0, 2.0, 3.0));
-        let nodes = vec![NodeData {
-            index: 42,
-            name: "different_name".to_string(),
-            parent_index: None,
-            local_transform: node_transform,
-            global_transform: node_transform,
-        }];
-
-        let transforms = crate::ecs::systems::animation::apply::build_node_based_bone_transforms(
-            &nodes, &skeleton,
-        );
-
-        assert_eq!(
-            transforms[0], node_transform,
-            "node_index fallback should match the node by index when name does not match"
-        );
-    }
-
-    #[test]
-    fn node_index_fallback_prefers_name_match() {
-        use thyllore_vulkan_core::resource::NodeData;
-
-        let mut skeleton = Skeleton::new("test");
-        let bone_id = skeleton.add_bone("correct_name", None);
-        if let Some(bone) = skeleton.get_bone_mut(bone_id) {
-            bone.node_index = Some(99);
-        }
-
-        let name_transform = Mat4::from_translation(Vec3::new(1.0, 0.0, 0.0));
-        let index_transform = Mat4::from_translation(Vec3::new(9.0, 9.0, 9.0));
-
-        let nodes = vec![
-            NodeData {
-                index: 0,
-                name: "correct_name".to_string(),
-                parent_index: None,
-                local_transform: name_transform,
-                global_transform: name_transform,
-            },
-            NodeData {
-                index: 99,
-                name: "other_name".to_string(),
-                parent_index: None,
-                local_transform: index_transform,
-                global_transform: index_transform,
-            },
-        ];
-
-        let transforms = crate::ecs::systems::animation::apply::build_node_based_bone_transforms(
-            &nodes, &skeleton,
-        );
-
-        assert_eq!(
-            transforms[0], name_transform,
-            "name match should take priority over node_index fallback"
         );
     }
 
@@ -1872,42 +1781,12 @@ pub fn bone_gizmo_reset_for_loaded_model(
     bone_gizmo.bone_local_offsets = compute_bone_local_offsets(skeleton, &rest_globals);
 }
 
-pub fn displayed_bone_world_transforms(world: &World, assets: &AssetStorage) -> Vec<Mat4> {
-    let displayed_skeleton = world
+pub fn displayed_bone_world_transforms(world: &World) -> Vec<Mat4> {
+    world
         .get_resource::<BoneGizmoData>()
-        .and_then(|bone_gizmo| {
-            Some((
-                bone_gizmo.cached_skeleton_id?,
-                bone_gizmo.cached_animation_type.clone(),
-            ))
-        });
-    let Some((skeleton_id, animation_type)) = displayed_skeleton else {
-        return Vec::new();
-    };
-
-    match animation_type {
-        AnimationType::Node => node_bone_world_transforms(world, assets, skeleton_id),
-        AnimationType::Skeletal | AnimationType::None => {
-            crate::ecs::systems::bone_world_transforms(world, skeleton_id)
-        }
-    }
-}
-
-fn node_bone_world_transforms(
-    world: &World,
-    assets: &AssetStorage,
-    skeleton_id: SkeletonId,
-) -> Vec<Mat4> {
-    let Some(skeleton) = assets.get_skeleton_by_skeleton_id(skeleton_id) else {
-        return Vec::new();
-    };
-    let world_from_model = crate::ecs::systems::skeleton_owner_world_transform(world, skeleton_id);
-    let nodes = world.resource::<NodeAssets>();
-
-    crate::ecs::systems::animation::apply::build_node_based_bone_transforms(&nodes.nodes, skeleton)
-        .iter()
-        .map(|model_from_node| world_from_model * *model_from_node)
-        .collect()
+        .and_then(|bone_gizmo| bone_gizmo.cached_skeleton_id)
+        .map(|skeleton_id| crate::ecs::systems::bone_world_transforms(world, skeleton_id))
+        .unwrap_or_default()
 }
 
 pub fn skeleton_gizmos_clear(world: &mut World) {

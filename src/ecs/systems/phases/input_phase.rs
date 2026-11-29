@@ -319,7 +319,7 @@ fn process_bone_selection(ctx: &mut EcsContext) -> Result<bool> {
         let bone_gizmo = ctx.world.resource::<BoneGizmoData>();
         (
             bone_gizmo.cached_skeleton_id,
-            crate::ecs::systems::displayed_bone_world_transforms(ctx.world, ctx.assets),
+            crate::ecs::systems::displayed_bone_world_transforms(ctx.world),
             bone_gizmo.bone_local_offsets.clone(),
             bone_gizmo.mesh_scale,
             BoneDrawSet::from_flags(bone_gizmo.drawn_bones.clone()),
@@ -992,7 +992,7 @@ fn sync_transform_gizmo(ctx: &mut EcsContext) {
         let (transforms, offsets, mesh_scale) = {
             let bone_gizmo = ctx.world.resource::<BoneGizmoData>();
             (
-                crate::ecs::systems::displayed_bone_world_transforms(ctx.world, ctx.assets),
+                crate::ecs::systems::displayed_bone_world_transforms(ctx.world),
                 bone_gizmo.bone_local_offsets.clone(),
                 bone_gizmo.mesh_scale,
             )

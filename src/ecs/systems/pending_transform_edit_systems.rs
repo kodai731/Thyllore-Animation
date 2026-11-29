@@ -245,6 +245,7 @@ mod tests {
             SkeletonBones {
                 tables: vec![SkeletonBoneTable {
                     skeleton_id: SKELETON,
+                    root: owner,
                     entities: vec![bone],
                 }],
             },

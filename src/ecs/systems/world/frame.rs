@@ -1,13 +1,13 @@
 use anyhow::Result;
 
 use crate::ecs::context::EcsContext;
-use crate::ecs::resource::{AnimationType, UpdatePhaseTimings};
+use crate::ecs::resource::UpdatePhaseTimings;
 use crate::ecs::systems::phases::{
     run_animation_phase_ecs, run_first_phase, run_input_phase, run_onion_skin_phase,
     run_render_prep_phase, run_skinning_phase, run_timeline_phase, run_transform_propagate_phase,
     run_view_phase_ecs, SkinningInputs,
 };
-use crate::ecs::systems::PosedSkinnedMesh;
+use crate::ecs::systems::{PosedNodeMesh, PosedSkinnedMesh};
 use crate::ecs::FrameContext;
 use thyllore_anim_core::SkeletonId;
 
@@ -74,7 +74,8 @@ struct Carry {
     updated_meshes: Vec<usize>,
     recolored_meshes: Vec<usize>,
     posed_skinned_meshes: Vec<PosedSkinnedMesh>,
-    displayed_skeleton: Option<(SkeletonId, AnimationType)>,
+    posed_node_meshes: Vec<PosedNodeMesh>,
+    displayed_skeleton: Option<SkeletonId>,
 }
 
 pub unsafe fn run_frame(ctx: &mut FrameContext) -> Result<()> {
@@ -130,6 +131,7 @@ unsafe fn run_update_phase(
             carry.updated_meshes = animation_updates.updated_meshes;
             carry.recolored_meshes = animation_updates.recolored_meshes;
             carry.posed_skinned_meshes = animation_updates.posed_skinned_meshes;
+            carry.posed_node_meshes = animation_updates.posed_node_meshes;
             carry.displayed_skeleton = animation_updates.displayed_skeleton;
         }
         FramePhase::TransformPropagate => {
@@ -138,6 +140,7 @@ unsafe fn run_update_phase(
         FramePhase::Skinning => {
             let inputs = SkinningInputs {
                 posed_skinned_meshes: std::mem::take(&mut carry.posed_skinned_meshes),
+                posed_node_meshes: std::mem::take(&mut carry.posed_node_meshes),
                 updated_meshes: std::mem::take(&mut carry.updated_meshes),
                 recolored_meshes: std::mem::take(&mut carry.recolored_meshes),
             };

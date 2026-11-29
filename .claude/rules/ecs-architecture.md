@@ -330,7 +330,9 @@ sends commands. When to use a hook and when a command is decided in `hierarchy.m
 - The skeleton's structure (parent links, bind pose, names) is the `Skeleton` asset (`Skeleton.bones`), shared
   by every instance that uses it.
 - Each bone of a loaded model is an entity carrying `BoneEntity { skeleton_id, bone_id }`, parented like the
-  bones under the model entity (`src/ecs/systems/bone_entity_systems.rs`, a model load hook).
+  bones (`src/ecs/systems/bone_entity_systems.rs`, a model load hook). The root bones hang under one
+  skeleton root entity per skeleton (`SkeletonBoneTable::root`), a child of the model entity whose `Transform`
+  is `Skeleton::root_transform`, so a bone's `GlobalTransform` needs no further factor.
 - `SkeletonBones` on the model entity is the one `BoneId` → `Entity` table. `BoneId` stays the persistent id
   (clip tracks, sidecars, import / export); resolve it to the entity through that table, never by name.
 - Asset or entity: if editing one copy must change the other, it is an asset; if not, it is an entity.
@@ -343,9 +345,8 @@ sends commands. When to use a hook and when a command is decided in `hierarchy.m
   pending value in place of the curve sample, and setting a key or starting playback removes it.
   A bone the spring simulation writes is read-only (`TransformEditTarget::ReadOnly`): its edit is dropped and
   the transform gizmo is not shown for it.
-- Migration state (#272): node animation still shows its bone gizmo from `NodeAssets`
-  (`displayed_bone_world_transforms`), and bone entities are hidden from the hierarchy and must not be
-  reparented or deleted by generic entity code.
+- Migration state (#272): bone entities are hidden from the hierarchy and must not be reparented or deleted
+  by generic entity code.
 
 ## Reference Projects
 

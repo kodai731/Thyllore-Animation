@@ -42,7 +42,7 @@ pub(super) unsafe fn update_bone_gizmo_mesh(ctx: &mut FrameContext) -> Result<()
             bone_gizmo.display_style,
             bone_gizmo.draw_mode,
             bone_gizmo.cached_skeleton_id,
-            crate::ecs::systems::displayed_bone_world_transforms(ctx.world, ctx.assets),
+            crate::ecs::systems::displayed_bone_world_transforms(ctx.world),
             bone_gizmo.bone_local_offsets.clone(),
             bone_gizmo.distance_scaling_enabled,
             bone_gizmo.distance_scaling_factor,

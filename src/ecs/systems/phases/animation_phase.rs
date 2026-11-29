@@ -2,13 +2,11 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use crate::ecs::resource::BoneSelectionState;
-use crate::ecs::resource::{
-    AnimationType, ClipLibrary, NodeAssets, PhaseSubTimings, PoseApplyCache, WeightHeatmapState,
-};
+use crate::ecs::resource::{ClipLibrary, PhaseSubTimings, PoseApplyCache, WeightHeatmapState};
 use crate::ecs::systems::{
     apply_morph_weights, evaluate_morph_tracks, run_animation_pipeline, sync_avatar_setup,
     sync_expression_library, sync_humanoid_rig, sync_material_textures, update_weight_heatmap,
-    write_bone_pose, PosedSkinnedMesh,
+    write_bone_pose, PosedNodeMesh, PosedSkinnedMesh,
 };
 use crate::ecs::FrameContext;
 use thyllore_anim_core::SkeletonId;
@@ -17,7 +15,8 @@ pub struct AnimationUpdates {
     pub updated_meshes: Vec<usize>,
     pub recolored_meshes: Vec<usize>,
     pub posed_skinned_meshes: Vec<PosedSkinnedMesh>,
-    pub displayed_skeleton: Option<(SkeletonId, AnimationType)>,
+    pub posed_node_meshes: Vec<PosedNodeMesh>,
+    pub displayed_skeleton: Option<SkeletonId>,
 }
 
 pub fn run_animation_phase_ecs(ctx: &mut FrameContext) -> AnimationUpdates {
@@ -78,18 +77,13 @@ pub fn run_animation_phase_ecs(ctx: &mut FrameContext) -> AnimationUpdates {
     let t = Instant::now();
     let eval_result = {
         let clip_library = ctx.world.resource::<ClipLibrary>();
-        let mut pose_apply_cache = ctx.world.resource_mut::<PoseApplyCache>();
-
-        let mut node_assets = ctx.world.resource_mut::<NodeAssets>();
 
         run_animation_pipeline(
             ctx.world,
             ctx.graphics,
-            &mut node_assets.nodes,
-            &*clip_library,
+            &clip_library,
             ctx.assets,
             ctx.delta_time,
-            &mut pose_apply_cache,
             &mut sub,
         )
     };
@@ -119,22 +113,16 @@ pub fn run_animation_phase_ecs(ctx: &mut FrameContext) -> AnimationUpdates {
         t.elapsed().as_secs_f32() * 1000.0,
     );
 
-    let mut updated_meshes = eval_result.updated_meshes;
-    for mesh_index in morph_updated_meshes {
-        if !updated_meshes.contains(&mesh_index) {
-            updated_meshes.push(mesh_index);
-        }
-    }
-
     ctx.world
         .resource_mut::<PhaseSubTimings>()
         .phases
         .insert("animation", sub);
 
     AnimationUpdates {
-        updated_meshes,
+        updated_meshes: morph_updated_meshes,
         recolored_meshes,
         posed_skinned_meshes: eval_result.posed_skinned_meshes,
+        posed_node_meshes: eval_result.posed_node_meshes,
         displayed_skeleton: eval_result.displayed_skeleton,
     }
 }

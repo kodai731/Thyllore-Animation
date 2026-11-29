@@ -10,6 +10,8 @@ pub struct BoneEntity {
 #[derive(Clone, Debug)]
 pub struct SkeletonBoneTable {
     pub skeleton_id: SkeletonId,
+    /// Carries `Skeleton::root_transform`; every root bone is its child.
+    pub root: Entity,
     pub entities: Vec<Entity>,
 }
 

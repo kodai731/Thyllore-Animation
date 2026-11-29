@@ -15,12 +15,20 @@ pub struct PosedSkinnedMesh {
     pub mesh_idx: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PosedNodeMesh {
+    pub entity: Entity,
+    pub skeleton_id: SkeletonId,
+    pub mesh_idx: usize,
+    pub node_animation_scale: f32,
+}
+
 #[derive(Default)]
 pub struct AnimationEvalResult {
-    pub updated_meshes: Vec<usize>,
     pub skeleton_poses: Vec<EvaluatedSkeletonPose>,
     pub posed_skinned_meshes: Vec<PosedSkinnedMesh>,
-    pub displayed_skeleton: Option<(SkeletonId, AnimationType)>,
+    pub posed_node_meshes: Vec<PosedNodeMesh>,
+    pub displayed_skeleton: Option<SkeletonId>,
 }
 
 #[derive(Clone)]

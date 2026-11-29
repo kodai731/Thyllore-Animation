@@ -106,7 +106,6 @@ fn scale_world_data(world: &mut World, factor: f32) {
     if let Some(mut node_assets) = world.get_resource_mut::<NodeAssets>() {
         for node in &mut node_assets.nodes {
             node.local_transform = scale_translation(&node.local_transform, factor);
-            node.global_transform = scale_translation(&node.global_transform, factor);
         }
     }
     if let Some(mut clip_library) = world.get_resource_mut::<ClipLibrary>() {

@@ -24,7 +24,6 @@ pub struct NodeData {
     pub name: String,
     pub parent_index: Option<usize>,
     pub local_transform: Mat4,
-    pub global_transform: Mat4,
 }
 
 impl Default for NodeData {
@@ -34,7 +33,6 @@ impl Default for NodeData {
             name: String::new(),
             parent_index: None,
             local_transform: Mat4::IDENTITY,
-            global_transform: Mat4::IDENTITY,
         }
     }
 }

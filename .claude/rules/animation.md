@@ -109,9 +109,13 @@ final_vertex_position = global_transform * local_vertex_position * scale_factor
 
 ## Node Animation Processing Flow
 
-1. `sample_clip_to_pose()` fills a `SkeletonPose` from the clip channels
-2. `compute_node_global_transforms()` (`animation/apply.rs`) copies bone poses to nodes and computes global transforms
-3. `apply_node_animation_to_single_mesh()` applies the node's global transform to its mesh's `base_vertices`, then
+1. `sample_clip_to_pose()` fills a `SkeletonPose` from the clip channels; the animation phase writes it to the
+   bone entities, exactly as for a skinned model
+2. After propagation, the skinning phase resolves each mesh's node with `node_model_transform()`
+   (`animation/apply.rs`): the posed transform of the nearest bone at or above the node (`Bone::node_index`),
+   then the rest transforms of the nodes between that bone and the mesh node. `NodeAssets` holds only the
+   imported node hierarchy; it is never posed
+3. `apply_node_animation_to_single_mesh()` applies that transform to the mesh's `base_vertices`, then
    multiplies by `node_animation_scale`
 
 ## Checklist When Modifying Animation

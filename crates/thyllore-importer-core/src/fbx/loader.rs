@@ -61,11 +61,12 @@ pub fn load_fbx_to_graphics_resources(path: &str) -> Result<(FbxLoadResult, FbxM
 
 fn convert_fbx_model_to_graphics_resources(fbx_model: &FbxModel) -> Result<FbxLoadResult> {
     let mut animation_system = AnimationSystem::new();
+    let nodes = convert_bone_nodes_to_node_info(&fbx_model.nodes);
     let has_armature = !fbx_model.nodes.is_empty();
     let has_skinned_meshes = fbx_model.fbx_data.iter().any(|d| !d.clusters.is_empty());
 
     let skeleton_id = if has_armature {
-        let skeleton = convert_nodes_to_skeleton(&fbx_model.nodes);
+        let skeleton = convert_nodes_to_skeleton(&fbx_model.nodes, &nodes);
         Some(animation_system.add_skeleton(skeleton))
     } else {
         None
@@ -90,8 +91,6 @@ fn convert_fbx_model_to_graphics_resources(fbx_model: &FbxModel) -> Result<FbxLo
         let clip = convert_fbx_animation_to_clip(fbx_anim, &animation_system, skeleton_id);
         clips.push(clip);
     }
-
-    let nodes = convert_bone_nodes_to_node_info(&fbx_model.nodes);
 
     let mut meshes = Vec::new();
     for fbx_data in &fbx_model.fbx_data {
@@ -184,6 +183,7 @@ fn log_fbx_scale_info(meshes: &[FbxMeshData]) {
 
 fn convert_nodes_to_skeleton(
     nodes: &HashMap<String, thyllore_file_format_core::fbx::BoneNode>,
+    node_infos: &[FbxNodeInfo],
 ) -> Skeleton {
     let mut skeleton = Skeleton::new("fbx_skeleton");
 
@@ -204,6 +204,15 @@ fn convert_nodes_to_skeleton(
             if let Some(_node) = nodes.get(*name) {
                 add_bone_recursive(&mut skeleton, *name, nodes, &mut name_to_id);
             }
+        }
+    }
+
+    for node_info in node_infos {
+        let bone = name_to_id
+            .get(&node_info.name)
+            .and_then(|bone_id| skeleton.get_bone_mut(*bone_id));
+        if let Some(bone) = bone {
+            bone.node_index = Some(node_info.index);
         }
     }
 

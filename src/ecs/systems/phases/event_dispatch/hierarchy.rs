@@ -11,11 +11,10 @@ use crate::ecs::resource::{
 };
 use crate::ecs::resource::{BoneDisplayStyle, BoneDrawMode};
 use crate::ecs::systems::{
-    collapse_entity, deselect_bones, displayed_bone_id, expand_entity, hierarchy_collapse_bone,
-    hierarchy_deselect_all, hierarchy_expand_bone, hierarchy_reveal_bone, hierarchy_select,
-    hierarchy_toggle_selection, navigate_hierarchy, rename_entity, resolve_mesh_bone_id,
-    resolve_transform_entity, update_entity_scale, update_entity_translation,
-    update_entity_visible, TreeNavigation, TreeSelection,
+    collapse_entity, deselect_bones, displayed_bone_entity, displayed_bone_id, expand_entity,
+    hierarchy_deselect_all, hierarchy_reveal_bone, hierarchy_select, hierarchy_toggle_selection,
+    navigate_hierarchy, rename_entity, resolve_mesh_bone_id, resolve_transform_entity,
+    update_entity_scale, update_entity_translation, update_entity_visible, TreeNavigation,
 };
 use crate::ecs::world::Visibility;
 use crate::ecs::world::{Children, Entity, Name, Parent, Transform, World};
@@ -37,8 +36,6 @@ pub enum HierarchyEvent {
     /// Selects the bone, switches the hierarchy to its Bones tab and scrolls to it
     RevealBone(BoneId),
     DeselectBone,
-    ExpandBone(BoneId),
-    CollapseBone(BoneId),
     SetEntityVisible(Entity, Visibility),
     SetEntityTranslation(Entity, Vec3),
     SetEntityRotation(Entity, Quat),
@@ -71,7 +68,7 @@ impl UiCommand for HierarchyEvent {
 
 fn dispatch_hierarchy_events(events: &[HierarchyEvent], world: &mut World, assets: &AssetStorage) {
     dispatch_hierarchy_entity_events(events, world);
-    dispatch_hierarchy_bone_events(events, world, assets);
+    dispatch_hierarchy_bone_events(events, world);
     queue_skeleton_edits(events, world, assets);
     sync_curve_editor_on_selection(events, world, assets);
     dispatch_hierarchy_navigation_events(events, world, assets);
@@ -125,26 +122,15 @@ fn dispatch_hierarchy_navigation_events(
             HierarchyEvent::NavigateTree {
                 navigation,
                 page_rows,
-            } => match navigate_hierarchy(world, assets, *navigation, *page_rows) {
-                TreeSelection::Entity(entity) => sync_curve_editor_on_selection(
-                    &[HierarchyEvent::SelectEntity(entity)],
-                    world,
-                    assets,
-                ),
-                TreeSelection::Bone(bone_id) => {
-                    dispatch_hierarchy_bone_events(
-                        &[HierarchyEvent::SelectBone(bone_id)],
-                        world,
-                        assets,
-                    );
+            } => {
+                if let Some(entity) = navigate_hierarchy(world, *navigation, *page_rows) {
                     sync_curve_editor_on_selection(
-                        &[HierarchyEvent::SelectBone(bone_id)],
+                        &[HierarchyEvent::SelectEntity(entity)],
                         world,
                         assets,
                     );
                 }
-                TreeSelection::Unchanged => {}
-            },
+            }
             HierarchyEvent::ScrollToSelectionDone => {
                 world.resource_mut::<HierarchyState>().scroll_to_selected = false;
             }
@@ -275,11 +261,7 @@ fn topmost_entities(world: &World, entities: &[Entity]) -> Vec<Entity> {
         .collect()
 }
 
-fn dispatch_hierarchy_bone_events(
-    events: &[HierarchyEvent],
-    world: &mut World,
-    assets: &AssetStorage,
-) {
+fn dispatch_hierarchy_bone_events(events: &[HierarchyEvent], world: &mut World) {
     for event in events {
         match event {
             HierarchyEvent::SelectBone(bone_id) => {
@@ -288,24 +270,12 @@ fn dispatch_hierarchy_bone_events(
 
             HierarchyEvent::RevealBone(bone_id) => {
                 crate::ecs::systems::select_bone(world, *bone_id);
-                let mut hierarchy_state = world.resource_mut::<HierarchyState>();
-                hierarchy_state.display_mode = HierarchyDisplayMode::Bones;
-                if let Some(skeleton_asset) = assets.skeletons.values().next() {
-                    hierarchy_reveal_bone(&mut hierarchy_state, &skeleton_asset.skeleton, *bone_id);
+                if let Some(bone_entity) = displayed_bone_entity(world, *bone_id) {
+                    hierarchy_reveal_bone(world, bone_entity);
                 }
             }
 
             HierarchyEvent::DeselectBone => deselect_bones(world),
-
-            HierarchyEvent::ExpandBone(bone_id) => {
-                let mut hierarchy_state = world.resource_mut::<HierarchyState>();
-                hierarchy_expand_bone(&mut hierarchy_state, *bone_id);
-            }
-
-            HierarchyEvent::CollapseBone(bone_id) => {
-                let mut hierarchy_state = world.resource_mut::<HierarchyState>();
-                hierarchy_collapse_bone(&mut hierarchy_state, *bone_id);
-            }
 
             HierarchyEvent::SetBoneDisplayStyle(style) => {
                 if let Some(mut bone_gizmo) = world.get_resource_mut::<BoneGizmoData>() {
@@ -358,37 +328,51 @@ fn sync_curve_editor_on_selection(
     for event in events {
         match event {
             HierarchyEvent::SelectEntity(entity) => {
-                let clip_library = world.resource::<ClipLibrary>();
-                let source_id = world.resource::<TimelineState>().current_clip_id;
-                let bone_id =
-                    resolve_mesh_bone_id(world, *entity, assets, &clip_library, source_id);
-                drop(clip_library);
+                let bone_id = match displayed_bone_id(world, *entity) {
+                    Some(bone_id) => {
+                        Some(bone_id).filter(|bone| current_clip_has_track(world, *bone))
+                    }
+                    None => resolve_selected_mesh_bone(world, assets, *entity),
+                };
 
                 if let Some(bone_id) = bone_id {
-                    let mut editor = world.resource_mut::<CurveEditorState>();
-                    editor.select_bone(bone_id);
+                    world
+                        .resource_mut::<CurveEditorState>()
+                        .select_bone(bone_id);
                 }
             }
 
             HierarchyEvent::SelectBone(bone_id) | HierarchyEvent::RevealBone(bone_id) => {
-                let has_track = {
-                    let clip_library = world.resource::<ClipLibrary>();
-                    let source_id = world.resource::<TimelineState>().current_clip_id;
-                    source_id
-                        .and_then(|id| clip_library.get(id))
-                        .map(|clip| clip.tracks.contains_key(bone_id))
-                        .unwrap_or(false)
-                };
-
-                if has_track {
-                    let mut editor = world.resource_mut::<CurveEditorState>();
-                    editor.select_bone(*bone_id);
+                if current_clip_has_track(world, *bone_id) {
+                    world
+                        .resource_mut::<CurveEditorState>()
+                        .select_bone(*bone_id);
                 }
             }
 
             _ => {}
         }
     }
+}
+
+fn current_clip_has_track(world: &World, bone_id: BoneId) -> bool {
+    let clip_library = world.resource::<ClipLibrary>();
+    let source_id = world.resource::<TimelineState>().current_clip_id;
+
+    source_id
+        .and_then(|id| clip_library.get(id))
+        .is_some_and(|clip| clip.tracks.contains_key(&bone_id))
+}
+
+fn resolve_selected_mesh_bone(
+    world: &World,
+    assets: &AssetStorage,
+    entity: Entity,
+) -> Option<BoneId> {
+    let clip_library = world.resource::<ClipLibrary>();
+    let source_id = world.resource::<TimelineState>().current_clip_id;
+
+    resolve_mesh_bone_id(world, entity, assets, &clip_library, source_id)
 }
 
 fn collect_entity_tree(world: &World, entity: Entity, out: &mut Vec<Entity>) {

@@ -3,7 +3,9 @@ use thyllore_math_core::has_shear;
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::{BoneEntity, EditorDisplay, SkeletonBoneTable, SkeletonBones};
-use crate::ecs::systems::{restore_bone_selection, take_bone_selection};
+use crate::ecs::systems::{
+    collapse_entity, expand_entity, restore_bone_selection, take_bone_selection,
+};
 use crate::ecs::world::{Children, Entity, GlobalTransform, Name, Parent, Transform, World};
 use crate::hooks::model_load::LoadedModel;
 use thyllore_anim_core::{
@@ -19,13 +21,6 @@ fn bone_transform(pose: &BoneLocalPose) -> Transform {
     }
 }
 
-fn hidden_in_hierarchy() -> EditorDisplay {
-    EditorDisplay {
-        hidden_in_hierarchy: true,
-        ..Default::default()
-    }
-}
-
 fn spawn_skeleton_root(
     world: &mut World,
     owner: Entity,
@@ -36,7 +31,6 @@ fn spawn_skeleton_root(
     let root = world.spawn();
 
     world.insert_component(root, Name(skeleton.name.clone()));
-    world.insert_component(root, hidden_in_hierarchy());
 
     world.insert_component(
         root,
@@ -84,7 +78,7 @@ fn spawn_bone_entities(world: &mut World, owner: Entity, skeleton: &Skeleton) ->
             },
         );
 
-        world.insert_component(entity, hidden_in_hierarchy());
+        world.insert_component(entity, EditorDisplay::default());
 
         world.insert_component(entity, bone_transform(local_pose));
         world.insert_component(entity, GlobalTransform(owner_global * *rest_global));
@@ -166,9 +160,50 @@ fn despawn_bone_entities(world: &mut World, owner: Entity, skeleton_bones: &Skel
     }
 }
 
-/// Respawns the bone entities of every skeleton; a selected bone stays selected when its id still exists.
+fn take_expanded_bones(world: &mut World) -> Vec<BoneEntity> {
+    let expanded: Vec<(Entity, BoneEntity)> = world
+        .iter_components::<BoneEntity>()
+        .filter(|(entity, _)| {
+            world
+                .get_component::<EditorDisplay>(*entity)
+                .is_some_and(|display| display.expanded)
+        })
+        .map(|(entity, bone)| (entity, bone.clone()))
+        .collect();
+
+    for (entity, _) in &expanded {
+        collapse_entity(world, *entity);
+    }
+    expanded.into_iter().map(|(_, bone)| bone).collect()
+}
+
+fn expand_bones(world: &mut World, bones: &[BoneEntity]) {
+    for bone in bones {
+        if let Some(entity) = find_bone_entity(world, bone.skeleton_id, bone.bone_id) {
+            expand_entity(world, entity);
+        }
+    }
+}
+
+/// Moves the expansion from each expanded bone to the bone `renumbered` names, dropping the ones it removes.
+pub fn renumber_expanded_bones(world: &mut World, renumbered: impl Fn(BoneId) -> Option<BoneId>) {
+    let expanded: Vec<BoneEntity> = take_expanded_bones(world)
+        .into_iter()
+        .filter_map(|bone| {
+            renumbered(bone.bone_id).map(|bone_id| BoneEntity {
+                skeleton_id: bone.skeleton_id,
+                bone_id,
+            })
+        })
+        .collect();
+
+    expand_bones(world, &expanded);
+}
+
+/// Respawns the bone entities of every skeleton; a bone whose id still exists stays selected and expanded.
 pub fn rebuild_bone_entities(world: &mut World, assets: &AssetStorage) {
     let carried_selection = take_bone_selection(world);
+    let expanded_bones = take_expanded_bones(world);
 
     let owners: Vec<(Entity, SkeletonBones)> = world
         .iter_components::<SkeletonBones>()
@@ -187,6 +222,7 @@ pub fn rebuild_bone_entities(world: &mut World, assets: &AssetStorage) {
     }
 
     restore_bone_selection(world, carried_selection);
+    expand_bones(world, &expanded_bones);
 }
 
 pub fn write_bone_pose(
@@ -467,6 +503,54 @@ mod tests {
             world.get_component::<Children>(rebuilt.root).unwrap().0,
             vec![rebuilt.entities[0]]
         );
+    }
+
+    fn expanded_bone_ids(world: &World, owner: Entity) -> Vec<usize> {
+        let table = &world.get_component::<SkeletonBones>(owner).unwrap().tables[0];
+        table
+            .entities
+            .iter()
+            .enumerate()
+            .filter(|(_, entity)| {
+                world
+                    .get_component::<EditorDisplay>(**entity)
+                    .unwrap()
+                    .expanded
+            })
+            .map(|(bone_id, _)| bone_id)
+            .collect()
+    }
+
+    #[test]
+    fn rebuild_keeps_the_expanded_bones_expanded() {
+        let mut world = World::new();
+        let mut assets = AssetStorage::default();
+        let (owner, skeleton) = spawn_owner_with_chain(&mut world, Vec3::ZERO);
+        let bone_1 = find_bone_entity(&world, skeleton.id, 1).unwrap();
+        expand_entity(&mut world, bone_1);
+        assets.add_skeleton(crate::asset::SkeletonAsset {
+            id: 0,
+            skeleton_id: skeleton.id,
+            skeleton,
+        });
+
+        rebuild_bone_entities(&mut world, &assets);
+
+        assert_eq!(expanded_bone_ids(&world, owner), vec![1]);
+    }
+
+    #[test]
+    fn renumbering_moves_the_expansion_and_drops_it_for_a_removed_bone() {
+        let mut world = World::new();
+        let (owner, skeleton) = spawn_owner_with_chain(&mut world, Vec3::ZERO);
+        for bone_id in [0, 2] {
+            let bone = find_bone_entity(&world, skeleton.id, bone_id).unwrap();
+            expand_entity(&mut world, bone);
+        }
+
+        renumber_expanded_bones(&mut world, |bone_id| bone_id.checked_sub(1));
+
+        assert_eq!(expanded_bone_ids(&world, owner), vec![1]);
     }
 
     #[test]

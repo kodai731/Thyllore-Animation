@@ -11,21 +11,21 @@ use crate::ecs::resource::CurveEditorState;
 use crate::ecs::resource::TransformGizmoHandle;
 use crate::ecs::resource::{BoneDisplayStyle, BoneGizmoData, TransformGizmoData};
 use crate::ecs::resource::{
-    CameraFlyInput, ClipLibrary, HierarchyDisplayMode, ImGuiInputCapture, KeyboardModifiers,
-    MeshAssets, MouseInput, ObjectIdReadback, PickPurpose, TimelineState, TransformGizmoMode,
-    TransformGizmoState, UiPointerOwner, ViewportInput,
+    CameraFlyInput, ClipLibrary, ImGuiInputCapture, KeyboardModifiers, MeshAssets, MouseInput,
+    ObjectIdReadback, PickPurpose, TimelineState, TransformGizmoMode, TransformGizmoState,
+    UiPointerOwner, ViewportInput,
 };
 use crate::ecs::systems::BoneDrawSet;
 use crate::ecs::systems::{
     apply_mesh_selection, camera_anchor_pivot_to_focus, camera_move_to_pose,
-    camera_pose_looking_at, deselect_bones, edited_local_transform, fly_direction_is_active,
-    hierarchy_reveal_bone, local_transform_after_drag, select_bone, select_bone_by_mesh_ray,
-    select_bone_by_ray, toggle_bone_selection, transform_edit_target, transform_gizmo_systems,
-    write_edited_transform, CameraMotion, GizmoDrag, TransformEditTarget,
+    camera_pose_looking_at, deselect_bones, displayed_bone_entity, edited_local_transform,
+    fly_direction_is_active, hierarchy_reveal_bone, local_transform_after_drag, select_bone,
+    select_bone_by_mesh_ray, select_bone_by_ray, toggle_bone_selection, transform_edit_target,
+    transform_gizmo_systems, write_edited_transform, CameraMotion, GizmoDrag, TransformEditTarget,
 };
 use crate::ecs::systems::{gizmo_try_select, gizmo_update_position_with_constraint};
 use crate::ecs::world::{Entity, GlobalTransform, Parent, World};
-use thyllore_anim_core::{BoneId, Skeleton};
+use thyllore_anim_core::BoneId;
 use thyllore_math_core::screen_to_world_ray;
 
 pub fn run_input_phase(ctx: &mut EcsContext) -> Result<()> {
@@ -359,7 +359,7 @@ fn process_bone_selection(ctx: &mut EcsContext) -> Result<bool> {
     };
     let clicked_bone = apply_bone_selection_result(ctx, hit, click);
 
-    reveal_bone_in_hierarchy(ctx, &skeleton, clicked_bone);
+    reveal_bone_in_hierarchy(ctx, clicked_bone);
     sync_curve_editor_bone(ctx, clicked_bone);
 
     Ok(bone_hit)
@@ -840,18 +840,14 @@ fn sync_transform_gizmo(ctx: &mut EcsContext) {
     }
 }
 
-fn reveal_bone_in_hierarchy(
-    ctx: &mut EcsContext,
-    skeleton: &Skeleton,
-    clicked_bone: Option<BoneId>,
-) {
-    let Some(bone_id) = clicked_bone else {
+fn reveal_bone_in_hierarchy(ctx: &mut EcsContext, clicked_bone: Option<BoneId>) {
+    let Some(bone_entity) =
+        clicked_bone.and_then(|bone_id| displayed_bone_entity(ctx.world, bone_id))
+    else {
         return;
     };
 
-    let mut hierarchy = ctx.hierarchy_state_mut();
-    hierarchy.display_mode = HierarchyDisplayMode::Bones;
-    hierarchy_reveal_bone(&mut hierarchy, skeleton, bone_id);
+    hierarchy_reveal_bone(ctx.world, bone_entity);
 }
 
 fn sync_curve_editor_bone(ctx: &mut EcsContext, new_active_bone: Option<BoneId>) {

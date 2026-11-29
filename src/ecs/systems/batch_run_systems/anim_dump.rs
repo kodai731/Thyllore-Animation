@@ -8,8 +8,8 @@ use thyllore_anim_core::editable::{EditableAnimationClip, EditableKeyframe};
 use thyllore_anim_core::BoneId;
 
 use crate::ecs::component::{
-    scalar_channel_domains, scalar_channel_for_property, AnimationMeta, ClipSchedule,
-    ScalarChannelDomain,
+    scalar_channel_domains, scalar_channel_for_property, AnimationMeta, BoneEntity, ClipSchedule,
+    EditorDisplay, ScalarChannelDomain,
 };
 use crate::ecs::resource::{
     AnimationType, AvatarSetupState, ClipLibrary, HierarchyDisplayMode, HierarchyState,
@@ -174,7 +174,15 @@ fn hierarchy_dump(world: &World) -> Option<HierarchyJson> {
         HierarchyDisplayMode::Entities => "entities",
         HierarchyDisplayMode::Bones => "bones",
     };
-    let mut expanded_bone_ids: Vec<BoneId> = state.expanded_bone_ids.iter().copied().collect();
+    let mut expanded_bone_ids: Vec<BoneId> = world
+        .iter_components::<BoneEntity>()
+        .filter(|(entity, _)| {
+            world
+                .get_component::<EditorDisplay>(*entity)
+                .is_some_and(|display| display.expanded)
+        })
+        .map(|(_, bone)| bone.bone_id)
+        .collect();
     expanded_bone_ids.sort_unstable();
     let rows = query_hierarchy_tree(world, &state)
         .into_iter()

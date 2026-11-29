@@ -18,7 +18,6 @@ pub enum EntityIcon {
 pub struct EditorDisplay {
     pub icon: EntityIcon,
     pub expanded: bool,
-    pub hidden_in_hierarchy: bool,
 }
 
 impl EditorDisplay {
@@ -26,7 +25,6 @@ impl EditorDisplay {
         Self {
             icon,
             expanded: false,
-            hidden_in_hierarchy: false,
         }
     }
 

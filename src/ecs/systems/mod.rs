@@ -118,7 +118,8 @@ pub use billboard_systems::*;
 pub use bone_draw_set::*;
 pub use bone_entity_systems::{
     bone_model_transforms, bone_world_transforms, find_bone_entity, find_skeleton_owner,
-    rebuild_bone_entities, skeleton_owner_world_transform, write_bone_pose,
+    rebuild_bone_entities, renumber_expanded_bones, skeleton_owner_world_transform,
+    write_bone_pose,
 };
 pub use bone_gizmo_systems::*;
 pub use bone_selection_systems::*;

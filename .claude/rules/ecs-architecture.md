@@ -351,8 +351,12 @@ sends commands. When to use a hook and when a command is decided in `hierarchy.m
   subtree through the skeleton edit (`AssetEditCommand::RemoveBone`), never through generic entity removal.
   `rebuild_bone_entities` carries the selection over to the respawned entities, and a skeleton edit that
   renumbers bones calls `renumber_selected_bones` first.
-- Migration state (#272): bone entities are hidden from the hierarchy and must not be reparented or deleted
-  by generic entity code.
+- The hierarchy window shows one entity tree through two tabs (`query_hierarchy_tree`): the Entities tab leaves
+  out every skeleton root with its bones, the Bones tab starts at the root bones. A bone row is an entity row:
+  its expansion is the bone entity's `EditorDisplay.expanded`, which `rebuild_bone_entities` carries over and
+  `renumber_expanded_bones` moves when a skeleton edit renumbers bones. There is no bone row type, bone
+  expansion set or per-entity "hidden" flag.
+- Migration state (#272): bone entities must not be reparented or deleted by generic entity code.
 
 ## Reference Projects
 

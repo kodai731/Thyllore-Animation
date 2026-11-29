@@ -9,7 +9,8 @@ use crate::ecs::resource::{HierarchyDisplayMode, HierarchyState};
 use crate::ecs::systems::phases::event_dispatch::camera::CameraEvent;
 use crate::ecs::systems::phases::event_dispatch::hierarchy::HierarchyEvent;
 use crate::ecs::systems::{
-    query_bone_rows, query_hierarchy_tree, CameraMotion, TreeMove, TreeNavigation,
+    query_hierarchy_tree, query_skeleton_summaries, CameraMotion, HierarchyEntry, TreeMove,
+    TreeNavigation,
 };
 use crate::ecs::world::World;
 use crate::platform::ui::theme::{
@@ -117,7 +118,6 @@ fn draw_hierarchy_window(
     ui: &imgui::Ui,
     world: &World,
     state: &HierarchyState,
-    assets: &AssetStorage,
     layout: &LayoutSnapshot,
 ) {
     ui.window("Hierarchy")
@@ -140,7 +140,7 @@ fn draw_hierarchy_window(
                     build_entity_tree(ui, world, state);
                 }
                 HierarchyDisplayMode::Bones => {
-                    build_bone_tree(ui, world, state, assets);
+                    build_bone_tree(ui, world, state);
                 }
             }
 
@@ -215,111 +215,80 @@ fn resolve_tree_response(response: TreeRowResponse, ui: &imgui::Ui) -> RowClick 
 }
 
 fn build_entity_tree(ui: &imgui::Ui, world: &World, state: &HierarchyState) {
-    let entries = query_hierarchy_tree(world, state);
-
-    for entry in entries {
-        let spec = TreeRowSpec {
-            id: &entry.entity.to_string(),
-            label: &entry.name,
-            icon: &entity_icon(entry.icon).map(Icon::glyph).unwrap_or_default(),
-            depth: entry.depth,
-            has_children: entry.has_children,
-            expanded: entry.expanded,
-            selected: entry.selected,
-        };
-        let follow_scroll = state.scroll_to_selected && state.selected_entity == Some(entry.entity);
-        if follow_scroll {
-            world.send_command(HierarchyEvent::ScrollToSelectionDone);
-        }
-
-        let response = tree_row(ui, world, &spec);
-        if follow_scroll {
-            ui.set_scroll_here_y(0.5);
-        }
-
-        match resolve_tree_response(response, ui) {
-            RowClick::None => {}
-            RowClick::Select => world.send_command(HierarchyEvent::SelectEntity(entry.entity)),
-            RowClick::ToggleSelect => {
-                world.send_command(HierarchyEvent::ToggleEntitySelection(entry.entity))
-            }
-            RowClick::ToggleExpand => {
-                if entry.expanded {
-                    world.send_command(HierarchyEvent::CollapseEntity(entry.entity));
-                } else {
-                    world.send_command(HierarchyEvent::ExpandEntity(entry.entity));
-                }
-            }
-            RowClick::Activate => {
-                world.send_command(HierarchyEvent::SelectEntity(entry.entity));
-                world.send_command(CameraEvent::FrameSelection(CameraMotion::Eased));
-            }
-        }
+    for entry in query_hierarchy_tree(world, state) {
+        let icon = entity_icon(entry.icon).map(Icon::glyph).unwrap_or_default();
+        build_tree_row(ui, world, state, &entry, &icon);
     }
 }
 
-fn build_bone_tree(ui: &imgui::Ui, world: &World, state: &HierarchyState, assets: &AssetStorage) {
+const BONE_ROW_ICON: &str = "[B]";
+
+fn build_bone_tree(ui: &imgui::Ui, world: &World, state: &HierarchyState) {
     if let Some(bone_gizmo) = world.get_resource::<BoneGizmoData>() {
         build_bone_display_panel(ui, world, &bone_gizmo);
         ui.separator();
     }
 
-    let skeleton = match assets.skeletons.values().next() {
-        Some(skel_asset) => &skel_asset.skeleton,
-        None => {
-            ui.text("No skeleton loaded");
-            return;
-        }
-    };
-
-    if skeleton.bones.is_empty() {
-        ui.text("Skeleton has no bones");
+    let skeletons = query_skeleton_summaries(world);
+    if skeletons.is_empty() {
+        ui.text("No skeleton loaded");
         return;
     }
-
-    ui.text(&format!(
-        "Skeleton: {} ({} bones)",
-        skeleton.name,
-        skeleton.bones.len()
-    ));
+    for skeleton in &skeletons {
+        ui.text(&format!(
+            "Skeleton: {} ({} bones)",
+            skeleton.name, skeleton.bone_count
+        ));
+    }
     ui.separator();
 
-    for bone_row in query_bone_rows(world, skeleton, state) {
-        let spec = TreeRowSpec {
-            id: &format!("bone_{}", bone_row.bone_id),
-            label: &bone_row.name,
-            icon: "[B]",
-            depth: bone_row.depth,
-            has_children: bone_row.has_children,
-            expanded: bone_row.expanded,
-            selected: bone_row.selected,
-        };
-        let follow_scroll = state.scroll_to_selected && bone_row.selected;
-        if follow_scroll {
-            world.send_command(HierarchyEvent::ScrollToSelectionDone);
-        }
+    for entry in query_hierarchy_tree(world, state) {
+        build_tree_row(ui, world, state, &entry, BONE_ROW_ICON);
+    }
+}
 
-        let response = tree_row(ui, world, &spec);
-        if follow_scroll {
-            ui.set_scroll_here_y(0.5);
-        }
+fn build_tree_row(
+    ui: &imgui::Ui,
+    world: &World,
+    state: &HierarchyState,
+    entry: &HierarchyEntry,
+    icon: &str,
+) {
+    let spec = TreeRowSpec {
+        id: &entry.entity.to_string(),
+        label: &entry.name,
+        icon,
+        depth: entry.depth,
+        has_children: entry.has_children,
+        expanded: entry.expanded,
+        selected: entry.selected,
+    };
+    let follow_scroll = state.scroll_to_selected && state.selected_entity == Some(entry.entity);
+    if follow_scroll {
+        world.send_command(HierarchyEvent::ScrollToSelectionDone);
+    }
 
-        match resolve_tree_response(response, ui) {
-            RowClick::None => {}
-            RowClick::Select | RowClick::ToggleSelect => {
-                world.send_command(HierarchyEvent::SelectBone(bone_row.bone_id))
+    let response = tree_row(ui, world, &spec);
+    if follow_scroll {
+        ui.set_scroll_here_y(0.5);
+    }
+
+    match resolve_tree_response(response, ui) {
+        RowClick::None => {}
+        RowClick::Select => world.send_command(HierarchyEvent::SelectEntity(entry.entity)),
+        RowClick::ToggleSelect => {
+            world.send_command(HierarchyEvent::ToggleEntitySelection(entry.entity))
+        }
+        RowClick::ToggleExpand => {
+            if entry.expanded {
+                world.send_command(HierarchyEvent::CollapseEntity(entry.entity));
+            } else {
+                world.send_command(HierarchyEvent::ExpandEntity(entry.entity));
             }
-            RowClick::Activate => {
-                world.send_command(HierarchyEvent::SelectBone(bone_row.bone_id));
-                world.send_command(CameraEvent::FrameSelection(CameraMotion::Eased));
-            }
-            RowClick::ToggleExpand => {
-                if bone_row.expanded {
-                    world.send_command(HierarchyEvent::CollapseBone(bone_row.bone_id));
-                } else {
-                    world.send_command(HierarchyEvent::ExpandBone(bone_row.bone_id));
-                }
-            }
+        }
+        RowClick::Activate => {
+            world.send_command(HierarchyEvent::SelectEntity(entry.entity));
+            world.send_command(CameraEvent::FrameSelection(CameraMotion::Eased));
         }
     }
 }
@@ -442,15 +411,10 @@ fn handle_type_ahead(ui: &imgui::Ui, world: &World) {
     }
 }
 
-fn build_hierarchy_window(
-    ui: &imgui::Ui,
-    world: &World,
-    assets: &AssetStorage,
-    _: &GraphicsResources,
-) {
+fn build_hierarchy_window(ui: &imgui::Ui, world: &World, _: &AssetStorage, _: &GraphicsResources) {
     let hierarchy_state = world.resource::<HierarchyState>();
     let layout = world.resource::<LayoutSnapshot>();
-    draw_hierarchy_window(ui, world, &hierarchy_state, assets, &layout);
+    draw_hierarchy_window(ui, world, &hierarchy_state, &layout);
 }
 
 crate::ui_window!("hierarchy", Side, 1, build_hierarchy_window);

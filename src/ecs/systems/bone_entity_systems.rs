@@ -1,4 +1,5 @@
 use glam::Mat4;
+use thyllore_math_core::has_shear;
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::{BoneEntity, EditorDisplay, SkeletonBoneTable, SkeletonBones};
@@ -119,7 +120,20 @@ fn spawn_skeleton_bones(
     world.insert_component(owner, SkeletonBones { tables });
 }
 
+fn warn_about_sheared_skeleton_roots(skeletons: &[Skeleton]) {
+    for skeleton in skeletons {
+        if has_shear(&skeleton.root_transform) {
+            msg_warn!(
+                "Skeleton '{}' has a sheared root transform; its bones are posed without the shear",
+                skeleton.name
+            );
+        }
+    }
+}
+
 fn bone_entities_attach_loaded(world: &mut World, assets: &AssetStorage, loaded: &LoadedModel) {
+    warn_about_sheared_skeleton_roots(&loaded.load_result.skeletons);
+
     let skeleton_ids: Vec<SkeletonId> = loaded
         .load_result
         .skeletons

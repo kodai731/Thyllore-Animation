@@ -31,6 +31,23 @@ pub fn decompose(m: &Mat4) -> (Vec3, Quat, Vec3) {
 
 const COLLAPSED_AXIS_LENGTH: f32 = 1e-6;
 
+/// Axes that are not mutually perpendicular: translation, rotation and scale cannot represent the matrix.
+pub fn has_shear(matrix: &Mat4) -> bool {
+    let x_direction = matrix.x_axis.truncate().normalize_or_zero();
+    let y_direction = matrix.y_axis.truncate().normalize_or_zero();
+    let z_direction = matrix.z_axis.truncate().normalize_or_zero();
+
+    let largest_axis_cosine = x_direction
+        .dot(y_direction)
+        .abs()
+        .max(y_direction.dot(z_direction).abs())
+        .max(z_direction.dot(x_direction).abs());
+
+    largest_axis_cosine > PERPENDICULAR_AXIS_COSINE
+}
+
+const PERPENDICULAR_AXIS_COSINE: f32 = 1e-4;
+
 /// The length of each axis of a matrix: Blender's `Matrix.to_scale()`.
 pub fn axis_lengths(matrix: Mat4) -> Vec3 {
     Vec3::new(
@@ -117,6 +134,24 @@ mod tests {
         let (_, rotation, scale) = decompose(&mirrored);
         assert!(rotation.is_finite());
         assert!(scale.abs_diff_eq(Vec3::new(-1.0, 1.0, 1.0), 1e-6));
+    }
+
+    #[test]
+    fn a_rotated_non_uniform_scale_has_no_shear() {
+        let rotation = Quat::from_rotation_z(0.7);
+        let scaled = Mat4::from_scale_rotation_translation(
+            Vec3::new(1.0, 2.0, 0.5),
+            rotation,
+            Vec3::new(3.0, 0.0, 0.0),
+        );
+        assert!(!has_shear(&scaled));
+    }
+
+    #[test]
+    fn a_non_uniform_scale_above_a_rotation_has_shear() {
+        let parent = Mat4::from_scale(Vec3::new(1.0, 2.0, 1.0));
+        let child = Mat4::from_quat(Quat::from_rotation_z(0.7));
+        assert!(has_shear(&(parent * child)));
     }
 
     #[test]

@@ -3,9 +3,9 @@ use crate::ecs::component::EditorDisplay;
 use crate::ecs::resource::{HierarchyDisplayMode, HierarchyState};
 use crate::ecs::systems::{
     collapse_entity, collapse_or_ascend, expand_entity, expand_or_descend, hierarchy_collapse_bone,
-    hierarchy_expand_bone, hierarchy_is_bone_expanded, hierarchy_select, hierarchy_select_bone,
-    move_row, query_hierarchy_tree, sibling_rows, type_ahead_row, HierarchyEntry, TreeMove,
-    TreeRow, TreeStep,
+    hierarchy_expand_bone, hierarchy_is_bone_expanded, hierarchy_select, move_row,
+    query_hierarchy_tree, select_bone, selected_bones, sibling_rows, type_ahead_row,
+    HierarchyEntry, TreeMove, TreeRow, TreeStep,
 };
 use crate::ecs::world::{Children, Entity, World};
 use thyllore_anim_core::{BoneId, Skeleton};
@@ -46,10 +46,15 @@ pub struct BoneRow {
     pub selected: bool,
 }
 
-pub fn query_bone_rows(skeleton: &Skeleton, state: &HierarchyState) -> Vec<BoneRow> {
+pub fn query_bone_rows(world: &World, skeleton: &Skeleton, state: &HierarchyState) -> Vec<BoneRow> {
     let mut rows = Vec::with_capacity(skeleton.bones.len());
     for &root_id in &skeleton.root_bone_ids {
         collect_bone_rows(skeleton, state, root_id, 0, &mut rows);
+    }
+
+    let selected = selected_bones(world);
+    for row in &mut rows {
+        row.selected = selected.contains(&row.bone_id);
     }
     rows
 }
@@ -71,7 +76,7 @@ fn collect_bone_rows(
         depth,
         has_children: !bone.children.is_empty(),
         expanded,
-        selected: state.selected_bone_id == Some(bone_id),
+        selected: false,
     });
 
     if expanded {
@@ -277,15 +282,11 @@ fn navigate_bones(
     };
     let bone_rows = {
         let state = world.resource::<HierarchyState>();
-        query_bone_rows(skeleton, &state)
+        query_bone_rows(world, skeleton, &state)
     };
     let rows: Vec<TreeRow> = bone_rows.iter().map(bone_tree_row).collect();
-    let current = {
-        let state = world.resource::<HierarchyState>();
-        state
-            .selected_bone_id
-            .and_then(|bone_id| bone_rows.iter().position(|row| row.bone_id == bone_id))
-    };
+    let current = crate::ecs::systems::active_selected_bone(world)
+        .and_then(|bone_id| bone_rows.iter().position(|row| row.bone_id == bone_id));
 
     match navigation {
         TreeNavigation::Move(tree_move) | TreeNavigation::Extend(tree_move) => {
@@ -368,7 +369,7 @@ fn bone_tree_row(row: &BoneRow) -> TreeRow {
 
 fn select_bone_row(world: &World, rows: &[BoneRow], index: usize) -> TreeSelection {
     let bone_id = rows[index].bone_id;
-    hierarchy_select_bone(&mut world.resource_mut::<HierarchyState>(), bone_id);
+    select_bone(world, bone_id);
     TreeSelection::Bone(bone_id)
 }
 

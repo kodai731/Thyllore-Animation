@@ -4,15 +4,15 @@ use thyllore_model_core::{BoneRemap, SkinData, INFLUENCES_PER_VERTEX};
 use crate::asset::AssetStorage;
 use crate::ecs::component::{Constrained, ConstraintSet, SpringBoneSetup, WithSpringBone};
 use crate::ecs::resource::{
-    AvatarSetupState, BoneGizmoData, BoneSelectionState, ClipLibrary, CurveEditorState,
-    CurveEditorTarget, EditHistory, FbxModelCache, HierarchyState, SkeletonSnapshot, SkinSnapshot,
-    SpringBoneState, TimelineState,
+    AvatarSetupState, BoneGizmoData, ClipLibrary, CurveEditorState, CurveEditorTarget, EditHistory,
+    FbxModelCache, HierarchyState, SkeletonSnapshot, SkinSnapshot, SpringBoneState, TimelineState,
 };
 use crate::ecs::storage::Component;
 use crate::ecs::systems::avatar_setup_systems::{
     refresh_avatar_validation, skeleton_to_bone_inputs,
 };
 use crate::ecs::systems::humanoid_rig_systems::rebuild_humanoid_rig;
+use crate::ecs::systems::renumber_selected_bones;
 use crate::ecs::systems::spring_bone_edit_systems::reset_spring_bone_state;
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::SourceClipId;
@@ -276,15 +276,9 @@ pub(super) fn restore_skin_weights(skin: &mut SkinData, snapshot: &SkinSnapshot)
 /// Editor state that names a bone the restored skeleton does not have is cleared.
 fn drop_bone_state_beyond(world: &mut World, bone_count: BoneId) {
     let keep = |bone: BoneId| bone < bone_count;
+    renumber_selected_bones(world, |bone| Some(bone).filter(|&b| keep(b)));
     if let Some(mut hierarchy) = world.get_resource_mut::<HierarchyState>() {
-        hierarchy.selected_bone_id = hierarchy.selected_bone_id.filter(|&b| keep(b));
         hierarchy.expanded_bone_ids.retain(|&b| keep(b));
-    }
-    if let Some(mut selection) = world.get_resource_mut::<BoneSelectionState>() {
-        selection
-            .selected_bone_indices
-            .retain(|&b| keep(b as BoneId));
-        selection.active_bone_index = selection.active_bone_index.filter(|&b| keep(b as BoneId));
     }
     if let Some(mut timeline) = world.get_resource_mut::<TimelineState>() {
         timeline.expanded_tracks.retain(|&b| keep(b));
@@ -486,23 +480,13 @@ fn remap_constraint(constraint: &mut ConstraintType, remap: &BoneRemap) -> bool 
 }
 
 fn remap_editor_bone_state(world: &mut World, remap: &BoneRemap) {
+    renumber_selected_bones(world, |bone| remap.map(bone));
     if let Some(mut hierarchy) = world.get_resource_mut::<HierarchyState>() {
-        hierarchy.selected_bone_id = hierarchy.selected_bone_id.and_then(|b| remap.map(b));
         hierarchy.expanded_bone_ids = hierarchy
             .expanded_bone_ids
             .iter()
             .filter_map(|&b| remap.map(b))
             .collect();
-    }
-    if let Some(mut selection) = world.get_resource_mut::<BoneSelectionState>() {
-        selection.selected_bone_indices = selection
-            .selected_bone_indices
-            .iter()
-            .filter_map(|&b| remap.map(b as BoneId).map(|n| n as usize))
-            .collect();
-        selection.active_bone_index = selection
-            .active_bone_index
-            .and_then(|b| remap.map(b as BoneId).map(|n| n as usize));
     }
     if let Some(mut timeline) = world.get_resource_mut::<TimelineState>() {
         timeline.expanded_tracks = timeline

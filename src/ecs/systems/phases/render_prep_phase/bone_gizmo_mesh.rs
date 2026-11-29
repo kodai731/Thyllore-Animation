@@ -1,16 +1,16 @@
 use crate::asset::AssetStorage;
 use crate::ecs::component::{SpringBoneSetup, WithSpringBone};
-use crate::ecs::resource::BoneSelectionState;
 use crate::ecs::resource::Camera;
 use crate::ecs::resource::HierarchyState;
 use crate::ecs::resource::ProjectionData;
 use crate::ecs::resource::{BoneDisplayStyle, BoneGizmoData};
 use crate::ecs::systems::{
-    build_bone_line_mesh, build_box_bone_meshes_with_selection,
-    build_octahedral_bone_meshes_with_selection, build_sphere_bone_meshes_with_selection,
+    bone_highlight, chains_skinned_to_entity, compute_bone_draw_set, spring_chain_bone_indices,
+    BoneDrawSet,
 };
 use crate::ecs::systems::{
-    chains_skinned_to_entity, compute_bone_draw_set, spring_chain_bone_indices, BoneDrawSet,
+    build_bone_line_mesh, build_box_bone_meshes_with_selection,
+    build_octahedral_bone_meshes_with_selection, build_sphere_bone_meshes_with_selection,
 };
 use crate::ecs::world::World;
 use crate::ecs::FrameContext;
@@ -74,7 +74,7 @@ pub(super) unsafe fn update_bone_gizmo_mesh(ctx: &mut FrameContext) -> Result<()
         distance_scaling_factor,
     );
 
-    let selection = bone_selection_snapshot(ctx.world);
+    let selection = bone_highlight(ctx.world, &skeleton);
     let chain_bones = find_spring_bone_setup(ctx.world)
         .map(|setup| spring_chain_bone_indices(&setup))
         .unwrap_or_default();
@@ -130,13 +130,6 @@ pub(super) unsafe fn update_bone_gizmo_mesh(ctx: &mut FrameContext) -> Result<()
     }
 
     Ok(())
-}
-
-pub(super) fn bone_selection_snapshot(world: &World) -> BoneSelectionState {
-    world
-        .get_resource::<BoneSelectionState>()
-        .map(|selection| (*selection).clone())
-        .unwrap_or_default()
 }
 
 /// A selected skinned mesh (hair, skirt) shows the chains that move it, so the chains are found
@@ -262,7 +255,7 @@ unsafe fn update_octahedral_bone_mesh(
     mesh_scale: f32,
     draw_set: &BoneDrawSet,
 ) -> Result<()> {
-    let selection = bone_selection_snapshot(ctx.world);
+    let selection = bone_highlight(ctx.world, &skeleton);
 
     let (mut solid_mesh, mut wire_mesh) = {
         let bg = ctx.world.resource::<BoneGizmoData>();
@@ -309,7 +302,7 @@ unsafe fn update_box_bone_mesh(
     mesh_scale: f32,
     draw_set: &BoneDrawSet,
 ) -> Result<()> {
-    let selection = bone_selection_snapshot(ctx.world);
+    let selection = bone_highlight(ctx.world, &skeleton);
 
     let (mut solid_mesh, mut wire_mesh) = {
         let bg = ctx.world.resource::<BoneGizmoData>();
@@ -356,7 +349,7 @@ unsafe fn update_sphere_bone_mesh(
     mesh_scale: f32,
     draw_set: &BoneDrawSet,
 ) -> Result<()> {
-    let selection = bone_selection_snapshot(ctx.world);
+    let selection = bone_highlight(ctx.world, &skeleton);
 
     let (mut solid_mesh, mut wire_mesh) = {
         let bg = ctx.world.resource::<BoneGizmoData>();

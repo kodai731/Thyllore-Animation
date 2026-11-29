@@ -1,6 +1,5 @@
 use glam::{UVec4, Vec3, Vec4};
 
-use crate::ecs::resource::BoneSelectionState;
 use crate::ecs::resource::{HeatmapApplication, WeightHeatmapState};
 use thyllore_anim_core::{BoneId, SkinData};
 use thyllore_vulkan_core::data::Vertex;
@@ -10,10 +9,10 @@ use thyllore_vulkan_core::resource::MeshBuffer;
 pub fn update_weight_heatmap(
     graphics: &mut GraphicsResources,
     heatmap: &mut WeightHeatmapState,
-    selection: &BoneSelectionState,
+    active_bone: Option<BoneId>,
 ) -> Vec<usize> {
     let desired = if heatmap.enabled {
-        HeatmapApplication::Applied(selection.active_bone_index.map(|i| i as BoneId))
+        HeatmapApplication::Applied(active_bone)
     } else {
         HeatmapApplication::NotApplied
     };
@@ -279,12 +278,11 @@ mod tests {
     fn update_weight_heatmap_is_idempotent_when_state_unchanged() {
         let mut graphics = build_graphics_with_single_skinned_mesh(5);
         let mut heatmap = WeightHeatmapState::default();
-        let mut selection = BoneSelectionState::default();
         heatmap.enabled = true;
-        selection.active_bone_index = Some(5);
+        let selection = Some(5);
 
-        let first = update_weight_heatmap(&mut graphics, &mut heatmap, &selection);
-        let second = update_weight_heatmap(&mut graphics, &mut heatmap, &selection);
+        let first = update_weight_heatmap(&mut graphics, &mut heatmap, selection);
+        let second = update_weight_heatmap(&mut graphics, &mut heatmap, selection);
 
         assert_eq!(first.len(), 1);
         assert!(second.is_empty());
@@ -294,11 +292,10 @@ mod tests {
     fn update_weight_heatmap_applies_red_when_enabled_with_matching_bone() {
         let mut graphics = build_graphics_with_single_skinned_mesh(5);
         let mut heatmap = WeightHeatmapState::default();
-        let mut selection = BoneSelectionState::default();
         heatmap.enabled = true;
-        selection.active_bone_index = Some(5);
+        let selection = Some(5);
 
-        update_weight_heatmap(&mut graphics, &mut heatmap, &selection);
+        update_weight_heatmap(&mut graphics, &mut heatmap, selection);
 
         for vertex in &graphics.meshes[0].vertex_data.vertices {
             assert!((vertex.color[0] - 1.0).abs() < 1e-5);
@@ -313,14 +310,13 @@ mod tests {
     fn update_weight_heatmap_restores_base_colors_when_disabled() {
         let mut graphics = build_graphics_with_single_skinned_mesh(5);
         let mut heatmap = WeightHeatmapState::default();
-        let mut selection = BoneSelectionState::default();
+        let selection = Some(5);
 
         heatmap.enabled = true;
-        selection.active_bone_index = Some(5);
-        update_weight_heatmap(&mut graphics, &mut heatmap, &selection);
+        update_weight_heatmap(&mut graphics, &mut heatmap, selection);
 
         heatmap.enabled = false;
-        let changed = update_weight_heatmap(&mut graphics, &mut heatmap, &selection);
+        let changed = update_weight_heatmap(&mut graphics, &mut heatmap, selection);
 
         assert_eq!(changed.len(), 1);
         for vertex in &graphics.meshes[0].vertex_data.vertices {
@@ -334,10 +330,10 @@ mod tests {
     fn update_weight_heatmap_enabled_with_no_selection_restores_base_colors() {
         let mut graphics = build_graphics_with_single_skinned_mesh(5);
         let mut heatmap = WeightHeatmapState::default();
-        let selection = BoneSelectionState::default();
+        let selection = None;
         heatmap.enabled = true;
 
-        update_weight_heatmap(&mut graphics, &mut heatmap, &selection);
+        update_weight_heatmap(&mut graphics, &mut heatmap, selection);
 
         for vertex in &graphics.meshes[0].vertex_data.vertices {
             assert!((vertex.color[0] - 0.2).abs() < 1e-5);

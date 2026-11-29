@@ -284,7 +284,7 @@ fn build_bone_tree(ui: &imgui::Ui, world: &World, state: &HierarchyState, assets
     ));
     ui.separator();
 
-    for bone_row in query_bone_rows(skeleton, state) {
+    for bone_row in query_bone_rows(world, skeleton, state) {
         let spec = TreeRowSpec {
             id: &format!("bone_{}", bone_row.bone_id),
             label: &bone_row.name,
@@ -417,16 +417,8 @@ fn handle_tree_activation_keys(ui: &imgui::Ui, world: &World, state: &HierarchyS
     if !ui.is_key_pressed(Key::Delete) {
         return;
     }
-    match state.display_mode {
-        HierarchyDisplayMode::Entities if state.selected_entity.is_some() => {
-            world.send_command(HierarchyEvent::DeleteSelectedEntities);
-        }
-        HierarchyDisplayMode::Bones => {
-            if let Some(bone_id) = state.selected_bone_id {
-                world.send_command(HierarchyEvent::DeleteBone(bone_id));
-            }
-        }
-        HierarchyDisplayMode::Entities => {}
+    if state.selected_entity.is_some() {
+        world.send_command(HierarchyEvent::DeleteSelectedEntities);
     }
 }
 

@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 
 use crate::ecs::component::SpringBoneSetup;
-use crate::ecs::resource::{BoneDrawMode, BoneSelectionState};
+use crate::ecs::resource::BoneDrawMode;
+use crate::ecs::systems::BoneHighlight;
 use thyllore_anim_core::{BoneId, Skeleton};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -40,7 +41,7 @@ pub fn spring_chain_bone_indices(setup: &SpringBoneSetup) -> HashSet<usize> {
 pub fn compute_bone_draw_set(
     skeleton: &Skeleton,
     mode: BoneDrawMode,
-    selection: &BoneSelectionState,
+    selection: &BoneHighlight,
     excluded: &HashSet<usize>,
 ) -> BoneDrawSet {
     let in_mode = bones_in_mode(skeleton, mode, selection);
@@ -53,9 +54,9 @@ pub fn compute_bone_draw_set(
 fn bones_in_mode(
     skeleton: &Skeleton,
     mode: BoneDrawMode,
-    selection: &BoneSelectionState,
+    selection: &BoneHighlight,
 ) -> HashSet<usize> {
-    let selected = &selection.selected_bone_indices;
+    let selected = &selection.highlighted_bone_indices;
     match mode {
         BoneDrawMode::All => (0..skeleton.bones.len()).collect(),
         BoneDrawMode::None => HashSet::new(),
@@ -118,9 +119,9 @@ mod tests {
         skeleton
     }
 
-    fn selecting(indices: &[usize]) -> BoneSelectionState {
-        BoneSelectionState {
-            selected_bone_indices: indices.iter().copied().collect(),
+    fn selecting(indices: &[usize]) -> BoneHighlight {
+        BoneHighlight {
+            highlighted_bone_indices: indices.iter().copied().collect(),
             active_bone_index: indices.first().copied(),
         }
     }

@@ -4,10 +4,8 @@ use glam::{Mat4, Vec3, Vec4};
 use crate::asset::AssetStorage;
 use crate::ecs::component::{ColorVertex, LineMesh};
 use crate::ecs::resource::MeshAssets;
-use crate::ecs::resource::{
-    BoneGizmoData, BoneSelectionState, ConstraintGizmoData, SpringBoneGizmoData,
-};
-use crate::ecs::systems::BoneDrawSet;
+use crate::ecs::resource::{BoneGizmoData, ConstraintGizmoData, SpringBoneGizmoData};
+use crate::ecs::systems::{BoneDrawSet, BoneHighlight};
 use crate::ecs::world::World;
 use crate::hooks::model_load::LoadedModel;
 use thyllore_anim_core::Skeleton;
@@ -106,7 +104,7 @@ pub fn build_octahedral_bone_meshes(
     solid_mesh: &mut LineMesh,
     wire_mesh: &mut LineMesh,
 ) {
-    let default_selection = BoneSelectionState::default();
+    let default_selection = BoneHighlight::default();
     build_octahedral_bone_meshes_with_selection(
         skeleton,
         global_transforms,
@@ -125,7 +123,7 @@ pub fn build_octahedral_bone_meshes_with_selection(
     skeleton: &Skeleton,
     global_transforms: &[Mat4],
     bone_local_offsets: &[[f32; 3]],
-    selection: &BoneSelectionState,
+    selection: &BoneHighlight,
     visual_scale: f32,
     mesh_scale: f32,
     skeleton_for_display: Option<&Skeleton>,
@@ -210,12 +208,12 @@ pub fn build_octahedral_bone_meshes_with_selection(
     }
 }
 
-fn resolve_bone_colors(bone_index: usize, selection: &BoneSelectionState) -> ([f32; 3], [f32; 3]) {
+fn resolve_bone_colors(bone_index: usize, selection: &BoneHighlight) -> ([f32; 3], [f32; 3]) {
     if selection.active_bone_index == Some(bone_index) {
         return (BONE_ACTIVE_SOLID_COLOR, BONE_ACTIVE_WIRE_COLOR);
     }
 
-    if selection.selected_bone_indices.contains(&bone_index) {
+    if selection.highlighted_bone_indices.contains(&bone_index) {
         return (BONE_SELECTED_SOLID_COLOR, BONE_SELECTED_WIRE_COLOR);
     }
 
@@ -680,7 +678,7 @@ pub fn build_box_bone_meshes_with_selection(
     skeleton: &Skeleton,
     global_transforms: &[Mat4],
     bone_local_offsets: &[[f32; 3]],
-    selection: &BoneSelectionState,
+    selection: &BoneHighlight,
     visual_scale: f32,
     mesh_scale: f32,
     skeleton_for_display: Option<&Skeleton>,
@@ -816,7 +814,7 @@ pub fn build_sphere_bone_meshes_with_selection(
     skeleton: &Skeleton,
     global_transforms: &[Mat4],
     bone_local_offsets: &[[f32; 3]],
-    selection: &BoneSelectionState,
+    selection: &BoneHighlight,
     visual_scale: f32,
     mesh_scale: f32,
     skeleton_for_display: Option<&Skeleton>,

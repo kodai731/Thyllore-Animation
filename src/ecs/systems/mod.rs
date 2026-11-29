@@ -17,6 +17,7 @@ mod billboard_systems;
 mod bone_draw_set;
 mod bone_entity_systems;
 mod bone_gizmo_systems;
+mod bone_selection_systems;
 mod camera_systems;
 mod clip_delete_systems;
 mod clip_library_systems;
@@ -120,6 +121,7 @@ pub use bone_entity_systems::{
     rebuild_bone_entities, skeleton_owner_world_transform, write_bone_pose,
 };
 pub use bone_gizmo_systems::*;
+pub use bone_selection_systems::*;
 pub use camera_systems::*;
 pub use clip_delete_systems::*;
 pub use clip_library_systems::*;

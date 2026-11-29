@@ -1,6 +1,4 @@
-use super::bone_gizmo_mesh::{
-    any_bone_drawn, bone_selection_snapshot, chains_of_selected_mesh, find_spring_bone_setup,
-};
+use super::bone_gizmo_mesh::{any_bone_drawn, chains_of_selected_mesh, find_spring_bone_setup};
 use crate::ecs::resource::TransformGizmoData;
 use crate::ecs::resource::{
     BoneGizmoData, ConstraintGizmoData, SpringBoneGizmoData, SpringChainGizmoMode,
@@ -191,13 +189,13 @@ pub(super) unsafe fn update_spring_bone_gizmo_mesh(ctx: &mut FrameContext) -> Re
         return Ok(());
     };
 
-    let selection = bone_selection_snapshot(ctx.world);
+    let selection = crate::ecs::systems::bone_highlight(ctx.world, skeleton);
     let bones_drawn = any_bone_drawn(ctx.world);
     let mut chain_ids = if bones_drawn {
         chains_to_draw(
             &setup,
             skeleton,
-            &selection.selected_bone_indices,
+            &selection.highlighted_bone_indices,
             chain_mode,
         )
     } else {

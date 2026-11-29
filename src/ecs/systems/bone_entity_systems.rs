@@ -3,6 +3,7 @@ use thyllore_math_core::has_shear;
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::{BoneEntity, EditorDisplay, SkeletonBoneTable, SkeletonBones};
+use crate::ecs::systems::{restore_bone_selection, take_bone_selection};
 use crate::ecs::world::{Children, Entity, GlobalTransform, Name, Parent, Transform, World};
 use crate::hooks::model_load::LoadedModel;
 use thyllore_anim_core::{
@@ -165,7 +166,10 @@ fn despawn_bone_entities(world: &mut World, owner: Entity, skeleton_bones: &Skel
     }
 }
 
+/// Respawns the bone entities of every skeleton; a selected bone stays selected when its id still exists.
 pub fn rebuild_bone_entities(world: &mut World, assets: &AssetStorage) {
+    let carried_selection = take_bone_selection(world);
+
     let owners: Vec<(Entity, SkeletonBones)> = world
         .iter_components::<SkeletonBones>()
         .map(|(owner, skeleton_bones)| (owner, skeleton_bones.clone()))
@@ -181,6 +185,8 @@ pub fn rebuild_bone_entities(world: &mut World, assets: &AssetStorage) {
             .collect();
         spawn_skeleton_bones(world, assets, owner, &skeleton_ids);
     }
+
+    restore_bone_selection(world, carried_selection);
 }
 
 pub fn write_bone_pose(

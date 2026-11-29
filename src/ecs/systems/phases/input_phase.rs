@@ -18,10 +18,10 @@ use crate::ecs::resource::{
 use crate::ecs::systems::BoneDrawSet;
 use crate::ecs::systems::{
     apply_mesh_selection, camera_anchor_pivot_to_focus, camera_move_to_pose,
-    camera_pose_looking_at, edited_local_transform, find_bone_entity, fly_direction_is_active,
-    hierarchy_reveal_bone, local_transform_after_drag, select_bone_by_mesh_ray, select_bone_by_ray,
-    transform_edit_target, transform_gizmo_systems, write_edited_transform, CameraMotion,
-    GizmoDrag, TransformEditTarget,
+    camera_pose_looking_at, deselect_bones, edited_local_transform, fly_direction_is_active,
+    hierarchy_reveal_bone, local_transform_after_drag, select_bone, select_bone_by_mesh_ray,
+    select_bone_by_ray, toggle_bone_selection, transform_edit_target, transform_gizmo_systems,
+    write_edited_transform, CameraMotion, GizmoDrag, TransformEditTarget,
 };
 use crate::ecs::systems::{gizmo_try_select, gizmo_update_position_with_constraint};
 use crate::ecs::world::{Entity, GlobalTransform, Parent, World};
@@ -352,11 +352,15 @@ fn process_bone_selection(ctx: &mut EcsContext) -> Result<bool> {
 
     let bone_hit = hit.is_some();
 
-    let is_shift = ctx.world.resource::<KeyboardModifiers>().shift;
-    let new_active_bone = apply_bone_selection_result(ctx, &skeleton, hit, is_shift);
+    let click = if ctx.world.resource::<KeyboardModifiers>().shift {
+        BoneClick::Toggle
+    } else {
+        BoneClick::Replace
+    };
+    let clicked_bone = apply_bone_selection_result(ctx, hit, click);
 
-    sync_bone_selection_to_hierarchy(ctx, &skeleton, new_active_bone, is_shift);
-    sync_curve_editor_bone(ctx, new_active_bone);
+    reveal_bone_in_hierarchy(ctx, &skeleton, clicked_bone);
+    sync_curve_editor_bone(ctx, clicked_bone);
 
     Ok(bone_hit)
 }
@@ -399,71 +403,26 @@ fn compute_bone_pick_ray(ctx: &EcsContext) -> (Vec3, Vec3) {
     (ray_origin, ray_direction)
 }
 
+enum BoneClick {
+    Replace,
+    Toggle,
+}
+
 fn apply_bone_selection_result(
     ctx: &mut EcsContext,
-    skeleton: &thyllore_anim_core::Skeleton,
     hit: Option<(usize, f32)>,
-    is_shift: bool,
+    click: BoneClick,
 ) -> Option<BoneId> {
-    let mut selection = ctx.bone_selection_mut();
+    let hit_bone = hit.map(|(bone_index, _distance)| bone_index as BoneId);
 
-    match hit {
-        Some((bone_idx, _distance)) => {
-            let bone_id = bone_idx as BoneId;
-            let descendants = skeleton.collect_descendants(bone_id);
-
-            let bone_name = skeleton
-                .bones
-                .iter()
-                .find(|b| b.id as usize == bone_idx)
-                .map(|b| b.name.as_str())
-                .unwrap_or("unknown");
-
-            if is_shift {
-                if selection.selected_bone_indices.contains(&bone_idx) {
-                    selection.selected_bone_indices.remove(&bone_idx);
-                    for desc_id in &descendants {
-                        selection.selected_bone_indices.remove(&(*desc_id as usize));
-                    }
-                    if selection.active_bone_index == Some(bone_idx) {
-                        selection.active_bone_index =
-                            selection.selected_bone_indices.iter().copied().next();
-                    }
-                } else {
-                    selection.selected_bone_indices.insert(bone_idx);
-                    for desc_id in &descendants {
-                        selection.selected_bone_indices.insert(*desc_id as usize);
-                    }
-                    selection.active_bone_index = Some(bone_idx);
-                }
-            } else {
-                selection.selected_bone_indices.clear();
-                selection.selected_bone_indices.insert(bone_idx);
-                for desc_id in &descendants {
-                    selection.selected_bone_indices.insert(*desc_id as usize);
-                }
-                selection.active_bone_index = Some(bone_idx);
-            }
-
-            log!(
-                "Bone selected: [{}] '{}' (active={:?}, total={}, descendants={})",
-                bone_idx,
-                bone_name,
-                selection.active_bone_index,
-                selection.selected_bone_indices.len(),
-                descendants.len()
-            );
-
-            Some(bone_id)
-        }
-        None => {
-            if !is_shift {
-                selection.selected_bone_indices.clear();
-                selection.active_bone_index = None;
-            }
-            None
-        }
+    match (hit_bone, click) {
+        (Some(bone_id), BoneClick::Replace) => select_bone(ctx.world, bone_id),
+        (Some(bone_id), BoneClick::Toggle) => toggle_bone_selection(ctx.world, bone_id),
+        (None, BoneClick::Replace) => deselect_bones(ctx.world),
+        (None, BoneClick::Toggle) => {}
     }
+
+    hit_bone
 }
 
 fn request_mesh_selection(ctx: &mut EcsContext) {
@@ -817,15 +776,6 @@ fn apply_gizmo_drag(ctx: &mut EcsContext, target: Entity, dragged: DraggedGizmo)
     write_edited_transform(ctx.world, target, edited);
 }
 
-fn displayed_bone_entity(ctx: &EcsContext, bone_id: BoneId) -> Option<Entity> {
-    let skeleton_id = ctx
-        .world
-        .get_resource::<BoneGizmoData>()
-        .and_then(|bone_gizmo| bone_gizmo.cached_skeleton_id)?;
-
-    find_bone_entity(ctx.world, skeleton_id, bone_id)
-}
-
 /// A bone is drawn at its world position x the bone gizmo's mesh scale; every other entity at its world position.
 fn gizmo_display_scale(world: &World, target: Entity) -> f32 {
     if !world.has_component::<BoneEntity>(target) {
@@ -839,26 +789,21 @@ fn gizmo_display_scale(world: &World, target: Entity) -> f32 {
         .unwrap_or(1.0)
 }
 
-/// An active bone on a visible bone gizmo owns the transform gizmo; otherwise the selected entity does.
+/// The selected entity owns the transform gizmo; a bone only while the bone gizmo is visible.
 fn transform_gizmo_target(ctx: &EcsContext) -> Option<Entity> {
+    let selected_entity = ctx.hierarchy_state().selected_entity?;
+    if !ctx.world.has_component::<BoneEntity>(selected_entity) {
+        return Some(crate::ecs::systems::resolve_transform_entity(
+            ctx.world,
+            selected_entity,
+        ));
+    }
+
     let bone_gizmo_visible = ctx
         .world
         .get_resource::<BoneGizmoData>()
         .is_some_and(|bone_gizmo| bone_gizmo.visible);
-    let active_bone = ctx
-        .bone_selection()
-        .active_bone_index
-        .filter(|_| bone_gizmo_visible);
-
-    if let Some(bone_index) = active_bone {
-        return displayed_bone_entity(ctx, bone_index as BoneId);
-    }
-
-    let selected_entity = ctx.hierarchy_state().selected_entity?;
-    Some(crate::ecs::systems::resolve_transform_entity(
-        ctx.world,
-        selected_entity,
-    ))
+    bone_gizmo_visible.then_some(selected_entity)
 }
 
 fn sync_transform_gizmo(ctx: &mut EcsContext) {
@@ -895,20 +840,18 @@ fn sync_transform_gizmo(ctx: &mut EcsContext) {
     }
 }
 
-fn sync_bone_selection_to_hierarchy(
+fn reveal_bone_in_hierarchy(
     ctx: &mut EcsContext,
     skeleton: &Skeleton,
-    new_active_bone: Option<BoneId>,
-    is_shift: bool,
+    clicked_bone: Option<BoneId>,
 ) {
-    if let Some(bone_id) = new_active_bone {
-        let mut hierarchy = ctx.hierarchy_state_mut();
-        hierarchy.selected_bone_id = Some(bone_id);
-        hierarchy.display_mode = HierarchyDisplayMode::Bones;
-        hierarchy_reveal_bone(&mut hierarchy, skeleton, bone_id);
-    } else if !is_shift {
-        ctx.hierarchy_state_mut().selected_bone_id = None;
-    }
+    let Some(bone_id) = clicked_bone else {
+        return;
+    };
+
+    let mut hierarchy = ctx.hierarchy_state_mut();
+    hierarchy.display_mode = HierarchyDisplayMode::Bones;
+    hierarchy_reveal_bone(&mut hierarchy, skeleton, bone_id);
 }
 
 fn sync_curve_editor_bone(ctx: &mut EcsContext, new_active_bone: Option<BoneId>) {
@@ -1009,7 +952,6 @@ fn apply_camera_focus_pick(ctx: &EcsContext, readback: &mut ObjectIdReadback) {
 mod tests {
     use super::*;
     use crate::asset::AssetStorage;
-    use crate::ecs::resource::BoneSelectionState;
     use crate::ecs::resource::HierarchyState;
     use crate::ecs::systems::hierarchy_select;
     use crate::ecs::systems::scalar_clip_systems::test_support::spawn_probe;
@@ -1022,7 +964,6 @@ mod tests {
 
         world.insert_resource(TransformGizmoData::default());
         world.insert_resource(BoneGizmoData::default());
-        world.insert_resource(BoneSelectionState::default());
         let mut hierarchy = HierarchyState::default();
         hierarchy_select(&mut hierarchy, probe);
         world.insert_resource(hierarchy);

@@ -39,7 +39,6 @@ pub struct HierarchyState {
     pub type_ahead: TypeAheadBuffer,
 
     pub display_mode: HierarchyDisplayMode,
-    pub selected_bone_id: Option<BoneId>,
     pub expanded_bone_ids: HashSet<BoneId>,
 }
 

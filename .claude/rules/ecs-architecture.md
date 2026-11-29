@@ -345,6 +345,12 @@ sends commands. When to use a hook and when a command is decided in `hierarchy.m
   pending value in place of the curve sample, and setting a key or starting playback removes it.
   A bone the spring simulation writes is read-only (`TransformEditTarget::ReadOnly`): its edit is dropped and
   the transform gizmo is not shown for it.
+- A selected bone is a selected entity: `HierarchyState` holds the one selection and there is no bone selection
+  state. Readers that need a `BoneId` derive it (`active_selected_bone`, `selected_bones`); the bone gizmo's
+  highlight adds the descendants (`bone_highlight`). Only the clicked bone is selected; deleting it removes its
+  subtree through the skeleton edit (`AssetEditCommand::RemoveBone`), never through generic entity removal.
+  `rebuild_bone_entities` carries the selection over to the respawned entities, and a skeleton edit that
+  renumbers bones calls `renumber_selected_bones` first.
 - Migration state (#272): bone entities are hidden from the hierarchy and must not be reparented or deleted
   by generic entity code.
 

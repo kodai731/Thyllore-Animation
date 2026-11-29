@@ -189,7 +189,7 @@ fn hierarchy_dump(world: &World) -> Option<HierarchyJson> {
     Some(HierarchyJson {
         display_mode: display_mode.to_string(),
         selected_entity: state.selected_entity,
-        selected_bone_id: state.selected_bone_id,
+        selected_bone_id: crate::ecs::systems::active_selected_bone(world),
         expanded_bone_ids,
         scroll_to_selected: state.scroll_to_selected,
         rows,

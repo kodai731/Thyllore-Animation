@@ -152,10 +152,6 @@ pub fn hierarchy_is_selected(state: &HierarchyState, entity: Entity) -> bool {
     state.multi_selection.contains(&entity)
 }
 
-pub fn hierarchy_select_bone(state: &mut HierarchyState, bone_id: BoneId) {
-    state.selected_bone_id = Some(bone_id);
-}
-
 pub fn hierarchy_reveal_bone(state: &mut HierarchyState, skeleton: &Skeleton, bone_id: BoneId) {
     let mut ancestor = skeleton.get_bone(bone_id).and_then(|bone| bone.parent_id);
     while let Some(current) = ancestor {
@@ -164,10 +160,6 @@ pub fn hierarchy_reveal_bone(state: &mut HierarchyState, skeleton: &Skeleton, bo
     }
 
     state.scroll_to_selected = true;
-}
-
-pub fn hierarchy_deselect_bone(state: &mut HierarchyState) {
-    state.selected_bone_id = None;
 }
 
 pub fn hierarchy_expand_bone(state: &mut HierarchyState, bone_id: BoneId) {
@@ -278,7 +270,6 @@ mod tests {
         let skeleton = create_chain_skeleton();
         let mut state = HierarchyState::default();
 
-        hierarchy_select_bone(&mut state, 2);
         hierarchy_reveal_bone(&mut state, &skeleton, 2);
 
         assert!(state.expanded_bone_ids.contains(&0));

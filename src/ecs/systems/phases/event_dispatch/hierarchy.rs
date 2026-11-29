@@ -2,6 +2,7 @@ use glam::Vec3;
 
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
+use crate::ecs::resource::BoneGizmoData;
 use crate::ecs::resource::CurveEditorState;
 use crate::ecs::resource::HierarchyDisplayMode;
 use crate::ecs::resource::{
@@ -9,16 +10,15 @@ use crate::ecs::resource::{
     HierarchyState, TimelineState,
 };
 use crate::ecs::resource::{BoneDisplayStyle, BoneDrawMode};
-use crate::ecs::resource::{BoneGizmoData, BoneSelectionState};
 use crate::ecs::systems::{
-    collapse_entity, expand_entity, hierarchy_collapse_bone, hierarchy_deselect_all,
-    hierarchy_deselect_bone, hierarchy_expand_bone, hierarchy_reveal_bone, hierarchy_select,
-    hierarchy_select_bone, hierarchy_toggle_selection, navigate_hierarchy, rename_entity,
-    resolve_mesh_bone_id, resolve_transform_entity, update_entity_scale, update_entity_translation,
+    collapse_entity, deselect_bones, displayed_bone_id, expand_entity, hierarchy_collapse_bone,
+    hierarchy_deselect_all, hierarchy_expand_bone, hierarchy_reveal_bone, hierarchy_select,
+    hierarchy_toggle_selection, navigate_hierarchy, rename_entity, resolve_mesh_bone_id,
+    resolve_transform_entity, update_entity_scale, update_entity_translation,
     update_entity_visible, TreeNavigation, TreeSelection,
 };
 use crate::ecs::world::Visibility;
-use crate::ecs::world::{Children, Entity, Transform, World};
+use crate::ecs::world::{Children, Entity, Name, Parent, Transform, World};
 use glam::Quat;
 use thyllore_anim_core::BoneId;
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -66,37 +66,6 @@ pub enum HierarchyEvent {
 impl UiCommand for HierarchyEvent {
     fn apply(self: Box<Self>, world: &mut World, assets: &mut AssetStorage, _: &GraphicsResources) {
         dispatch_hierarchy_events(&[*self], world, assets);
-    }
-}
-
-fn select_bone(world: &mut World, assets: &AssetStorage, bone_id: BoneId) {
-    let descendants: Vec<usize> = assets
-        .skeletons
-        .values()
-        .next()
-        .map(|skel_asset| {
-            skel_asset
-                .skeleton
-                .collect_descendants(bone_id)
-                .into_iter()
-                .map(|id| id as usize)
-                .collect()
-        })
-        .unwrap_or_default();
-
-    {
-        let mut hierarchy_state = world.resource_mut::<HierarchyState>();
-        hierarchy_select_bone(&mut hierarchy_state, bone_id);
-    }
-
-    if let Some(mut selection) = world.get_resource_mut::<BoneSelectionState>() {
-        let bone_idx = bone_id as usize;
-        selection.selected_bone_indices.clear();
-        selection.selected_bone_indices.insert(bone_idx);
-        for desc_idx in descendants {
-            selection.selected_bone_indices.insert(desc_idx);
-        }
-        selection.active_bone_index = Some(bone_idx);
     }
 }
 
@@ -243,40 +212,67 @@ fn dispatch_hierarchy_entity_events(events: &[HierarchyEvent], world: &mut World
                 rename_entity(world, *entity, new_name.clone());
             }
 
-            HierarchyEvent::DeleteSelectedEntities => {
-                let hierarchy_state = world.resource::<HierarchyState>();
-                let selected = hierarchy_state.selected_entity;
-                let multi = hierarchy_state.multi_selection.clone();
-                drop(hierarchy_state);
-
-                let mut targets: Vec<Entity> = multi.into_iter().collect();
-                if let Some(entity) = selected {
-                    if !targets.contains(&entity) {
-                        targets.push(entity);
-                    }
-                }
-
-                let mut all_to_delete = Vec::new();
-                for entity in &targets {
-                    collect_entity_tree(world, *entity, &mut all_to_delete);
-                }
-
-                if !all_to_delete.is_empty() {
-                    let mut hierarchy_state = world.resource_mut::<HierarchyState>();
-                    hierarchy_state.selected_entity = None;
-                    hierarchy_state.multi_selection.clear();
-
-                    world.resource_mut::<EntityRemovalQueue>().push(
-                        EntityRemovalCommand::DeleteEntities {
-                            entities: all_to_delete,
-                        },
-                    );
-                }
-            }
+            HierarchyEvent::DeleteSelectedEntities => delete_selected_entities(world),
 
             _ => {}
         }
     }
+}
+
+/// A selected bone leaves through the skeleton edit, which takes its subtree; any other entity is removed with its children.
+fn delete_selected_entities(world: &mut World) {
+    let mut selected: Vec<Entity> = world
+        .resource::<HierarchyState>()
+        .multi_selection
+        .iter()
+        .copied()
+        .collect();
+    selected.sort_unstable();
+    let (bones, others): (Vec<Entity>, Vec<Entity>) = selected
+        .into_iter()
+        .partition(|&entity| displayed_bone_id(world, entity).is_some());
+
+    for bone_entity in topmost_entities(world, &bones) {
+        if let Some(name) = world.get_component::<Name>(bone_entity) {
+            let bone = name.0.clone();
+            world
+                .resource_mut::<AssetEditQueue>()
+                .push(AssetEditCommand::RemoveBone { bone });
+        }
+    }
+
+    let mut entities = Vec::new();
+    for entity in others {
+        collect_entity_tree(world, entity, &mut entities);
+    }
+    if entities.is_empty() {
+        return;
+    }
+    hierarchy_deselect_all(&mut world.resource_mut::<HierarchyState>());
+    world
+        .resource_mut::<EntityRemovalQueue>()
+        .push(EntityRemovalCommand::DeleteEntities { entities });
+}
+
+fn topmost_entities(world: &World, entities: &[Entity]) -> Vec<Entity> {
+    let has_listed_ancestor = |entity: Entity| {
+        let mut ancestor = world.get_component::<Parent>(entity).map(|parent| parent.0);
+        while let Some(current) = ancestor {
+            if entities.contains(&current) {
+                return true;
+            }
+            ancestor = world
+                .get_component::<Parent>(current)
+                .map(|parent| parent.0);
+        }
+        false
+    };
+
+    entities
+        .iter()
+        .copied()
+        .filter(|&entity| !has_listed_ancestor(entity))
+        .collect()
 }
 
 fn dispatch_hierarchy_bone_events(
@@ -287,11 +283,11 @@ fn dispatch_hierarchy_bone_events(
     for event in events {
         match event {
             HierarchyEvent::SelectBone(bone_id) => {
-                select_bone(world, assets, *bone_id);
+                crate::ecs::systems::select_bone(world, *bone_id);
             }
 
             HierarchyEvent::RevealBone(bone_id) => {
-                select_bone(world, assets, *bone_id);
+                crate::ecs::systems::select_bone(world, *bone_id);
                 let mut hierarchy_state = world.resource_mut::<HierarchyState>();
                 hierarchy_state.display_mode = HierarchyDisplayMode::Bones;
                 if let Some(skeleton_asset) = assets.skeletons.values().next() {
@@ -299,17 +295,7 @@ fn dispatch_hierarchy_bone_events(
                 }
             }
 
-            HierarchyEvent::DeselectBone => {
-                {
-                    let mut hierarchy_state = world.resource_mut::<HierarchyState>();
-                    hierarchy_deselect_bone(&mut hierarchy_state);
-                }
-
-                if let Some(mut selection) = world.get_resource_mut::<BoneSelectionState>() {
-                    selection.selected_bone_indices.clear();
-                    selection.active_bone_index = None;
-                }
-            }
+            HierarchyEvent::DeselectBone => deselect_bones(world),
 
             HierarchyEvent::ExpandBone(bone_id) => {
                 let mut hierarchy_state = world.resource_mut::<HierarchyState>();
@@ -418,5 +404,98 @@ fn collect_entity_tree(world: &World, entity: Entity, out: &mut Vec<Entity>) {
 
     for child in children {
         collect_entity_tree(world, child, out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ecs::component::BoneEntity;
+    use thyllore_anim_core::SkeletonId;
+
+    const SKELETON: SkeletonId = 3;
+
+    fn world_with_queues() -> World {
+        let mut world = World::new();
+        world.insert_resource(HierarchyState::default());
+        world.insert_resource(AssetEditQueue::default());
+        world.insert_resource(EntityRemovalQueue::default());
+        let mut bone_gizmo = BoneGizmoData::default();
+        bone_gizmo.cached_skeleton_id = Some(SKELETON);
+        world.insert_resource(bone_gizmo);
+        world
+    }
+
+    fn spawn_bone(
+        world: &mut World,
+        name: &str,
+        bone_id: BoneId,
+        parent: Option<Entity>,
+    ) -> Entity {
+        let entity = world.spawn();
+        world.insert_component(entity, Name(name.to_string()));
+        world.insert_component(
+            entity,
+            BoneEntity {
+                skeleton_id: SKELETON,
+                bone_id,
+            },
+        );
+        if let Some(parent) = parent {
+            world.insert_component(entity, Parent(parent));
+            world.add_child(parent, entity);
+        }
+        entity
+    }
+
+    fn removed_bone_names(world: &World) -> Vec<String> {
+        world
+            .resource_mut::<AssetEditQueue>()
+            .take()
+            .into_iter()
+            .filter_map(|command| match command {
+                AssetEditCommand::RemoveBone { bone } => Some(bone),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn deleting_selected_bones_removes_each_topmost_bone_through_the_skeleton_edit() {
+        let mut world = world_with_queues();
+        let arm = spawn_bone(&mut world, "Arm", 0, None);
+        let hand = spawn_bone(&mut world, "Hand", 1, Some(arm));
+        let leg = spawn_bone(&mut world, "Leg", 2, None);
+        {
+            let mut state = world.resource_mut::<HierarchyState>();
+            hierarchy_select(&mut state, arm);
+            hierarchy_toggle_selection(&mut state, hand);
+            hierarchy_toggle_selection(&mut state, leg);
+        }
+
+        delete_selected_entities(&mut world);
+
+        assert_eq!(removed_bone_names(&world), vec!["Arm", "Leg"]);
+        assert!(world.resource_mut::<EntityRemovalQueue>().take().is_empty());
+    }
+
+    #[test]
+    fn deleting_a_selected_entity_removes_it_with_its_children() {
+        let mut world = world_with_queues();
+        let parent = world.spawn();
+        let child = world.spawn();
+        world.insert_component(child, Parent(parent));
+        world.add_child(parent, child);
+        hierarchy_select(&mut world.resource_mut::<HierarchyState>(), parent);
+
+        delete_selected_entities(&mut world);
+
+        let removals = world.resource_mut::<EntityRemovalQueue>().take();
+        let [EntityRemovalCommand::DeleteEntities { entities }] = removals.as_slice() else {
+            panic!("expected one removal, got {removals:?}");
+        };
+        assert_eq!(entities, &vec![parent, child]);
+        assert!(removed_bone_names(&world).is_empty());
+        assert_eq!(world.resource::<HierarchyState>().selected_entity, None);
     }
 }

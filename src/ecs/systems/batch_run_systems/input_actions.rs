@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+
 use anyhow::{anyhow, Result};
 use imgui::{Key, MouseButton};
 
@@ -86,7 +88,7 @@ impl BatchAction for Drag {
         "drag"
     }
     fn apply(&self, world: &mut World) {
-        world.resource_mut::<InjectedInput>().pending_drag = Some(self.0);
+        world.resource_mut::<InjectedInput>().pending_drag = Some(self.0.clone());
     }
 }
 
@@ -158,16 +160,29 @@ fn click_parse(text: &str) -> Option<Result<Box<dyn BatchAction>>> {
     Some(parse_mouse_position(position).map(|p| Box::new(Click(p)) as Box<dyn BatchAction>))
 }
 
-/// `640,360>700,360`: press the left button at the first position, release it at the second.
+/// `640,360>700,360>700,400`: press the left button at the first position, visit one further position per frame, release after the last.
 fn drag_parse(text: &str) -> Option<Result<Box<dyn BatchAction>>> {
     let spec = text.strip_prefix(DRAG_PREFIX)?;
-    let Some((from, to)) = spec.split_once('>') else {
-        return Some(Err(anyhow!("drag '{spec}' must be <x>,<y>><x>,<y>")));
-    };
 
-    let drag = parse_mouse_position(from)
-        .and_then(|from| parse_mouse_position(to).map(|to| InjectedDrag { from, to }));
-    Some(drag.map(|drag| Box::new(Drag(drag)) as Box<dyn BatchAction>))
+    Some(parse_drag(spec).map(|drag| Box::new(Drag(drag)) as Box<dyn BatchAction>))
+}
+
+fn parse_drag(spec: &str) -> Result<InjectedDrag> {
+    let mut positions = spec
+        .split('>')
+        .map(parse_mouse_position)
+        .collect::<Result<VecDeque<_>>>()?;
+
+    let press_position = positions.pop_front();
+    match press_position {
+        Some(press_position) if !positions.is_empty() => Ok(InjectedDrag {
+            press_position,
+            later_positions: positions,
+        }),
+        _ => Err(anyhow!(
+            "drag '{spec}' must be <x>,<y>><x>,<y>[><x>,<y>...]"
+        )),
+    }
 }
 
 fn right_click_parse(text: &str) -> Option<Result<Box<dyn BatchAction>>> {
@@ -197,6 +212,19 @@ mod tests {
             press.keys_in_press_order(),
             vec![Key::ModCtrl, Key::ModShift, Key::Delete]
         );
+    }
+
+    #[test]
+    fn a_drag_presses_at_its_first_position_and_visits_the_rest_in_order() {
+        let drag = parse_drag("10,20>30,40>50,60").expect("valid drag");
+
+        assert_eq!(drag.press_position, [10.0, 20.0]);
+        assert_eq!(drag.later_positions, [[30.0, 40.0], [50.0, 60.0]]);
+    }
+
+    #[test]
+    fn a_drag_without_a_second_position_is_rejected() {
+        assert!(parse_drag("10,20").is_err());
     }
 
     #[test]

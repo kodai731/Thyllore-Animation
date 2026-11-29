@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+
 use imgui::{Key, MouseButton};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,18 +41,11 @@ pub struct InjectedClick {
     pub button: MouseButton,
 }
 
-/// One left-button drag a headless run makes between two window-space pixel positions.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// One left-button drag a headless run makes along window-space pixel positions, one position per frame.
+#[derive(Clone, Debug, PartialEq)]
 pub struct InjectedDrag {
-    pub from: [f32; 2],
-    pub to: [f32; 2],
-}
-
-/// Where an injected drag stands: it presses, moves on the next frame and releases on the one after.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum InjectedDragStage {
-    PressedAwaitingMove { to: [f32; 2] },
-    MovedAwaitingRelease,
+    pub press_position: [f32; 2],
+    pub later_positions: VecDeque<[f32; 2]>,
 }
 
 /// Keyboard, mouse and focus input queued by batch actions; the platform layer feeds it to imgui.
@@ -63,7 +58,7 @@ pub struct InjectedInput {
     pub pending_click: Option<InjectedClick>,
     pub held_click_button: Option<MouseButton>,
     pub pending_drag: Option<InjectedDrag>,
-    pub drag_stage: Option<InjectedDragStage>,
+    pub held_drag_positions: Option<VecDeque<[f32; 2]>>,
 }
 
 crate::startup_resource!(InjectedInput, Editor);

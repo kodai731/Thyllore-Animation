@@ -6,6 +6,7 @@ use crate::ecs::events::UiCommand;
 use crate::ecs::resource::{
     AssetEditCommand, AssetEditQueue, HierarchyDisplayMode, HierarchyState,
 };
+use crate::ecs::systems::phases::event_dispatch::constraint::ConstraintEvent;
 use crate::ecs::systems::phases::event_dispatch::edit_history::EditHistoryEvent;
 use crate::ecs::systems::phases::event_dispatch::hierarchy::HierarchyEvent;
 use crate::ecs::systems::phases::event_dispatch::timeline::TimelineEvent;
@@ -47,6 +48,18 @@ impl BatchAction for Redo {
     }
     fn apply(&self, world: &mut World) {
         world.send_command(EditHistoryEvent::Redo);
+    }
+}
+
+#[derive(Debug, Default)]
+struct CreateTestConstraints;
+
+impl BatchAction for CreateTestConstraints {
+    fn name(&self) -> &'static str {
+        "create_test_constraints"
+    }
+    fn apply(&self, world: &mut World) {
+        world.send_command(ConstraintEvent::CreateTestConstraints);
     }
 }
 
@@ -199,6 +212,10 @@ crate::batch_action!("set_bone_offset", set_bone_offset_parse);
 crate::batch_action!("set_bone_key", unit_action_parse::<SetBoneKey>);
 crate::batch_action!("undo", unit_action_parse::<Undo>);
 crate::batch_action!("redo", unit_action_parse::<Redo>);
+crate::batch_action!(
+    "create_test_constraints",
+    unit_action_parse::<CreateTestConstraints>
+);
 
 #[cfg(test)]
 mod tests {

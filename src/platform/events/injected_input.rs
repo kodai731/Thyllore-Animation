@@ -1,6 +1,6 @@
 use std::ffi::CStr;
 
-use crate::ecs::resource::{InjectedDragStage, InjectedInput, UiFocusState};
+use crate::ecs::resource::{InjectedInput, UiFocusState};
 use crate::ecs::world::World;
 
 /// Releases last frame's injected chords and presses the queued ones before imgui starts the frame.
@@ -41,22 +41,22 @@ fn feed_injected_mouse(io: &mut imgui::Io, injected: &mut InjectedInput) {
     feed_injected_drag(io, injected);
 }
 
+/// A held drag moves to its next position each frame and releases the button once none is left.
 fn feed_injected_drag(io: &mut imgui::Io, injected: &mut InjectedInput) {
-    match injected.drag_stage.take() {
-        Some(InjectedDragStage::PressedAwaitingMove { to }) => {
-            io.add_mouse_pos_event(to);
-            injected.drag_stage = Some(InjectedDragStage::MovedAwaitingRelease);
+    if let Some(mut positions) = injected.held_drag_positions.take() {
+        match positions.pop_front() {
+            Some(position) => {
+                io.add_mouse_pos_event(position);
+                injected.held_drag_positions = Some(positions);
+            }
+            None => io.add_mouse_button_event(imgui::MouseButton::Left, false),
         }
-        Some(InjectedDragStage::MovedAwaitingRelease) => {
-            io.add_mouse_button_event(imgui::MouseButton::Left, false);
-        }
-        None => {}
     }
 
     if let Some(drag) = injected.pending_drag.take() {
-        io.add_mouse_pos_event(drag.from);
+        io.add_mouse_pos_event(drag.press_position);
         io.add_mouse_button_event(imgui::MouseButton::Left, true);
-        injected.drag_stage = Some(InjectedDragStage::PressedAwaitingMove { to: drag.to });
+        injected.held_drag_positions = Some(drag.later_positions);
     }
 }
 

@@ -6,7 +6,7 @@ use crate::ecs::component::{Constrained, ConstraintSet, SpringBoneSetup, WithSpr
 use crate::ecs::resource::{
     AvatarSetupState, BoneGizmoData, BoneSelectionState, ClipLibrary, CurveEditorState,
     CurveEditorTarget, EditHistory, FbxModelCache, HierarchyState, SkeletonSnapshot, SkinSnapshot,
-    SpringBoneState, TimelineState, TransformGizmoData,
+    SpringBoneState, TimelineState,
 };
 use crate::ecs::storage::Component;
 use crate::ecs::systems::avatar_setup_systems::{
@@ -300,9 +300,6 @@ fn drop_bone_state_beyond(world: &mut World, bone_count: BoneId) {
             }
         }
     }
-    if let Some(mut gizmo) = world.get_resource_mut::<TransformGizmoData>() {
-        gizmo.target_bone_id = gizmo.target_bone_id.filter(|&b| keep(b));
-    }
 }
 
 /// Gives the removed subtree's weight to the parent it hung from and renumbers the surviving bones.
@@ -530,9 +527,6 @@ fn remap_editor_bone_state(world: &mut World, remap: &BoneRemap) {
         if let Some(CurveEditorTarget::Bone(bone)) = curve.selected_target {
             curve.selected_target = remap.map(bone).map(CurveEditorTarget::Bone);
         }
-    }
-    if let Some(mut gizmo) = world.get_resource_mut::<TransformGizmoData>() {
-        gizmo.target_bone_id = gizmo.target_bone_id.and_then(|b| remap.map(b));
     }
 }
 

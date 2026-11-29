@@ -46,12 +46,15 @@ pub fn write_edited_transform(world: &mut World, entity: Entity, edited: Transfo
     }
 }
 
-pub fn edit_transform(world: &mut World, entity: Entity, edit: impl FnOnce(&mut Transform)) {
-    let displayed = world
+pub fn edited_local_transform(world: &World, entity: Entity) -> Option<Transform> {
+    world
         .get_component::<PendingTransformEdit>(entity)
         .map(|pending| pending.0.clone())
-        .or_else(|| world.get_component::<Transform>(entity).cloned());
-    let Some(mut edited) = displayed else {
+        .or_else(|| world.get_component::<Transform>(entity).cloned())
+}
+
+pub fn edit_transform(world: &mut World, entity: Entity, edit: impl FnOnce(&mut Transform)) {
+    let Some(mut edited) = edited_local_transform(world, entity) else {
         return;
     };
 

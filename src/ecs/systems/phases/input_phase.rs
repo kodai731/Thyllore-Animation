@@ -3,6 +3,7 @@ use glam::{Quat, Vec2, Vec3};
 
 use glam::Mat4;
 
+use crate::ecs::component::BoneEntity;
 use crate::ecs::component::GizmoAxis;
 use crate::ecs::component::LineMesh;
 use crate::ecs::context::EcsContext;
@@ -17,13 +18,13 @@ use crate::ecs::resource::{
 use crate::ecs::systems::BoneDrawSet;
 use crate::ecs::systems::{
     apply_mesh_selection, camera_anchor_pivot_to_focus, camera_move_to_pose,
-    camera_pose_looking_at, edit_transform, find_bone_entity, fly_direction_is_active,
+    camera_pose_looking_at, edited_local_transform, find_bone_entity, fly_direction_is_active,
     hierarchy_reveal_bone, local_transform_after_drag, select_bone_by_mesh_ray, select_bone_by_ray,
     transform_edit_target, transform_gizmo_systems, write_edited_transform, CameraMotion,
     GizmoDrag, TransformEditTarget,
 };
 use crate::ecs::systems::{gizmo_try_select, gizmo_update_position_with_constraint};
-use crate::ecs::world::{Entity, GlobalTransform, Parent, Transform};
+use crate::ecs::world::{Entity, GlobalTransform, Parent, World};
 use thyllore_anim_core::{BoneId, Skeleton};
 use thyllore_math_core::screen_to_world_ray;
 
@@ -651,13 +652,9 @@ fn try_select_transform_gizmo_handle(ctx: &mut EcsContext, mouse_pos: Vec2) -> b
         line_render_info: tg.line_render_info,
         solid_render_info: tg.solid_render_info,
         drag_start_position: tg.drag_start_position,
-        drag_start_rotation: tg.drag_start_rotation,
-        drag_start_scale: tg.drag_start_scale,
-        drag_start_target_global: tg.drag_start_target_global,
+        drag_start_local: tg.drag_start_local.clone(),
         drag_plane_normal: tg.drag_plane_normal,
         drag_initial_hit: tg.drag_initial_hit,
-        drag_initial_angle: tg.drag_initial_angle,
-        target_bone_id: tg.target_bone_id,
         target_entity: tg.target_entity,
     };
     drop(tg);
@@ -696,18 +693,9 @@ fn try_select_transform_gizmo_handle(ctx: &mut EcsContext, mouse_pos: Vec2) -> b
     )
     .unwrap_or(gizmo_pos);
 
-    let entity_scale = {
-        let tg = ctx.transform_gizmo();
-        tg.target_entity
-            .and_then(|e| ctx.world.get_component::<Transform>(e).map(|t| t.scale))
-    };
-    let dragged_bone_global = {
-        let tg = ctx.transform_gizmo();
-        tg.target_bone_id
-            .and_then(|bone_id| displayed_bone_entity(ctx, bone_id))
-            .and_then(|bone_entity| ctx.world.get_component::<GlobalTransform>(bone_entity))
-            .map(|global| global.0)
-    };
+    let target_local = tg_clone_for_select
+        .target_entity
+        .and_then(|target| edited_local_transform(ctx.world, target));
 
     let mut tg = ctx.transform_gizmo_mut();
     tg.selectable.is_selected = true;
@@ -715,12 +703,8 @@ fn try_select_transform_gizmo_handle(ctx: &mut EcsContext, mouse_pos: Vec2) -> b
     tg.drag_start_position = tg.position.position;
     tg.drag_plane_normal = plane_normal;
     tg.drag_initial_hit = initial_hit;
-    if let Some(scale) = entity_scale {
-        tg.drag_start_scale = scale;
-    }
-    if let Some(world_from_bone) = dragged_bone_global {
-        tg.drag_start_target_global = world_from_bone;
-        tg.drag_start_scale = Vec3::ONE;
+    if let Some(local) = target_local {
+        tg.drag_start_local = local;
     }
 
     log!("TransformGizmo selected: handle={:?}", handle);
@@ -755,12 +739,11 @@ fn process_transform_gizmo_drag(ctx: &mut EcsContext, mouse_pos: Vec2) -> Result
     };
     drop(state);
 
-    match mode {
+    let tg = ctx.transform_gizmo();
+    let drag = match mode {
         TransformGizmoMode::Translate => {
-            let tg = ctx.transform_gizmo();
-            let tg_ref = &*tg;
-            let new_pos = transform_gizmo_systems::transform_gizmo_process_translate_drag(
-                tg_ref,
+            transform_gizmo_systems::transform_gizmo_process_translate_drag(
+                &tg,
                 mouse_pos,
                 camera_pos,
                 camera_dir,
@@ -769,75 +752,69 @@ fn process_transform_gizmo_drag(ctx: &mut EcsContext, mouse_pos: Vec2) -> Result
                 fov_y,
                 near_plane,
                 snap_translate,
-            );
-            drop(tg);
-
-            if let Some(pos) = new_pos {
-                let target_bone = ctx.transform_gizmo().target_bone_id;
-                let target_entity = ctx.transform_gizmo().target_entity;
-                ctx.transform_gizmo_mut().position.position = pos;
-
-                if let Some(bone_id) = target_bone {
-                    apply_bone_translation(ctx, bone_id, pos);
-                } else if let Some(entity) = target_entity {
-                    apply_entity_translation(ctx, entity, pos);
-                }
-            }
+            )
+            .map(DraggedGizmo::MovedToDisplayedPosition)
         }
-        TransformGizmoMode::Rotate => {
-            let tg = ctx.transform_gizmo();
-            let rotation = transform_gizmo_systems::transform_gizmo_process_rotate_drag(
-                &tg,
-                mouse_pos,
-                camera_pos,
-                camera_dir,
-                camera_up,
-                ctx.swapchain_extent,
-                fov_y,
-                near_plane,
-                snap_rotate,
-            );
-            let target_bone = tg.target_bone_id;
-            let target_entity = tg.target_entity;
-            drop(tg);
+        TransformGizmoMode::Rotate => transform_gizmo_systems::transform_gizmo_process_rotate_drag(
+            &tg,
+            mouse_pos,
+            camera_pos,
+            camera_dir,
+            camera_up,
+            ctx.swapchain_extent,
+            fov_y,
+            near_plane,
+            snap_rotate,
+        )
+        .map(DraggedGizmo::Rotated),
+        TransformGizmoMode::Scale => transform_gizmo_systems::transform_gizmo_process_scale_drag(
+            &tg,
+            mouse_pos,
+            camera_pos,
+            camera_dir,
+            camera_up,
+            ctx.swapchain_extent,
+            fov_y,
+            near_plane,
+            snap_scale,
+        )
+        .map(DraggedGizmo::Scaled),
+    };
+    let target = tg.target_entity;
+    drop(tg);
 
-            if let Some(rot) = rotation {
-                if let Some(bone_id) = target_bone {
-                    let gizmo_pos = ctx.transform_gizmo().position.position;
-                    apply_bone_rotation(ctx, bone_id, gizmo_pos, rot);
-                } else if let Some(entity) = target_entity {
-                    apply_entity_rotation(ctx, entity, rot);
-                }
-            }
-        }
-        TransformGizmoMode::Scale => {
-            let tg = ctx.transform_gizmo();
-            let new_scale = transform_gizmo_systems::transform_gizmo_process_scale_drag(
-                &tg,
-                mouse_pos,
-                camera_pos,
-                camera_dir,
-                camera_up,
-                ctx.swapchain_extent,
-                fov_y,
-                near_plane,
-                snap_scale,
-            );
-            let target_bone = tg.target_bone_id;
-            let target_entity = tg.target_entity;
-            drop(tg);
-
-            if let Some(scale) = new_scale {
-                if let Some(bone_id) = target_bone {
-                    apply_bone_scale(ctx, bone_id, scale);
-                } else if let Some(entity) = target_entity {
-                    apply_entity_scale(ctx, entity, scale);
-                }
-            }
-        }
+    if let (Some(target), Some(drag)) = (target, drag) {
+        apply_gizmo_drag(ctx, target, drag);
     }
 
     Ok(())
+}
+
+enum DraggedGizmo {
+    MovedToDisplayedPosition(Vec3),
+    Rotated(Quat),
+    Scaled(Vec3),
+}
+
+fn apply_gizmo_drag(ctx: &mut EcsContext, target: Entity, dragged: DraggedGizmo) {
+    let drag = match dragged {
+        DraggedGizmo::MovedToDisplayedPosition(displayed_position) => {
+            ctx.transform_gizmo_mut().position.position = displayed_position;
+            let display_scale = gizmo_display_scale(ctx.world, target);
+            GizmoDrag::MoveToWorldPosition(displayed_position / display_scale)
+        }
+        DraggedGizmo::Rotated(rotation) => GizmoDrag::RotateInWorld(rotation),
+        DraggedGizmo::Scaled(scale) => GizmoDrag::ScaleToLocal(scale),
+    };
+    let world_from_parent = ctx
+        .world
+        .get_component::<Parent>(target)
+        .and_then(|parent| ctx.world.get_component::<GlobalTransform>(parent.0))
+        .map_or(Mat4::IDENTITY, |global| global.0);
+    let local_at_drag_start = ctx.transform_gizmo().drag_start_local.clone();
+
+    let edited = local_transform_after_drag(&local_at_drag_start, world_from_parent, drag);
+    write_edited_transform(ctx.world, target, edited);
 }
 
 fn displayed_bone_entity(ctx: &EcsContext, bone_id: BoneId) -> Option<Entity> {
@@ -849,81 +826,41 @@ fn displayed_bone_entity(ctx: &EcsContext, bone_id: BoneId) -> Option<Entity> {
     find_bone_entity(ctx.world, skeleton_id, bone_id)
 }
 
-/// The bone gizmo is drawn at world position x mesh scale, so a displayed position maps back by the inverse.
-fn world_from_displayed_position(ctx: &EcsContext, displayed: Vec3) -> Vec3 {
-    let mesh_scale = ctx
-        .world
-        .get_resource::<BoneGizmoData>()
-        .map_or(1.0, |bone_gizmo| bone_gizmo.mesh_scale);
-
-    if mesh_scale.abs() > f32::EPSILON {
-        displayed / mesh_scale
-    } else {
-        displayed
+/// A bone is drawn at its world position x the bone gizmo's mesh scale; every other entity at its world position.
+fn gizmo_display_scale(world: &World, target: Entity) -> f32 {
+    if !world.has_component::<BoneEntity>(target) {
+        return 1.0;
     }
-}
 
-fn apply_bone_drag(ctx: &mut EcsContext, bone_id: BoneId, drag: GizmoDrag) {
-    let Some(bone_entity) = displayed_bone_entity(ctx, bone_id) else {
-        return;
-    };
-    let world_from_parent = ctx
-        .world
-        .get_component::<Parent>(bone_entity)
-        .and_then(|parent| ctx.world.get_component::<GlobalTransform>(parent.0))
-        .map_or(Mat4::IDENTITY, |global| global.0);
-    let world_from_bone_at_drag_start = ctx.transform_gizmo().drag_start_target_global;
-
-    let edited = local_transform_after_drag(world_from_bone_at_drag_start, world_from_parent, drag);
-    write_edited_transform(ctx.world, bone_entity, edited);
-}
-
-fn apply_bone_translation(ctx: &mut EcsContext, bone_id: BoneId, displayed_position: Vec3) {
-    let position = world_from_displayed_position(ctx, displayed_position);
-    apply_bone_drag(ctx, bone_id, GizmoDrag::MoveTo(position));
-}
-
-fn apply_bone_rotation(
-    ctx: &mut EcsContext,
-    bone_id: BoneId,
-    displayed_pivot: Vec3,
-    rotation: Quat,
-) {
-    let pivot = world_from_displayed_position(ctx, displayed_pivot);
-    apply_bone_drag(ctx, bone_id, GizmoDrag::Rotate { pivot, rotation });
-}
-
-fn apply_bone_scale(ctx: &mut EcsContext, bone_id: BoneId, scale: Vec3) {
-    apply_bone_drag(ctx, bone_id, GizmoDrag::Scale(scale));
-}
-
-/// The gizmo hands over a world position; a child entity stores it relative to its parent.
-fn apply_entity_translation(ctx: &mut EcsContext, entity: Entity, new_pos: Vec3) {
-    let parent_global = ctx
-        .world
-        .get_component::<Parent>(entity)
-        .and_then(|parent| ctx.world.get_component::<GlobalTransform>(parent.0))
-        .map(|global| global.0);
-    let local_pos = match parent_global.and_then(|global| global.try_inverse()) {
-        Some(inverse) => (inverse * new_pos.extend(1.0)).truncate(),
-        None => new_pos,
-    };
-    edit_transform(ctx.world, entity, |transform| {
-        transform.translation = local_pos
-    });
-}
-
-fn apply_entity_rotation(ctx: &mut EcsContext, entity: Entity, rotation: Quat) {
-    edit_transform(ctx.world, entity, |transform| {
-        transform.rotation = rotation * transform.rotation
-    });
-}
-
-fn apply_entity_scale(ctx: &mut EcsContext, entity: Entity, scale: Vec3) {
-    edit_transform(ctx.world, entity, |transform| transform.scale = scale);
+    world
+        .get_resource::<BoneGizmoData>()
+        .map(|bone_gizmo| bone_gizmo.mesh_scale)
+        .filter(|mesh_scale| mesh_scale.abs() > f32::EPSILON)
+        .unwrap_or(1.0)
 }
 
 /// An active bone on a visible bone gizmo owns the transform gizmo; otherwise the selected entity does.
+fn transform_gizmo_target(ctx: &EcsContext) -> Option<Entity> {
+    let bone_gizmo_visible = ctx
+        .world
+        .get_resource::<BoneGizmoData>()
+        .is_some_and(|bone_gizmo| bone_gizmo.visible);
+    let active_bone = ctx
+        .bone_selection()
+        .active_bone_index
+        .filter(|_| bone_gizmo_visible);
+
+    if let Some(bone_index) = active_bone {
+        return displayed_bone_entity(ctx, bone_index as BoneId);
+    }
+
+    let selected_entity = ctx.hierarchy_state().selected_entity?;
+    Some(crate::ecs::systems::resolve_transform_entity(
+        ctx.world,
+        selected_entity,
+    ))
+}
+
 fn sync_transform_gizmo(ctx: &mut EcsContext) {
     if !ctx.world.contains_resource::<TransformGizmoData>() {
         return;
@@ -933,80 +870,29 @@ fn sync_transform_gizmo(ctx: &mut EcsContext) {
         return;
     }
 
-    let active_bone = ctx.bone_selection().active_bone_index;
-    let bone_gizmo_visible = ctx
-        .world
-        .get_resource::<BoneGizmoData>()
-        .is_some_and(|bone_gizmo| bone_gizmo.visible);
-
-    if active_bone.is_some_and(|bone_index| bone_is_read_only(ctx, bone_index)) {
-        let mut tg = ctx.transform_gizmo_mut();
-        tg.visible = false;
-        tg.target_bone_id = None;
-        tg.target_entity = None;
-        return;
-    }
-
-    if active_bone.is_some() && bone_gizmo_visible {
-        let (transforms, offsets, mesh_scale) = {
-            let bone_gizmo = ctx.world.resource::<BoneGizmoData>();
-            (
-                crate::ecs::systems::displayed_bone_world_transforms(ctx.world),
-                bone_gizmo.bone_local_offsets.clone(),
-                bone_gizmo.mesh_scale,
-            )
-        };
-        let mut tg = ctx.transform_gizmo_mut();
-        transform_gizmo_systems::transform_gizmo_sync_to_bone(
-            &mut tg,
-            active_bone,
-            &transforms,
-            &offsets,
-            mesh_scale,
-        );
-        tg.target_entity = None;
-        return;
-    }
-
-    sync_transform_gizmo_to_entity(ctx);
-}
-
-fn bone_is_read_only(ctx: &EcsContext, bone_index: usize) -> bool {
-    displayed_bone_entity(ctx, bone_index as BoneId).is_some_and(|bone_entity| {
-        transform_edit_target(ctx.world, bone_entity) == TransformEditTarget::ReadOnly
-    })
-}
-
-fn sync_transform_gizmo_to_entity(ctx: &mut EcsContext) {
-    let selected_entity = ctx.hierarchy_state().selected_entity;
-
-    let Some(entity) = selected_entity else {
-        let mut tg = ctx.transform_gizmo_mut();
-        tg.visible = false;
-        tg.target_bone_id = None;
-        tg.target_entity = None;
-        return;
-    };
-
-    let transform_entity = crate::ecs::systems::resolve_transform_entity(ctx.world, entity);
-
-    let world_pos = ctx
-        .world
-        .get_component::<GlobalTransform>(transform_entity)
-        .map(|gt| {
-            let m = gt.0;
-            Vec3::new(m.col(3)[0], m.col(3)[1], m.col(3)[2])
-        });
-
-    let Some(pos) = world_pos else {
-        let mut tg = ctx.transform_gizmo_mut();
-        tg.visible = false;
-        tg.target_entity = None;
-        return;
-    };
+    let editable_target = transform_gizmo_target(ctx).filter(|&target| {
+        transform_edit_target(ctx.world, target) != TransformEditTarget::ReadOnly
+    });
+    let displayed_target = editable_target.and_then(|target| {
+        let world_from_target = ctx.world.get_component::<GlobalTransform>(target)?.0;
+        let display_scale = gizmo_display_scale(ctx.world, target);
+        Some((target, world_from_target.w_axis.truncate() * display_scale))
+    });
 
     let mut tg = ctx.transform_gizmo_mut();
-    transform_gizmo_systems::transform_gizmo_sync_to_entity(&mut tg, pos, transform_entity);
+    match displayed_target {
+        Some((target, displayed_position)) => {
+            transform_gizmo_systems::transform_gizmo_sync_to_entity(
+                &mut tg,
+                displayed_position,
+                target,
+            );
+        }
+        None => {
+            tg.visible = false;
+            tg.target_entity = None;
+        }
+    }
 }
 
 fn sync_bone_selection_to_hierarchy(

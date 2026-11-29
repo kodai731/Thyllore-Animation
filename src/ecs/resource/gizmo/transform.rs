@@ -1,8 +1,7 @@
-use glam::{Mat4, Quat, Vec3};
+use glam::Vec3;
 
 use crate::ecs::component::{GizmoDraggable, GizmoPosition, GizmoSelectable, LineMesh, RenderInfo};
-use crate::ecs::world::Entity;
-use thyllore_anim_core::BoneId;
+use crate::ecs::world::{Entity, Transform};
 
 pub use thyllore_render_core::TransformGizmoHandle;
 
@@ -19,13 +18,9 @@ pub struct TransformGizmoData {
     pub line_render_info: RenderInfo,
     pub solid_render_info: RenderInfo,
     pub drag_start_position: Vec3,
-    pub drag_start_rotation: Quat,
-    pub drag_start_scale: Vec3,
-    pub drag_start_target_global: Mat4,
+    pub drag_start_local: Transform,
     pub drag_plane_normal: Vec3,
     pub drag_initial_hit: Vec3,
-    pub drag_initial_angle: f32,
-    pub target_bone_id: Option<BoneId>,
     pub target_entity: Option<Entity>,
 }
 
@@ -43,13 +38,9 @@ impl Default for TransformGizmoData {
             line_render_info: RenderInfo::default(),
             solid_render_info: RenderInfo::default(),
             drag_start_position: Vec3::new(0.0, 0.0, 0.0),
-            drag_start_rotation: Quat::from_xyzw(0.0, 0.0, 0.0, 1.0),
-            drag_start_scale: Vec3::new(1.0, 1.0, 1.0),
-            drag_start_target_global: Mat4::IDENTITY,
+            drag_start_local: Transform::default(),
             drag_plane_normal: Vec3::new(0.0, 1.0, 0.0),
             drag_initial_hit: Vec3::new(0.0, 0.0, 0.0),
-            drag_initial_angle: 0.0,
-            target_bone_id: None,
             target_entity: None,
         }
     }

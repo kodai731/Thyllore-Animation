@@ -1,6 +1,7 @@
 use glam::Vec3;
 
 use crate::asset::AssetStorage;
+use crate::ecs::component::StructureLocked;
 use crate::ecs::events::UiCommand;
 use crate::ecs::resource::BoneGizmoData;
 use crate::ecs::resource::CurveEditorState;
@@ -211,7 +212,8 @@ fn dispatch_hierarchy_entity_events(events: &[HierarchyEvent], world: &mut World
     }
 }
 
-/// A selected bone leaves through the skeleton edit, which takes its subtree; any other entity is removed with its children.
+/// A selected bone leaves through the skeleton edit, which takes its subtree; any other entity is removed with
+/// its children, unless it is structure locked and no edit is known for it.
 fn delete_selected_entities(world: &mut World) {
     let mut selected: Vec<Entity> = world
         .resource::<HierarchyState>()
@@ -233,8 +235,18 @@ fn delete_selected_entities(world: &mut World) {
         }
     }
 
+    let (locked, removable): (Vec<Entity>, Vec<Entity>) = others
+        .into_iter()
+        .partition(|&entity| world.has_component::<StructureLocked>(entity));
+    if !locked.is_empty() {
+        msg_warn!(
+            "{} selected entities belong to an asset's structure and were not deleted",
+            locked.len()
+        );
+    }
+
     let mut entities = Vec::new();
-    for entity in others {
+    for entity in removable {
         collect_entity_tree(world, entity, &mut entities);
     }
     if entities.is_empty() {
@@ -604,6 +616,29 @@ mod tests {
         queue_bone_reparent(&mut world, hand, mesh);
 
         assert!(reparented_bones(&world).is_empty());
+    }
+
+    #[test]
+    fn deleting_a_structure_locked_entity_without_an_edit_leaves_it_alone() {
+        let mut world = world_with_queues();
+        let arm = spawn_bone(&mut world, "Arm", 0, None);
+        let skeleton_root = spawn_skeleton_root(&mut world, &[arm]);
+        world.insert_component(skeleton_root, StructureLocked);
+        let prop = world.spawn();
+        {
+            let mut state = world.resource_mut::<HierarchyState>();
+            hierarchy_select(&mut state, skeleton_root);
+            hierarchy_toggle_selection(&mut state, prop);
+        }
+
+        delete_selected_entities(&mut world);
+
+        assert!(removed_bone_names(&world).is_empty());
+        let removals = world.resource_mut::<EntityRemovalQueue>().take();
+        let [EntityRemovalCommand::DeleteEntities { entities }] = removals.as_slice() else {
+            panic!("expected one removal, got {removals:?}");
+        };
+        assert_eq!(entities, &vec![prop]);
     }
 
     #[test]

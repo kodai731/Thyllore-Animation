@@ -366,7 +366,11 @@ sends commands. When to use a hook and when a command is decided in `hierarchy.m
   and the bones are renumbered only when the parent-before-child order needs it (skins and every bone
   reference follow the `BoneRemap`). The Bones tab sends it from a row drag (`HierarchyEvent::ReparentBone`);
   dragging a selected bone moves every topmost selected bone.
-- Migration state (#272): bone entities must not be reparented or deleted by generic entity code.
+- Bone entities and skeleton roots carry `StructureLocked`: their existence and parent mirror the `Skeleton`
+  asset. Generic entity code (selection delete, any future entity reparent) checks the marker and never deletes
+  or reparents such an entity by itself; it leaves with its owner (deleting the model entity takes the tree)
+  or through the asset edit (`RemoveBone`, `ReparentBone`, `rebuild_bone_entities`). An entity that mirrors
+  another asset's structure takes the same marker instead of a new check in the generic code.
 
 ## Reference Projects
 

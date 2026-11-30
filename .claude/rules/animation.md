@@ -143,8 +143,8 @@ final_vertex_position = global_transform * local_vertex_position * scale_factor
 
 The skeleton asset holds the bone structure (`Skeleton.bones`, identified by `BoneId`); each loaded bone is an
 entity reached through `SkeletonBones`; see `ecs-architecture.md` for the asset / entity split and the
-migration state. The editable
-(keyframe) domain is `crates/thyllore-anim-core/src/editable/` with the `components/` + `systems/` split.
+rules of bone entities. The editable (keyframe) domain is `crates/thyllore-anim-core/src/editable/` with the
+`components/` + `systems/` split.
 
 ## Reference Links
 

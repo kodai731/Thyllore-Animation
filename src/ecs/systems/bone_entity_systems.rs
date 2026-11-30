@@ -3,7 +3,7 @@ use thyllore_math_core::has_shear;
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::{
-    BoneEntity, BoneGizmoVisible, EditorDisplay, SkeletonBoneTable, SkeletonBones,
+    BoneEntity, BoneGizmoVisible, EditorDisplay, SkeletonBoneTable, SkeletonBones, StructureLocked,
 };
 use crate::ecs::systems::{
     collapse_entity, expand_entity, restore_bone_selection, take_bone_selection,
@@ -33,6 +33,7 @@ fn spawn_skeleton_root(
     let root = world.spawn();
 
     world.insert_component(root, Name(skeleton.name.clone()));
+    world.insert_component(root, StructureLocked);
 
     world.insert_component(
         root,
@@ -80,6 +81,7 @@ fn spawn_bone_entities(world: &mut World, owner: Entity, skeleton: &Skeleton) ->
             },
         );
 
+        world.insert_component(entity, StructureLocked);
         world.insert_component(entity, EditorDisplay::default());
         world.insert_component(entity, BoneGizmoVisible::default());
 
@@ -382,6 +384,19 @@ mod tests {
             mid_entity,
             "tip bone's parent should be mid's entity"
         );
+    }
+
+    #[test]
+    fn spawned_bones_and_their_skeleton_root_are_structure_locked() {
+        let mut world = World::new();
+        let owner = world.spawn();
+
+        let table = spawn_bone_entities(&mut world, owner, &make_skeleton(2));
+
+        for entity in table.entities.iter().copied().chain([table.root]) {
+            assert!(world.has_component::<StructureLocked>(entity));
+        }
+        assert!(!world.has_component::<StructureLocked>(owner));
     }
 
     #[test]

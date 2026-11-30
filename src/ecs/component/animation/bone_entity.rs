@@ -1,10 +1,20 @@
-use crate::ecs::world::Entity;
+use crate::ecs::world::{Entity, Visibility};
 use thyllore_anim_core::{BoneId, SkeletonId};
 
 #[derive(Clone, Debug)]
 pub struct BoneEntity {
     pub skeleton_id: SkeletonId,
     pub bone_id: BoneId,
+}
+
+/// Whether the bone gizmo shows the bone; derived every frame, never a user value like `Visible`.
+#[derive(Clone, Debug)]
+pub struct BoneGizmoVisible(pub Visibility);
+
+impl Default for BoneGizmoVisible {
+    fn default() -> Self {
+        Self(Visibility::Shown)
+    }
 }
 
 #[derive(Clone, Debug)]

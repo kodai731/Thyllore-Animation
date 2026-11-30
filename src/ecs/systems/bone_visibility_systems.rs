@@ -1,9 +1,9 @@
 use std::collections::HashSet;
 
-use crate::ecs::component::{SkeletonBones, SpringBoneSetup};
+use crate::ecs::component::{BoneGizmoVisible, SkeletonBones, SpringBoneSetup};
 use crate::ecs::resource::{BoneDrawMode, BoneGizmoData};
 use crate::ecs::systems::{find_skeleton_owner, BoneHighlight};
-use crate::ecs::world::{Entity, Visibility, Visible, World};
+use crate::ecs::world::{Entity, Visibility, World};
 use thyllore_anim_core::{BoneId, Skeleton, SkeletonId};
 
 fn bone_entities(world: &World, skeleton_id: SkeletonId) -> Vec<Entity> {
@@ -14,15 +14,15 @@ fn bone_entities(world: &World, skeleton_id: SkeletonId) -> Vec<Entity> {
         .unwrap_or_default()
 }
 
-/// Writes whether each bone is shown to the `Visible` of its entity; `is_shown` takes the bone index.
+/// Writes whether each bone is shown to the `BoneGizmoVisible` of its entity; `is_shown` takes the bone index.
 pub fn write_bone_visibility(
     world: &mut World,
     skeleton_id: SkeletonId,
     is_shown: impl Fn(usize) -> bool,
 ) {
     for (bone_index, entity) in bone_entities(world, skeleton_id).into_iter().enumerate() {
-        if let Some(visible) = world.get_component_mut::<Visible>(entity) {
-            visible.0 = Visibility::from(is_shown(bone_index));
+        if let Some(gizmo_visible) = world.get_component_mut::<BoneGizmoVisible>(entity) {
+            gizmo_visible.0 = Visibility::from(is_shown(bone_index));
         }
     }
 }
@@ -40,8 +40,8 @@ pub fn displayed_bone_visibility(world: &World) -> Vec<bool> {
         .into_iter()
         .map(|entity| {
             world
-                .get_component::<Visible>(entity)
-                .is_none_or(|visible| visible.0.is_visible())
+                .get_component::<BoneGizmoVisible>(entity)
+                .is_none_or(|gizmo_visible| gizmo_visible.0.is_visible())
         })
         .collect()
 }
@@ -195,7 +195,7 @@ mod tests {
         let entities: Vec<Entity> = (0..bone_count)
             .map(|_| {
                 let entity = world.spawn();
-                world.insert_component(entity, Visible::default());
+                world.insert_component(entity, BoneGizmoVisible::default());
                 entity
             })
             .collect();
@@ -217,14 +217,16 @@ mod tests {
     }
 
     #[test]
-    fn written_visibility_is_the_visible_component_of_each_bone_entity() {
+    fn written_visibility_is_the_gizmo_component_of_each_bone_entity() {
         let mut world = World::new();
         let entities = spawn_displayed_bones(&mut world, 3);
 
         write_bone_visibility(&mut world, 0, |bone_index| bone_index != 1);
 
         assert_eq!(displayed_bone_visibility(&world), [true, false, true]);
-        let hidden = world.get_component::<Visible>(entities[1]).unwrap();
+        let hidden = world
+            .get_component::<BoneGizmoVisible>(entities[1])
+            .unwrap();
         assert!(!hidden.0.is_visible());
     }
 }

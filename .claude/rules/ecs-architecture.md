@@ -356,10 +356,11 @@ sends commands. When to use a hook and when a command is decided in `hierarchy.m
   its expansion is the bone entity's `EditorDisplay.expanded`, which `rebuild_bone_entities` carries over and
   `renumber_expanded_bones` moves when a skeleton edit renumbers bones. There is no bone row type, bone
   expansion set or per-entity "hidden" flag.
-- Whether the bone gizmo shows a bone is the bone entity's `Visible`. Render prep derives it every frame from
-  the draw mode, the highlight and the spring chain bones (`compute_shown_bones`, `write_bone_visibility`); the
-  gizmo meshes, the bone pick and the spring gizmo read it back (`displayed_bone_visibility`). There is no
-  per-bone flag list in `BoneGizmoData`.
+- Whether the bone gizmo shows a bone is the bone entity's `BoneGizmoVisible`. Render prep derives it every
+  frame from the draw mode, the highlight and the spring chain bones (`compute_shown_bones`,
+  `write_bone_visibility`); the gizmo meshes, the bone pick and the spring gizmo read it back
+  (`displayed_bone_visibility`). There is no per-bone flag list in `BoneGizmoData`. `Visible` stays a user
+  value: no system derives it, so a bone entity does not carry one for the gizmo.
 - Migration state (#272): bone entities must not be reparented or deleted by generic entity code.
 
 ## Reference Projects

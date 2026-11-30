@@ -2,13 +2,13 @@ use glam::Mat4;
 use thyllore_math_core::has_shear;
 
 use crate::asset::AssetStorage;
-use crate::ecs::component::{BoneEntity, EditorDisplay, SkeletonBoneTable, SkeletonBones};
+use crate::ecs::component::{
+    BoneEntity, BoneGizmoVisible, EditorDisplay, SkeletonBoneTable, SkeletonBones,
+};
 use crate::ecs::systems::{
     collapse_entity, expand_entity, restore_bone_selection, take_bone_selection,
 };
-use crate::ecs::world::{
-    Children, Entity, GlobalTransform, Name, Parent, Transform, Visible, World,
-};
+use crate::ecs::world::{Children, Entity, GlobalTransform, Name, Parent, Transform, World};
 use crate::hooks::model_load::LoadedModel;
 use thyllore_anim_core::{
     compute_pose_global_transforms, create_pose_from_rest, decompose_transform, BoneId,
@@ -81,7 +81,7 @@ fn spawn_bone_entities(world: &mut World, owner: Entity, skeleton: &Skeleton) ->
         );
 
         world.insert_component(entity, EditorDisplay::default());
-        world.insert_component(entity, Visible::default());
+        world.insert_component(entity, BoneGizmoVisible::default());
 
         world.insert_component(entity, bone_transform(local_pose));
         world.insert_component(entity, GlobalTransform(owner_global * *rest_global));

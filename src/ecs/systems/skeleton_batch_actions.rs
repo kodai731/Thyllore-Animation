@@ -137,6 +137,31 @@ fn remove_bone_parse(text: &str) -> Option<Result<Box<dyn BatchAction>>> {
     }))
 }
 
+const REPARENT_BONE_USAGE: &str =
+    "reparent_bone expects reparent_bone=<name>,<parent> or reparent_bone=<name> for the skeleton root";
+
+fn reparent_bone_parse(text: &str) -> Option<Result<Box<dyn BatchAction>>> {
+    let spec = text.strip_prefix("reparent_bone=")?;
+    let (bone, parent) = match spec.split_once(',') {
+        Some((bone, parent)) => (bone, Some(parent)),
+        None => (spec, None),
+    };
+    let command = (|| -> Result<AssetEditCommand> {
+        Ok(AssetEditCommand::ReparentBone {
+            bone: non_empty(bone, REPARENT_BONE_USAGE)?,
+            parent: parent
+                .map(|name| non_empty(name, REPARENT_BONE_USAGE))
+                .transpose()?,
+        })
+    })();
+    Some(command.map(|command| {
+        Box::new(QueuedSkeletonEdit {
+            name: "reparent_bone",
+            command,
+        }) as Box<dyn BatchAction>
+    }))
+}
+
 const SET_BONE_OFFSET_USAGE: &str = "set_bone_offset expects set_bone_offset=<name>,<x>,<y>,<z>";
 
 fn set_bone_offset_parse(text: &str) -> Option<Result<Box<dyn BatchAction>>> {
@@ -208,6 +233,7 @@ fn select_bone_parse(text: &str) -> Option<Result<Box<dyn BatchAction>>> {
 crate::batch_action!("add_bone", add_bone_parse);
 crate::batch_action!("select_bone", select_bone_parse);
 crate::batch_action!("remove_bone", remove_bone_parse);
+crate::batch_action!("reparent_bone", reparent_bone_parse);
 crate::batch_action!("set_bone_offset", set_bone_offset_parse);
 crate::batch_action!("set_bone_key", unit_action_parse::<SetBoneKey>);
 crate::batch_action!("undo", unit_action_parse::<Undo>);
@@ -236,10 +262,13 @@ mod tests {
             "add_bone=,hair_root,0,0.1,0",
             "add_bone=Head,hair_root,0,nan,0",
             "remove_bone= ",
+            "reparent_bone= ",
+            "reparent_bone=Head, ",
             "set_bone_offset=Head,1,2",
         ] {
             let parsed = add_bone_parse(spec)
                 .or_else(|| remove_bone_parse(spec))
+                .or_else(|| reparent_bone_parse(spec))
                 .or_else(|| set_bone_offset_parse(spec))
                 .expect("prefix matches");
             assert!(parsed.is_err(), "{spec}");
@@ -255,6 +284,12 @@ mod tests {
                 .name(),
             "remove_bone"
         );
+        for spec in ["reparent_bone=hair_00_01,Head", "reparent_bone=hair_00_01"] {
+            assert_eq!(
+                reparent_bone_parse(spec).unwrap().unwrap().name(),
+                "reparent_bone"
+            );
+        }
         assert_eq!(
             set_bone_offset_parse("set_bone_offset=hair_00_01,0,-5,0")
                 .unwrap()

@@ -81,6 +81,11 @@ pub enum AssetEditCommand {
     RemoveBone {
         bone: String,
     },
+    /// `parent` is a bone of the same skeleton, or `None` for the skeleton root.
+    ReparentBone {
+        bone: String,
+        parent: Option<String>,
+    },
     SetBoneOffset {
         bone: String,
         local_offset: Vec3,

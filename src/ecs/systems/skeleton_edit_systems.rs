@@ -94,6 +94,42 @@ pub fn remove_skeleton_bone(
     Ok(())
 }
 
+/// Hangs a bone with its subtree under another bone of the skeleton, or under the skeleton root for `None`.
+pub fn reparent_skeleton_bone(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    graphics: &mut GraphicsResources,
+    bone_name: &str,
+    parent_name: Option<&str>,
+) -> anyhow::Result<()> {
+    let before = capture_skeleton_snapshot(world, assets, graphics);
+
+    let (skeleton_id, skeleton) = edited_skeleton_mut(assets)?;
+    let bone_id = resolve_bone(skeleton, bone_name)?;
+    let parent = parent_name
+        .map(|name| resolve_bone(skeleton, name))
+        .transpose()?;
+    let remap = skeleton.reparent_bone(bone_id, parent)?;
+
+    if !remap.keeps_every_id() {
+        for mesh in graphics.meshes.iter_mut() {
+            if let Some(skin) = edit_skin_of_skeleton(mesh, skeleton_id) {
+                renumber_skin_bones(skin, &remap);
+            }
+        }
+        remap_bone_references(world, &remap);
+    }
+
+    refresh_after_skeleton_edit(world, assets, graphics);
+    record_skeleton_edit(world, assets, graphics, before, "Reparent bone");
+    msg_info!(
+        "Moved bone \"{}\" under {}",
+        bone_name,
+        parent_name.unwrap_or("the skeleton root")
+    );
+    Ok(())
+}
+
 fn edit_skin_of_skeleton(mesh: &mut MeshBuffer, skeleton_id: SkeletonId) -> Option<&mut SkinData> {
     let is_skinned_by_skeleton = mesh
         .skin_data()
@@ -289,6 +325,16 @@ fn drop_bone_state_beyond(world: &mut World, bone_count: BoneId) {
         if let Some(CurveEditorTarget::Bone(bone)) = curve.selected_target {
             if !keep(bone) {
                 curve.selected_target = None;
+            }
+        }
+    }
+}
+
+pub(super) fn renumber_skin_bones(skin: &mut SkinData, remap: &BoneRemap) {
+    for (indices, weights) in skin.bone_indices.iter_mut().zip(&skin.bone_weights) {
+        for slot in (0..INFLUENCES_PER_VERTEX).filter(|&slot| weights[slot] > 0.0) {
+            if let Some(renumbered) = remap.map(indices[slot]) {
+                indices[slot] = renumbered;
             }
         }
     }

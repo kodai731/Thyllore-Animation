@@ -12,7 +12,7 @@ use crate::ecs::systems::{
     query_hierarchy_tree, query_skeleton_summaries, CameraMotion, HierarchyEntry, TreeMove,
     TreeNavigation,
 };
-use crate::ecs::world::World;
+use crate::ecs::world::{Entity, World};
 use crate::platform::ui::theme::{
     entity_icon, search_field, tree_row, TreeRowResponse, TreeRowSpec,
 };
@@ -222,6 +222,32 @@ fn build_entity_tree(ui: &imgui::Ui, world: &World, state: &HierarchyState) {
 }
 
 const BONE_ROW_ICON: &str = "[B]";
+const BONE_DRAG_PAYLOAD: &str = "HIERARCHY_BONE";
+
+fn build_bone_drag_source(ui: &imgui::Ui, entry: &HierarchyEntry) {
+    let dragged_tooltip = ui
+        .drag_drop_source_config(BONE_DRAG_PAYLOAD)
+        .begin_payload(entry.entity);
+    if dragged_tooltip.is_some() {
+        ui.text(&entry.name);
+    }
+}
+
+/// Makes the last item a place to drop a dragged bone; `new_parent` is a bone or a skeleton root.
+fn accept_bone_drop(ui: &imgui::Ui, world: &World, new_parent: Entity) {
+    let Some(target) = ui.drag_drop_target() else {
+        return;
+    };
+    let accepted =
+        target.accept_payload::<Entity, _>(BONE_DRAG_PAYLOAD, imgui::DragDropTargetFlags::empty());
+
+    if let Some(Ok(payload)) = accepted {
+        world.send_command(HierarchyEvent::ReparentBone {
+            bone: payload.data,
+            new_parent,
+        });
+    }
+}
 
 fn build_bone_tree(ui: &imgui::Ui, world: &World, state: &HierarchyState) {
     if let Some(bone_gizmo) = world.get_resource::<BoneGizmoData>() {
@@ -239,11 +265,14 @@ fn build_bone_tree(ui: &imgui::Ui, world: &World, state: &HierarchyState) {
             "Skeleton: {} ({} bones)",
             skeleton.name, skeleton.bone_count
         ));
+        accept_bone_drop(ui, world, skeleton.root);
     }
     ui.separator();
 
     for entry in query_hierarchy_tree(world, state) {
         build_tree_row(ui, world, state, &entry, BONE_ROW_ICON);
+        build_bone_drag_source(ui, &entry);
+        accept_bone_drop(ui, world, entry.entity);
     }
 }
 

@@ -52,6 +52,22 @@ fn removed_subtree_weight_moves_to_its_parent_and_merges() {
 }
 
 #[test]
+fn reparent_that_renumbers_bones_moves_the_skin_influences_with_them() {
+    let mut skeleton = Skeleton::new("s");
+    let root = skeleton.add_bone("root", None);
+    let middle = skeleton.add_bone("middle", Some(root));
+    skeleton.add_bone("tip", Some(middle));
+    let side = skeleton.add_bone("side", Some(root));
+    let remap = skeleton.reparent_bone(middle, Some(side)).unwrap();
+    let mut skin = build_skin(&[[(1, 0.5), (2, 0.3), (3, 0.2), (0, 0.0)]]);
+
+    renumber_skin_bones(&mut skin, &remap);
+
+    assert_eq!(skin.bone_indices[0], UVec4::new(2, 3, 1, 0));
+    assert_eq!(skin.bone_weights[0], Vec4::new(0.5, 0.3, 0.2, 0.0));
+}
+
+#[test]
 fn removed_root_weight_is_dropped_and_the_rest_renormalized() {
     let mut skeleton = Skeleton::new("s");
     let root = skeleton.add_bone("root", None);

@@ -176,7 +176,7 @@ pub use scalar_clip_systems::*;
 pub use scheduled_clip_systems::*;
 pub use selection_bounds::*;
 pub use skeleton_edit_systems::{
-    add_skeleton_bone, refresh_after_skeleton_edit, remove_skeleton_bone,
+    add_skeleton_bone, refresh_after_skeleton_edit, remove_skeleton_bone, reparent_skeleton_bone,
     restore_skeleton_snapshot, set_skeleton_bone_offset,
 };
 pub(crate) use skeleton_edit_systems::{

@@ -11,10 +11,11 @@ use crate::ecs::resource::{
 };
 use crate::ecs::resource::{BoneDisplayStyle, BoneDrawMode};
 use crate::ecs::systems::{
-    collapse_entity, deselect_bones, displayed_bone_entity, displayed_bone_id, expand_entity,
-    hierarchy_deselect_all, hierarchy_reveal_bone, hierarchy_select, hierarchy_toggle_selection,
-    navigate_hierarchy, rename_entity, resolve_mesh_bone_id, resolve_transform_entity,
-    update_entity_scale, update_entity_translation, update_entity_visible, TreeNavigation,
+    collapse_entity, deselect_bones, displayed_bone_entity, displayed_bone_id,
+    displayed_skeleton_root, expand_entity, hierarchy_deselect_all, hierarchy_reveal_bone,
+    hierarchy_select, hierarchy_toggle_selection, navigate_hierarchy, rename_entity,
+    resolve_mesh_bone_id, resolve_transform_entity, update_entity_scale, update_entity_translation,
+    update_entity_visible, TreeNavigation,
 };
 use crate::ecs::world::Visibility;
 use crate::ecs::world::{Children, Entity, Name, Parent, Transform, World};
@@ -58,6 +59,11 @@ pub enum HierarchyEvent {
     },
     SetBoneOffset(BoneId, Vec3),
     DeleteBone(BoneId),
+    /// `new_parent` is a bone entity of the same skeleton or the skeleton root entity
+    ReparentBone {
+        bone: Entity,
+        new_parent: Entity,
+    },
 }
 
 impl UiCommand for HierarchyEvent {
@@ -261,6 +267,53 @@ fn topmost_entities(world: &World, entities: &[Entity]) -> Vec<Entity> {
         .collect()
 }
 
+fn displayed_bone_name(world: &World, entity: Entity) -> Option<String> {
+    displayed_bone_id(world, entity)?;
+    world
+        .get_component::<Name>(entity)
+        .map(|name| name.0.clone())
+}
+
+/// Dragging a selected bone moves every topmost selected bone; dragging an unselected one moves it alone.
+fn dragged_bones(world: &World, dragged: Entity) -> Vec<Entity> {
+    let mut selected: Vec<Entity> = world
+        .resource::<HierarchyState>()
+        .multi_selection
+        .iter()
+        .copied()
+        .filter(|&entity| displayed_bone_id(world, entity).is_some())
+        .collect();
+    if !selected.contains(&dragged) {
+        return vec![dragged];
+    }
+
+    selected.sort_unstable();
+    topmost_entities(world, &selected)
+}
+
+fn queue_bone_reparent(world: &mut World, dragged: Entity, new_parent: Entity) {
+    let parent = displayed_bone_name(world, new_parent);
+    let is_skeleton_root = displayed_skeleton_root(world) == Some(new_parent);
+    if parent.is_none() && !is_skeleton_root {
+        return;
+    }
+
+    for bone_entity in dragged_bones(world, dragged) {
+        let already_there = world
+            .get_component::<Parent>(bone_entity)
+            .is_some_and(|current| current.0 == new_parent);
+        let Some(bone) = displayed_bone_name(world, bone_entity).filter(|_| !already_there) else {
+            continue;
+        };
+        world
+            .resource_mut::<AssetEditQueue>()
+            .push(AssetEditCommand::ReparentBone {
+                bone,
+                parent: parent.clone(),
+            });
+    }
+}
+
 fn dispatch_hierarchy_bone_events(events: &[HierarchyEvent], world: &mut World) {
     for event in events {
         match event {
@@ -276,6 +329,10 @@ fn dispatch_hierarchy_bone_events(events: &[HierarchyEvent], world: &mut World) 
             }
 
             HierarchyEvent::DeselectBone => deselect_bones(world),
+
+            HierarchyEvent::ReparentBone { bone, new_parent } => {
+                queue_bone_reparent(world, *bone, *new_parent);
+            }
 
             HierarchyEvent::SetBoneDisplayStyle(style) => {
                 if let Some(mut bone_gizmo) = world.get_resource_mut::<BoneGizmoData>() {
@@ -461,6 +518,92 @@ mod tests {
 
         assert_eq!(removed_bone_names(&world), vec!["Arm", "Leg"]);
         assert!(world.resource_mut::<EntityRemovalQueue>().take().is_empty());
+    }
+
+    fn spawn_skeleton_root(world: &mut World, root_bones: &[Entity]) -> Entity {
+        use crate::ecs::component::{SkeletonBoneTable, SkeletonBones};
+
+        let owner = world.spawn();
+        let root = world.spawn();
+        for &bone in root_bones {
+            world.insert_component(bone, Parent(root));
+            world.add_child(root, bone);
+        }
+        world.insert_component(
+            owner,
+            SkeletonBones {
+                tables: vec![SkeletonBoneTable {
+                    skeleton_id: SKELETON,
+                    root,
+                    entities: Vec::new(),
+                }],
+            },
+        );
+        root
+    }
+
+    fn reparented_bones(world: &World) -> Vec<(String, Option<String>)> {
+        world
+            .resource_mut::<AssetEditQueue>()
+            .take()
+            .into_iter()
+            .filter_map(|command| match command {
+                AssetEditCommand::ReparentBone { bone, parent } => Some((bone, parent)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn dragging_a_selected_bone_moves_every_topmost_selected_bone() {
+        let mut world = world_with_queues();
+        let arm = spawn_bone(&mut world, "Arm", 0, None);
+        let hand = spawn_bone(&mut world, "Hand", 1, Some(arm));
+        let leg = spawn_bone(&mut world, "Leg", 2, None);
+        let spine = spawn_bone(&mut world, "Spine", 3, None);
+        {
+            let mut state = world.resource_mut::<HierarchyState>();
+            hierarchy_select(&mut state, arm);
+            hierarchy_toggle_selection(&mut state, hand);
+            hierarchy_toggle_selection(&mut state, leg);
+        }
+
+        queue_bone_reparent(&mut world, arm, spine);
+
+        assert_eq!(
+            reparented_bones(&world),
+            vec![
+                ("Arm".to_string(), Some("Spine".to_string())),
+                ("Leg".to_string(), Some("Spine".to_string()))
+            ]
+        );
+    }
+
+    #[test]
+    fn dragging_a_bone_onto_the_skeleton_root_makes_it_a_root_bone() {
+        let mut world = world_with_queues();
+        let arm = spawn_bone(&mut world, "Arm", 0, None);
+        let hand = spawn_bone(&mut world, "Hand", 1, Some(arm));
+        let root = spawn_skeleton_root(&mut world, &[arm]);
+
+        queue_bone_reparent(&mut world, hand, root);
+        queue_bone_reparent(&mut world, arm, root);
+
+        assert_eq!(reparented_bones(&world), vec![("Hand".to_string(), None)]);
+    }
+
+    #[test]
+    fn dragging_a_bone_onto_its_parent_or_a_non_bone_entity_does_nothing() {
+        let mut world = world_with_queues();
+        let arm = spawn_bone(&mut world, "Arm", 0, None);
+        let hand = spawn_bone(&mut world, "Hand", 1, Some(arm));
+        let mesh = world.spawn();
+        world.insert_component(mesh, Name("Mesh".to_string()));
+
+        queue_bone_reparent(&mut world, hand, arm);
+        queue_bone_reparent(&mut world, hand, mesh);
+
+        assert!(reparented_bones(&world).is_empty());
     }
 
     #[test]

@@ -15,6 +15,7 @@ pub struct HierarchyEntry {
 
 #[derive(Clone, Debug)]
 pub struct SkeletonSummary {
+    pub root: Entity,
     pub name: String,
     pub bone_count: usize,
 }
@@ -46,6 +47,7 @@ pub fn query_skeleton_summaries(world: &World) -> Vec<SkeletonSummary> {
         .into_iter()
         .flat_map(|(_, skeleton_bones)| skeleton_bones.tables.iter())
         .map(|table| SkeletonSummary {
+            root: table.root,
             name: world
                 .get_component::<Name>(table.root)
                 .map(|name| name.0.clone())

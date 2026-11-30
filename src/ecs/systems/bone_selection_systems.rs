@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use crate::ecs::component::BoneEntity;
+use crate::ecs::component::{BoneEntity, SkeletonBones};
 use crate::ecs::resource::{BoneGizmoData, HierarchyState};
 use crate::ecs::systems::{
     find_bone_entity, hierarchy_deselect_all, hierarchy_select, hierarchy_toggle_selection,
@@ -19,6 +19,16 @@ fn displayed_skeleton_id(world: &World) -> Option<SkeletonId> {
     world
         .get_resource::<BoneGizmoData>()
         .and_then(|bone_gizmo| bone_gizmo.cached_skeleton_id)
+}
+
+/// The root entity of the skeleton the bone gizmo displays; its root bones hang under it.
+pub fn displayed_skeleton_root(world: &World) -> Option<Entity> {
+    let skeleton_id = displayed_skeleton_id(world)?;
+
+    world
+        .iter_components::<SkeletonBones>()
+        .find_map(|(_, skeleton_bones)| skeleton_bones.table(skeleton_id))
+        .map(|table| table.root)
 }
 
 pub fn displayed_bone_id(world: &World, entity: Entity) -> Option<BoneId> {

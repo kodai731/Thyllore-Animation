@@ -361,6 +361,11 @@ sends commands. When to use a hook and when a command is decided in `hierarchy.m
   `write_bone_visibility`); the gizmo meshes, the bone pick and the spring gizmo read it back
   (`displayed_bone_visibility`). There is no per-bone flag list in `BoneGizmoData`. `Visible` stays a user
   value: no system derives it, so a bone entity does not carry one for the gizmo.
+- A bone changes parent through the skeleton edit (`AssetEditCommand::ReparentBone`, `Skeleton::reparent_bone`):
+  the new parent is a bone of the same skeleton or the skeleton root, the rest pose in skeleton space is kept,
+  and the bones are renumbered only when the parent-before-child order needs it (skins and every bone
+  reference follow the `BoneRemap`). The Bones tab sends it from a row drag (`HierarchyEvent::ReparentBone`);
+  dragging a selected bone moves every topmost selected bone.
 - Migration state (#272): bone entities must not be reparented or deleted by generic entity code.
 
 ## Reference Projects

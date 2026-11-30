@@ -141,6 +141,17 @@ unsafe fn apply_asset_edit_command(app: &mut App, command: AssetEditCommand) {
                 msg_error!("Failed to remove bone: {}", e);
             }
         }
+        AssetEditCommand::ReparentBone { bone, parent } => {
+            if let Err(e) = crate::ecs::systems::reparent_skeleton_bone(
+                &mut app.data.ecs_world,
+                &mut app.data.ecs_assets,
+                &mut app.data.graphics_resources,
+                &bone,
+                parent.as_deref(),
+            ) {
+                msg_error!("Failed to reparent bone: {}", e);
+            }
+        }
         AssetEditCommand::SetBoneOffset { bone, local_offset } => {
             if let Err(e) = crate::ecs::systems::set_skeleton_bone_offset(
                 &mut app.data.ecs_world,

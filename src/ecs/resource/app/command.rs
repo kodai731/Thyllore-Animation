@@ -8,6 +8,8 @@ use thyllore_avatar_core::cloth_setup::ChainGenRequest;
 use crate::ecs::resource::SkeletonSnapshot;
 use crate::ecs::world::Entity;
 use crate::hooks::batch_capture::BatchCapture;
+use thyllore_anim_core::{BoneId, SkeletonId};
+use thyllore_model_core::BoneRemap;
 
 /// Commands recorded during event dispatch and applied by `App`, one queue per stage of the apply order.
 pub struct CommandQueue<C> {
@@ -74,24 +76,31 @@ pub enum AssetEditCommand {
         path: PathBuf,
     },
     AddBone {
-        parent: String,
+        skeleton_id: SkeletonId,
+        parent: BoneId,
         name: String,
         local_offset: Vec3,
     },
-    RemoveBone {
-        bone: String,
+    /// Every bone leaves with its subtree, as one edit.
+    RemoveBones {
+        skeleton_id: SkeletonId,
+        bones: Vec<BoneId>,
     },
-    /// `parent` is a bone of the same skeleton, or `None` for the skeleton root.
-    ReparentBone {
-        bone: String,
-        parent: Option<String>,
+    /// `parent` is a bone of the same skeleton, or `None` for the skeleton root; one edit moves every bone.
+    ReparentBones {
+        skeleton_id: SkeletonId,
+        bones: Vec<BoneId>,
+        parent: Option<BoneId>,
     },
     SetBoneOffset {
-        bone: String,
+        skeleton_id: SkeletonId,
+        bone: BoneId,
         local_offset: Vec3,
     },
+    /// `bones_in_snapshot` tells where each bone of the current skeleton is in the snapshot's.
     RestoreSkeletonSnapshot {
         snapshot: Box<SkeletonSnapshot>,
+        bones_in_snapshot: BoneRemap,
     },
     ApplyModelScale {
         factor: f32,

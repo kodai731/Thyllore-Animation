@@ -7,6 +7,24 @@ pub struct BoneEntity {
     pub bone_id: BoneId,
 }
 
+impl BoneEntity {
+    /// The bone after a renumbering of one skeleton's bones: unchanged in any other skeleton, `None` once removed.
+    pub fn renumbered_in(
+        self,
+        skeleton_id: SkeletonId,
+        renumbered: impl Fn(BoneId) -> Option<BoneId>,
+    ) -> Option<Self> {
+        if self.skeleton_id != skeleton_id {
+            return Some(self);
+        }
+
+        renumbered(self.bone_id).map(|bone_id| Self {
+            skeleton_id,
+            bone_id,
+        })
+    }
+}
+
 /// Whether the bone gizmo shows the bone; derived every frame, never a user value like `Visible`.
 #[derive(Clone, Debug)]
 pub struct BoneGizmoVisible(pub Visibility);

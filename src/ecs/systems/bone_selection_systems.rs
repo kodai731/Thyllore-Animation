@@ -15,7 +15,7 @@ pub struct BoneHighlight {
     pub active_bone_index: Option<usize>,
 }
 
-fn displayed_skeleton_id(world: &World) -> Option<SkeletonId> {
+pub fn displayed_skeleton_id(world: &World) -> Option<SkeletonId> {
     world
         .get_resource::<BoneGizmoData>()
         .and_then(|bone_gizmo| bone_gizmo.cached_skeleton_id)
@@ -175,16 +175,16 @@ pub fn restore_bone_selection(world: &mut World, carried: CarriedBoneSelection) 
     }
 }
 
-/// Moves the selection from each selected bone to the bone `renumbered` names, dropping the ones it removes.
-pub fn renumber_selected_bones(world: &mut World, renumbered: impl Fn(BoneId) -> Option<BoneId>) {
+/// Moves the selection from each selected bone of the skeleton to the bone `renumbered` names, dropping the
+/// ones it removes; the selected bones of the other skeletons stay.
+pub fn renumber_selected_bones(
+    world: &mut World,
+    skeleton_id: SkeletonId,
+    renumbered: impl Fn(BoneId) -> Option<BoneId>,
+) {
     let mut carried = take_bone_selection(world);
 
-    let renumber = |bone: BoneEntity| {
-        renumbered(bone.bone_id).map(|bone_id| BoneEntity {
-            skeleton_id: bone.skeleton_id,
-            bone_id,
-        })
-    };
+    let renumber = |bone: BoneEntity| bone.renumbered_in(skeleton_id, &renumbered);
     carried.active = carried.active.and_then(renumber);
     carried.anchor = carried.anchor.and_then(renumber);
     carried.selected = carried.selected.into_iter().filter_map(renumber).collect();
@@ -311,12 +311,25 @@ mod tests {
     }
 
     #[test]
+    fn renumbering_another_skeleton_leaves_the_selection() {
+        let (mut world, entities) = world_with_bones(4);
+        select_bone(&mut world, 1);
+        let other_skeleton = SKELETON + 1;
+
+        renumber_selected_bones(&mut world, other_skeleton, |_| None);
+
+        let state = world.resource::<HierarchyState>();
+        assert_eq!(state.selected_entity, Some(entities[1]));
+        assert_eq!(state.multi_selection, HashSet::from([entities[1]]));
+    }
+
+    #[test]
     fn renumbering_moves_the_selection_and_drops_removed_bones() {
         let (mut world, entities) = world_with_bones(4);
         select_bone(&mut world, 1);
         toggle_bone_selection(&mut world, 3);
 
-        renumber_selected_bones(&mut world, |bone_id| match bone_id {
+        renumber_selected_bones(&mut world, SKELETON, |bone_id| match bone_id {
             1 => None,
             later => Some(later - 1),
         });

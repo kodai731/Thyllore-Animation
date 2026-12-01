@@ -5,8 +5,9 @@ use crate::ecs::resource::{ClipLibrary, PhaseSubTimings, PoseApplyCache, WeightH
 use crate::ecs::systems::{
     apply_morph_weights, evaluate_morph_tracks, run_animation_pipeline, sync_avatar_setup,
     sync_expression_library, sync_humanoid_rig, sync_material_textures, update_weight_heatmap,
-    write_bone_pose, PosedNodeMesh, PosedSkinnedMesh,
+    write_bone_pose, write_pending_edits_of_unposed_bones, PosedNodeMesh, PosedSkinnedMesh,
 };
+use crate::ecs::world::Entity;
 use crate::ecs::FrameContext;
 use thyllore_anim_core::SkeletonId;
 
@@ -100,6 +101,12 @@ pub fn run_animation_phase_ecs(ctx: &mut FrameContext) -> AnimationUpdates {
             &evaluated.pose,
         );
     }
+    let posed_skeletons: Vec<(Entity, SkeletonId)> = eval_result
+        .skeleton_poses
+        .iter()
+        .map(|evaluated| (evaluated.entity, evaluated.skeleton_id))
+        .collect();
+    write_pending_edits_of_unposed_bones(ctx.world, &posed_skeletons);
     sub.insert(
         "write_bone_pose".to_string(),
         t.elapsed().as_secs_f32() * 1000.0,

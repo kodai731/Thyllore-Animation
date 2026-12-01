@@ -1,11 +1,12 @@
-use glam::{UVec4, Vec3, Vec4};
+use glam::{Mat4, UVec4, Vec3, Vec4};
 use thyllore_model_core::{BoneRemap, SkinData, INFLUENCES_PER_VERTEX};
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::{Constrained, ConstraintSet, SpringBoneSetup, WithSpringBone};
 use crate::ecs::resource::{
     AvatarSetupState, BoneGizmoData, ClipLibrary, CurveEditorState, CurveEditorTarget, EditHistory,
-    FbxModelCache, SkeletonSnapshot, SkinSnapshot, SpringBoneState, TimelineState,
+    FbxModelCache, HumanoidRigState, SkeletonSnapshot, SkinSnapshot, SpringBoneState,
+    TimelineState,
 };
 use crate::ecs::storage::Component;
 use crate::ecs::systems::avatar_setup_systems::{
@@ -15,44 +16,110 @@ use crate::ecs::systems::humanoid_rig_systems::rebuild_humanoid_rig;
 use crate::ecs::systems::spring_bone_edit_systems::reset_spring_bone_state;
 use crate::ecs::systems::{renumber_expanded_bones, renumber_selected_bones};
 use crate::ecs::world::{Entity, World};
-use thyllore_anim_core::editable::SourceClipId;
+use thyllore_anim_core::editable::{track_change_parent_frame, ParentFrameChange, SourceClipId};
 use thyllore_anim_core::{BoneId, ConstraintType, Skeleton, SkeletonId};
 use thyllore_exporter_core::fbx::clusters_from_skin_data;
 use thyllore_vulkan_core::resource::{GraphicsResources, MeshBuffer};
 
-fn edited_skeleton_mut(assets: &mut AssetStorage) -> anyhow::Result<(SkeletonId, &mut Skeleton)> {
+/// The skeleton the avatar setup and the model-wide edits work on.
+pub(crate) fn avatar_skeleton_id(assets: &AssetStorage) -> Option<SkeletonId> {
+    assets
+        .skeletons
+        .values()
+        .next()
+        .map(|asset| asset.skeleton_id)
+}
+
+fn skeleton_mut(
+    assets: &mut AssetStorage,
+    skeleton_id: SkeletonId,
+) -> anyhow::Result<&mut Skeleton> {
     assets
         .skeletons
         .values_mut()
-        .next()
-        .map(|asset| (asset.skeleton_id, &mut asset.skeleton))
-        .ok_or_else(|| anyhow::anyhow!("no skeleton is loaded"))
+        .find(|asset| asset.skeleton_id == skeleton_id)
+        .map(|asset| &mut asset.skeleton)
+        .ok_or_else(|| anyhow::anyhow!("skeleton {skeleton_id} is not loaded"))
 }
 
-fn resolve_bone(skeleton: &Skeleton, name: &str) -> anyhow::Result<BoneId> {
+fn bone_name(skeleton: &Skeleton, bone_id: BoneId) -> anyhow::Result<String> {
     skeleton
-        .bone_name_to_id
-        .get(name)
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("bone \"{name}\" not found"))
+        .get_bone(bone_id)
+        .map(|bone| bone.name.clone())
+        .ok_or_else(|| anyhow::anyhow!("bone {bone_id} not found"))
+}
+
+/// A skeleton edit in progress: the state before it and where its steps have moved every bone so far.
+pub(crate) struct SkeletonEdit {
+    skeleton_id: SkeletonId,
+    before: SkeletonSnapshot,
+    remap: BoneRemap,
+}
+
+pub(crate) fn begin_skeleton_edit(
+    world: &World,
+    assets: &AssetStorage,
+    graphics: &GraphicsResources,
+    skeleton_id: SkeletonId,
+) -> anyhow::Result<SkeletonEdit> {
+    let before = capture_skeleton_snapshot(world, assets, graphics, skeleton_id)
+        .ok_or_else(|| anyhow::anyhow!("skeleton {skeleton_id} is not loaded"))?;
+    let remap = BoneRemap::identity(before.skeleton.bone_count());
+
+    Ok(SkeletonEdit {
+        skeleton_id,
+        before,
+        remap,
+    })
+}
+
+pub(crate) fn record_skeleton_edit(
+    world: &mut World,
+    assets: &AssetStorage,
+    graphics: &GraphicsResources,
+    edit: SkeletonEdit,
+    description: &'static str,
+) {
+    let Some(after) = capture_skeleton_snapshot(world, assets, graphics, edit.skeleton_id) else {
+        return;
+    };
+    if let Some(mut history) = world.get_resource_mut::<EditHistory>() {
+        history.push_skeleton_edit(edit.before, after, edit.remap, description);
+    }
+}
+
+/// Puts back the state the edit started from, for an edit that failed after some of its steps.
+pub(crate) fn revert_skeleton_edit(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    graphics: &mut GraphicsResources,
+    edit: SkeletonEdit,
+) {
+    let bone_count = assets
+        .get_skeleton_by_skeleton_id(edit.skeleton_id)
+        .map_or(0, |skeleton| skeleton.bone_count());
+    let bones_before_edit = edit.remap.inverse(bone_count);
+
+    restore_skeleton_snapshot(world, assets, graphics, edit.before, &bones_before_edit);
 }
 
 pub fn add_skeleton_bone(
     world: &mut World,
     assets: &mut AssetStorage,
     graphics: &GraphicsResources,
-    parent_name: &str,
+    skeleton_id: SkeletonId,
+    parent: BoneId,
     name: &str,
     local_offset: Vec3,
 ) -> anyhow::Result<BoneId> {
-    let before = capture_skeleton_snapshot(world, assets, graphics);
+    let edit = begin_skeleton_edit(world, assets, graphics, skeleton_id)?;
 
-    let (_, skeleton) = edited_skeleton_mut(assets)?;
-    let parent = resolve_bone(skeleton, parent_name)?;
+    let skeleton = skeleton_mut(assets, skeleton_id)?;
+    let parent_name = bone_name(skeleton, parent)?;
     let bone_id = skeleton.add_child_bone(parent, name, local_offset)?;
 
     refresh_after_skeleton_edit(world, assets, graphics);
-    record_skeleton_edit(world, assets, graphics, before, "Add bone");
+    record_skeleton_edit(world, assets, graphics, edit, "Add bone");
     msg_info!("Added bone \"{}\" under \"{}\"", name, parent_name);
     Ok(bone_id)
 }
@@ -61,73 +128,192 @@ pub fn set_skeleton_bone_offset(
     world: &mut World,
     assets: &mut AssetStorage,
     graphics: &GraphicsResources,
-    bone_name: &str,
+    skeleton_id: SkeletonId,
+    bone_id: BoneId,
     local_offset: Vec3,
 ) -> anyhow::Result<()> {
-    let (_, skeleton) = edited_skeleton_mut(assets)?;
-    let bone_id = resolve_bone(skeleton, bone_name)?;
+    let skeleton = skeleton_mut(assets, skeleton_id)?;
     skeleton.set_bone_local_offset(bone_id, local_offset)?;
 
     refresh_after_skeleton_edit(world, assets, graphics);
     Ok(())
 }
 
-pub fn remove_skeleton_bone(
+/// Removes each bone with its subtree as one edit; `bones` are ids of the skeleton before the edit.
+pub fn remove_skeleton_bones(
     world: &mut World,
     assets: &mut AssetStorage,
     graphics: &mut GraphicsResources,
-    bone_name: &str,
+    skeleton_id: SkeletonId,
+    bones: &[BoneId],
 ) -> anyhow::Result<()> {
-    let before = capture_skeleton_snapshot(world, assets, graphics);
+    let mut edit = begin_skeleton_edit(world, assets, graphics, skeleton_id)?;
 
-    let (_, skeleton) = edited_skeleton_mut(assets)?;
-    let bone_id = resolve_bone(skeleton, bone_name)?;
-    let removed_count = remove_bone_subtree(world, assets, graphics, bone_id)?;
-
-    refresh_after_skeleton_edit(world, assets, graphics);
-    record_skeleton_edit(world, assets, graphics, before, "Remove bone");
-    msg_info!(
-        "Removed bone \"{}\" and {} descendants",
-        bone_name,
-        removed_count - 1
-    );
-    Ok(())
-}
-
-/// Hangs a bone with its subtree under another bone of the skeleton, or under the skeleton root for `None`.
-pub fn reparent_skeleton_bone(
-    world: &mut World,
-    assets: &mut AssetStorage,
-    graphics: &mut GraphicsResources,
-    bone_name: &str,
-    parent_name: Option<&str>,
-) -> anyhow::Result<()> {
-    let before = capture_skeleton_snapshot(world, assets, graphics);
-
-    let (skeleton_id, skeleton) = edited_skeleton_mut(assets)?;
-    let bone_id = resolve_bone(skeleton, bone_name)?;
-    let parent = parent_name
-        .map(|name| resolve_bone(skeleton, name))
-        .transpose()?;
-    let remap = skeleton.reparent_bone(bone_id, parent)?;
-
-    if !remap.keeps_every_id() {
-        for mesh in graphics.meshes.iter_mut() {
-            if let Some(skin) = edit_skin_of_skeleton(mesh, skeleton_id) {
-                renumber_skin_bones(skin, &remap);
-            }
-        }
-        remap_bone_references(world, &remap);
+    let removal = remove_bone_subtrees(world, assets, graphics, &mut edit, bones);
+    if let Err(error) = removal {
+        revert_skeleton_edit(world, assets, graphics, edit);
+        return Err(error);
     }
 
     refresh_after_skeleton_edit(world, assets, graphics);
-    record_skeleton_edit(world, assets, graphics, before, "Reparent bone");
-    msg_info!(
-        "Moved bone \"{}\" under {}",
-        bone_name,
-        parent_name.unwrap_or("the skeleton root")
-    );
+    record_skeleton_edit(world, assets, graphics, edit, "Remove bone");
     Ok(())
+}
+
+fn remove_bone_subtrees(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    graphics: &mut GraphicsResources,
+    edit: &mut SkeletonEdit,
+    bones: &[BoneId],
+) -> anyhow::Result<()> {
+    for &bone in bones {
+        let Some(bone_id) = edit.remap.map(bone) else {
+            continue;
+        };
+        let name = bone_name(skeleton_mut(assets, edit.skeleton_id)?, bone_id)?;
+        let removed_count = remove_bone_subtree(world, assets, graphics, edit, bone_id)?;
+
+        msg_info!(
+            "Removed bone \"{}\" and {} descendants",
+            name,
+            removed_count - 1
+        );
+    }
+    Ok(())
+}
+
+/// Hangs each bone with its subtree under another bone of the skeleton, or under the skeleton root for
+/// `None`, as one edit; `bones` and `parent` are ids of the skeleton before the edit.
+pub fn reparent_skeleton_bones(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    graphics: &mut GraphicsResources,
+    skeleton_id: SkeletonId,
+    bones: &[BoneId],
+    parent: Option<BoneId>,
+) -> anyhow::Result<()> {
+    let mut edit = begin_skeleton_edit(world, assets, graphics, skeleton_id)?;
+
+    let reparenting = reparent_bones(world, assets, graphics, &mut edit, bones, parent);
+    if let Err(error) = reparenting {
+        revert_skeleton_edit(world, assets, graphics, edit);
+        return Err(error);
+    }
+
+    refresh_after_skeleton_edit(world, assets, graphics);
+    record_skeleton_edit(world, assets, graphics, edit, "Reparent bone");
+    Ok(())
+}
+
+fn reparent_bones(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    graphics: &mut GraphicsResources,
+    edit: &mut SkeletonEdit,
+    bones: &[BoneId],
+    parent: Option<BoneId>,
+) -> anyhow::Result<()> {
+    let moved_bone = |edit: &SkeletonEdit, bone: BoneId| {
+        edit.remap
+            .map(bone)
+            .ok_or_else(|| anyhow::anyhow!("bone {bone} not found"))
+    };
+
+    for &bone in bones {
+        let bone_id = moved_bone(edit, bone)?;
+        let parent_id = parent.map(|parent| moved_bone(edit, parent)).transpose()?;
+
+        let skeleton = skeleton_mut(assets, edit.skeleton_id)?;
+        let name = bone_name(skeleton, bone_id)?;
+        let parent_name = parent_id
+            .map(|parent_id| bone_name(skeleton, parent_id))
+            .transpose()?;
+        let reparented = skeleton.reparent_bone(bone_id, parent_id)?;
+
+        rekey_bone_under_new_parent(world, bone_id, &reparented.parent_frame_change)?;
+        apply_bone_remap(world, graphics, edit, &reparented.remap);
+        msg_info!(
+            "Moved bone \"{}\" under {}",
+            name,
+            parent_name.as_deref().unwrap_or("the skeleton root")
+        );
+    }
+    Ok(())
+}
+
+/// A humanoid role bone is keyed in the standard space, which the rig rebuilt after the edit maps onto the
+/// new parent; every other track holds transforms local to the parent.
+fn is_keyed_in_standard_space(world: &World, bone_id: BoneId) -> bool {
+    let Some(state) = world.get_resource::<HumanoidRigState>() else {
+        return false;
+    };
+
+    state.rig.as_ref().is_some_and(|rig| {
+        rig.mapping
+            .by_role
+            .values()
+            .any(|&bone_index| bone_index as BoneId == bone_id)
+    })
+}
+
+/// Keeps the keyed motion of a moved bone: its keys in every clip follow the change of parent frame.
+fn rekey_bone_under_new_parent(
+    world: &mut World,
+    bone_id: BoneId,
+    parent_frame_change: &Mat4,
+) -> anyhow::Result<()> {
+    if is_keyed_in_standard_space(world, bone_id) {
+        return Ok(());
+    }
+
+    let mut clips = world.resource_mut::<ClipLibrary>();
+    let keyed_clip_ids: Vec<SourceClipId> = clips
+        .all_clip_ids()
+        .copied()
+        .filter(|&id| {
+            clips
+                .get(id)
+                .is_some_and(|clip| clip.tracks.contains_key(&bone_id))
+        })
+        .collect();
+    if keyed_clip_ids.is_empty() {
+        return Ok(());
+    }
+
+    let change = ParentFrameChange::from_matrix(parent_frame_change).ok_or_else(|| {
+        anyhow::anyhow!(
+            "bone {bone_id} is keyed, and its keys cannot follow a parent whose rest pose is sheared or unevenly scaled"
+        )
+    })?;
+    for id in keyed_clip_ids {
+        let track = clips
+            .rebind_mut(id)
+            .and_then(|clip| clip.tracks.get_mut(&bone_id));
+        if let Some(track) = track {
+            track_change_parent_frame(track, &change);
+        }
+    }
+    Ok(())
+}
+
+fn apply_bone_remap(
+    world: &mut World,
+    graphics: &mut GraphicsResources,
+    edit: &mut SkeletonEdit,
+    remap: &BoneRemap,
+) {
+    edit.remap = edit.remap.then(remap);
+    if remap.keeps_every_id() {
+        return;
+    }
+
+    for mesh in graphics.meshes.iter_mut() {
+        if let Some(skin) = edit_skin_of_skeleton(mesh, edit.skeleton_id) {
+            renumber_skin_bones(skin, remap);
+        }
+    }
+    remap_bone_references(world, edit.skeleton_id, remap);
 }
 
 fn edit_skin_of_skeleton(mesh: &mut MeshBuffer, skeleton_id: SkeletonId) -> Option<&mut SkinData> {
@@ -147,28 +333,30 @@ pub(crate) fn remove_bone_subtree(
     world: &mut World,
     assets: &mut AssetStorage,
     graphics: &mut GraphicsResources,
+    edit: &mut SkeletonEdit,
     bone_id: BoneId,
 ) -> anyhow::Result<usize> {
-    let (skeleton_id, skeleton) = edited_skeleton_mut(assets)?;
+    let skeleton = skeleton_mut(assets, edit.skeleton_id)?;
     let removed = skeleton.remove_bone(bone_id)?;
 
     for mesh in graphics.meshes.iter_mut() {
-        if let Some(skin) = edit_skin_of_skeleton(mesh, skeleton_id) {
+        if let Some(skin) = edit_skin_of_skeleton(mesh, edit.skeleton_id) {
             merge_removed_bone_weights(skin, &removed.removed, removed.parent, &removed.remap);
         }
     }
-    remap_bone_references(world, &removed.remap);
+    remap_bone_references(world, edit.skeleton_id, &removed.remap);
+    edit.remap = edit.remap.then(&removed.remap);
     Ok(removed.removed.len())
 }
 
 /// The state a skeleton edit can touch, or `None` when no skeleton is loaded.
-pub(crate) fn capture_skeleton_snapshot(
+fn capture_skeleton_snapshot(
     world: &World,
     assets: &AssetStorage,
     graphics: &GraphicsResources,
+    skeleton_id: SkeletonId,
 ) -> Option<SkeletonSnapshot> {
-    let skeleton_asset = assets.skeletons.values().next()?;
-    let skeleton_id = skeleton_asset.skeleton_id;
+    let skeleton = assets.get_skeleton_by_skeleton_id(skeleton_id)?;
 
     let skins = graphics
         .meshes
@@ -195,7 +383,8 @@ pub(crate) fn capture_skeleton_snapshot(
         .unwrap_or_default();
 
     Some(SkeletonSnapshot {
-        skeleton: skeleton_asset.skeleton.clone(),
+        skeleton_id,
+        skeleton: skeleton.clone(),
         skins,
         humanoid_mapping,
         spring_setups: world
@@ -210,36 +399,21 @@ pub(crate) fn capture_skeleton_snapshot(
     })
 }
 
-pub(crate) fn record_skeleton_edit(
-    world: &mut World,
-    assets: &AssetStorage,
-    graphics: &GraphicsResources,
-    before: Option<SkeletonSnapshot>,
-    description: &'static str,
-) {
-    let (Some(before), Some(after)) = (before, capture_skeleton_snapshot(world, assets, graphics))
-    else {
-        return;
-    };
-    if let Some(mut history) = world.get_resource_mut::<EditHistory>() {
-        history.push_skeleton_edit(before, after, description);
-    }
-}
-
 /// Writes a snapshot back over the skeleton, its skin weights and every bone reference, then refreshes.
+/// `bones_in_snapshot` tells where each bone of the current skeleton is in the snapshot's, for the editor state.
 pub fn restore_skeleton_snapshot(
     world: &mut World,
     assets: &mut AssetStorage,
     graphics: &mut GraphicsResources,
     snapshot: SkeletonSnapshot,
+    bones_in_snapshot: &BoneRemap,
 ) {
-    let Some(skeleton_asset) = assets.skeletons.values_mut().next() else {
-        msg_error!("Cannot restore a skeleton snapshot: no skeleton is loaded");
+    let skeleton_id = snapshot.skeleton_id;
+    let Ok(skeleton) = skeleton_mut(assets, skeleton_id) else {
+        msg_error!("Cannot restore a skeleton snapshot: skeleton {skeleton_id} is not loaded");
         return;
     };
-    let skeleton_id = skeleton_asset.skeleton_id;
-    let bone_count = snapshot.skeleton.bone_count();
-    skeleton_asset.skeleton = snapshot.skeleton;
+    *skeleton = snapshot.skeleton;
 
     for skin_snapshot in snapshot.skins {
         let Some(skin) = graphics
@@ -268,7 +442,7 @@ pub fn restore_skeleton_snapshot(
     if let Some(mut state) = world.get_resource_mut::<AvatarSetupState>() {
         state.mapping = snapshot.humanoid_mapping;
     }
-    drop_bone_state_beyond(world, bone_count as BoneId);
+    remap_editor_bone_state(world, skeleton_id, bones_in_snapshot);
 
     refresh_after_skeleton_edit(world, assets, graphics);
 }
@@ -307,27 +481,6 @@ pub(super) fn restore_skin_weights(skin: &mut SkinData, snapshot: &SkinSnapshot)
     }
     skin.bone_indices.clone_from(&snapshot.bone_indices);
     skin.bone_weights.clone_from(&snapshot.bone_weights);
-}
-
-/// Editor state that names a bone the restored skeleton does not have is cleared.
-fn drop_bone_state_beyond(world: &mut World, bone_count: BoneId) {
-    let keep = |bone: BoneId| bone < bone_count;
-    renumber_selected_bones(world, |bone| Some(bone).filter(|&b| keep(b)));
-    renumber_expanded_bones(world, |bone| Some(bone).filter(|&b| keep(b)));
-    if let Some(mut timeline) = world.get_resource_mut::<TimelineState>() {
-        timeline.expanded_tracks.retain(|&b| keep(b));
-        timeline.baked_bone_ids.retain(|&b| keep(b));
-    }
-    if let Some(mut spring) = world.get_resource_mut::<SpringBoneState>() {
-        spring.baked_bone_ids.retain(|&b| keep(b));
-    }
-    if let Some(mut curve) = world.get_resource_mut::<CurveEditorState>() {
-        if let Some(CurveEditorTarget::Bone(bone)) = curve.selected_target {
-            if !keep(bone) {
-                curve.selected_target = None;
-            }
-        }
-    }
 }
 
 pub(super) fn renumber_skin_bones(skin: &mut SkinData, remap: &BoneRemap) {
@@ -391,7 +544,7 @@ fn normalize_influences(influences: &mut [(BoneId, f32)]) {
     }
 }
 
-fn remap_bone_references(world: &mut World, remap: &BoneRemap) {
+fn remap_bone_references(world: &mut World, skeleton_id: SkeletonId, remap: &BoneRemap) {
     for (_, setup) in world.iter_components_mut::<SpringBoneSetup>() {
         remap_spring_setup(setup, remap);
     }
@@ -419,7 +572,7 @@ fn remap_bone_references(world: &mut World, remap: &BoneRemap) {
     }
     drop(clips);
 
-    remap_editor_bone_state(world, remap);
+    remap_editor_bone_state(world, skeleton_id, remap);
     remap_humanoid_mapping(world, remap);
 }
 
@@ -523,9 +676,22 @@ fn remap_constraint(constraint: &mut ConstraintType, remap: &BoneRemap) -> bool 
     }
 }
 
-fn remap_editor_bone_state(world: &mut World, remap: &BoneRemap) {
-    renumber_selected_bones(world, |bone| remap.map(bone));
-    renumber_expanded_bones(world, |bone| remap.map(bone));
+fn names_displayed_bones(world: &World, skeleton_id: SkeletonId) -> bool {
+    world
+        .get_resource::<BoneGizmoData>()
+        .and_then(|bone_gizmo| bone_gizmo.cached_skeleton_id)
+        .is_none_or(|displayed| displayed == skeleton_id)
+}
+
+/// Follows the bones of one skeleton through `remap`; the timeline, spring and curve state name bones of the
+/// displayed skeleton only.
+fn remap_editor_bone_state(world: &mut World, skeleton_id: SkeletonId, remap: &BoneRemap) {
+    renumber_selected_bones(world, skeleton_id, |bone| remap.map(bone));
+    renumber_expanded_bones(world, skeleton_id, |bone| remap.map(bone));
+    if !names_displayed_bones(world, skeleton_id) {
+        return;
+    }
+
     if let Some(mut timeline) = world.get_resource_mut::<TimelineState>() {
         timeline.expanded_tracks = timeline
             .expanded_tracks

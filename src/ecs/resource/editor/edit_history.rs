@@ -6,6 +6,7 @@ use crate::ecs::component::ClipSchedule;
 use crate::ecs::resource::{ClipRevision, RemovedClip, RemovedPose, SkeletonSnapshot};
 use crate::ecs::world::Entity;
 use thyllore_anim_core::editable::{EditableAnimationClip, SourceClip, SourceClipId};
+use thyllore_model_core::BoneRemap;
 
 /// What deleting a clip changed besides the library, so an undo puts all of it back.
 #[derive(Clone, Debug, Default)]
@@ -38,8 +39,10 @@ pub enum EditCommand {
         effects: ClipDeletionEffects,
         description: &'static str,
     },
+    /// `remap` tells where the edit moved every bone of `before`.
     SkeletonModified {
         before: SkeletonSnapshot,
+        remap: BoneRemap,
         description: &'static str,
     },
     ModelScaled {
@@ -226,11 +229,13 @@ impl EditHistory {
         &mut self,
         before: SkeletonSnapshot,
         after: SkeletonSnapshot,
+        remap: BoneRemap,
         description: &'static str,
     ) {
         let entry = EditEntry {
             command: EditCommand::SkeletonModified {
                 before,
+                remap,
                 description,
             },
             after: EditCommandAfter::Skeleton(after),
@@ -457,6 +462,7 @@ mod tests {
             },
             EditCommand::SkeletonModified {
                 before: SkeletonSnapshot {
+                    skeleton_id: 0,
                     skeleton: thyllore_anim_core::Skeleton::new("s"),
                     skins: Vec::new(),
                     spring_setups: Vec::new(),
@@ -464,6 +470,7 @@ mod tests {
                     clip_tracks: Vec::new(),
                     humanoid_mapping: Default::default(),
                 },
+                remap: BoneRemap::identity(0),
                 description: "Remove bone",
             },
         ];

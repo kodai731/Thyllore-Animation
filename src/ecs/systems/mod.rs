@@ -176,11 +176,12 @@ pub use scalar_clip_systems::*;
 pub use scheduled_clip_systems::*;
 pub use selection_bounds::*;
 pub use skeleton_edit_systems::{
-    add_skeleton_bone, refresh_after_skeleton_edit, remove_skeleton_bone, reparent_skeleton_bone,
+    add_skeleton_bone, refresh_after_skeleton_edit, remove_skeleton_bones, reparent_skeleton_bones,
     restore_skeleton_snapshot, set_skeleton_bone_offset,
 };
 pub(crate) use skeleton_edit_systems::{
-    capture_skeleton_snapshot, record_skeleton_edit, remove_bone_subtree,
+    avatar_skeleton_id, begin_skeleton_edit, record_skeleton_edit, remove_bone_subtree,
+    revert_skeleton_edit, SkeletonEdit,
 };
 pub use skeleton_pose_systems::*;
 pub use spring_bone_gizmo_systems::*;

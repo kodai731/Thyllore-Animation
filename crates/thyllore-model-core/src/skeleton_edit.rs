@@ -41,6 +41,36 @@ pub struct BoneRemap {
 }
 
 impl BoneRemap {
+    pub fn identity(bone_count: usize) -> Self {
+        Self {
+            old_to_new: (0..bone_count as BoneId).map(Some).collect(),
+        }
+    }
+
+    /// The remap of this edit followed by the edit `next` describes.
+    pub fn then(&self, next: &BoneRemap) -> Self {
+        Self {
+            old_to_new: self
+                .old_to_new
+                .iter()
+                .map(|new| new.and_then(|bone| next.map(bone)))
+                .collect(),
+        }
+    }
+
+    /// Where each of the `new_bone_count` bones after the edit came from; a bone the edit added maps to none.
+    pub fn inverse(&self, new_bone_count: usize) -> Self {
+        let mut new_to_old = vec![None; new_bone_count];
+        for (old, new) in self.old_to_new.iter().enumerate() {
+            if let Some(slot) = new.and_then(|new| new_to_old.get_mut(new as usize)) {
+                *slot = Some(old as BoneId);
+            }
+        }
+        Self {
+            old_to_new: new_to_old,
+        }
+    }
+
     pub fn map(&self, old: BoneId) -> Option<BoneId> {
         self.old_to_new.get(old as usize).copied().flatten()
     }
@@ -63,6 +93,14 @@ pub struct RemovedBones {
     pub removed: Vec<BoneId>,
     pub parent: Option<BoneId>,
     pub remap: BoneRemap,
+}
+
+/// Result of moving a bone under another parent: `parent_frame_change` takes a transform local to the old
+/// parent to the same transform local to the new one, with both parents at rest.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReparentedBone {
+    pub remap: BoneRemap,
+    pub parent_frame_change: Mat4,
 }
 
 fn bind_pose(bone: &Bone) -> Result<Mat4, SkeletonEditError> {
@@ -173,12 +211,13 @@ impl Skeleton {
         &mut self,
         bone_id: BoneId,
         new_parent: Option<BoneId>,
-    ) -> Result<BoneRemap, SkeletonEditError> {
+    ) -> Result<ReparentedBone, SkeletonEditError> {
         let bone = self
             .get_bone(bone_id)
             .ok_or(SkeletonEditError::UnknownBone(bone_id))?;
         let old_parent = bone.parent_id;
-        let local_under_new_parent = self.rest_local_under(bone_id, new_parent)?;
+        let parent_frame_change = self.parent_frame_change(bone_id, new_parent)?;
+        let local_under_new_parent = parent_frame_change * bone.local_transform;
 
         self.detach_from_parent(bone_id, old_parent);
         match new_parent {
@@ -196,17 +235,24 @@ impl Skeleton {
         self.bones
             .sort_by_key(|bone| remap.map(bone.id).expect("every bone stays mapped"));
         self.renumber_bones(&remap);
-        Ok(remap)
+        Ok(ReparentedBone {
+            remap,
+            parent_frame_change,
+        })
     }
 
-    fn rest_local_under(
+    fn parent_frame_change(
         &self,
         bone_id: BoneId,
         new_parent: Option<BoneId>,
     ) -> Result<Mat4, SkeletonEditError> {
-        let rest = self.rest_skeleton_transform(bone_id);
+        let old_parent_rest = self.bones[bone_id as usize]
+            .parent_id
+            .map_or(Mat4::IDENTITY, |parent_id| {
+                self.rest_skeleton_transform(parent_id)
+            });
         let Some(parent_id) = new_parent else {
-            return Ok(rest);
+            return Ok(old_parent_rest);
         };
 
         let parent = self
@@ -223,7 +269,7 @@ impl Skeleton {
 
         self.rest_skeleton_transform(parent_id)
             .try_inverse()
-            .map(|parent_inverse| parent_inverse * rest)
+            .map(|new_parent_inverse| new_parent_inverse * old_parent_rest)
             .ok_or_else(|| SkeletonEditError::SingularRestPose(parent.name.clone()))
     }
 
@@ -434,7 +480,7 @@ mod tests {
     fn reparent_to_an_earlier_bone_keeps_ids_and_the_rest_pose() {
         let mut skeleton = build_chain();
 
-        let remap = skeleton.reparent_bone(3, Some(1)).unwrap();
+        let remap = skeleton.reparent_bone(3, Some(1)).unwrap().remap;
 
         assert!(remap.keeps_every_id());
         assert_eq!(parent_name(&skeleton, "side"), Some("middle"));
@@ -448,7 +494,7 @@ mod tests {
     fn reparent_to_a_later_bone_renumbers_parents_before_children() {
         let mut skeleton = build_chain();
 
-        let remap = skeleton.reparent_bone(1, Some(3)).unwrap();
+        let remap = skeleton.reparent_bone(1, Some(3)).unwrap().remap;
 
         assert_eq!(bone_names(&skeleton), ["root", "side", "middle", "tip"]);
         assert_eq!(remap.map(1), Some(2));
@@ -501,6 +547,34 @@ mod tests {
         );
         assert_eq!(bone_names(&skeleton).join(","), before);
         assert_eq!(parent_name(&skeleton, "middle"), Some("root"));
+    }
+
+    #[test]
+    fn the_inverse_of_a_remap_leads_back_and_drops_the_bones_the_edit_added() {
+        let mut skeleton = build_chain();
+        let reparented = skeleton.reparent_bone(1, Some(3)).unwrap().remap;
+        skeleton.add_child_bone(0, "added", Vec3::ZERO).unwrap();
+
+        let back = reparented.inverse(skeleton.bone_count());
+
+        for old in 0..4 {
+            assert_eq!(back.map(reparented.map(old).unwrap()), Some(old));
+        }
+        assert_eq!(back.map(4), None);
+    }
+
+    #[test]
+    fn a_remap_followed_by_another_names_the_final_ids() {
+        let mut skeleton = build_chain();
+        let reparented = skeleton.reparent_bone(1, Some(3)).unwrap().remap;
+        let removed = skeleton.remove_bone(1).unwrap().remap;
+
+        let both = reparented.then(&removed);
+
+        assert_eq!(both.map(0), Some(0));
+        assert_eq!(both.map(1), None);
+        assert_eq!(both.map(2), None);
+        assert_eq!(both.map(3), None);
     }
 
     #[test]

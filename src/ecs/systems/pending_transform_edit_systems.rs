@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::ecs::component::{BoneEntity, PendingTransformEdit, SkeletonBones};
 use crate::ecs::systems::spring_bone_systems::is_spring_simulated_bone;
@@ -62,32 +62,46 @@ pub fn edit_transform(world: &mut World, entity: Entity, edit: impl FnOnce(&mut 
     write_edited_transform(world, entity, edited);
 }
 
+fn pending_bone_entities(
+    world: &World,
+    owner: Entity,
+    skeleton_id: SkeletonId,
+) -> Vec<(Entity, BoneId)> {
+    let Some(table) = world
+        .get_component::<SkeletonBones>(owner)
+        .and_then(|skeleton_bones| skeleton_bones.table(skeleton_id))
+    else {
+        return Vec::new();
+    };
+
+    world
+        .component_entities::<PendingTransformEdit>()
+        .into_iter()
+        .filter_map(|entity| {
+            let bone = world.get_component::<BoneEntity>(entity)?;
+            let belongs_to_skeleton = table.entity(bone.bone_id) == Some(entity);
+
+            belongs_to_skeleton.then_some((entity, bone.bone_id))
+        })
+        .collect()
+}
+
 pub fn pending_bone_edits(
     world: &World,
     owner: Entity,
     skeleton_id: SkeletonId,
 ) -> HashMap<BoneId, BoneLocalPose> {
-    let Some(table) = world
-        .get_component::<SkeletonBones>(owner)
-        .and_then(|skeleton_bones| skeleton_bones.table(skeleton_id))
-    else {
-        return HashMap::new();
-    };
+    pending_bone_entities(world, owner, skeleton_id)
+        .into_iter()
+        .filter_map(|(entity, bone_id)| {
+            let pending = world.get_component::<PendingTransformEdit>(entity)?;
+            let local_pose = BoneLocalPose {
+                translation: pending.0.translation,
+                rotation: pending.0.rotation,
+                scale: pending.0.scale,
+            };
 
-    world
-        .iter_components::<PendingTransformEdit>()
-        .filter_map(|(entity, pending)| {
-            let bone = world.get_component::<BoneEntity>(entity)?;
-            let belongs_to_skeleton = table.entity(bone.bone_id) == Some(entity);
-
-            belongs_to_skeleton.then(|| {
-                let local_pose = BoneLocalPose {
-                    translation: pending.0.translation,
-                    rotation: pending.0.rotation,
-                    scale: pending.0.scale,
-                };
-                (bone.bone_id, local_pose)
-            })
+            Some((bone_id, local_pose))
         })
         .collect()
 }
@@ -95,6 +109,40 @@ pub fn pending_bone_edits(
 pub fn discard_pending_transform_edits(world: &mut World) {
     for entity in world.component_entities::<PendingTransformEdit>() {
         world.remove_component::<PendingTransformEdit>(entity);
+    }
+}
+
+pub fn discard_pending_bone_edits(world: &mut World, owner: Entity, skeleton_id: SkeletonId) {
+    for (entity, _) in pending_bone_entities(world, owner, skeleton_id) {
+        world.remove_component::<PendingTransformEdit>(entity);
+    }
+}
+
+/// A bone no pose was evaluated for this frame is not animation-driven: its pending edit is its transform.
+pub fn write_pending_edits_of_unposed_bones(
+    world: &mut World,
+    posed_skeletons: &[(Entity, SkeletonId)],
+) {
+    let posed_bones: HashSet<Entity> = posed_skeletons
+        .iter()
+        .filter_map(|&(owner, skeleton_id)| {
+            let skeleton_bones = world.get_component::<SkeletonBones>(owner)?;
+            Some(skeleton_bones.table(skeleton_id)?.entities.clone())
+        })
+        .flatten()
+        .collect();
+
+    let unposed_edits: Vec<(Entity, Transform)> = world
+        .iter_components::<PendingTransformEdit>()
+        .filter(|(entity, _)| !posed_bones.contains(entity))
+        .filter(|(entity, _)| world.has_component::<BoneEntity>(*entity))
+        .map(|(entity, pending)| (entity, pending.0.clone()))
+        .collect();
+
+    for (entity, edited) in unposed_edits {
+        if let Some(transform) = world.get_component_mut::<Transform>(entity) {
+            *transform = edited;
+        }
     }
 }
 
@@ -219,6 +267,67 @@ mod tests {
             TransformEditTarget::ReadOnly
         );
         assert!(pending_bone_edits(&world, owner, SKELETON).is_empty());
+    }
+
+    fn add_skeleton_with_one_bone(
+        world: &mut World,
+        owner: Entity,
+        skeleton_id: SkeletonId,
+    ) -> Entity {
+        let bone = world.spawn();
+        world.insert_component(bone, Transform::default());
+        world.insert_component(
+            bone,
+            BoneEntity {
+                skeleton_id,
+                bone_id: BONE,
+            },
+        );
+        let mut skeleton_bones = world.get_component::<SkeletonBones>(owner).unwrap().clone();
+        skeleton_bones.tables.push(SkeletonBoneTable {
+            skeleton_id,
+            root: owner,
+            entities: vec![bone],
+        });
+        world.insert_component(owner, skeleton_bones);
+        bone
+    }
+
+    #[test]
+    fn discarding_the_edits_of_one_skeleton_keeps_those_of_the_other() {
+        const OTHER_SKELETON: SkeletonId = 1;
+        let (mut world, owner, bone) = world_with_one_bone();
+        let other_bone = add_skeleton_with_one_bone(&mut world, owner, OTHER_SKELETON);
+        write_edited_transform(&mut world, bone, moved_transform());
+        write_edited_transform(&mut world, other_bone, moved_transform());
+
+        discard_pending_bone_edits(&mut world, owner, SKELETON);
+
+        assert!(pending_bone_edits(&world, owner, SKELETON).is_empty());
+        assert_eq!(pending_bone_edits(&world, owner, OTHER_SKELETON).len(), 1);
+    }
+
+    #[test]
+    fn a_pending_edit_becomes_the_transform_of_a_bone_no_pose_was_evaluated_for() {
+        let (mut world, _, bone) = world_with_one_bone();
+        write_edited_transform(&mut world, bone, moved_transform());
+
+        write_pending_edits_of_unposed_bones(&mut world, &[]);
+
+        let transform = world.get_component::<Transform>(bone).unwrap();
+        assert_eq!(transform.translation, Vec3::new(1.0, 2.0, 3.0));
+        assert!(world.has_component::<PendingTransformEdit>(bone));
+    }
+
+    #[test]
+    fn a_pending_edit_of_a_posed_bone_is_left_to_the_evaluation() {
+        let (mut world, owner, bone) = world_with_one_bone();
+        write_edited_transform(&mut world, bone, moved_transform());
+
+        write_pending_edits_of_unposed_bones(&mut world, &[(owner, SKELETON)]);
+
+        let transform = world.get_component::<Transform>(bone).unwrap();
+        assert_eq!(transform.translation, Vec3::ZERO);
     }
 
     #[test]

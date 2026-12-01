@@ -2,7 +2,7 @@ use crate::asset::AssetStorage;
 use crate::ecs::resource::BoneGizmoData;
 use crate::ecs::resource::{ClipLibrary, HumanoidRigState, TimelineState};
 use crate::ecs::systems::{
-    discard_pending_transform_edits, find_skeleton_owner, pending_bone_edits, process_bone_set_key,
+    discard_pending_bone_edits, find_skeleton_owner, pending_bone_edits, process_bone_set_key,
 };
 use crate::ecs::world::World;
 
@@ -60,5 +60,5 @@ pub(super) fn dispatch_bone_set_key_events(
     if let Some(snapshot) = snapshot {
         snapshot.record(world, "bone set key");
     }
-    discard_pending_transform_edits(world);
+    discard_pending_bone_edits(world, owner, skel_id);
 }

@@ -116,6 +116,7 @@ unsafe fn apply_asset_edit_command(app: &mut App, command: AssetEditCommand) {
         }
 
         AssetEditCommand::AddBone {
+            skeleton_id,
             parent,
             name,
             local_offset,
@@ -124,51 +125,67 @@ unsafe fn apply_asset_edit_command(app: &mut App, command: AssetEditCommand) {
                 &mut app.data.ecs_world,
                 &mut app.data.ecs_assets,
                 &app.data.graphics_resources,
-                &parent,
+                skeleton_id,
+                parent,
                 &name,
                 local_offset,
             ) {
                 msg_error!("Failed to add bone: {}", e);
             }
         }
-        AssetEditCommand::RemoveBone { bone } => {
-            if let Err(e) = crate::ecs::systems::remove_skeleton_bone(
+        AssetEditCommand::RemoveBones { skeleton_id, bones } => {
+            if let Err(e) = crate::ecs::systems::remove_skeleton_bones(
                 &mut app.data.ecs_world,
                 &mut app.data.ecs_assets,
                 &mut app.data.graphics_resources,
-                &bone,
+                skeleton_id,
+                &bones,
             ) {
                 msg_error!("Failed to remove bone: {}", e);
             }
         }
-        AssetEditCommand::ReparentBone { bone, parent } => {
-            if let Err(e) = crate::ecs::systems::reparent_skeleton_bone(
+        AssetEditCommand::ReparentBones {
+            skeleton_id,
+            bones,
+            parent,
+        } => {
+            if let Err(e) = crate::ecs::systems::reparent_skeleton_bones(
                 &mut app.data.ecs_world,
                 &mut app.data.ecs_assets,
                 &mut app.data.graphics_resources,
-                &bone,
-                parent.as_deref(),
+                skeleton_id,
+                &bones,
+                parent,
             ) {
                 msg_error!("Failed to reparent bone: {}", e);
             }
         }
-        AssetEditCommand::SetBoneOffset { bone, local_offset } => {
+        AssetEditCommand::SetBoneOffset {
+            skeleton_id,
+            bone,
+            local_offset,
+        } => {
             if let Err(e) = crate::ecs::systems::set_skeleton_bone_offset(
                 &mut app.data.ecs_world,
                 &mut app.data.ecs_assets,
                 &app.data.graphics_resources,
-                &bone,
+                skeleton_id,
+                bone,
                 local_offset,
             ) {
                 msg_error!("Failed to move bone: {}", e);
             }
         }
-        AssetEditCommand::RestoreSkeletonSnapshot { snapshot } => {
+        AssetEditCommand::RestoreSkeletonSnapshot {
+            snapshot,
+            bones_in_snapshot,
+        } => {
             crate::ecs::systems::restore_skeleton_snapshot(
                 &mut app.data.ecs_world,
                 &mut app.data.ecs_assets,
                 &mut app.data.graphics_resources,
                 *snapshot,
+                &bones_in_snapshot,
             );
         }
         AssetEditCommand::ApplyModelScale { factor, history } => {

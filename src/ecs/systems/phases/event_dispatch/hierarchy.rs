@@ -13,13 +13,13 @@ use crate::ecs::resource::{
 use crate::ecs::resource::{BoneDisplayStyle, BoneDrawMode};
 use crate::ecs::systems::{
     collapse_entity, deselect_bones, displayed_bone_entity, displayed_bone_id,
-    displayed_skeleton_root, expand_entity, hierarchy_deselect_all, hierarchy_reveal_bone,
-    hierarchy_select, hierarchy_toggle_selection, navigate_hierarchy, rename_entity,
-    resolve_mesh_bone_id, resolve_transform_entity, update_entity_scale, update_entity_translation,
-    update_entity_visible, TreeNavigation,
+    displayed_skeleton_id, displayed_skeleton_root, expand_entity, hierarchy_deselect_all,
+    hierarchy_reveal_bone, hierarchy_select, hierarchy_toggle_selection, navigate_hierarchy,
+    rename_entity, resolve_mesh_bone_id, resolve_transform_entity, update_entity_scale,
+    update_entity_translation, update_entity_visible, TreeNavigation,
 };
 use crate::ecs::world::Visibility;
-use crate::ecs::world::{Children, Entity, Name, Parent, Transform, World};
+use crate::ecs::world::{Children, Entity, Parent, Transform, World};
 use glam::Quat;
 use thyllore_anim_core::BoneId;
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -76,41 +76,41 @@ impl UiCommand for HierarchyEvent {
 fn dispatch_hierarchy_events(events: &[HierarchyEvent], world: &mut World, assets: &AssetStorage) {
     dispatch_hierarchy_entity_events(events, world);
     dispatch_hierarchy_bone_events(events, world);
-    queue_skeleton_edits(events, world, assets);
+    queue_skeleton_edits(events, world);
     sync_curve_editor_on_selection(events, world, assets);
     dispatch_hierarchy_navigation_events(events, world, assets);
 }
 
-fn bone_name(assets: &AssetStorage, bone_id: BoneId) -> Option<String> {
-    assets
-        .skeletons
-        .values()
-        .next()
-        .and_then(|asset| asset.skeleton.get_bone(bone_id))
-        .map(|bone| bone.name.clone())
-}
+/// Skeleton edits touch skin data, so they are queued for `App` instead of applied here; the bones the
+/// events name are bones of the displayed skeleton.
+fn queue_skeleton_edits(events: &[HierarchyEvent], world: &mut World) {
+    let Some(skeleton_id) = displayed_skeleton_id(world) else {
+        return;
+    };
 
-/// Skeleton edits touch skin data, so they are queued for `App` instead of applied here.
-fn queue_skeleton_edits(events: &[HierarchyEvent], world: &mut World, assets: &AssetStorage) {
     for event in events {
         let command = match event {
             HierarchyEvent::AddChildBone {
                 parent,
                 name,
                 local_offset,
-            } => bone_name(assets, *parent).map(|parent| AssetEditCommand::AddBone {
-                parent,
+            } => Some(AssetEditCommand::AddBone {
+                skeleton_id,
+                parent: *parent,
                 name: name.clone(),
                 local_offset: *local_offset,
             }),
-            HierarchyEvent::SetBoneOffset(bone_id, local_offset) => bone_name(assets, *bone_id)
-                .map(|bone| AssetEditCommand::SetBoneOffset {
-                    bone,
+            HierarchyEvent::SetBoneOffset(bone, local_offset) => {
+                Some(AssetEditCommand::SetBoneOffset {
+                    skeleton_id,
+                    bone: *bone,
                     local_offset: *local_offset,
-                }),
-            HierarchyEvent::DeleteBone(bone_id) => {
-                bone_name(assets, *bone_id).map(|bone| AssetEditCommand::RemoveBone { bone })
+                })
             }
+            HierarchyEvent::DeleteBone(bone) => Some(AssetEditCommand::RemoveBones {
+                skeleton_id,
+                bones: vec![*bone],
+            }),
             _ => None,
         };
         if let Some(command) = command {
@@ -226,14 +226,7 @@ fn delete_selected_entities(world: &mut World) {
         .into_iter()
         .partition(|&entity| displayed_bone_id(world, entity).is_some());
 
-    for bone_entity in topmost_entities(world, &bones) {
-        if let Some(name) = world.get_component::<Name>(bone_entity) {
-            let bone = name.0.clone();
-            world
-                .resource_mut::<AssetEditQueue>()
-                .push(AssetEditCommand::RemoveBone { bone });
-        }
-    }
+    queue_bone_removal(world, &topmost_entities(world, &bones));
 
     let (locked, removable): (Vec<Entity>, Vec<Entity>) = others
         .into_iter()
@@ -258,6 +251,20 @@ fn delete_selected_entities(world: &mut World) {
         .push(EntityRemovalCommand::DeleteEntities { entities });
 }
 
+fn queue_bone_removal(world: &mut World, bone_entities: &[Entity]) {
+    let bones: Vec<BoneId> = bone_entities
+        .iter()
+        .filter_map(|&entity| displayed_bone_id(world, entity))
+        .collect();
+    let Some(skeleton_id) = displayed_skeleton_id(world).filter(|_| !bones.is_empty()) else {
+        return;
+    };
+
+    world
+        .resource_mut::<AssetEditQueue>()
+        .push(AssetEditCommand::RemoveBones { skeleton_id, bones });
+}
+
 fn topmost_entities(world: &World, entities: &[Entity]) -> Vec<Entity> {
     let has_listed_ancestor = |entity: Entity| {
         let mut ancestor = world.get_component::<Parent>(entity).map(|parent| parent.0);
@@ -279,13 +286,6 @@ fn topmost_entities(world: &World, entities: &[Entity]) -> Vec<Entity> {
         .collect()
 }
 
-fn displayed_bone_name(world: &World, entity: Entity) -> Option<String> {
-    displayed_bone_id(world, entity)?;
-    world
-        .get_component::<Name>(entity)
-        .map(|name| name.0.clone())
-}
-
 /// Dragging a selected bone moves every topmost selected bone; dragging an unselected one moves it alone.
 fn dragged_bones(world: &World, dragged: Entity) -> Vec<Entity> {
     let mut selected: Vec<Entity> = world
@@ -304,26 +304,36 @@ fn dragged_bones(world: &World, dragged: Entity) -> Vec<Entity> {
 }
 
 fn queue_bone_reparent(world: &mut World, dragged: Entity, new_parent: Entity) {
-    let parent = displayed_bone_name(world, new_parent);
+    let Some(skeleton_id) = displayed_skeleton_id(world) else {
+        return;
+    };
+    let parent = displayed_bone_id(world, new_parent);
     let is_skeleton_root = displayed_skeleton_root(world) == Some(new_parent);
     if parent.is_none() && !is_skeleton_root {
         return;
     }
 
-    for bone_entity in dragged_bones(world, dragged) {
-        let already_there = world
-            .get_component::<Parent>(bone_entity)
-            .is_some_and(|current| current.0 == new_parent);
-        let Some(bone) = displayed_bone_name(world, bone_entity).filter(|_| !already_there) else {
-            continue;
-        };
+    let hangs_under_new_parent = |bone_entity: Entity| {
         world
-            .resource_mut::<AssetEditQueue>()
-            .push(AssetEditCommand::ReparentBone {
-                bone,
-                parent: parent.clone(),
-            });
+            .get_component::<Parent>(bone_entity)
+            .is_some_and(|current| current.0 == new_parent)
+    };
+    let bones: Vec<BoneId> = dragged_bones(world, dragged)
+        .into_iter()
+        .filter(|&bone_entity| !hangs_under_new_parent(bone_entity))
+        .filter_map(|bone_entity| displayed_bone_id(world, bone_entity))
+        .collect();
+    if bones.is_empty() {
+        return;
     }
+
+    world
+        .resource_mut::<AssetEditQueue>()
+        .push(AssetEditCommand::ReparentBones {
+            skeleton_id,
+            bones,
+            parent,
+        });
 }
 
 fn dispatch_hierarchy_bone_events(events: &[HierarchyEvent], world: &mut World) {
@@ -464,6 +474,7 @@ fn collect_entity_tree(world: &World, entity: Entity, out: &mut Vec<Entity>) {
 mod tests {
     use super::*;
     use crate::ecs::component::BoneEntity;
+    use crate::ecs::world::Name;
     use thyllore_anim_core::SkeletonId;
 
     const SKELETON: SkeletonId = 3;
@@ -501,14 +512,17 @@ mod tests {
         entity
     }
 
-    fn removed_bone_names(world: &World) -> Vec<String> {
+    fn removed_bones(world: &World) -> Vec<BoneId> {
         world
             .resource_mut::<AssetEditQueue>()
             .take()
             .into_iter()
-            .filter_map(|command| match command {
-                AssetEditCommand::RemoveBone { bone } => Some(bone),
-                _ => None,
+            .flat_map(|command| match command {
+                AssetEditCommand::RemoveBones {
+                    skeleton_id: SKELETON,
+                    bones,
+                } => bones,
+                _ => Vec::new(),
             })
             .collect()
     }
@@ -528,7 +542,7 @@ mod tests {
 
         delete_selected_entities(&mut world);
 
-        assert_eq!(removed_bone_names(&world), vec!["Arm", "Leg"]);
+        assert_eq!(removed_bones(&world), vec![0, 2]);
         assert!(world.resource_mut::<EntityRemovalQueue>().take().is_empty());
     }
 
@@ -554,13 +568,17 @@ mod tests {
         root
     }
 
-    fn reparented_bones(world: &World) -> Vec<(String, Option<String>)> {
+    fn reparented_bones(world: &World) -> Vec<(Vec<BoneId>, Option<BoneId>)> {
         world
             .resource_mut::<AssetEditQueue>()
             .take()
             .into_iter()
             .filter_map(|command| match command {
-                AssetEditCommand::ReparentBone { bone, parent } => Some((bone, parent)),
+                AssetEditCommand::ReparentBones {
+                    skeleton_id: SKELETON,
+                    bones,
+                    parent,
+                } => Some((bones, parent)),
                 _ => None,
             })
             .collect()
@@ -582,13 +600,7 @@ mod tests {
 
         queue_bone_reparent(&mut world, arm, spine);
 
-        assert_eq!(
-            reparented_bones(&world),
-            vec![
-                ("Arm".to_string(), Some("Spine".to_string())),
-                ("Leg".to_string(), Some("Spine".to_string()))
-            ]
-        );
+        assert_eq!(reparented_bones(&world), vec![(vec![0, 2], Some(3))]);
     }
 
     #[test]
@@ -601,7 +613,7 @@ mod tests {
         queue_bone_reparent(&mut world, hand, root);
         queue_bone_reparent(&mut world, arm, root);
 
-        assert_eq!(reparented_bones(&world), vec![("Hand".to_string(), None)]);
+        assert_eq!(reparented_bones(&world), vec![(vec![1], None)]);
     }
 
     #[test]
@@ -633,7 +645,7 @@ mod tests {
 
         delete_selected_entities(&mut world);
 
-        assert!(removed_bone_names(&world).is_empty());
+        assert!(removed_bones(&world).is_empty());
         let removals = world.resource_mut::<EntityRemovalQueue>().take();
         let [EntityRemovalCommand::DeleteEntities { entities }] = removals.as_slice() else {
             panic!("expected one removal, got {removals:?}");
@@ -657,7 +669,7 @@ mod tests {
             panic!("expected one removal, got {removals:?}");
         };
         assert_eq!(entities, &vec![parent, child]);
-        assert!(removed_bone_names(&world).is_empty());
+        assert!(removed_bones(&world).is_empty());
         assert_eq!(world.resource::<HierarchyState>().selected_entity, None);
     }
 }

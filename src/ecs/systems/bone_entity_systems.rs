@@ -88,20 +88,36 @@ fn spawn_bone_entities(world: &mut World, owner: Entity, skeleton: &Skeleton) ->
         world.insert_component(entity, bone_transform(local_pose));
         world.insert_component(entity, GlobalTransform(owner_global * *rest_global));
 
-        let parent = bone
-            .parent_id
-            .and_then(|parent_bone_id| entities.get(parent_bone_id as usize).copied())
-            .unwrap_or(root);
-        world.insert_component(entity, Parent(parent));
-        world.add_child(parent, entity);
-
         entities.push(entity);
     }
+    parent_bone_entities(world, skeleton, root, &entities);
 
     SkeletonBoneTable {
         skeleton_id: skeleton.id,
         root,
         entities,
+    }
+}
+
+/// Runs once every bone has its entity, so a bone may come before its parent in the skeleton.
+fn parent_bone_entities(world: &mut World, skeleton: &Skeleton, root: Entity, entities: &[Entity]) {
+    for (bone, &entity) in skeleton.bones.iter().zip(entities) {
+        let parent = match bone.parent_id {
+            Some(parent_bone_id) => entities.get(parent_bone_id as usize).copied(),
+            None => Some(root),
+        };
+        let Some(parent) = parent else {
+            log_error!(
+                "Bone '{}' of skeleton '{}' names parent {:?}, which the skeleton does not have",
+                bone.name,
+                skeleton.name,
+                bone.parent_id
+            );
+            continue;
+        };
+
+        world.insert_component(entity, Parent(parent));
+        world.add_child(parent, entity);
     }
 }
 
@@ -190,16 +206,16 @@ fn expand_bones(world: &mut World, bones: &[BoneEntity]) {
     }
 }
 
-/// Moves the expansion from each expanded bone to the bone `renumbered` names, dropping the ones it removes.
-pub fn renumber_expanded_bones(world: &mut World, renumbered: impl Fn(BoneId) -> Option<BoneId>) {
+/// Moves the expansion from each expanded bone of the skeleton to the bone `renumbered` names, dropping the
+/// ones it removes; the expanded bones of the other skeletons stay.
+pub fn renumber_expanded_bones(
+    world: &mut World,
+    skeleton_id: SkeletonId,
+    renumbered: impl Fn(BoneId) -> Option<BoneId>,
+) {
     let expanded: Vec<BoneEntity> = take_expanded_bones(world)
         .into_iter()
-        .filter_map(|bone| {
-            renumbered(bone.bone_id).map(|bone_id| BoneEntity {
-                skeleton_id: bone.skeleton_id,
-                bone_id,
-            })
-        })
+        .filter_map(|bone| bone.renumbered_in(skeleton_id, &renumbered))
         .collect();
 
     expand_bones(world, &expanded);
@@ -387,6 +403,33 @@ mod tests {
     }
 
     #[test]
+    fn a_bone_listed_before_its_parent_hangs_under_its_parent() {
+        let mut world = World::new();
+        let owner = world.spawn();
+        let mut skeleton = make_skeleton(2);
+        skeleton.bones[0].parent_id = Some(1);
+        skeleton.bones[1].parent_id = None;
+        skeleton.bones[1].children = vec![0];
+        skeleton.root_bone_ids = vec![1];
+
+        let table = spawn_bone_entities(&mut world, owner, &skeleton);
+
+        let child_listed_first = table.entities[0];
+        let parent_listed_second = table.entities[1];
+        assert_eq!(
+            world.get_component::<Parent>(child_listed_first).unwrap().0,
+            parent_listed_second
+        );
+        assert_eq!(
+            world
+                .get_component::<Parent>(parent_listed_second)
+                .unwrap()
+                .0,
+            table.root
+        );
+    }
+
+    #[test]
     fn spawned_bones_and_their_skeleton_root_are_structure_locked() {
         let mut world = World::new();
         let owner = world.spawn();
@@ -566,7 +609,7 @@ mod tests {
             expand_entity(&mut world, bone);
         }
 
-        renumber_expanded_bones(&mut world, |bone_id| bone_id.checked_sub(1));
+        renumber_expanded_bones(&mut world, skeleton.id, |bone_id| bone_id.checked_sub(1));
 
         assert_eq!(expanded_bone_ids(&world, owner), vec![1]);
     }

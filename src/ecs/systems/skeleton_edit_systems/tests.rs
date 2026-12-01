@@ -58,7 +58,7 @@ fn reparent_that_renumbers_bones_moves_the_skin_influences_with_them() {
     let middle = skeleton.add_bone("middle", Some(root));
     skeleton.add_bone("tip", Some(middle));
     let side = skeleton.add_bone("side", Some(root));
-    let remap = skeleton.reparent_bone(middle, Some(side)).unwrap();
+    let remap = skeleton.reparent_bone(middle, Some(side)).unwrap().remap;
     let mut skin = build_skin(&[[(1, 0.5), (2, 0.3), (3, 0.2), (0, 0.0)]]);
 
     renumber_skin_bones(&mut skin, &remap);
@@ -243,7 +243,7 @@ fn renumbered_clip_tracks_mark_their_source_dirty_for_the_playback_asset() {
     clips.mark_clean(7);
     world.insert_resource(clips);
 
-    remap_bone_references(&mut world, &remap);
+    remap_bone_references(&mut world, 0, &remap);
 
     let clips = world.resource::<ClipLibrary>();
     assert!(clips.is_dirty(7));
@@ -268,7 +268,7 @@ fn skeleton_snapshot_carries_the_humanoid_mapping() {
     });
 
     let snapshot =
-        capture_skeleton_snapshot(&world, &assets, &GraphicsResources::default()).unwrap();
+        capture_skeleton_snapshot(&world, &assets, &GraphicsResources::default(), 0).unwrap();
 
     assert_eq!(
         snapshot.humanoid_mapping.by_role.get(&HumanoidRole::Head),
@@ -325,12 +325,18 @@ fn adding_a_bone_registers_it_in_the_rig_track_table() {
         crate::ecs::systems::humanoid_rig_systems::copy_test_humanoid_fixture(temp_dir.path());
     let (mut world, mut assets) = humanoid_edit_world(&fbx_path);
     let graphics = GraphicsResources::default();
+    let skeleton_id = avatar_skeleton_id(&assets).unwrap();
+    let hips = assets
+        .get_skeleton_by_skeleton_id(skeleton_id)
+        .unwrap()
+        .bone_name_to_id["Hips"];
 
     let bone_id = add_skeleton_bone(
         &mut world,
         &mut assets,
         &graphics,
-        "Hips",
+        skeleton_id,
+        hips,
         "Extra",
         Vec3::new(0.0, 0.1, 0.0),
     )
@@ -339,4 +345,273 @@ fn adding_a_bone_registers_it_in_the_rig_track_table() {
     let table =
         crate::ecs::systems::humanoid_rig_systems::engine_bone_name_to_id(&world, &assets).unwrap();
     assert_eq!(table.get("Extra"), Some(&bone_id));
+}
+
+const EDITED_SKELETON: SkeletonId = 5;
+const OTHER_SKELETON: SkeletonId = 9;
+
+fn four_bone_skeleton(skeleton_id: SkeletonId) -> Skeleton {
+    let mut skeleton = Skeleton::new("four");
+    skeleton.id = skeleton_id;
+    let root = skeleton.add_bone("root", None);
+    let middle = skeleton.add_bone("middle", Some(root));
+    skeleton.add_bone("tip", Some(middle));
+    skeleton.add_bone("side", Some(root));
+
+    let rest_translations = [Vec3::Y, Vec3::Y, Vec3::Y, Vec3::X];
+    for (bone, translation) in skeleton.bones.iter_mut().zip(rest_translations) {
+        bone.local_transform = Mat4::from_translation(translation);
+    }
+    skeleton
+}
+
+fn skeleton_edit_world(skeleton_ids: &[SkeletonId]) -> (World, AssetStorage) {
+    use crate::asset::SkeletonAsset;
+    use crate::ecs::component::{SkeletonBoneTable, SkeletonBones};
+    use crate::ecs::resource::{AssetEditQueue, HierarchyState, UiToast};
+
+    let mut world = World::new();
+    world.insert_resource(ClipLibrary::new());
+    world.insert_resource(AvatarSetupState::default());
+    world.insert_resource(FbxModelCache::empty());
+    world.insert_resource(EditHistory::default());
+    world.insert_resource(HierarchyState::default());
+    world.insert_resource(AssetEditQueue::default());
+    world.insert_resource(UiToast::default());
+
+    let mut assets = AssetStorage::new();
+    let owner = world.spawn();
+    let mut tables = Vec::new();
+    for &skeleton_id in skeleton_ids {
+        assets.add_skeleton(SkeletonAsset {
+            id: 0,
+            skeleton_id,
+            skeleton: four_bone_skeleton(skeleton_id),
+        });
+        tables.push(SkeletonBoneTable {
+            skeleton_id,
+            root: world.spawn(),
+            entities: Vec::new(),
+        });
+    }
+    world.insert_component(owner, SkeletonBones { tables });
+    crate::ecs::systems::rebuild_bone_entities(&mut world, &assets);
+
+    (world, assets)
+}
+
+fn bone_names(assets: &AssetStorage, skeleton_id: SkeletonId) -> Vec<String> {
+    assets
+        .get_skeleton_by_skeleton_id(skeleton_id)
+        .unwrap()
+        .bones
+        .iter()
+        .map(|bone| bone.name.clone())
+        .collect()
+}
+
+fn selected_bone_name(world: &World, assets: &AssetStorage, skeleton_id: SkeletonId) -> String {
+    use crate::ecs::component::BoneEntity;
+    use crate::ecs::resource::HierarchyState;
+
+    let selected = world.resource::<HierarchyState>().selected_entity.unwrap();
+    let bone = world.get_component::<BoneEntity>(selected).unwrap().clone();
+    assert_eq!(bone.skeleton_id, skeleton_id);
+
+    bone_names(assets, skeleton_id)[bone.bone_id as usize].clone()
+}
+
+fn select_bone_named(
+    world: &mut World,
+    assets: &AssetStorage,
+    skeleton_id: SkeletonId,
+    name: &str,
+) {
+    use crate::ecs::resource::HierarchyState;
+    use crate::ecs::systems::{find_bone_entity, hierarchy_select};
+
+    let bone_id = assets
+        .get_skeleton_by_skeleton_id(skeleton_id)
+        .unwrap()
+        .bone_name_to_id[name];
+    let entity = find_bone_entity(world, skeleton_id, bone_id).unwrap();
+    hierarchy_select(&mut world.resource_mut::<HierarchyState>(), entity);
+}
+
+fn undo_skeleton_edit(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    graphics: &mut GraphicsResources,
+) {
+    use crate::ecs::events::UiCommand;
+    use crate::ecs::resource::{AssetEditCommand, AssetEditQueue};
+    use crate::ecs::systems::phases::event_dispatch::edit_history::EditHistoryEvent;
+
+    Box::new(EditHistoryEvent::Undo).apply(world, assets, graphics);
+
+    let queued = world.resource_mut::<AssetEditQueue>().take();
+    let [AssetEditCommand::RestoreSkeletonSnapshot {
+        snapshot,
+        bones_in_snapshot,
+    }] = queued.as_slice()
+    else {
+        panic!("expected one skeleton restore, got {queued:?}");
+    };
+    restore_skeleton_snapshot(
+        world,
+        assets,
+        graphics,
+        (**snapshot).clone(),
+        bones_in_snapshot,
+    );
+}
+
+#[test]
+fn undoing_a_reparent_that_renumbered_bones_keeps_the_same_bone_selected() {
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    reparent_skeleton_bones(
+        &mut world,
+        &mut assets,
+        &mut graphics,
+        EDITED_SKELETON,
+        &[1],
+        Some(3),
+    )
+    .unwrap();
+    assert_eq!(
+        bone_names(&assets, EDITED_SKELETON),
+        ["root", "side", "middle", "tip"]
+    );
+    select_bone_named(&mut world, &assets, EDITED_SKELETON, "middle");
+
+    undo_skeleton_edit(&mut world, &mut assets, &mut graphics);
+
+    assert_eq!(
+        bone_names(&assets, EDITED_SKELETON),
+        ["root", "middle", "tip", "side"]
+    );
+    assert_eq!(
+        selected_bone_name(&world, &assets, EDITED_SKELETON),
+        "middle"
+    );
+}
+
+#[test]
+fn undoing_an_added_bone_drops_its_selection() {
+    use crate::ecs::resource::HierarchyState;
+
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    add_skeleton_bone(
+        &mut world,
+        &mut assets,
+        &graphics,
+        EDITED_SKELETON,
+        3,
+        "extra",
+        Vec3::Z,
+    )
+    .unwrap();
+    select_bone_named(&mut world, &assets, EDITED_SKELETON, "extra");
+
+    undo_skeleton_edit(&mut world, &mut assets, &mut graphics);
+
+    assert_eq!(world.resource::<HierarchyState>().selected_entity, None);
+}
+
+#[test]
+fn a_skeleton_edit_changes_the_named_skeleton_and_leaves_the_other_one() {
+    let (mut world, mut assets) = skeleton_edit_world(&[OTHER_SKELETON, EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    select_bone_named(&mut world, &assets, OTHER_SKELETON, "side");
+
+    remove_skeleton_bones(
+        &mut world,
+        &mut assets,
+        &mut graphics,
+        EDITED_SKELETON,
+        &[1],
+    )
+    .unwrap();
+
+    assert_eq!(bone_names(&assets, EDITED_SKELETON), ["root", "side"]);
+    assert_eq!(
+        bone_names(&assets, OTHER_SKELETON),
+        ["root", "middle", "tip", "side"]
+    );
+    assert_eq!(selected_bone_name(&world, &assets, OTHER_SKELETON), "side");
+}
+
+#[test]
+fn removing_several_bones_is_one_edit_over_the_ids_before_it() {
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+
+    remove_skeleton_bones(
+        &mut world,
+        &mut assets,
+        &mut graphics,
+        EDITED_SKELETON,
+        &[1, 2, 3],
+    )
+    .unwrap();
+
+    assert_eq!(bone_names(&assets, EDITED_SKELETON), ["root"]);
+    undo_skeleton_edit(&mut world, &mut assets, &mut graphics);
+    assert_eq!(
+        bone_names(&assets, EDITED_SKELETON),
+        ["root", "middle", "tip", "side"]
+    );
+}
+
+#[test]
+fn a_reparented_bone_keeps_its_keyed_motion_in_skeleton_space() {
+    use crate::ecs::systems::sample_clip_to_pose;
+    use thyllore_anim_core::editable::{
+        clip_add_keyframe, clip_to_animation, EditableAnimationClip, PropertyType, SourceClip,
+    };
+    use thyllore_anim_core::{compute_pose_global_transforms, create_pose_from_rest};
+
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    let mut clip = EditableAnimationClip::new(7, "wave".to_string());
+    clip.duration = 1.0;
+    clip.add_track(2, "tip".to_string());
+    for (property, value) in [
+        (PropertyType::TranslationX, 0.5),
+        (PropertyType::TranslationY, 2.0),
+        (PropertyType::TranslationZ, 0.0),
+        (PropertyType::RotationZ, 40.0),
+    ] {
+        clip_add_keyframe(&mut clip, 2, property, 0.0, value);
+    }
+    world
+        .resource_mut::<ClipLibrary>()
+        .source_clips
+        .insert(7, SourceClip::new(7, clip));
+
+    let tip_in_skeleton_space = |world: &World, assets: &AssetStorage| {
+        let skeleton = assets.get_skeleton_by_skeleton_id(EDITED_SKELETON).unwrap();
+        let clips = world.resource::<ClipLibrary>();
+        let animation = clip_to_animation(clips.get(7).unwrap());
+        let mut pose = create_pose_from_rest(skeleton);
+        sample_clip_to_pose(&animation, 0.0, skeleton, &mut pose, false);
+
+        compute_pose_global_transforms(skeleton, &pose)[skeleton.bone_name_to_id["tip"] as usize]
+    };
+    let before = tip_in_skeleton_space(&world, &assets);
+
+    reparent_skeleton_bones(
+        &mut world,
+        &mut assets,
+        &mut graphics,
+        EDITED_SKELETON,
+        &[2],
+        Some(3),
+    )
+    .unwrap();
+
+    let after = tip_in_skeleton_space(&world, &assets);
+    assert!(after.abs_diff_eq(before, 1e-4), "{after} != {before}");
 }

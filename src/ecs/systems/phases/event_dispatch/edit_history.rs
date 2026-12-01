@@ -9,6 +9,7 @@ use crate::ecs::resource::{
 use crate::ecs::systems::{delete_library_clip, restore_deleted_clip};
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::{EditableAnimationClip, SourceClip};
+use thyllore_model_core::BoneRemap;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
 #[derive(Clone, Debug)]
@@ -129,12 +130,14 @@ fn dispatch_undo(world: &mut World) {
 
         EditCommand::SkeletonModified {
             before,
+            remap,
             description,
         } => {
-            if !matches!(entry.after, EditCommandAfter::Skeleton(_)) {
+            let EditCommandAfter::Skeleton(after) = &entry.after else {
                 return;
-            }
-            queue_skeleton_restore(world, before);
+            };
+            let bones_before_edit = remap.inverse(after.skeleton.bone_count());
+            queue_skeleton_restore(world, before, bones_before_edit);
             world
                 .resource_mut::<EditHistory>()
                 .push_to_redo(entry.clone());
@@ -217,8 +220,13 @@ fn dispatch_redo(world: &mut World, assets: &mut AssetStorage) {
             redo_clip_removed(world, assets, *clip_id, description);
         }
 
-        (EditCommand::SkeletonModified { description, .. }, EditCommandAfter::Skeleton(after)) => {
-            queue_skeleton_restore(world, after);
+        (
+            EditCommand::SkeletonModified {
+                remap, description, ..
+            },
+            EditCommandAfter::Skeleton(after),
+        ) => {
+            queue_skeleton_restore(world, after, remap.clone());
             world
                 .resource_mut::<EditHistory>()
                 .push_to_undo(entry.clone());
@@ -247,11 +255,16 @@ fn dispatch_redo(world: &mut World, assets: &mut AssetStorage) {
 }
 
 /// A skeleton restore rewrites assets and skin data, so it is queued for `App` like the edit itself.
-fn queue_skeleton_restore(world: &mut World, target: &SkeletonSnapshot) {
+fn queue_skeleton_restore(
+    world: &mut World,
+    target: &SkeletonSnapshot,
+    bones_in_snapshot: BoneRemap,
+) {
     world
         .resource_mut::<AssetEditQueue>()
         .push(AssetEditCommand::RestoreSkeletonSnapshot {
             snapshot: Box::new(target.clone()),
+            bones_in_snapshot,
         });
 }
 

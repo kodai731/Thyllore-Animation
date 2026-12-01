@@ -1483,8 +1483,27 @@ fn convert_joints_to_skeleton(
             bone.node_index = joint.original_node_index;
         }
     }
+    link_children_of_later_parents(&mut skeleton);
 
     skeleton
+}
+
+/// glTF lists the joints of a skin in any order, so a parent may be added after its children.
+fn link_children_of_later_parents(skeleton: &mut Skeleton) {
+    let children_of_later_parents: Vec<(u32, u32)> = skeleton
+        .bones
+        .iter()
+        .filter_map(|bone| {
+            let parent_id = bone.parent_id.filter(|&parent_id| parent_id > bone.id)?;
+            Some((parent_id, bone.id))
+        })
+        .collect();
+
+    for (parent_id, child_id) in children_of_later_parents {
+        if let Some(parent) = skeleton.get_bone_mut(parent_id) {
+            parent.children.push(child_id);
+        }
+    }
 }
 
 fn synthesize_skeleton_from_node_hierarchy(node_infos: &[NodeInfo]) -> Skeleton {
@@ -1752,6 +1771,28 @@ mod tests {
 
     fn make_rotation_y_mat4(radians: f32) -> Mat4 {
         Mat4::from_rotation_y(radians)
+    }
+
+    #[test]
+    fn a_joint_listed_before_its_parent_is_still_its_parents_child() {
+        let child_listed_first = Joint {
+            index: 0,
+            name: "hand".to_string(),
+            ..Default::default()
+        };
+        let parent_listed_second = Joint {
+            index: 1,
+            name: "arm".to_string(),
+            child_joint_indices: vec![0],
+            ..Default::default()
+        };
+
+        let skeleton =
+            convert_joints_to_skeleton(&[child_listed_first, parent_listed_second], &None);
+
+        assert_eq!(skeleton.bones[0].parent_id, Some(1));
+        assert_eq!(skeleton.bones[1].children, vec![0]);
+        assert_eq!(skeleton.root_bone_ids, vec![1]);
     }
 
     #[test]

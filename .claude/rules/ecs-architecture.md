@@ -342,15 +342,18 @@ sends commands. When to use a hook and when a command is decided in `hierarchy.m
   edit of the skeleton asset respawns the bone entities (`rebuild_bone_entities`).
 - A user edit of an animation-driven entity is a `PendingTransformEdit` on that entity, never a direct
   `Transform` write: the gizmo and the Inspector go through `write_edited_transform`, evaluation uses the
-  pending value in place of the curve sample, and setting a key or starting playback removes it.
+  pending value in place of the curve sample, setting a key removes the edits of the keyed skeleton and
+  starting playback removes all of them. In a frame that evaluates no pose for a skeleton (no active clip
+  instance), the animation phase writes its pending edits to the bones' `Transform`
+  (`write_pending_edits_of_unposed_bones`).
   A bone the spring simulation writes is read-only (`TransformEditTarget::ReadOnly`): its edit is dropped and
   the transform gizmo is not shown for it.
 - A selected bone is a selected entity: `HierarchyState` holds the one selection and there is no bone selection
   state. Readers that need a `BoneId` derive it (`active_selected_bone`, `selected_bones`); the bone gizmo's
   highlight adds the descendants (`bone_highlight`). Only the clicked bone is selected; deleting it removes its
-  subtree through the skeleton edit (`AssetEditCommand::RemoveBone`), never through generic entity removal.
+  subtree through the skeleton edit (`AssetEditCommand::RemoveBones`), never through generic entity removal.
   `rebuild_bone_entities` carries the selection over to the respawned entities, and a skeleton edit that
-  renumbers bones calls `renumber_selected_bones` first.
+  renumbers bones calls `renumber_selected_bones` for its skeleton first.
 - The hierarchy window shows one entity tree through two tabs (`query_hierarchy_tree`): the Entities tab leaves
   out every skeleton root with its bones, the Bones tab starts at the root bones. A bone row is an entity row:
   its expansion is the bone entity's `EditorDisplay.expanded`, which `rebuild_bone_entities` carries over and
@@ -361,15 +364,23 @@ sends commands. When to use a hook and when a command is decided in `hierarchy.m
   `write_bone_visibility`); the gizmo meshes, the bone pick and the spring gizmo read it back
   (`displayed_bone_visibility`). There is no per-bone flag list in `BoneGizmoData`. `Visible` stays a user
   value: no system derives it, so a bone entity does not carry one for the gizmo.
-- A bone changes parent through the skeleton edit (`AssetEditCommand::ReparentBone`, `Skeleton::reparent_bone`):
+- A bone changes parent through the skeleton edit (`AssetEditCommand::ReparentBones`, `Skeleton::reparent_bone`):
   the new parent is a bone of the same skeleton or the skeleton root, the rest pose in skeleton space is kept,
   and the bones are renumbered only when the parent-before-child order needs it (skins and every bone
-  reference follow the `BoneRemap`). The Bones tab sends it from a row drag (`HierarchyEvent::ReparentBone`);
-  dragging a selected bone moves every topmost selected bone.
+  reference follow the `BoneRemap`). The keys of the moved bone follow the change of parent frame in every
+  clip (`track_change_parent_frame`); a humanoid role bone is keyed in the standard space and needs none.
+  The Bones tab sends it from a row drag (`HierarchyEvent::ReparentBone`); dragging a selected bone moves
+  every topmost selected bone in one edit.
+- A skeleton edit command names its target by `SkeletonId` and `BoneId` (`AssetEditCommand::AddBone`,
+  `RemoveBones`, `ReparentBones`, `SetBoneOffset`); bones that leave or move together are one command, so the
+  ids are those of the skeleton before the edit. Only the batch command line names bones as text
+  (`NamedSkeletonEdit`), resolved once when the action applies. An edit records the `BoneRemap` of its steps
+  (`SkeletonEdit`); undo passes its inverse and redo the remap itself to `restore_skeleton_snapshot`, so the
+  selection, the expansion and the timeline rows stay on the same bones.
 - Bone entities and skeleton roots carry `StructureLocked`: their existence and parent mirror the `Skeleton`
   asset. Generic entity code (selection delete, any future entity reparent) checks the marker and never deletes
   or reparents such an entity by itself; it leaves with its owner (deleting the model entity takes the tree)
-  or through the asset edit (`RemoveBone`, `ReparentBone`, `rebuild_bone_entities`). An entity that mirrors
+  or through the asset edit (`RemoveBones`, `ReparentBones`, `rebuild_bone_entities`). An entity that mirrors
   another asset's structure takes the same marker instead of a new check in the generic code.
 
 ## Reference Projects

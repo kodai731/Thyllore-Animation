@@ -135,6 +135,23 @@ pub struct CarriedBoneSelection {
     selected: Vec<BoneEntity>,
 }
 
+impl CarriedBoneSelection {
+    /// The selection after a renumbering of one skeleton's bones; the bones it removes are dropped.
+    pub fn renumbered_in(
+        self,
+        skeleton_id: SkeletonId,
+        renumbered: &impl Fn(BoneId) -> Option<BoneId>,
+    ) -> Self {
+        let renumber = |bone: BoneEntity| bone.renumbered_in(skeleton_id, renumbered);
+
+        Self {
+            active: self.active.and_then(renumber),
+            anchor: self.anchor.and_then(renumber),
+            selected: self.selected.into_iter().filter_map(renumber).collect(),
+        }
+    }
+}
+
 pub fn take_bone_selection(world: &mut World) -> CarriedBoneSelection {
     let Some(state) = world.get_resource::<HierarchyState>() else {
         return CarriedBoneSelection::default();
@@ -175,27 +192,11 @@ pub fn restore_bone_selection(world: &mut World, carried: CarriedBoneSelection) 
     }
 }
 
-/// Moves the selection from each selected bone of the skeleton to the bone `renumbered` names, dropping the
-/// ones it removes; the selected bones of the other skeletons stay.
-pub fn renumber_selected_bones(
-    world: &mut World,
-    skeleton_id: SkeletonId,
-    renumbered: impl Fn(BoneId) -> Option<BoneId>,
-) {
-    let mut carried = take_bone_selection(world);
-
-    let renumber = |bone: BoneEntity| bone.renumbered_in(skeleton_id, &renumbered);
-    carried.active = carried.active.and_then(renumber);
-    carried.anchor = carried.anchor.and_then(renumber);
-    carried.selected = carried.selected.into_iter().filter_map(renumber).collect();
-
-    restore_bone_selection(world, carried);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ecs::component::{SkeletonBoneTable, SkeletonBones};
+    use crate::ecs::systems::renumber_bone_state;
     use thyllore_anim_core::Bone;
 
     const SKELETON: SkeletonId = 7;
@@ -316,7 +317,7 @@ mod tests {
         select_bone(&mut world, 1);
         let other_skeleton = SKELETON + 1;
 
-        renumber_selected_bones(&mut world, other_skeleton, |_| None);
+        renumber_bone_state(&mut world, other_skeleton, |_| None);
 
         let state = world.resource::<HierarchyState>();
         assert_eq!(state.selected_entity, Some(entities[1]));
@@ -329,7 +330,7 @@ mod tests {
         select_bone(&mut world, 1);
         toggle_bone_selection(&mut world, 3);
 
-        renumber_selected_bones(&mut world, SKELETON, |bone_id| match bone_id {
+        renumber_bone_state(&mut world, SKELETON, |bone_id| match bone_id {
             1 => None,
             later => Some(later - 1),
         });

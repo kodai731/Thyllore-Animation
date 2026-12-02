@@ -345,20 +345,21 @@ sends commands. When to use a hook and when a command is decided in `hierarchy.m
   pending value in place of the curve sample, setting a key removes the edits of the keyed skeleton and
   starting playback removes all of them. In a frame that evaluates no pose for a skeleton (no active clip
   instance), the animation phase writes its pending edits to the bones' `Transform`
-  (`write_pending_edits_of_unposed_bones`).
+  (`write_pending_edits_of_unposed_bones`). The meshes of a model are posed from its bone entities every
+  frame, whether or not a pose was evaluated for them.
   A bone the spring simulation writes is read-only (`TransformEditTarget::ReadOnly`): its edit is dropped and
   the transform gizmo is not shown for it.
 - A selected bone is a selected entity: `HierarchyState` holds the one selection and there is no bone selection
   state. Readers that need a `BoneId` derive it (`active_selected_bone`, `selected_bones`); the bone gizmo's
   highlight adds the descendants (`bone_highlight`). Only the clicked bone is selected; deleting it removes its
   subtree through the skeleton edit (`AssetEditCommand::RemoveBones`), never through generic entity removal.
-  `rebuild_bone_entities` carries the selection over to the respawned entities, and a skeleton edit that
-  renumbers bones calls `renumber_selected_bones` for its skeleton first.
+  What the user left on a bone entity (selection, expansion, pending edit) is one `CarriedBoneState`, named
+  by bone: `rebuild_bone_entities` carries it over to the respawned entities, a skeleton edit that renumbers
+  bones calls `renumber_bone_state` for its skeleton first, and a snapshot restore holds it across the rebuild.
 - The hierarchy window shows one entity tree through two tabs (`query_hierarchy_tree`): the Entities tab leaves
   out every skeleton root with its bones, the Bones tab starts at the root bones. A bone row is an entity row:
-  its expansion is the bone entity's `EditorDisplay.expanded`, which `rebuild_bone_entities` carries over and
-  `renumber_expanded_bones` moves when a skeleton edit renumbers bones. There is no bone row type, bone
-  expansion set or per-entity "hidden" flag.
+  its expansion is the bone entity's `EditorDisplay.expanded`, part of the `CarriedBoneState`. There is no
+  bone row type, bone expansion set or per-entity "hidden" flag.
 - Whether the bone gizmo shows a bone is the bone entity's `BoneGizmoVisible`. Render prep derives it every
   frame from the draw mode, the highlight and the spring chain bones (`compute_shown_bones`,
   `write_bone_visibility`); the gizmo meshes, the bone pick and the spring gizmo read it back
@@ -367,8 +368,10 @@ sends commands. When to use a hook and when a command is decided in `hierarchy.m
 - A bone changes parent through the skeleton edit (`AssetEditCommand::ReparentBones`, `Skeleton::reparent_bone`):
   the new parent is a bone of the same skeleton or the skeleton root, the rest pose in skeleton space is kept,
   and the bones are renumbered only when the parent-before-child order needs it (skins and every bone
-  reference follow the `BoneRemap`). The keys of the moved bone follow the change of parent frame in every
-  clip (`track_change_parent_frame`); a humanoid role bone is keyed in the standard space and needs none.
+  reference follow the `BoneRemap`). A move whose rest pose under the new parent would be sheared is refused
+  (`SkeletonEditError::ShearedLocalPose`). The keys of the moved bone follow the change of parent frame in every
+  clip (`track_change_parent_frame`, which keeps held segments held); a humanoid role bone is keyed in the
+  standard space and needs none. Its pending edit follows the same change (`pending_edit_change_parent_frame`).
   The Bones tab sends it from a row drag (`HierarchyEvent::ReparentBone`); dragging a selected bone moves
   every topmost selected bone in one edit.
 - A skeleton edit command names its target by `SkeletonId` and `BoneId` (`AssetEditCommand::AddBone`,

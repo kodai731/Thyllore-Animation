@@ -1,9 +1,12 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ecs::component::{BoneEntity, PendingTransformEdit, SkeletonBones};
+use crate::ecs::systems::find_bone_entity;
 use crate::ecs::systems::spring_bone_systems::is_spring_simulated_bone;
 use crate::ecs::world::{Entity, Transform, World};
+use glam::Mat4;
 use thyllore_anim_core::{BoneId, BoneLocalPose, SkeletonId, SkeletonPose};
+use thyllore_math_core::decompose;
 
 pub fn is_animation_driven(world: &World, entity: Entity) -> bool {
     world.has_component::<BoneEntity>(entity)
@@ -104,6 +107,55 @@ pub fn pending_bone_edits(
             Some((bone_id, local_pose))
         })
         .collect()
+}
+
+/// Removes the pending edit of every bone entity and returns it under the bone it belongs to.
+pub fn take_pending_bone_edits(world: &mut World) -> Vec<(BoneEntity, PendingTransformEdit)> {
+    let edits: Vec<(Entity, BoneEntity, PendingTransformEdit)> = world
+        .iter_components::<PendingTransformEdit>()
+        .filter_map(|(entity, edit)| {
+            let bone = world.get_component::<BoneEntity>(entity)?;
+            Some((entity, bone.clone(), edit.clone()))
+        })
+        .collect();
+
+    edits
+        .into_iter()
+        .map(|(entity, bone, edit)| {
+            world.remove_component::<PendingTransformEdit>(entity);
+            (bone, edit)
+        })
+        .collect()
+}
+
+pub fn restore_pending_bone_edits(
+    world: &mut World,
+    edits: Vec<(BoneEntity, PendingTransformEdit)>,
+) {
+    for (bone, edit) in edits {
+        if let Some(entity) = find_bone_entity(world, bone.skeleton_id, bone.bone_id) {
+            world.insert_component(entity, edit);
+        }
+    }
+}
+
+/// Re-expresses the pending edit of a bone that moved under another parent; `parent_frame_change` takes a
+/// transform local to the old parent to the same transform local to the new one.
+pub fn pending_edit_change_parent_frame(
+    world: &mut World,
+    bone_entity: Entity,
+    parent_frame_change: &Mat4,
+) {
+    let Some(pending) = world.get_component_mut::<PendingTransformEdit>(bone_entity) else {
+        return;
+    };
+
+    let (translation, rotation, scale) = decompose(&(*parent_frame_change * pending.0.to_matrix()));
+    pending.0 = Transform {
+        translation,
+        rotation,
+        scale,
+    };
 }
 
 pub fn discard_pending_transform_edits(world: &mut World) {

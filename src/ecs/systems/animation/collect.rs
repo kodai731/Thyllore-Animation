@@ -92,10 +92,6 @@ pub(crate) fn collect_animated_entities(
             );
         }
 
-        if active_instances.is_empty() {
-            continue;
-        }
-
         collect_mesh_entities(
             world,
             graphics,

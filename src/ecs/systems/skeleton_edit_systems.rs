@@ -14,7 +14,10 @@ use crate::ecs::systems::avatar_setup_systems::{
 };
 use crate::ecs::systems::humanoid_rig_systems::rebuild_humanoid_rig;
 use crate::ecs::systems::spring_bone_edit_systems::reset_spring_bone_state;
-use crate::ecs::systems::{renumber_expanded_bones, renumber_selected_bones};
+use crate::ecs::systems::{
+    find_bone_entity, pending_edit_change_parent_frame, renumber_bone_state, restore_bone_state,
+    take_bone_state,
+};
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::{track_change_parent_frame, ParentFrameChange, SourceClipId};
 use thyllore_anim_core::{BoneId, ConstraintType, Skeleton, SkeletonId};
@@ -232,6 +235,9 @@ fn reparent_bones(
         let reparented = skeleton.reparent_bone(bone_id, parent_id)?;
 
         rekey_bone_under_new_parent(world, bone_id, &reparented.parent_frame_change)?;
+        if let Some(bone_entity) = find_bone_entity(world, edit.skeleton_id, bone_id) {
+            pending_edit_change_parent_frame(world, bone_entity, &reparented.parent_frame_change);
+        }
         apply_bone_remap(world, graphics, edit, &reparented.remap);
         msg_info!(
             "Moved bone \"{}\" under {}",
@@ -442,9 +448,12 @@ pub fn restore_skeleton_snapshot(
     if let Some(mut state) = world.get_resource_mut::<AvatarSetupState>() {
         state.mapping = snapshot.humanoid_mapping;
     }
-    remap_editor_bone_state(world, skeleton_id, bones_in_snapshot);
+    remap_displayed_bone_state(world, skeleton_id, bones_in_snapshot);
 
+    let bone_state =
+        take_bone_state(world).renumbered_in(skeleton_id, |bone| bones_in_snapshot.map(bone));
     refresh_after_skeleton_edit(world, assets, graphics);
+    restore_bone_state(world, bone_state);
 }
 
 /// Makes the set of entities carrying `T` (and its marker `M`) equal to the snapshot's: entities the
@@ -572,7 +581,8 @@ fn remap_bone_references(world: &mut World, skeleton_id: SkeletonId, remap: &Bon
     }
     drop(clips);
 
-    remap_editor_bone_state(world, skeleton_id, remap);
+    renumber_bone_state(world, skeleton_id, |bone| remap.map(bone));
+    remap_displayed_bone_state(world, skeleton_id, remap);
     remap_humanoid_mapping(world, remap);
 }
 
@@ -683,11 +693,9 @@ fn names_displayed_bones(world: &World, skeleton_id: SkeletonId) -> bool {
         .is_none_or(|displayed| displayed == skeleton_id)
 }
 
-/// Follows the bones of one skeleton through `remap`; the timeline, spring and curve state name bones of the
-/// displayed skeleton only.
-fn remap_editor_bone_state(world: &mut World, skeleton_id: SkeletonId, remap: &BoneRemap) {
-    renumber_selected_bones(world, skeleton_id, |bone| remap.map(bone));
-    renumber_expanded_bones(world, skeleton_id, |bone| remap.map(bone));
+/// Follows the bones of one skeleton through `remap` in the timeline, spring and curve state, which name
+/// bones of the displayed skeleton only.
+fn remap_displayed_bone_state(world: &mut World, skeleton_id: SkeletonId, remap: &BoneRemap) {
     if !names_displayed_bones(world, skeleton_id) {
         return;
     }

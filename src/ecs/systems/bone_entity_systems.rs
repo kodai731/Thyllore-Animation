@@ -3,10 +3,12 @@ use thyllore_math_core::has_shear;
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::{
-    BoneEntity, BoneGizmoVisible, EditorDisplay, SkeletonBoneTable, SkeletonBones, StructureLocked,
+    BoneEntity, BoneGizmoVisible, EditorDisplay, PendingTransformEdit, SkeletonBoneTable,
+    SkeletonBones, StructureLocked,
 };
 use crate::ecs::systems::{
-    collapse_entity, expand_entity, restore_bone_selection, take_bone_selection,
+    collapse_entity, expand_entity, restore_bone_selection, restore_pending_bone_edits,
+    take_bone_selection, take_pending_bone_edits, CarriedBoneSelection,
 };
 use crate::ecs::world::{Children, Entity, GlobalTransform, Name, Parent, Transform, World};
 use crate::hooks::model_load::LoadedModel;
@@ -206,25 +208,64 @@ fn expand_bones(world: &mut World, bones: &[BoneEntity]) {
     }
 }
 
-/// Moves the expansion from each expanded bone of the skeleton to the bone `renumbered` names, dropping the
-/// ones it removes; the expanded bones of the other skeletons stay.
-pub fn renumber_expanded_bones(
+/// What the user left on the bone entities, named by bone so that it outlives them.
+pub struct CarriedBoneState {
+    selection: CarriedBoneSelection,
+    expanded: Vec<BoneEntity>,
+    pending_edits: Vec<(BoneEntity, PendingTransformEdit)>,
+}
+
+impl CarriedBoneState {
+    /// The state after a renumbering of one skeleton's bones; what belongs to a bone it removes is dropped.
+    pub fn renumbered_in(
+        self,
+        skeleton_id: SkeletonId,
+        renumbered: impl Fn(BoneId) -> Option<BoneId>,
+    ) -> Self {
+        let renumber = |bone: BoneEntity| bone.renumbered_in(skeleton_id, &renumbered);
+
+        Self {
+            selection: self.selection.renumbered_in(skeleton_id, &renumbered),
+            expanded: self.expanded.into_iter().filter_map(renumber).collect(),
+            pending_edits: self
+                .pending_edits
+                .into_iter()
+                .filter_map(|(bone, edit)| Some((renumber(bone)?, edit)))
+                .collect(),
+        }
+    }
+}
+
+pub fn take_bone_state(world: &mut World) -> CarriedBoneState {
+    CarriedBoneState {
+        selection: take_bone_selection(world),
+        expanded: take_expanded_bones(world),
+        pending_edits: take_pending_bone_edits(world),
+    }
+}
+
+/// Puts the state on the entities the bones have now; a bone without an entity loses its part.
+pub fn restore_bone_state(world: &mut World, state: CarriedBoneState) {
+    restore_bone_selection(world, state.selection);
+    expand_bones(world, &state.expanded);
+    restore_pending_bone_edits(world, state.pending_edits);
+}
+
+/// Moves the state of each bone of the skeleton to the entity of the bone `renumbered` names.
+pub fn renumber_bone_state(
     world: &mut World,
     skeleton_id: SkeletonId,
     renumbered: impl Fn(BoneId) -> Option<BoneId>,
 ) {
-    let expanded: Vec<BoneEntity> = take_expanded_bones(world)
-        .into_iter()
-        .filter_map(|bone| bone.renumbered_in(skeleton_id, &renumbered))
-        .collect();
+    let state = take_bone_state(world).renumbered_in(skeleton_id, renumbered);
 
-    expand_bones(world, &expanded);
+    restore_bone_state(world, state);
 }
 
-/// Respawns the bone entities of every skeleton; a bone whose id still exists stays selected and expanded.
+/// Respawns the bone entities of every skeleton; a bone whose id still exists keeps its selection, its
+/// expansion and its pending edit.
 pub fn rebuild_bone_entities(world: &mut World, assets: &AssetStorage) {
-    let carried_selection = take_bone_selection(world);
-    let expanded_bones = take_expanded_bones(world);
+    let carried_state = take_bone_state(world);
 
     let owners: Vec<(Entity, SkeletonBones)> = world
         .iter_components::<SkeletonBones>()
@@ -242,8 +283,7 @@ pub fn rebuild_bone_entities(world: &mut World, assets: &AssetStorage) {
         spawn_skeleton_bones(world, assets, owner, &skeleton_ids);
     }
 
-    restore_bone_selection(world, carried_selection);
-    expand_bones(world, &expanded_bones);
+    restore_bone_state(world, carried_state);
 }
 
 pub fn write_bone_pose(
@@ -609,7 +649,7 @@ mod tests {
             expand_entity(&mut world, bone);
         }
 
-        renumber_expanded_bones(&mut world, skeleton.id, |bone_id| bone_id.checked_sub(1));
+        renumber_bone_state(&mut world, skeleton.id, |bone_id| bone_id.checked_sub(1));
 
         assert_eq!(expanded_bone_ids(&world, owner), vec![1]);
     }

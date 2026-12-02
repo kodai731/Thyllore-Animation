@@ -3,6 +3,7 @@ use std::collections::BinaryHeap;
 use std::fmt;
 
 use glam::{Mat4, Vec3};
+use thyllore_math_core::has_shear;
 
 use crate::skeleton::{Bone, BoneId, Skeleton};
 
@@ -13,7 +14,15 @@ pub enum SkeletonEditError {
     EmptyName,
     SingularBindPose(String),
     SingularRestPose(String),
-    ParentInsideSubtree { bone: String, parent: String },
+    ParentInsideSubtree {
+        bone: String,
+        parent: String,
+    },
+    /// `parent` is `None` for the skeleton root.
+    ShearedLocalPose {
+        bone: String,
+        parent: Option<String>,
+    },
 }
 
 impl fmt::Display for SkeletonEditError {
@@ -27,6 +36,13 @@ impl fmt::Display for SkeletonEditError {
             Self::ParentInsideSubtree { bone, parent } => write!(
                 f,
                 "bone \"{bone}\" cannot hang under \"{parent}\", which is itself or its descendant"
+            ),
+            Self::ShearedLocalPose { bone, parent } => write!(
+                f,
+                "bone \"{bone}\" cannot hang under {}: its rest pose there is sheared, which translation, rotation and scale cannot hold",
+                parent
+                    .as_ref()
+                    .map_or_else(|| "the skeleton root".to_string(), |name| format!("\"{name}\""))
             ),
         }
     }
@@ -218,6 +234,14 @@ impl Skeleton {
         let old_parent = bone.parent_id;
         let parent_frame_change = self.parent_frame_change(bone_id, new_parent)?;
         let local_under_new_parent = parent_frame_change * bone.local_transform;
+        if has_shear(&local_under_new_parent) && !has_shear(&bone.local_transform) {
+            return Err(SkeletonEditError::ShearedLocalPose {
+                bone: bone.name.clone(),
+                parent: new_parent
+                    .and_then(|parent_id| self.get_bone(parent_id))
+                    .map(|parent| parent.name.clone()),
+            });
+        }
 
         self.detach_from_parent(bone_id, old_parent);
         match new_parent {
@@ -520,6 +544,26 @@ mod tests {
         assert_eq!(skeleton.root_bone_ids, vec![0, 1]);
         assert_eq!(skeleton.get_bone(0).unwrap().children, vec![3]);
         assert!((rest_translation(&skeleton, "middle") - Vec3::new(0.0, 1.5, 0.0)).length() < 1e-6);
+    }
+
+    #[test]
+    fn reparent_that_would_shear_the_local_pose_is_rejected() {
+        let mut skeleton = build_chain();
+        skeleton.get_bone_mut(3).unwrap().local_transform =
+            Mat4::from_scale(Vec3::new(1.0, 3.0, 1.0));
+        skeleton.get_bone_mut(1).unwrap().local_transform =
+            Mat4::from_rotation_z(0.5) * skeleton.get_bone(1).unwrap().local_transform;
+        let before = skeleton.clone();
+
+        assert_eq!(
+            skeleton.reparent_bone(1, Some(3)),
+            Err(SkeletonEditError::ShearedLocalPose {
+                bone: "middle".into(),
+                parent: Some("side".into())
+            })
+        );
+        assert_eq!(bone_names(&skeleton), bone_names(&before));
+        assert_eq!(parent_name(&skeleton, "middle"), Some("root"));
     }
 
     #[test]

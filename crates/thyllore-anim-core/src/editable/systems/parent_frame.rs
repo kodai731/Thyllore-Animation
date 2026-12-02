@@ -5,7 +5,7 @@ use thyllore_math_core::{
 
 use super::bake::collect_bake_times;
 use crate::editable::{curve_add_keyframe, curve_sample};
-use crate::editable::{BoneTrack, ParentFrameChange, PropertyCurve};
+use crate::editable::{BoneTrack, InterpolationType, ParentFrameChange, PropertyCurve};
 
 /// Re-expresses the keys of a bone under another parent. With `C = (t, r, s)` and a keyed local transform
 /// `T R S`, the new local transform is `C · T R S`: translation `t + r (s T)`, rotation `r R`, scale `s S`.
@@ -49,30 +49,108 @@ fn sample_vector(curves: [&PropertyCurve; 3], time: f32, unkeyed_value: f32) -> 
     Vec3::new(x, y, z)
 }
 
-/// Replaces the keys of the three curves of a channel by `changed` of their value at every bake time, in time
+/// How the keyed axes of a channel reach the next bake time: a held axis jumps there, a moving one arrives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SegmentMotion {
+    Moving,
+    Held,
+    HeldAndMoving,
+}
+
+const BAKE_TIME_TOLERANCE: f32 = 1e-4;
+
+/// How long before a jump the key that holds the value just before it is placed.
+const HELD_VALUE_LEAD_SECONDS: f32 = 1e-3;
+
+/// `None` outside the keyed range of the curve, where no segment starts.
+fn holds_value_from(curve: &PropertyCurve, time: f32) -> Option<bool> {
+    let following = curve
+        .keyframes
+        .partition_point(|keyframe| keyframe.time <= time + BAKE_TIME_TOLERANCE);
+    let segment_start = curve.keyframes.get(following.checked_sub(1)?)?;
+    curve.keyframes.get(following)?;
+
+    Some(segment_start.interpolation == InterpolationType::Stepped)
+}
+
+fn segment_motion(curves: [&PropertyCurve; 3], time: f32) -> SegmentMotion {
+    let held_axes: Vec<bool> = curves
+        .iter()
+        .filter_map(|curve| holds_value_from(curve, time))
+        .collect();
+    let any_held = held_axes.contains(&true);
+    let any_moving = held_axes.contains(&false);
+
+    match (any_held, any_moving) {
+        (true, true) => SegmentMotion::HeldAndMoving,
+        (true, false) => SegmentMotion::Held,
+        (false, _) => SegmentMotion::Moving,
+    }
+}
+
+struct BakedKey {
+    time: f32,
+    interpolation: InterpolationType,
+}
+
+/// One key per bake time, and one just before the end of a segment that both holds and moves, to keep its jump.
+fn collect_baked_keys(curves: [&PropertyCurve; 3]) -> Vec<BakedKey> {
+    let times = collect_bake_times(&curves);
+    let mut keys = Vec::with_capacity(times.len());
+
+    for (index, &time) in times.iter().enumerate() {
+        let motion = segment_motion(curves, time);
+        let interpolation = match motion {
+            SegmentMotion::Held => InterpolationType::Stepped,
+            SegmentMotion::Moving | SegmentMotion::HeldAndMoving => InterpolationType::Linear,
+        };
+        keys.push(BakedKey {
+            time,
+            interpolation,
+        });
+
+        let time_before_jump = times
+            .get(index + 1)
+            .map(|next_time| next_time - HELD_VALUE_LEAD_SECONDS)
+            .filter(|&before_jump| before_jump > time + BAKE_TIME_TOLERANCE);
+        if let (SegmentMotion::HeldAndMoving, Some(before_jump)) = (motion, time_before_jump) {
+            keys.push(BakedKey {
+                time: before_jump,
+                interpolation: InterpolationType::Linear,
+            });
+        }
+    }
+
+    keys
+}
+
+/// Replaces the keys of the three curves of a channel by `changed` of their value at every baked key, in time
 /// order; an axis without keys counts as `unkeyed_value`, the value playback gives it.
 fn rekey_channel(
     curves: [&mut PropertyCurve; 3],
     unkeyed_value: f32,
     mut changed: impl FnMut(Vec3) -> Vec3,
 ) {
-    let keys: Vec<(f32, Vec3)> = {
+    let keys: Vec<(BakedKey, Vec3)> = {
         let [x, y, z] = &curves;
         let sampled_curves: [&PropertyCurve; 3] = [x, y, z];
 
-        collect_bake_times(&sampled_curves)
+        collect_baked_keys(sampled_curves)
             .into_iter()
-            .map(|time| {
-                let value = sample_vector(sampled_curves, time, unkeyed_value);
-                (time, changed(value))
+            .map(|key| {
+                let value = sample_vector(sampled_curves, key.time, unkeyed_value);
+                (key, changed(value))
             })
             .collect()
     };
 
     for (axis, curve) in curves.into_iter().enumerate() {
         curve.keyframes.clear();
-        for (time, value) in &keys {
-            curve_add_keyframe(curve, *time, value[axis]);
+        for (key, value) in &keys {
+            let id = curve_add_keyframe(curve, key.time, value[axis]);
+            if let Some(keyframe) = curve.get_keyframe_mut(id) {
+                keyframe.interpolation = key.interpolation;
+            }
         }
     }
 }
@@ -140,6 +218,69 @@ mod tests {
                 "time {time}"
             );
         }
+    }
+
+    fn stepped_translation_track(stepped_axes: &[usize]) -> BoneTrack {
+        let mut track = BoneTrack::new(4, "hand".to_string(), 0);
+        let curves = [
+            &mut track.translation_x,
+            &mut track.translation_y,
+            &mut track.translation_z,
+        ];
+        for (axis, curve) in curves.into_iter().enumerate() {
+            for (time, value) in [(0.0, 0.0), (1.0, 10.0), (2.0, 4.0)] {
+                let id = curve_add_keyframe(curve, time, value);
+                if stepped_axes.contains(&axis) {
+                    curve.get_keyframe_mut(id).unwrap().interpolation = InterpolationType::Stepped;
+                }
+            }
+        }
+        track
+    }
+
+    fn assert_translation_follows_change_between_keys(original: &BoneTrack, change_matrix: Mat4) {
+        let change = ParentFrameChange::from_matrix(&change_matrix).unwrap();
+        let mut rekeyed = original.clone();
+
+        track_change_parent_frame(&mut rekeyed, &change);
+
+        for time in [0.0, 0.25, 0.5, 0.9, 1.0, 1.5, 1.9, 2.0] {
+            let expected = change_matrix * local_transform(original, time);
+            let translation = local_transform(&rekeyed, time).w_axis;
+            assert!(
+                translation.abs_diff_eq(expected.w_axis, 2e-2),
+                "time {time}: {translation} instead of {}",
+                expected.w_axis
+            );
+        }
+    }
+
+    #[test]
+    fn stepped_keys_still_hold_their_value_until_the_next_key() {
+        let quarter_turn = compose(
+            Vec3::new(0.0, 3.0, -1.0),
+            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            Vec3::ONE,
+        );
+
+        assert_translation_follows_change_between_keys(
+            &stepped_translation_track(&[0, 1, 2]),
+            quarter_turn,
+        );
+    }
+
+    #[test]
+    fn a_held_axis_beside_a_moving_axis_keeps_its_jump() {
+        let quarter_turn = compose(
+            Vec3::new(0.0, 3.0, -1.0),
+            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            Vec3::ONE,
+        );
+
+        assert_translation_follows_change_between_keys(
+            &stepped_translation_track(&[0]),
+            quarter_turn,
+        );
     }
 
     #[test]

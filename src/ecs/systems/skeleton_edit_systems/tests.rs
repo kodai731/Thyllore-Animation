@@ -615,3 +615,142 @@ fn a_reparented_bone_keeps_its_keyed_motion_in_skeleton_space() {
     let after = tip_in_skeleton_space(&world, &assets);
     assert!(after.abs_diff_eq(before, 1e-4), "{after} != {before}");
 }
+
+fn bone_entity_named(
+    world: &World,
+    assets: &AssetStorage,
+    skeleton_id: SkeletonId,
+    name: &str,
+) -> Entity {
+    let bone_id = assets
+        .get_skeleton_by_skeleton_id(skeleton_id)
+        .unwrap()
+        .bone_name_to_id[name];
+
+    crate::ecs::systems::find_bone_entity(world, skeleton_id, bone_id).unwrap()
+}
+
+fn edit_bone_translation(
+    world: &mut World,
+    assets: &AssetStorage,
+    skeleton_id: SkeletonId,
+    name: &str,
+    translation: Vec3,
+) {
+    use crate::ecs::component::PendingTransformEdit;
+    use crate::ecs::world::Transform;
+
+    let entity = bone_entity_named(world, assets, skeleton_id, name);
+    let edited = Transform {
+        translation,
+        ..Transform::default()
+    };
+    world.insert_component(entity, PendingTransformEdit(edited));
+}
+
+fn edited_bone_translation(
+    world: &World,
+    assets: &AssetStorage,
+    skeleton_id: SkeletonId,
+    name: &str,
+) -> Option<Vec3> {
+    use crate::ecs::component::PendingTransformEdit;
+
+    let entity = bone_entity_named(world, assets, skeleton_id, name);
+    world
+        .get_component::<PendingTransformEdit>(entity)
+        .map(|pending| pending.0.translation)
+}
+
+#[test]
+fn an_unkeyed_edit_stays_on_its_bone_when_other_bones_are_removed() {
+    let (mut world, mut assets) = skeleton_edit_world(&[OTHER_SKELETON, EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    edit_bone_translation(&mut world, &assets, EDITED_SKELETON, "side", Vec3::Z);
+    edit_bone_translation(&mut world, &assets, EDITED_SKELETON, "tip", Vec3::X);
+    edit_bone_translation(&mut world, &assets, OTHER_SKELETON, "tip", Vec3::NEG_Z);
+
+    remove_skeleton_bones(
+        &mut world,
+        &mut assets,
+        &mut graphics,
+        EDITED_SKELETON,
+        &[1],
+    )
+    .unwrap();
+
+    assert_eq!(bone_names(&assets, EDITED_SKELETON), ["root", "side"]);
+    assert_eq!(
+        edited_bone_translation(&world, &assets, EDITED_SKELETON, "side"),
+        Some(Vec3::Z)
+    );
+    assert_eq!(
+        edited_bone_translation(&world, &assets, EDITED_SKELETON, "root"),
+        None
+    );
+    assert_eq!(
+        edited_bone_translation(&world, &assets, OTHER_SKELETON, "tip"),
+        Some(Vec3::NEG_Z)
+    );
+}
+
+#[test]
+fn undoing_a_removal_keeps_the_state_of_a_bone_numbered_past_the_remaining_ones() {
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    remove_skeleton_bones(
+        &mut world,
+        &mut assets,
+        &mut graphics,
+        EDITED_SKELETON,
+        &[1],
+    )
+    .unwrap();
+    select_bone_named(&mut world, &assets, EDITED_SKELETON, "side");
+    edit_bone_translation(&mut world, &assets, EDITED_SKELETON, "side", Vec3::Z);
+
+    undo_skeleton_edit(&mut world, &mut assets, &mut graphics);
+
+    assert_eq!(
+        bone_names(&assets, EDITED_SKELETON),
+        ["root", "middle", "tip", "side"]
+    );
+    assert_eq!(selected_bone_name(&world, &assets, EDITED_SKELETON), "side");
+    assert_eq!(
+        edited_bone_translation(&world, &assets, EDITED_SKELETON, "side"),
+        Some(Vec3::Z)
+    );
+}
+
+#[test]
+fn an_unkeyed_edit_of_a_reparented_bone_follows_the_change_of_parent_frame() {
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    let edited_under_middle = Vec3::new(0.5, 2.0, 0.0);
+    edit_bone_translation(
+        &mut world,
+        &assets,
+        EDITED_SKELETON,
+        "tip",
+        edited_under_middle,
+    );
+
+    reparent_skeleton_bones(
+        &mut world,
+        &mut assets,
+        &mut graphics,
+        EDITED_SKELETON,
+        &[2],
+        Some(3),
+    )
+    .unwrap();
+
+    let middle_in_skeleton_space = Vec3::new(0.0, 2.0, 0.0);
+    let side_in_skeleton_space = Vec3::new(1.0, 1.0, 0.0);
+    let edited_under_side = edited_bone_translation(&world, &assets, EDITED_SKELETON, "tip")
+        .expect("the edit outlives the reparent");
+    assert!(edited_under_side.abs_diff_eq(
+        middle_in_skeleton_space + edited_under_middle - side_in_skeleton_space,
+        1e-5
+    ));
+}

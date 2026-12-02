@@ -85,11 +85,7 @@ fn evaluate_blended_animations(
                     pose,
                 }));
         }
-        if !pose_was_evaluated[&key] {
-            continue;
-        }
-
-        if result.displayed_skeleton.is_none() {
+        if pose_was_evaluated[&key] && result.displayed_skeleton.is_none() {
             result.displayed_skeleton = Some(info.skeleton_id);
         }
 
@@ -156,4 +152,50 @@ fn evaluate_posed_blend(
     apply_pending_bone_edits(&mut pose, &pending_edits);
 
     Some(pose)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::asset::SkeletonAsset;
+
+    const SKELETON: SkeletonId = 3;
+
+    #[test]
+    fn a_mesh_without_an_active_clip_is_still_posed_from_its_bones() {
+        let mut world = World::new();
+        let owner = world.spawn();
+        let mut assets = AssetStorage::new();
+        let mut skeleton = Skeleton::new("idle");
+        skeleton.id = SKELETON;
+        skeleton.add_bone("root", None);
+        assets.add_skeleton(SkeletonAsset {
+            id: 0,
+            skeleton_id: SKELETON,
+            skeleton,
+        });
+        let idle_mesh = AnimatedEntityInfo {
+            entity: owner,
+            active_instances: Vec::new(),
+            skeleton_id: SKELETON,
+            mesh_idx: 4,
+            animation_type: AnimationType::Skeletal,
+            node_animation_scale: 1.0,
+            looping: false,
+        };
+
+        let result =
+            evaluate_blended_animations(&[idle_mesh], &world, &assets, 0.0, &mut HashMap::new());
+
+        assert!(result.skeleton_poses.is_empty());
+        assert_eq!(result.displayed_skeleton, None);
+        assert_eq!(
+            result.posed_skinned_meshes,
+            [PosedSkinnedMesh {
+                entity: owner,
+                skeleton_id: SKELETON,
+                mesh_idx: 4,
+            }]
+        );
+    }
 }

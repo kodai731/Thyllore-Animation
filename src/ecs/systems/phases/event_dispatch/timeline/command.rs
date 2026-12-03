@@ -153,7 +153,7 @@ pub(super) fn dispatch_timeline_events(
     for event in events {
         match event {
             TimelineEvent::SelectClip(source_id) => retarget_schedules(world, *source_id),
-            TimelineEvent::Play => discard_pending_transform_edits(world),
+            TimelineEvent::Play => discard_pending_transform_edits(world, assets),
             _ => {}
         }
     }

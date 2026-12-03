@@ -265,16 +265,18 @@ impl Skeleton {
         })
     }
 
-    fn parent_frame_change(
+    /// Takes a transform local to the bone's parent to the same transform local to `new_parent`.
+    pub fn parent_frame_change(
         &self,
         bone_id: BoneId,
         new_parent: Option<BoneId>,
     ) -> Result<Mat4, SkeletonEditError> {
-        let old_parent_rest = self.bones[bone_id as usize]
-            .parent_id
-            .map_or(Mat4::IDENTITY, |parent_id| {
-                self.rest_skeleton_transform(parent_id)
-            });
+        let bone = self
+            .get_bone(bone_id)
+            .ok_or(SkeletonEditError::UnknownBone(bone_id))?;
+        let old_parent_rest = bone.parent_id.map_or(Mat4::IDENTITY, |parent_id| {
+            self.rest_skeleton_transform(parent_id)
+        });
         let Some(parent_id) = new_parent else {
             return Ok(old_parent_rest);
         };
@@ -286,7 +288,7 @@ impl Skeleton {
             parent_id == bone_id || self.collect_descendants(bone_id).contains(&parent_id);
         if is_inside_subtree {
             return Err(SkeletonEditError::ParentInsideSubtree {
-                bone: self.bones[bone_id as usize].name.clone(),
+                bone: bone.name.clone(),
                 parent: parent.name.clone(),
             });
         }

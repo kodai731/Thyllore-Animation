@@ -303,6 +303,16 @@ fn dragged_bones(world: &World, dragged: Entity) -> Vec<Entity> {
     topmost_entities(world, &selected)
 }
 
+fn entity_with_ancestors(world: &World, entity: Entity) -> Vec<Entity> {
+    let mut entities = vec![entity];
+    while let Some(parent) = world.get_component::<Parent>(entities[entities.len() - 1]) {
+        entities.push(parent.0);
+    }
+    entities
+}
+
+/// A bone cannot hang under itself or its own subtree: such a drop moves nothing, and a selected bone the
+/// new parent hangs under stays where it is while the others move.
 fn queue_bone_reparent(world: &mut World, dragged: Entity, new_parent: Entity) {
     let Some(skeleton_id) = displayed_skeleton_id(world) else {
         return;
@@ -313,6 +323,11 @@ fn queue_bone_reparent(world: &mut World, dragged: Entity, new_parent: Entity) {
         return;
     }
 
+    let new_parent_with_ancestors = entity_with_ancestors(world, new_parent);
+    if new_parent_with_ancestors.contains(&dragged) {
+        return;
+    }
+
     let hangs_under_new_parent = |bone_entity: Entity| {
         world
             .get_component::<Parent>(bone_entity)
@@ -320,6 +335,7 @@ fn queue_bone_reparent(world: &mut World, dragged: Entity, new_parent: Entity) {
     };
     let bones: Vec<BoneId> = dragged_bones(world, dragged)
         .into_iter()
+        .filter(|bone_entity| !new_parent_with_ancestors.contains(bone_entity))
         .filter(|&bone_entity| !hangs_under_new_parent(bone_entity))
         .filter_map(|bone_entity| displayed_bone_id(world, bone_entity))
         .collect();
@@ -626,6 +642,45 @@ mod tests {
 
         queue_bone_reparent(&mut world, hand, arm);
         queue_bone_reparent(&mut world, hand, mesh);
+
+        assert!(reparented_bones(&world).is_empty());
+    }
+
+    #[test]
+    fn dragging_onto_a_selected_bone_moves_the_other_selected_bones_under_it() {
+        let mut world = world_with_queues();
+        let arm = spawn_bone(&mut world, "Arm", 0, None);
+        let leg = spawn_bone(&mut world, "Leg", 1, None);
+        let foot = spawn_bone(&mut world, "Foot", 2, Some(leg));
+        {
+            let mut state = world.resource_mut::<HierarchyState>();
+            hierarchy_select(&mut state, arm);
+            hierarchy_toggle_selection(&mut state, leg);
+        }
+
+        queue_bone_reparent(&mut world, arm, leg);
+        queue_bone_reparent(&mut world, arm, foot);
+
+        assert_eq!(
+            reparented_bones(&world),
+            vec![(vec![0], Some(1)), (vec![0], Some(2))]
+        );
+    }
+
+    #[test]
+    fn dragging_a_bone_onto_itself_or_its_own_subtree_does_nothing() {
+        let mut world = world_with_queues();
+        let arm = spawn_bone(&mut world, "Arm", 0, None);
+        let hand = spawn_bone(&mut world, "Hand", 1, Some(arm));
+        let leg = spawn_bone(&mut world, "Leg", 2, None);
+        {
+            let mut state = world.resource_mut::<HierarchyState>();
+            hierarchy_select(&mut state, arm);
+            hierarchy_toggle_selection(&mut state, leg);
+        }
+
+        queue_bone_reparent(&mut world, arm, arm);
+        queue_bone_reparent(&mut world, arm, hand);
 
         assert!(reparented_bones(&world).is_empty());
     }

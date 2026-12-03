@@ -286,6 +286,24 @@ pub fn rebuild_bone_entities(world: &mut World, assets: &AssetStorage) {
     restore_bone_state(world, carried_state);
 }
 
+/// The transform a bone entity is spawned with: its rest pose local to the parent bone.
+pub fn rest_bone_transform(
+    world: &World,
+    assets: &AssetStorage,
+    bone_entity: Entity,
+) -> Option<Transform> {
+    let bone = world.get_component::<BoneEntity>(bone_entity)?;
+    let skeleton = assets.get_skeleton_by_skeleton_id(bone.skeleton_id)?;
+    let rest_local = skeleton.get_bone(bone.bone_id)?.local_transform;
+    let (translation, rotation, scale) = decompose_transform(&rest_local);
+
+    Some(Transform {
+        translation,
+        rotation,
+        scale,
+    })
+}
+
 pub fn write_bone_pose(
     world: &mut World,
     owner: Entity,

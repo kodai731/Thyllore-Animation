@@ -232,9 +232,13 @@ fn reparent_bones(
         let parent_name = parent_id
             .map(|parent_id| bone_name(skeleton, parent_id))
             .transpose()?;
+        let parent_frame_change = skeleton.parent_frame_change(bone_id, parent_id)?;
+        let key_change = keyed_parent_frame_change(world, bone, bone_id, &parent_frame_change)?;
         let reparented = skeleton.reparent_bone(bone_id, parent_id)?;
 
-        rekey_bone_under_new_parent(world, bone_id, &reparented.parent_frame_change)?;
+        if let Some(key_change) = key_change {
+            rekey_bone_under_new_parent(world, bone_id, &key_change);
+        }
         if let Some(bone_entity) = find_bone_entity(world, edit.skeleton_id, bone_id) {
             pending_edit_change_parent_frame(world, bone_entity, &reparented.parent_frame_change);
         }
@@ -249,8 +253,9 @@ fn reparent_bones(
 }
 
 /// A humanoid role bone is keyed in the standard space, which the rig rebuilt after the edit maps onto the
-/// new parent; every other track holds transforms local to the parent.
-fn is_keyed_in_standard_space(world: &World, bone_id: BoneId) -> bool {
+/// new parent; every other track holds transforms local to the parent. The rig names bones by their ids
+/// before the edit.
+fn is_keyed_in_standard_space(world: &World, bone_before_edit: BoneId) -> bool {
     let Some(state) = world.get_resource::<HumanoidRigState>() else {
         return false;
     };
@@ -259,22 +264,12 @@ fn is_keyed_in_standard_space(world: &World, bone_id: BoneId) -> bool {
         rig.mapping
             .by_role
             .values()
-            .any(|&bone_index| bone_index as BoneId == bone_id)
+            .any(|&bone_index| bone_index as BoneId == bone_before_edit)
     })
 }
 
-/// Keeps the keyed motion of a moved bone: its keys in every clip follow the change of parent frame.
-fn rekey_bone_under_new_parent(
-    world: &mut World,
-    bone_id: BoneId,
-    parent_frame_change: &Mat4,
-) -> anyhow::Result<()> {
-    if is_keyed_in_standard_space(world, bone_id) {
-        return Ok(());
-    }
-
-    let mut clips = world.resource_mut::<ClipLibrary>();
-    let keyed_clip_ids: Vec<SourceClipId> = clips
+fn clips_keying_bone(clips: &ClipLibrary, bone_id: BoneId) -> Vec<SourceClipId> {
+    clips
         .all_clip_ids()
         .copied()
         .filter(|&id| {
@@ -282,25 +277,43 @@ fn rekey_bone_under_new_parent(
                 .get(id)
                 .is_some_and(|clip| clip.tracks.contains_key(&bone_id))
         })
-        .collect();
-    if keyed_clip_ids.is_empty() {
-        return Ok(());
+        .collect()
+}
+
+/// The change the keys of a bone must follow under its new parent, or `None` when no key is local to the
+/// parent; fails before the skeleton is touched when the keys cannot follow.
+fn keyed_parent_frame_change(
+    world: &World,
+    bone_before_edit: BoneId,
+    bone_id: BoneId,
+    parent_frame_change: &Mat4,
+) -> anyhow::Result<Option<ParentFrameChange>> {
+    let is_keyed = !clips_keying_bone(&world.resource::<ClipLibrary>(), bone_id).is_empty();
+    if !is_keyed || is_keyed_in_standard_space(world, bone_before_edit) {
+        return Ok(None);
     }
 
-    let change = ParentFrameChange::from_matrix(parent_frame_change).ok_or_else(|| {
-        anyhow::anyhow!(
-            "bone {bone_id} is keyed, and its keys cannot follow a parent whose rest pose is sheared or unevenly scaled"
-        )
-    })?;
-    for id in keyed_clip_ids {
+    ParentFrameChange::from_matrix(parent_frame_change)
+        .map(Some)
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "bone {bone_id} is keyed, and its keys cannot follow a parent whose rest pose is sheared or unevenly scaled"
+            )
+        })
+}
+
+/// Keeps the keyed motion of a moved bone: its keys in every clip follow the change of parent frame.
+fn rekey_bone_under_new_parent(world: &mut World, bone_id: BoneId, change: &ParentFrameChange) {
+    let mut clips = world.resource_mut::<ClipLibrary>();
+
+    for id in clips_keying_bone(&clips, bone_id) {
         let track = clips
             .rebind_mut(id)
             .and_then(|clip| clip.tracks.get_mut(&bone_id));
         if let Some(track) = track {
-            track_change_parent_frame(track, &change);
+            track_change_parent_frame(track, change);
         }
     }
-    Ok(())
 }
 
 fn apply_bone_remap(

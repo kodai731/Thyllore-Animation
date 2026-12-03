@@ -176,6 +176,17 @@ unsafe fn apply_asset_edit_command(app: &mut App, command: AssetEditCommand) {
                 msg_error!("Failed to move bone: {}", e);
             }
         }
+        AssetEditCommand::EditSkeletonByName(edit) => {
+            let resolved = crate::ecs::systems::resolve_named_skeleton_edit(
+                &app.data.ecs_world,
+                &app.data.ecs_assets,
+                edit,
+            );
+            match resolved {
+                Ok(command) => apply_asset_edit_command(app, command),
+                Err(e) => msg_error!("Skeleton edit failed: {}", e),
+            }
+        }
         AssetEditCommand::RestoreSkeletonSnapshot {
             snapshot,
             bones_in_snapshot,

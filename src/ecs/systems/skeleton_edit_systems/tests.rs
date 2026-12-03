@@ -786,3 +786,112 @@ fn undoing_a_reparent_returns_the_unkeyed_edit_to_the_frame_of_the_parent_it_had
         "{edited_after_undo} != {edited_under_middle}"
     );
 }
+
+fn key_tip_translation(world: &mut World, translation: Vec3) {
+    use thyllore_anim_core::editable::{
+        clip_add_keyframe, EditableAnimationClip, PropertyType, SourceClip,
+    };
+
+    let mut clip = EditableAnimationClip::new(7, "wave".to_string());
+    clip.duration = 1.0;
+    clip.add_track(2, "tip".to_string());
+    for (property, value) in [
+        (PropertyType::TranslationX, translation.x),
+        (PropertyType::TranslationY, translation.y),
+        (PropertyType::TranslationZ, translation.z),
+    ] {
+        clip_add_keyframe(&mut clip, 2, property, 0.0, value);
+    }
+    world
+        .resource_mut::<ClipLibrary>()
+        .source_clips
+        .insert(7, SourceClip::new(7, clip));
+}
+
+fn keyed_translation(world: &World, bone_id: BoneId) -> Vec3 {
+    use thyllore_anim_core::editable::{curve_sample, PropertyType};
+
+    let clips = world.resource::<ClipLibrary>();
+    let track = &clips.get(7).unwrap().tracks[&bone_id];
+    let sample = |property| curve_sample(track.get_curve(property), 0.0).unwrap();
+    Vec3::new(
+        sample(PropertyType::TranslationX),
+        sample(PropertyType::TranslationY),
+        sample(PropertyType::TranslationZ),
+    )
+}
+
+fn name_tip_a_humanoid_role(world: &mut World) {
+    use thyllore_avatar_core::humanoid::HumanoidRole;
+
+    let Ok(temp_dir) = tempfile::tempdir() else {
+        return;
+    };
+    let (fbx_path, _) =
+        crate::ecs::systems::humanoid_rig_systems::copy_test_humanoid_fixture(temp_dir.path());
+    let (humanoid_world, _) = humanoid_edit_world(&fbx_path);
+    let mut rig_state = humanoid_world.resource::<HumanoidRigState>().clone();
+    let rig = rig_state.rig.as_mut().expect("test_humanoid builds a rig");
+    rig.mapping.by_role = [(HumanoidRole::Head, 2)].into_iter().collect();
+
+    world.insert_resource(rig_state);
+}
+
+#[test]
+fn a_role_bone_moved_after_a_renumbering_move_keeps_its_standard_space_keys() {
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    let keyed_in_standard_space = Vec3::new(0.5, 2.0, 0.0);
+    key_tip_translation(&mut world, keyed_in_standard_space);
+    name_tip_a_humanoid_role(&mut world);
+
+    reparent_skeleton_bones(
+        &mut world,
+        &mut assets,
+        &mut graphics,
+        EDITED_SKELETON,
+        &[1, 2],
+        Some(3),
+    )
+    .unwrap();
+
+    assert_eq!(
+        bone_names(&assets, EDITED_SKELETON),
+        ["root", "side", "middle", "tip"]
+    );
+    assert_eq!(keyed_translation(&world, 3), keyed_in_standard_space);
+}
+
+#[test]
+fn a_reparent_whose_keys_cannot_follow_leaves_the_skeleton_and_the_unkeyed_edit_untouched() {
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    assets.skeletons.values_mut().next().unwrap().skeleton.bones[3].local_transform =
+        Mat4::from_scale(Vec3::new(2.0, 1.0, 1.0));
+    key_tip_translation(&mut world, Vec3::new(0.5, 2.0, 0.0));
+    let edited_under_middle = Vec3::new(4.0, 2.0, 0.0);
+    edit_bone_translation(
+        &mut world,
+        &assets,
+        EDITED_SKELETON,
+        "tip",
+        edited_under_middle,
+    );
+
+    let reparented = reparent_skeleton_bones(
+        &mut world,
+        &mut assets,
+        &mut graphics,
+        EDITED_SKELETON,
+        &[2],
+        Some(3),
+    );
+
+    assert!(reparented.is_err());
+    let skeleton = assets.get_skeleton_by_skeleton_id(EDITED_SKELETON).unwrap();
+    assert_eq!(skeleton.bones[2].parent_id, Some(1));
+    assert_eq!(
+        edited_bone_translation(&world, &assets, EDITED_SKELETON, "tip"),
+        Some(edited_under_middle)
+    );
+}

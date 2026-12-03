@@ -117,8 +117,8 @@ pub use batch_run_systems::*;
 pub use billboard_systems::*;
 pub use bone_entity_systems::{
     bone_model_transforms, bone_world_transforms, find_bone_entity, find_skeleton_owner,
-    rebuild_bone_entities, renumber_bone_state, restore_bone_state, skeleton_owner_world_transform,
-    take_bone_state, write_bone_pose, CarriedBoneState,
+    rebuild_bone_entities, renumber_bone_state, rest_bone_transform, restore_bone_state,
+    skeleton_owner_world_transform, take_bone_state, write_bone_pose, CarriedBoneState,
 };
 pub use bone_gizmo_systems::*;
 pub use bone_selection_systems::*;
@@ -175,6 +175,7 @@ pub use render_data_systems::*;
 pub use scalar_clip_systems::*;
 pub use scheduled_clip_systems::*;
 pub use selection_bounds::*;
+pub use skeleton_batch_actions::resolve_named_skeleton_edit;
 pub use skeleton_edit_systems::{
     add_skeleton_bone, refresh_after_skeleton_edit, remove_skeleton_bones, reparent_skeleton_bones,
     restore_skeleton_snapshot, set_skeleton_bone_offset,

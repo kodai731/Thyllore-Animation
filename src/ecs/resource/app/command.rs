@@ -97,6 +97,9 @@ pub enum AssetEditCommand {
         bone: BoneId,
         local_offset: Vec3,
     },
+    /// Names bones of the displayed skeleton; they are resolved when the edit runs, after the edits queued
+    /// before it.
+    EditSkeletonByName(NamedSkeletonEdit),
     /// `bones_in_snapshot` tells where each bone of the current skeleton is in the snapshot's.
     RestoreSkeletonSnapshot {
         snapshot: Box<SkeletonSnapshot>,
@@ -105,6 +108,27 @@ pub enum AssetEditCommand {
     ApplyModelScale {
         factor: f32,
         history: ScaleHistory,
+    },
+}
+
+/// A skeleton edit as the batch command line names it.
+#[derive(Clone, Debug)]
+pub enum NamedSkeletonEdit {
+    AddBone {
+        parent: String,
+        name: String,
+        local_offset: Vec3,
+    },
+    RemoveBone {
+        bone: String,
+    },
+    ReparentBone {
+        bone: String,
+        parent: Option<String>,
+    },
+    SetBoneOffset {
+        bone: String,
+        local_offset: Vec3,
     },
 }
 

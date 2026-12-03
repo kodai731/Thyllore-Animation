@@ -343,7 +343,8 @@ sends commands. When to use a hook and when a command is decided in `hierarchy.m
 - A user edit of an animation-driven entity is a `PendingTransformEdit` on that entity, never a direct
   `Transform` write: the gizmo and the Inspector go through `write_edited_transform`, evaluation uses the
   pending value in place of the curve sample, setting a key removes the edits of the keyed skeleton and
-  starting playback removes all of them. In a frame that evaluates no pose for a skeleton (no active clip
+  starting playback removes all of them. A bone that loses its edit takes its rest transform until a pose is
+  evaluated for it (`rest_bone_transform`). In a frame that evaluates no pose for a skeleton (no active clip
   instance), the animation phase writes its pending edits to the bones' `Transform`
   (`write_pending_edits_of_unposed_bones`). The meshes of a model are posed from its bone entities every
   frame, whether or not a pose was evaluated for them.
@@ -375,17 +376,20 @@ sends commands. When to use a hook and when a command is decided in `hierarchy.m
   reference follow the `BoneRemap`). A move whose rest pose under the new parent would be sheared is refused
   (`SkeletonEditError::ShearedLocalPose`). The keys of the moved bone follow the change of parent frame in every
   clip (`track_change_parent_frame`, which keeps held segments held); a humanoid role bone is keyed in the
-  standard space and needs none. Its pending edit follows the same change (`pending_edit_change_parent_frame`).
+  standard space and needs none. Whether the keys can follow is decided before the skeleton is touched
+  (`keyed_parent_frame_change`), with the rig's role bones named by their ids before the edit. Its pending
+  edit follows the same change (`pending_edit_change_parent_frame`).
   A rotation channel is followed along its keyed motion, so a keyed turn of more than half a revolution keeps
   its direction and count. A snapshot restore (undo, redo, the rollback of a failed edit) takes the pending
   edit of every bone whose parent differs back through `Skeleton::parent_frame_changes_to`.
   The Bones tab sends it from a row drag (`HierarchyEvent::ReparentBone`); dragging a selected bone moves
-  every topmost selected bone in one edit.
+  every topmost selected bone in one edit, except a selected bone the new parent is or hangs under. A drop
+  onto the dragged bone or its own subtree moves nothing.
 - A skeleton edit command names its target by `SkeletonId` and `BoneId` (`AssetEditCommand::AddBone`,
   `RemoveBones`, `ReparentBones`, `SetBoneOffset`); bones that leave or move together are one command, so the
   ids are those of the skeleton before the edit. Only the batch command line names bones as text
-  (`NamedSkeletonEdit`), resolved once when the action applies. An edit records the `BoneRemap` of its steps
-  (`SkeletonEdit`); undo passes its inverse and redo the remap itself to `restore_skeleton_snapshot`, so the
+  (`AssetEditCommand::EditSkeletonByName`), resolved when the edit runs, after the edits queued before it.
+  An edit records the `BoneRemap` of its steps (`SkeletonEdit`); undo passes its inverse and redo the remap itself to `restore_skeleton_snapshot`, so the
   selection, the expansion and the timeline rows stay on the same bones.
 - Bone entities and skeleton roots carry `StructureLocked`: their existence and parent mirror the `Skeleton`
   asset. Generic entity code (selection delete, any future entity reparent) checks the marker and never deletes

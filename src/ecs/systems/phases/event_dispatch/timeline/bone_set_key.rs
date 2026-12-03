@@ -60,5 +60,5 @@ pub(super) fn dispatch_bone_set_key_events(
     if let Some(snapshot) = snapshot {
         snapshot.record(world, "bone set key");
     }
-    discard_pending_bone_edits(world, owner, skel_id);
+    discard_pending_bone_edits(world, assets, owner, skel_id);
 }

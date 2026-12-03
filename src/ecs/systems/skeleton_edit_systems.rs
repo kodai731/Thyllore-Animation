@@ -419,7 +419,15 @@ pub fn restore_skeleton_snapshot(
         msg_error!("Cannot restore a skeleton snapshot: skeleton {skeleton_id} is not loaded");
         return;
     };
+    let parent_frame_changes =
+        skeleton.parent_frame_changes_to(&snapshot.skeleton, bones_in_snapshot);
     *skeleton = snapshot.skeleton;
+
+    for (bone_id, parent_frame_change) in parent_frame_changes {
+        if let Some(bone_entity) = find_bone_entity(world, skeleton_id, bone_id) {
+            pending_edit_change_parent_frame(world, bone_entity, &parent_frame_change);
+        }
+    }
 
     for skin_snapshot in snapshot.skins {
         let Some(skin) = graphics

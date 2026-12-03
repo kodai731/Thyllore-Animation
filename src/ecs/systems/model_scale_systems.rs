@@ -14,6 +14,7 @@ use crate::ecs::component::{ConstraintSet, SpringBoneSetup};
 use crate::ecs::resource::{ClipLibrary, FbxModelCache, HumanoidRigState, NodeAssets};
 use crate::ecs::systems::refresh_after_skeleton_edit;
 use crate::ecs::systems::request_bake_scan;
+use crate::ecs::systems::scale_pending_bone_edit_translations;
 use crate::ecs::world::{Entity, MeshRef, Parent, Transform, World};
 use thyllore_anim_core::BoneId;
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -129,6 +130,8 @@ fn scale_world_data(world: &mut World, factor: f32) {
             }
         }
     }
+
+    scale_pending_bone_edit_translations(world, factor);
 }
 
 /// Humanoid tracks hold normalised values that do not depend on the model's size; every other bone is model space.

@@ -308,6 +308,40 @@ impl Skeleton {
         transform
     }
 
+    /// For each bone that hangs under another parent in `other`, the change that takes a transform local to
+    /// its parent here to the same transform local to its parent there; `bones_in_other` names each bone of
+    /// this skeleton in `other`. Both skeletons hold the same rest pose in skeleton space.
+    pub fn parent_frame_changes_to(
+        &self,
+        other: &Skeleton,
+        bones_in_other: &BoneRemap,
+    ) -> Vec<(BoneId, Mat4)> {
+        let rest_of_parent = |skeleton: &Skeleton, parent: Option<BoneId>| {
+            parent.map_or(Mat4::IDENTITY, |parent_id| {
+                skeleton.rest_skeleton_transform(parent_id)
+            })
+        };
+
+        self.bones
+            .iter()
+            .filter_map(|bone| {
+                let parent_in_other = other.get_bone(bones_in_other.map(bone.id)?)?.parent_id;
+                let parent_followed = bone
+                    .parent_id
+                    .map(|parent_id| bones_in_other.map(parent_id));
+                if parent_followed == parent_in_other.map(Some) {
+                    return None;
+                }
+
+                let other_parent_inverse = rest_of_parent(other, parent_in_other).try_inverse()?;
+                Some((
+                    bone.id,
+                    other_parent_inverse * rest_of_parent(self, bone.parent_id),
+                ))
+            })
+            .collect()
+    }
+
     fn detach_from_parent(&mut self, bone_id: BoneId, parent: Option<BoneId>) {
         match parent {
             Some(parent_id) => {

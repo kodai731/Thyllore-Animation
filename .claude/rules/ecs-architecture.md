@@ -347,12 +347,16 @@ sends commands. When to use a hook and when a command is decided in `hierarchy.m
   instance), the animation phase writes its pending edits to the bones' `Transform`
   (`write_pending_edits_of_unposed_bones`). The meshes of a model are posed from its bone entities every
   frame, whether or not a pose was evaluated for them.
+  A pending bone edit is in the lengths of its skeleton: baking a model scale scales its translation
+  (`scale_pending_bone_edit_translations`).
   A bone the spring simulation writes is read-only (`TransformEditTarget::ReadOnly`): its edit is dropped and
   the transform gizmo is not shown for it.
 - A selected bone is a selected entity: `HierarchyState` holds the one selection and there is no bone selection
   state. Readers that need a `BoneId` derive it (`active_selected_bone`, `selected_bones`); the bone gizmo's
   highlight adds the descendants (`bone_highlight`). Only the clicked bone is selected; deleting it removes its
   subtree through the skeleton edit (`AssetEditCommand::RemoveBones`), never through generic entity removal.
+  A selection that is not empty has an active entity: when the active bone leaves with an edit, the lowest
+  remaining selected entity becomes active.
   What the user left on a bone entity (selection, expansion, pending edit) is one `CarriedBoneState`, named
   by bone: `rebuild_bone_entities` carries it over to the respawned entities, a skeleton edit that renumbers
   bones calls `renumber_bone_state` for its skeleton first, and a snapshot restore holds it across the rebuild.
@@ -372,6 +376,9 @@ sends commands. When to use a hook and when a command is decided in `hierarchy.m
   (`SkeletonEditError::ShearedLocalPose`). The keys of the moved bone follow the change of parent frame in every
   clip (`track_change_parent_frame`, which keeps held segments held); a humanoid role bone is keyed in the
   standard space and needs none. Its pending edit follows the same change (`pending_edit_change_parent_frame`).
+  A rotation channel is followed along its keyed motion, so a keyed turn of more than half a revolution keeps
+  its direction and count. A snapshot restore (undo, redo, the rollback of a failed edit) takes the pending
+  edit of every bone whose parent differs back through `Skeleton::parent_frame_changes_to`.
   The Bones tab sends it from a row drag (`HierarchyEvent::ReparentBone`); dragging a selected bone moves
   every topmost selected bone in one edit.
 - A skeleton edit command names its target by `SkeletonId` and `BoneId` (`AssetEditCommand::AddBone`,

@@ -118,8 +118,14 @@ pub fn deselect_bones(world: &mut World) {
         return;
     }
 
+    keep_active_entity_selected(&mut state);
+}
+
+/// A selection that is not empty has an active entity: one that left the selection hands over to the lowest one.
+fn keep_active_entity_selected(state: &mut HierarchyState) {
     let multi_selection = state.multi_selection.clone();
     let still_selected = |entity: &Entity| multi_selection.contains(entity);
+
     state.selected_entity = state
         .selected_entity
         .filter(still_selected)
@@ -190,6 +196,7 @@ pub fn restore_bone_selection(world: &mut World, carried: CarriedBoneSelection) 
     if anchor.is_some() {
         state.selection_anchor = anchor;
     }
+    keep_active_entity_selected(&mut state);
 }
 
 #[cfg(test)]
@@ -338,5 +345,20 @@ mod tests {
         let state = world.resource::<HierarchyState>();
         assert_eq!(state.selected_entity, Some(entities[2]));
         assert_eq!(state.multi_selection, HashSet::from([entities[2]]));
+    }
+
+    #[test]
+    fn removing_the_active_bone_makes_a_remaining_selected_bone_active() {
+        let (mut world, entities) = world_with_bones(4);
+        select_bone(&mut world, 1);
+        toggle_bone_selection(&mut world, 3);
+
+        renumber_bone_state(&mut world, SKELETON, |bone_id| {
+            (bone_id != 3).then_some(bone_id)
+        });
+
+        let state = world.resource::<HierarchyState>();
+        assert_eq!(state.selected_entity, Some(entities[1]));
+        assert_eq!(state.multi_selection, HashSet::from([entities[1]]));
     }
 }

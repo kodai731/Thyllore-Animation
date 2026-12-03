@@ -1,4 +1,4 @@
-use glam::Vec3;
+use glam::{Quat, Vec3};
 use thyllore_math_core::{
     continuous_euler, euler_degrees_to_quaternion, quaternion_to_euler_degrees,
 };
@@ -18,10 +18,18 @@ pub fn track_change_parent_frame(track: &mut BoneTrack, change: &ParentFrameChan
             &mut track.translation_z,
         ],
         0.0,
-        |translation| change.translation + change.rotation * (change.scale * translation),
+        |_, translation| change.translation + change.rotation * (change.scale * translation),
     );
 
-    let mut previous_euler = None;
+    let mut rotation = ContinuousRotation {
+        keyed_curves: [
+            track.rotation_x.clone(),
+            track.rotation_y.clone(),
+            track.rotation_z.clone(),
+        ],
+        change: change.rotation,
+        latest: None,
+    };
     rekey_channel(
         [
             &mut track.rotation_x,
@@ -29,24 +37,59 @@ pub fn track_change_parent_frame(track: &mut BoneTrack, change: &ParentFrameChan
             &mut track.rotation_z,
         ],
         0.0,
-        |euler_degrees| {
-            let rotation = change.rotation * euler_degrees_to_quaternion(&euler_degrees);
-            let euler = continuous_euler(quaternion_to_euler_degrees(&rotation), previous_euler);
-            previous_euler = Some(euler);
-            euler
-        },
+        |time, _| follow_rotation_to(&mut rotation, time),
     );
 
     rekey_channel(
         [&mut track.scale_x, &mut track.scale_y, &mut track.scale_z],
         1.0,
-        |scale| change.scale * scale,
+        |_, scale| change.scale * scale,
     );
 }
 
 fn sample_vector(curves: [&PropertyCurve; 3], time: f32, unkeyed_value: f32) -> Vec3 {
     let [x, y, z] = curves.map(|curve| curve_sample(curve, time).unwrap_or(unkeyed_value));
     Vec3::new(x, y, z)
+}
+
+/// The changed rotation as Euler angles that never jump by a turn: a keyed turn of more than half a
+/// revolution keeps its direction and its count.
+struct ContinuousRotation {
+    keyed_curves: [PropertyCurve; 3],
+    change: Quat,
+    latest: Option<(f32, Vec3)>,
+}
+
+/// The largest keyed turn of an axis between two samples that are followed without one in between.
+const FOLLOWED_TURN_DEGREES: f32 = 30.0;
+
+fn keyed_euler(rotation: &ContinuousRotation, time: f32) -> Vec3 {
+    let [x, y, z] = &rotation.keyed_curves;
+    sample_vector([x, y, z], time, 0.0)
+}
+
+fn follow_rotation(rotation: &mut ContinuousRotation, time: f32) -> Vec3 {
+    let changed = rotation.change * euler_degrees_to_quaternion(&keyed_euler(rotation, time));
+    let latest_euler = rotation.latest.map(|(_, euler)| euler);
+    let euler = continuous_euler(quaternion_to_euler_degrees(&changed), latest_euler);
+
+    rotation.latest = Some((time, euler));
+    euler
+}
+
+/// Follows the keyed motion from the latest time to `time` in steps small enough to tell which way it turns.
+fn follow_rotation_to(rotation: &mut ContinuousRotation, time: f32) -> Vec3 {
+    if let Some((latest_time, _)) = rotation.latest {
+        let keyed_turn = keyed_euler(rotation, time) - keyed_euler(rotation, latest_time);
+        let steps = (keyed_turn.abs().max_element() / FOLLOWED_TURN_DEGREES).ceil() as usize;
+
+        for step in 1..steps {
+            let fraction = step as f32 / steps as f32;
+            follow_rotation(rotation, latest_time + (time - latest_time) * fraction);
+        }
+    }
+
+    follow_rotation(rotation, time)
 }
 
 /// How the keyed axes of a channel reach the next bake time: a held axis jumps there, a moving one arrives.
@@ -124,12 +167,12 @@ fn collect_baked_keys(curves: [&PropertyCurve; 3]) -> Vec<BakedKey> {
     keys
 }
 
-/// Replaces the keys of the three curves of a channel by `changed` of their value at every baked key, in time
+/// Replaces the keys of the three curves of a channel by `changed` of their time and value at every baked key, in time
 /// order; an axis without keys counts as `unkeyed_value`, the value playback gives it.
 fn rekey_channel(
     curves: [&mut PropertyCurve; 3],
     unkeyed_value: f32,
-    mut changed: impl FnMut(Vec3) -> Vec3,
+    mut changed: impl FnMut(f32, Vec3) -> Vec3,
 ) {
     let keys: Vec<(BakedKey, Vec3)> = {
         let [x, y, z] = &curves;
@@ -139,7 +182,8 @@ fn rekey_channel(
             .into_iter()
             .map(|key| {
                 let value = sample_vector(sampled_curves, key.time, unkeyed_value);
-                (key, changed(value))
+                let changed_value = changed(key.time, value);
+                (key, changed_value)
             })
             .collect()
     };
@@ -159,7 +203,7 @@ fn rekey_channel(
 mod tests {
     use super::*;
     use crate::compose_transform as compose;
-    use glam::{Mat4, Quat};
+    use glam::Mat4;
 
     fn keyed_track() -> BoneTrack {
         let mut track = BoneTrack::new(4, "hand".to_string(), 0);
@@ -281,6 +325,38 @@ mod tests {
             &stepped_translation_track(&[0]),
             quarter_turn,
         );
+    }
+
+    fn rotation_z(track: &BoneTrack, time: f32) -> f32 {
+        curve_sample(&track.rotation_z, time).unwrap()
+    }
+
+    #[test]
+    fn a_keyed_turn_of_more_than_half_a_revolution_keeps_its_direction() {
+        let mut track = BoneTrack::new(4, "hand".to_string(), 0);
+        curve_add_keyframe(&mut track.rotation_z, 0.0, 0.0);
+        curve_add_keyframe(&mut track.rotation_z, 1.0, 270.0);
+        let unchanged_frame = ParentFrameChange::from_matrix(&Mat4::IDENTITY).unwrap();
+
+        track_change_parent_frame(&mut track, &unchanged_frame);
+
+        assert!((rotation_z(&track, 0.5) - 135.0).abs() < 1e-2);
+        assert!((rotation_z(&track, 1.0) - 270.0).abs() < 1e-2);
+    }
+
+    #[test]
+    fn a_keyed_turn_keeps_its_count_under_a_rotated_parent_frame() {
+        let mut track = BoneTrack::new(4, "hand".to_string(), 0);
+        curve_add_keyframe(&mut track.rotation_z, 0.0, 0.0);
+        curve_add_keyframe(&mut track.rotation_z, 1.0, 720.0);
+        let quarter_turn = Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let change = ParentFrameChange::from_matrix(&quarter_turn).unwrap();
+
+        track_change_parent_frame(&mut track, &change);
+
+        assert!((rotation_z(&track, 0.0) - 90.0).abs() < 1e-2);
+        assert!((rotation_z(&track, 0.5) - 450.0).abs() < 1e-2);
+        assert!((rotation_z(&track, 1.0) - 810.0).abs() < 1e-2);
     }
 
     #[test]

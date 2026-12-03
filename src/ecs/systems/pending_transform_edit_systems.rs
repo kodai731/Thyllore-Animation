@@ -158,6 +158,17 @@ pub fn pending_edit_change_parent_frame(
     };
 }
 
+/// A pending bone edit is local to the parent bone, in the lengths of the skeleton it was made on.
+pub fn scale_pending_bone_edit_translations(world: &mut World, factor: f32) {
+    let bone_entities = world.component_entities::<BoneEntity>();
+
+    for entity in bone_entities {
+        if let Some(pending) = world.get_component_mut::<PendingTransformEdit>(entity) {
+            pending.0.translation *= factor;
+        }
+    }
+}
+
 pub fn discard_pending_transform_edits(world: &mut World) {
     for entity in world.component_entities::<PendingTransformEdit>() {
         world.remove_component::<PendingTransformEdit>(entity);
@@ -380,6 +391,23 @@ mod tests {
 
         let transform = world.get_component::<Transform>(bone).unwrap();
         assert_eq!(transform.translation, Vec3::ZERO);
+    }
+
+    #[test]
+    fn scaling_the_model_scales_the_translation_of_a_pending_bone_edit() {
+        let (mut world, owner, bone) = world_with_one_bone();
+        let mut edited = moved_transform();
+        edited.scale = Vec3::splat(2.0);
+        write_edited_transform(&mut world, bone, edited);
+
+        scale_pending_bone_edit_translations(&mut world, 100.0);
+
+        let pending_edits = pending_bone_edits(&world, owner, SKELETON);
+        assert_eq!(
+            pending_edits[&BONE].translation,
+            Vec3::new(100.0, 200.0, 300.0)
+        );
+        assert_eq!(pending_edits[&BONE].scale, Vec3::splat(2.0));
     }
 
     #[test]

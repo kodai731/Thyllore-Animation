@@ -754,3 +754,35 @@ fn an_unkeyed_edit_of_a_reparented_bone_follows_the_change_of_parent_frame() {
         1e-5
     ));
 }
+
+#[test]
+fn undoing_a_reparent_returns_the_unkeyed_edit_to_the_frame_of_the_parent_it_had() {
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    let edited_under_middle = Vec3::new(0.5, 2.0, 0.0);
+    edit_bone_translation(
+        &mut world,
+        &assets,
+        EDITED_SKELETON,
+        "tip",
+        edited_under_middle,
+    );
+    reparent_skeleton_bones(
+        &mut world,
+        &mut assets,
+        &mut graphics,
+        EDITED_SKELETON,
+        &[2],
+        Some(3),
+    )
+    .unwrap();
+
+    undo_skeleton_edit(&mut world, &mut assets, &mut graphics);
+
+    let edited_after_undo = edited_bone_translation(&world, &assets, EDITED_SKELETON, "tip")
+        .expect("the edit outlives the undo");
+    assert!(
+        edited_after_undo.abs_diff_eq(edited_under_middle, 1e-5),
+        "{edited_after_undo} != {edited_under_middle}"
+    );
+}

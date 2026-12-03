@@ -6,7 +6,7 @@ use thyllore_scene_core::{FieldPath, ScalarParam, SceneFields};
 use crate::asset::AssetStorage;
 use crate::ecs::component::{SpringBoneSetup, SpringChain, WithSpringBone};
 use crate::ecs::resource::{
-    AddChainForm, AddColliderForm, AvatarSetupState, HierarchyState, SpringBoneInspectorState,
+    AddChainForm, AddColliderForm, AvatarSetupState, SpringBoneInspectorState,
 };
 use crate::ecs::resource::{SpringBoneGizmoData, SpringChainGizmoMode};
 use crate::ecs::systems::phases::event_dispatch::spring_bone::SpringBoneEvent;
@@ -75,8 +75,8 @@ impl SpringView {
 }
 
 /// The bone a new chain or collider targets before the user picks one: the selected bone, else Head.
-fn default_form_bone(world: &World, hierarchy_state: &HierarchyState) -> Option<BoneId> {
-    hierarchy_state.selected_bone_id.or_else(|| {
+fn default_form_bone(world: &World, selected_bone: Option<BoneId>) -> Option<BoneId> {
+    selected_bone.or_else(|| {
         world
             .get_resource::<AvatarSetupState>()?
             .mapping
@@ -100,11 +100,7 @@ fn bone_choice_options(view: &SpringView, current: Option<BoneId>) -> Vec<Choice
     }
 }
 
-pub(crate) fn spring_bone_section(
-    world: &World,
-    assets: &AssetStorage,
-    hierarchy_state: &HierarchyState,
-) -> Box<dyn FormSection> {
+pub(crate) fn spring_bone_section(world: &World, assets: &AssetStorage) -> Box<dyn FormSection> {
     let target_entity = find_spring_bone_entity(world);
     let Some(target_entity) = target_entity else {
         return message_section("Spring Bones", true, "No spring bone entity".to_string());
@@ -124,6 +120,7 @@ pub(crate) fn spring_bone_section(
         .unwrap_or((false, SpringChainGizmoMode::None));
 
     let inspector_state = world.resource::<SpringBoneInspectorState>().clone();
+    let selected_bone = crate::ecs::systems::active_selected_bone(world);
 
     let view = SpringView {
         entity: target_entity,
@@ -131,8 +128,8 @@ pub(crate) fn spring_bone_section(
         colliders: setup.colliders,
         groups: setup.collider_groups,
         bones: bone_list.into(),
-        selected_bone: hierarchy_state.selected_bone_id,
-        default_bone: default_form_bone(world, hierarchy_state),
+        selected_bone,
+        default_bone: default_form_bone(world, selected_bone),
         add_chain: inspector_state.add_chain,
         add_collider: inspector_state.add_collider,
         add_group_name: inspector_state.add_collider_group_name,
@@ -427,29 +424,21 @@ mod tests {
     #[test]
     fn form_bones_default_to_the_selected_bone() {
         let world = world_with_head_mapped(4);
-        let hierarchy = HierarchyState {
-            selected_bone_id: Some(9),
-            ..Default::default()
-        };
-
-        assert_eq!(default_form_bone(&world, &hierarchy), Some(9));
+        assert_eq!(default_form_bone(&world, Some(9)), Some(9));
     }
 
     #[test]
     fn form_bones_fall_back_to_the_mapped_head() {
         let world = world_with_head_mapped(4);
 
-        assert_eq!(
-            default_form_bone(&world, &HierarchyState::default()),
-            Some(4)
-        );
+        assert_eq!(default_form_bone(&world, None), Some(4));
     }
 
     #[test]
     fn form_bones_have_no_default_without_selection_or_mapping() {
         let world = make_world();
 
-        assert_eq!(default_form_bone(&world, &HierarchyState::default()), None);
+        assert_eq!(default_form_bone(&world, None), None);
     }
 
     #[test]

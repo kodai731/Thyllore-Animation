@@ -17,7 +17,7 @@ use crate::ecs::systems::animation_debug_dump::{
 };
 use crate::ecs::systems::batch_run_systems::batch_anim_dump_json;
 use crate::ecs::systems::label_stage_timings;
-use crate::ecs::systems::phases::TRANSFORM_PROPAGATE_PHASE;
+use crate::ecs::systems::phases::{SKINNING_PHASE, TRANSFORM_PROPAGATE_PHASE};
 use crate::ecs::world::World;
 use crate::ecs::FrameContext;
 use crate::hooks::external_command::{ExternalCommand, ExternalCommandSender};
@@ -338,6 +338,7 @@ pub fn timings_json(world: &World) -> serde_json::Value {
         "render_prep": render_prep,
         "animation": animation,
         "transform_propagate": transform_propagate,
+        "skinning": phase_sub_json(phase_sub.as_deref(), SKINNING_PHASE),
     })
 }
 

@@ -44,13 +44,15 @@ This project supports three types of animation:
 | `crates/thyllore-model-core/src/palette_skinning.rs` | `build_skin_palette`, `pack_skin`, `skin_geometry` (the palette model the device skins with, and its CPU evaluation) |
 | `shaders/skinning/compute.slang`                  | Per-frame skinning of every skinned mesh on the device                  |
 | `src/ecs/systems/animation/`                      | Per-frame pipeline: `collect` → `evaluate` → `apply` → `post_process`   |
-| `src/ecs/systems/phases/animation_phase.rs`       | `run_animation_phase_ecs` / `run_animation_phase_gpu` (called from `run_frame`) |
+| `src/ecs/systems/phases/animation_phase.rs`       | `run_animation_phase_ecs`: evaluates the pose and writes it to the bone entities |
+| `src/ecs/systems/phases/skinning_phase.rs`        | `run_skinning_phase`: skin palettes from the propagated bones, upload staging |
 | `src/ecs/systems/model_load_systems/`           | Load a model into `AssetStorage` and GPU meshes |
 
 ## Skeletal Animation Runs on the Device
 
-- The animation phase only poses a skinned mesh: `apply_skinning_to_single_mesh` stores the skin palette
-  (`MeshBuffer::pose_skin`); it never rewrites `vertex_data.vertices`, which stay as imported.
+- The skinning phase only poses a skinned mesh: `pose_skinned_mesh` stores the skin palette
+  (`MeshBuffer::pose_skin`) when it differs from the one the mesh holds; it never rewrites
+  `vertex_data.vertices`, which stay as imported.
 - `VulkanBackend::stage_animated_meshes` writes the palette of this frame slot and, when the skin changed,
   stages the rest geometry and influences; `record_animated_mesh_uploads` records the stream copies, one
   `pass.skinning` dispatch per mesh and the BLAS / TLAS updates at the head of the frame's command buffer.
@@ -107,9 +109,13 @@ final_vertex_position = global_transform * local_vertex_position * scale_factor
 
 ## Node Animation Processing Flow
 
-1. `sample_clip_to_pose()` fills a `SkeletonPose` from the clip channels
-2. `compute_node_global_transforms()` (`animation/apply.rs`) copies bone poses to nodes and computes global transforms
-3. `apply_node_animation_to_single_mesh()` applies the node's global transform to its mesh's `base_vertices`, then
+1. `sample_clip_to_pose()` fills a `SkeletonPose` from the clip channels; the animation phase writes it to the
+   bone entities, exactly as for a skinned model
+2. After propagation, the skinning phase resolves each mesh's node with `node_model_transform()`
+   (`animation/apply.rs`): the posed transform of the nearest bone at or above the node (`Bone::node_index`),
+   then the rest transforms of the nodes between that bone and the mesh node. `NodeAssets` holds only the
+   imported node hierarchy; it is never posed
+3. `apply_node_animation_to_single_mesh()` applies that transform to the mesh's `base_vertices`, then
    multiplies by `node_animation_scale`
 
 ## Checklist When Modifying Animation
@@ -133,10 +139,12 @@ final_vertex_position = global_transform * local_vertex_position * scale_factor
     - When animation channels are missing, maintain current bone transform
     - Use values decomposed from original local_transform (`decompose_transform`), NOT default values (0,0,0)
 
-## Bones are not entities
+## Bones are entities
 
-Bones are `Skeleton.bones: Vec<Bone>` identified by `BoneId`; see `ecs-architecture.md`. The editable
-(keyframe) domain is `crates/thyllore-anim-core/src/editable/` with the `components/` + `systems/` split.
+The skeleton asset holds the bone structure (`Skeleton.bones`, identified by `BoneId`); each loaded bone is an
+entity reached through `SkeletonBones`; see `ecs-architecture.md` for the asset / entity split and the
+rules of bone entities. The editable (keyframe) domain is `crates/thyllore-anim-core/src/editable/` with the
+`components/` + `systems/` split.
 
 ## Reference Links
 

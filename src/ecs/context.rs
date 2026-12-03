@@ -10,7 +10,7 @@ use crate::ecs::resource::ObjectIdReadback;
 use crate::ecs::resource::PointerCapture;
 use crate::ecs::resource::PointerState;
 use crate::ecs::resource::TransformGizmoState;
-use crate::ecs::resource::{BoneSelectionState, GridGizmoData, LightGizmoData, TransformGizmoData};
+use crate::ecs::resource::{GridGizmoData, LightGizmoData, TransformGizmoData};
 
 use super::world::{ResMut, ResRef, World};
 
@@ -97,14 +97,6 @@ impl<'a> EcsContext<'a> {
 
     pub fn billboard_mut(&self) -> ResMut<'_, BillboardData> {
         self.world.resource_mut::<BillboardData>()
-    }
-
-    pub fn bone_selection(&self) -> ResRef<'_, BoneSelectionState> {
-        self.world.resource::<BoneSelectionState>()
-    }
-
-    pub fn bone_selection_mut(&self) -> ResMut<'_, BoneSelectionState> {
-        self.world.resource_mut::<BoneSelectionState>()
     }
 
     pub fn transform_gizmo(&self) -> ResRef<'_, TransformGizmoData> {

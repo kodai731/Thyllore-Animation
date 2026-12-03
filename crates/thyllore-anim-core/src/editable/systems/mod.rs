@@ -6,6 +6,7 @@ pub(super) mod curve_ops;
 pub(super) mod manager;
 pub(super) mod mirror;
 pub(super) mod morph_sample;
+pub(super) mod parent_frame;
 pub(super) mod snap;
 pub(super) mod tangent;
 pub(super) mod tween;

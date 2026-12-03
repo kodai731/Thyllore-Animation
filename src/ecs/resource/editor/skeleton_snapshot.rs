@@ -6,7 +6,7 @@ use thyllore_avatar_core::humanoid::HumanoidMapping;
 use crate::ecs::component::{ConstraintSet, SpringBoneSetup};
 use crate::ecs::world::Entity;
 use thyllore_anim_core::editable::{BoneTrack, SourceClipId};
-use thyllore_anim_core::{BoneId, Skeleton};
+use thyllore_anim_core::{BoneId, Skeleton, SkeletonId};
 
 /// Skin weights of one graphics mesh, identified by its index in the graphics resources.
 #[derive(Clone, Debug)]
@@ -19,6 +19,7 @@ pub struct SkinSnapshot {
 /// Everything a skeleton edit can change, taken before and after the edit for undo / redo.
 #[derive(Clone, Debug)]
 pub struct SkeletonSnapshot {
+    pub skeleton_id: SkeletonId,
     pub skeleton: Skeleton,
     pub skins: Vec<SkinSnapshot>,
     pub spring_setups: Vec<(Entity, SpringBoneSetup)>,

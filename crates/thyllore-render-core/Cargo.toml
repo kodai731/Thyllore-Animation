@@ -15,7 +15,6 @@ workspace = true
 anyhow = "1"
 glam = "0.34"
 serde = { version = "1", features = ["derive"] }
-thyllore-anim-core = { path = "../thyllore-anim-core" }
 thyllore-model-core = { path = "../thyllore-model-core" }
 thyllore-scene-core = { path = "../thyllore-scene-core" }
 thyllore-spirv-reflect = { path = "../thyllore-spirv-reflect" }

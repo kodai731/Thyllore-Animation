@@ -8,6 +8,7 @@ pub(super) mod keyframe;
 pub(super) mod keyframe_copy;
 pub(super) mod mirror;
 pub(super) mod morph_track;
+pub(super) mod parent_frame;
 pub(super) mod snap_settings;
 pub(super) mod source_clip;
 pub(super) mod track;

@@ -1,10 +1,12 @@
 use std::f32::consts::PI;
 
-use glam::{vec3, Mat4, Quat, Vec2, Vec3, Vec4};
+use glam::{vec3, Mat4, Quat, Vec2, Vec3};
 
 use crate::ecs::component::{ColorVertex, LineMesh};
 use crate::ecs::resource::TransformGizmoMode;
 use crate::ecs::resource::{TransformGizmoData, TransformGizmoHandle};
+use crate::ecs::world::Transform;
+use thyllore_anim_core::decompose_transform;
 use thyllore_math_core::{
     perspective_infinite_reverse, ray_plane_intersection, ray_to_line_segment_distance,
     ray_to_point_distance, screen_to_world_ray, view,
@@ -688,62 +690,17 @@ pub fn transform_gizmo_process_scale_drag(
         scale
     };
 
-    Some(vec3(
-        gizmo.drag_start_scale.x * final_scale.x,
-        gizmo.drag_start_scale.y * final_scale.y,
-        gizmo.drag_start_scale.z * final_scale.z,
-    ))
-}
-
-pub fn transform_gizmo_sync_to_bone(
-    gizmo: &mut TransformGizmoData,
-    active_bone_index: Option<usize>,
-    cached_transforms: &[Mat4],
-    bone_offsets: &[[f32; 3]],
-    mesh_scale: f32,
-) {
-    match active_bone_index {
-        Some(idx) if idx < cached_transforms.len() => {
-            let transform = cached_transforms[idx];
-            let offset = if idx < bone_offsets.len() {
-                bone_offsets[idx]
-            } else {
-                [0.0, 0.0, 0.0]
-            };
-            let world_pos = transform * Vec4::new(offset[0], offset[1], offset[2], 1.0);
-            let raw_pos = vec3(world_pos.x, world_pos.y, world_pos.z);
-            gizmo.position.position = vec3(
-                world_pos.x * mesh_scale,
-                world_pos.y * mesh_scale,
-                world_pos.z * mesh_scale,
-            );
-            if !gizmo.visible {
-                log!(
-                    "[GizmoSync] bone={}, raw=({:.4},{:.4},{:.4}), scaled=({:.4},{:.4},{:.4}), mesh_scale={}",
-                    idx, raw_pos.x, raw_pos.y, raw_pos.z,
-                    gizmo.position.position.x, gizmo.position.position.y, gizmo.position.position.z,
-                    mesh_scale,
-                );
-            }
-            gizmo.visible = true;
-            gizmo.target_bone_id = Some(idx as u32);
-        }
-        _ => {
-            gizmo.visible = false;
-            gizmo.target_bone_id = None;
-        }
-    }
+    Some(gizmo.drag_start_local.scale * final_scale)
 }
 
 pub fn transform_gizmo_sync_to_entity(
     gizmo: &mut TransformGizmoData,
-    world_position: Vec3,
+    displayed_position: Vec3,
     entity: crate::ecs::world::Entity,
 ) {
-    gizmo.position.position = world_position;
+    gizmo.position.position = displayed_position;
     gizmo.visible = true;
     gizmo.target_entity = Some(entity);
-    gizmo.target_bone_id = None;
 }
 
 fn generate_cone_vertices(
@@ -968,10 +925,42 @@ pub fn compute_ray_to_circle_distance(
     (dist_from_center - radius).abs()
 }
 
+/// What a drag asks of its target, measured from the start of the drag.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GizmoDrag {
+    MoveToWorldPosition(Vec3),
+    RotateInWorld(Quat),
+    ScaleToLocal(Vec3),
+}
+
+pub fn local_transform_after_drag(
+    local_at_drag_start: &Transform,
+    world_from_parent: Mat4,
+    drag: GizmoDrag,
+) -> Transform {
+    let mut local = local_at_drag_start.clone();
+
+    match drag {
+        GizmoDrag::MoveToWorldPosition(world_position) => {
+            let parent_from_world = world_from_parent.try_inverse().unwrap_or(Mat4::IDENTITY);
+            local.translation = parent_from_world.transform_point3(world_position);
+        }
+        GizmoDrag::RotateInWorld(world_rotation) => {
+            let (_, parent_rotation, _) = decompose_transform(&world_from_parent);
+            local.rotation =
+                parent_rotation.inverse() * world_rotation * parent_rotation * local.rotation;
+        }
+        GizmoDrag::ScaleToLocal(scale) => local.scale = scale,
+    }
+
+    local
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ecs::resource::{CoordinateSpace, TransformGizmoState};
+    use glam::Vec4;
 
     #[test]
     fn test_cone_vertex_generation() {
@@ -1100,5 +1089,76 @@ mod tests {
         assert!((state.translate_snap_value - 0.5).abs() < 1e-6);
         assert!((state.rotate_snap_degrees - 15.0).abs() < 1e-6);
         assert!((state.scale_snap_value - 0.1).abs() < 1e-6);
+    }
+
+    fn parent_under_test() -> Mat4 {
+        Mat4::from_scale_rotation_translation(
+            Vec3::splat(2.0),
+            Quat::from_rotation_y(0.5),
+            vec3(1.0, 0.0, 0.0),
+        )
+    }
+
+    fn local_under_test() -> Transform {
+        Transform {
+            translation: vec3(0.0, 1.0, 0.0),
+            rotation: Quat::from_rotation_x(0.3),
+            scale: vec3(1.0, 2.0, 3.0),
+        }
+    }
+
+    fn world_from_target_under_test() -> Mat4 {
+        parent_under_test() * local_under_test().to_matrix()
+    }
+
+    fn local_after(drag: GizmoDrag) -> Transform {
+        local_transform_after_drag(&local_under_test(), parent_under_test(), drag)
+    }
+
+    #[test]
+    fn a_move_puts_the_target_at_the_world_position_and_keeps_rotation_and_scale() {
+        let local = local_after(GizmoDrag::MoveToWorldPosition(vec3(3.0, 4.0, 5.0)));
+
+        let world_from_target = parent_under_test() * local.to_matrix();
+        assert!(world_from_target
+            .w_axis
+            .abs_diff_eq(Vec4::new(3.0, 4.0, 5.0, 1.0), 1e-4));
+        assert_eq!(local.rotation, local_under_test().rotation);
+        assert_eq!(local.scale, local_under_test().scale);
+    }
+
+    #[test]
+    fn a_rotation_turns_the_target_in_world_space_about_its_own_origin() {
+        let world_rotation = Quat::from_rotation_z(PI / 2.0);
+
+        let local = local_after(GizmoDrag::RotateInWorld(world_rotation));
+
+        let world_from_target = parent_under_test() * local.to_matrix();
+        let expected_x_axis = world_rotation * world_from_target_under_test().x_axis.truncate();
+        assert!(world_from_target
+            .x_axis
+            .truncate()
+            .abs_diff_eq(expected_x_axis, 1e-4));
+        assert_eq!(local.translation, local_under_test().translation);
+        assert_eq!(local.scale, local_under_test().scale);
+    }
+
+    #[test]
+    fn the_same_rotation_applied_on_every_frame_of_a_drag_does_not_accumulate() {
+        let world_rotation = Quat::from_rotation_z(0.2);
+
+        let first_frame = local_after(GizmoDrag::RotateInWorld(world_rotation));
+        let later_frame = local_after(GizmoDrag::RotateInWorld(world_rotation));
+
+        assert_eq!(first_frame.rotation, later_frame.rotation);
+    }
+
+    #[test]
+    fn a_scale_replaces_the_local_scale_only() {
+        let local = local_after(GizmoDrag::ScaleToLocal(vec3(4.0, 5.0, 6.0)));
+
+        assert_eq!(local.scale, vec3(4.0, 5.0, 6.0));
+        assert_eq!(local.translation, local_under_test().translation);
+        assert_eq!(local.rotation, local_under_test().rotation);
     }
 }

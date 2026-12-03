@@ -1,6 +1,4 @@
-use super::bone_gizmo_mesh::{
-    any_bone_drawn, bone_selection_snapshot, chains_of_selected_mesh, find_spring_bone_setup,
-};
+use super::bone_gizmo_mesh::{any_bone_drawn, chains_of_selected_mesh, find_spring_bone_setup};
 use crate::ecs::resource::TransformGizmoData;
 use crate::ecs::resource::{
     BoneGizmoData, ConstraintGizmoData, SpringBoneGizmoData, SpringChainGizmoMode,
@@ -100,12 +98,11 @@ pub(super) unsafe fn update_constraint_gizmo_mesh(ctx: &mut FrameContext) -> Res
         return Ok(());
     }
 
-    let (skeleton_id, transforms, offsets, constraint_mesh_scale) = {
+    let (skeleton_id, transforms, constraint_mesh_scale) = {
         let bone_gizmo = ctx.world.resource::<BoneGizmoData>();
         (
             bone_gizmo.cached_skeleton_id,
-            bone_gizmo.cached_global_transforms.clone(),
-            bone_gizmo.bone_local_offsets.clone(),
+            crate::ecs::systems::displayed_bone_world_transforms(ctx.world),
             bone_gizmo.mesh_scale,
         )
     };
@@ -138,7 +135,6 @@ pub(super) unsafe fn update_constraint_gizmo_mesh(ctx: &mut FrameContext) -> Res
         &constraint_set,
         &skeleton,
         &transforms,
-        &offsets,
         constraint_mesh_scale,
         &mut wire_mesh,
     );
@@ -173,12 +169,11 @@ pub(super) unsafe fn update_spring_bone_gizmo_mesh(ctx: &mut FrameContext) -> Re
         return Ok(());
     }
 
-    let (skeleton_id, transforms, offsets, mesh_scale) = {
+    let (skeleton_id, transforms, mesh_scale) = {
         let bone_gizmo = ctx.world.resource::<BoneGizmoData>();
         (
             bone_gizmo.cached_skeleton_id,
-            bone_gizmo.cached_global_transforms.clone(),
-            bone_gizmo.bone_local_offsets.clone(),
+            crate::ecs::systems::displayed_bone_world_transforms(ctx.world),
             bone_gizmo.mesh_scale,
         )
     };
@@ -191,13 +186,13 @@ pub(super) unsafe fn update_spring_bone_gizmo_mesh(ctx: &mut FrameContext) -> Re
         return Ok(());
     };
 
-    let selection = bone_selection_snapshot(ctx.world);
+    let selection = crate::ecs::systems::bone_highlight(ctx.world, skeleton);
     let bones_drawn = any_bone_drawn(ctx.world);
     let mut chain_ids = if bones_drawn {
         chains_to_draw(
             &setup,
             skeleton,
-            &selection.selected_bone_indices,
+            &selection.highlighted_bone_indices,
             chain_mode,
         )
     } else {
@@ -230,14 +225,7 @@ pub(super) unsafe fn update_spring_bone_gizmo_mesh(ctx: &mut FrameContext) -> Re
         .wire_mesh
         .clone();
 
-    build_spring_bone_gizmo_mesh(
-        &setup,
-        &shown,
-        &transforms,
-        &offsets,
-        mesh_scale,
-        &mut wire_mesh,
-    );
+    build_spring_bone_gizmo_mesh(&setup, &shown, &transforms, mesh_scale, &mut wire_mesh);
 
     {
         let frame_slot = ctx.frame_slot;

@@ -1,7 +1,6 @@
 use crate::asset::{AssetStorage, NodeAsset};
 use crate::ecs::resource::NodeAssets;
 use crate::ecs::world::World;
-use glam::Mat4;
 use thyllore_importer_core::ModelLoadResult;
 use thyllore_vulkan_core::resource::NodeData;
 
@@ -27,7 +26,6 @@ pub(super) fn replace_node_assets(
             name: n.name.clone(),
             parent_index: n.parent_index,
             local_transform: n.local_transform,
-            global_transform: Mat4::IDENTITY,
         })
         .collect();
     log!("Loaded {} nodes into NodeAssets", nodes.len());

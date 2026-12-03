@@ -1,10 +1,35 @@
 use crate::asset::AssetStorage;
 use crate::ecs::component::{SpringBoneSetup, WithSpringBone};
+use crate::ecs::resource::{SpringBoneMode, SpringBoneState};
+use crate::ecs::systems::find_skeleton_owner;
 use crate::ecs::world::MeshRef;
 use crate::ecs::world::{Animator, Entity, Parent, Transform, World};
 use crate::hooks::model_load::LoadedModel;
-use thyllore_anim_core::spring_bone::{chains_skinned_to, SpringChainId, SpringSpace};
+use thyllore_anim_core::spring_bone::{
+    chains_skinned_to, collect_affected_bone_ids, SpringChainId, SpringSpace,
+};
+use thyllore_anim_core::{BoneId, SkeletonId};
 use thyllore_vulkan_core::resource::GraphicsResources;
+
+pub fn is_spring_simulated_bone(world: &World, skeleton_id: SkeletonId, bone_id: BoneId) -> bool {
+    let simulation_runs = world
+        .get_resource::<SpringBoneState>()
+        .is_some_and(|state| state.mode == SpringBoneMode::Realtime);
+    if !simulation_runs {
+        return false;
+    }
+
+    let Some(owner) = find_skeleton_owner(world, skeleton_id) else {
+        return false;
+    };
+    if !world.has_component::<WithSpringBone>(owner) {
+        return false;
+    }
+
+    world
+        .get_component::<SpringBoneSetup>(owner)
+        .is_some_and(|setup| collect_affected_bone_ids(setup).contains(&bone_id))
+}
 
 /// The uniform scale the entity's ancestry applies to its skeleton; a mirrored axis counts by its magnitude.
 pub fn spring_space_for_entity(world: &World, entity: Entity) -> SpringSpace {

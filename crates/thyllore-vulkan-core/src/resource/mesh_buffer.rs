@@ -153,6 +153,10 @@ impl MeshBuffer {
         self.skin_palette = skin_palette;
     }
 
+    pub fn skin_palette(&self) -> &[Mat4] {
+        &self.skin_palette
+    }
+
     /// The matrices of the current pose; their count is fixed until the next `pose_skin`.
     pub fn edit_skin_palette(&mut self) -> &mut [Mat4] {
         &mut self.skin_palette

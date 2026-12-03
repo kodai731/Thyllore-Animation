@@ -1,10 +1,8 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use glam::Mat4;
-
 use crate::ecs::resource::BoneGizmoData;
-use crate::ecs::resource::{AnimationType, PhaseSubTimings};
+use crate::ecs::resource::PhaseSubTimings;
 use crate::ecs::systems::skeleton_gizmos_clear;
 use crate::ecs::systems::transform_propagation_system;
 use crate::ecs::FrameContext;
@@ -14,7 +12,7 @@ pub const TRANSFORM_PROPAGATE_PHASE: &str = "transform_propagate";
 
 pub fn run_transform_propagate_phase(
     ctx: &mut FrameContext,
-    bone_transforms: Option<(SkeletonId, Vec<Mat4>, AnimationType)>,
+    displayed_skeleton: Option<SkeletonId>,
 ) {
     let mut sub: HashMap<String, f32> = HashMap::new();
 
@@ -26,19 +24,7 @@ pub fn run_transform_propagate_phase(
     );
 
     let t = Instant::now();
-    if ctx.world.contains_resource::<BoneGizmoData>() {
-        if let Some((skel_id, transforms, anim_type)) = bone_transforms {
-            let entity_transform = find_skin_entity_transform(ctx.world);
-            let final_transforms = apply_entity_transform(&transforms, &entity_transform);
-
-            let mut bone_gizmo = ctx.world.resource_mut::<BoneGizmoData>();
-            bone_gizmo.cached_skeleton_id = Some(skel_id);
-            bone_gizmo.cached_animation_type = anim_type;
-            bone_gizmo.cached_global_transforms = final_transforms;
-        } else if skeleton_gizmos_are_stale(ctx.world) {
-            skeleton_gizmos_clear(ctx.world);
-        }
-    }
+    sync_displayed_skeleton(ctx.world, displayed_skeleton);
     sub.insert(
         "bone_gizmo_cache".to_string(),
         t.elapsed().as_secs_f32() * 1000.0,
@@ -48,6 +34,23 @@ pub fn run_transform_propagate_phase(
         .resource_mut::<PhaseSubTimings>()
         .phases
         .insert(TRANSFORM_PROPAGATE_PHASE, sub);
+}
+
+fn sync_displayed_skeleton(
+    world: &mut crate::ecs::world::World,
+    displayed_skeleton: Option<SkeletonId>,
+) {
+    if !world.contains_resource::<BoneGizmoData>() {
+        return;
+    }
+
+    match displayed_skeleton {
+        Some(skeleton_id) => {
+            world.resource_mut::<BoneGizmoData>().cached_skeleton_id = Some(skeleton_id);
+        }
+        None if skeleton_gizmos_are_stale(world) => skeleton_gizmos_clear(world),
+        None => {}
+    }
 }
 
 fn skeleton_gizmos_are_stale(world: &crate::ecs::world::World) -> bool {
@@ -61,27 +64,6 @@ fn skeleton_gizmos_are_stale(world: &crate::ecs::world::World) -> bool {
     has_cached_skeleton && !has_animated_entity
 }
 
-fn find_skin_entity_transform(world: &crate::ecs::world::World) -> Mat4 {
-    use crate::ecs::world::{Animator, GlobalTransform};
-
-    world
-        .iter_components::<Animator>()
-        .next()
-        .and_then(|(entity, _)| {
-            world
-                .get_component::<GlobalTransform>(entity)
-                .map(|gt| gt.0)
-        })
-        .unwrap_or(Mat4::IDENTITY)
-}
-
-fn apply_entity_transform(bone_transforms: &[Mat4], entity_transform: &Mat4) -> Vec<Mat4> {
-    bone_transforms
-        .iter()
-        .map(|bt| entity_transform * bt)
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,7 +71,7 @@ mod tests {
     use crate::ecs::resource::FrameClock;
     use crate::ecs::systems::sync_motion_paths;
     use crate::ecs::world::{Animator, GlobalTransform, Transform};
-    use glam::Vec3;
+    use glam::{Mat4, Vec3};
 
     fn create_world_with_animated_entity(translation: Vec3) -> crate::ecs::world::World {
         let mut world = crate::ecs::world::World::new();
@@ -123,7 +105,6 @@ mod tests {
         let mut bone_gizmo = BoneGizmoData::default();
         bone_gizmo.visible = true;
         bone_gizmo.cached_skeleton_id = Some(1);
-        bone_gizmo.cached_global_transforms = vec![Mat4::IDENTITY];
         world.insert_resource(bone_gizmo);
     }
 
@@ -153,57 +134,6 @@ mod tests {
         let bone_gizmo = world.resource::<BoneGizmoData>();
         assert!(!bone_gizmo.visible);
         assert!(bone_gizmo.cached_skeleton_id.is_none());
-        assert!(bone_gizmo.cached_global_transforms.is_empty());
-    }
-
-    #[test]
-    fn find_skin_entity_transform_returns_entity_transform_for_animated_mesh() {
-        let offset = Vec3::new(5.0, 3.0, -2.0);
-        let world = create_world_with_animated_entity(offset);
-
-        let result = find_skin_entity_transform(&world);
-
-        let expected = Mat4::from_translation(offset);
-        assert_ne!(
-            result,
-            Mat4::IDENTITY,
-            "BUG: find_skin_entity_transform returns identity even though animated mesh entity exists with non-identity GlobalTransform"
-        );
-        assert_eq!(
-            result, expected,
-            "find_skin_entity_transform should return the animated mesh entity's GlobalTransform"
-        );
-    }
-
-    #[test]
-    fn apply_entity_transform_includes_entity_offset() {
-        let offset = Vec3::new(10.0, 0.0, 0.0);
-        let world = create_world_with_animated_entity(offset);
-
-        let bone_transforms = vec![
-            Mat4::IDENTITY,
-            Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0)),
-        ];
-
-        let entity_transform = find_skin_entity_transform(&world);
-        let result = apply_entity_transform(&bone_transforms, &entity_transform);
-
-        let expected_bone0 = Mat4::from_translation(offset);
-        let expected_bone1 = Mat4::from_translation(Vec3::new(10.0, 1.0, 0.0));
-
-        assert_ne!(
-            result[0],
-            Mat4::IDENTITY,
-            "BUG: bone[0] at origin should be offset by entity transform (10,0,0), but got identity"
-        );
-        assert_eq!(
-            result[0], expected_bone0,
-            "bone[0] should be at entity position"
-        );
-        assert_eq!(
-            result[1], expected_bone1,
-            "bone[1] should be offset by entity position"
-        );
     }
 
     #[test]

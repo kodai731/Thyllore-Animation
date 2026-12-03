@@ -1,7 +1,9 @@
 use crate::asset::AssetStorage;
 use crate::ecs::resource::BoneGizmoData;
-use crate::ecs::resource::{BonePoseOverride, ClipLibrary, HumanoidRigState, TimelineState};
-use crate::ecs::systems::process_bone_set_key;
+use crate::ecs::resource::{ClipLibrary, HumanoidRigState, TimelineState};
+use crate::ecs::systems::{
+    discard_pending_bone_edits, find_skeleton_owner, pending_bone_edits, process_bone_set_key,
+};
 use crate::ecs::world::World;
 
 use super::history::ClipSnapshot;
@@ -19,18 +21,19 @@ pub(super) fn dispatch_bone_set_key_events(
         return;
     }
 
-    let overrides = match world.get_resource::<BonePoseOverride>() {
-        Some(r) => r.overrides.clone(),
-        None => return,
-    };
-    if overrides.is_empty() {
-        return;
-    }
-
     let skeleton_id = world
         .get_resource::<BoneGizmoData>()
         .and_then(|bg| bg.cached_skeleton_id);
     let Some(skel_id) = skeleton_id else { return };
+    let Some(owner) = find_skeleton_owner(world, skel_id) else {
+        return;
+    };
+
+    let pending_edits = pending_bone_edits(world, owner, skel_id);
+    if pending_edits.is_empty() {
+        return;
+    }
+
     let Some(skeleton) = assets.get_skeleton_by_skeleton_id(skel_id) else {
         return;
     };
@@ -43,7 +46,7 @@ pub(super) fn dispatch_bone_set_key_events(
         let rig_state = world.resource::<HumanoidRigState>();
         snapshot = ClipSnapshot::capture(&timeline_state, &clip_library);
         process_bone_set_key(
-            &overrides,
+            &pending_edits,
             &mut clip_library,
             &timeline_state,
             &skeleton,
@@ -57,7 +60,5 @@ pub(super) fn dispatch_bone_set_key_events(
     if let Some(snapshot) = snapshot {
         snapshot.record(world, "bone set key");
     }
-    if let Some(mut pose_overrides) = world.get_resource_mut::<BonePoseOverride>() {
-        pose_overrides.clear();
-    }
+    discard_pending_bone_edits(world, assets, owner, skel_id);
 }

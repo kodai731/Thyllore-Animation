@@ -127,10 +127,7 @@ impl Default for Transform {
 
 impl Transform {
     pub fn to_matrix(&self) -> Mat4 {
-        let translation = Mat4::from_translation(self.translation);
-        let rotation = Mat4::from_quat(self.rotation);
-        let scale = Mat4::from_scale(Vec3::new(self.scale.x, self.scale.y, self.scale.z));
-        translation * rotation * scale
+        Mat4::from_scale_rotation_translation(self.scale, self.rotation, self.translation)
     }
 }
 

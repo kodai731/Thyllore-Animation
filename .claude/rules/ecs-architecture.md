@@ -171,9 +171,9 @@ First         → run_first_phase()            # FrameClock.frame += 1, batch sc
 Input         → run_input_phase()            # Input handling, gizmo interaction
 View          → run_view_phase_ecs()         # Camera, light gizmo, billboard
 Timeline      → run_timeline_phase()         # Timeline / clip schedule advance, motion path sync
-Animation     → run_animation_phase_ecs()    # Animation evaluation, blending
-              → run_animation_phase_gpu()    # Skinning / vertex upload
-TransformPropagate → run_transform_propagate_phase()  # Transform -> GlobalTransform, bone gizmo from propagated transforms
+Animation     → run_animation_phase_ecs()    # Animation evaluation, blending; the pose is written to the bone entities' Transform
+TransformPropagate → run_transform_propagate_phase()  # Transform -> GlobalTransform, bones included
+Skinning      → run_skinning_phase()         # Skin palette from the bones' GlobalTransform, vertex upload staging
 OnionSkin     → run_onion_skin_phase()       # Ghost frame generation
 RenderPrep    → run_render_prep_phase()      # Uniforms, gizmo meshes, frame prep hooks, TLAS refresh
                 (App::render: record, submit, present)
@@ -191,10 +191,9 @@ after).
   coordinator function
 - **Animation completes before Transform propagation**: Standard in all major engines
   (Bevy: `.before(TransformSystems::Propagate)`, Unity DOTS: animation in SimulationSystemGroup
-  before TransformSystemGroup). While current animation does not write to Entity Transforms (skinning
-  is calculated in model space and Entity transforms are applied in shaders via ObjectUBO), this order
-  ensures readiness for future features like node animation entityification or root motion where
-  animation would directly modify Entity Transforms.
+  before TransformSystemGroup). Animation writes the bone entities' `Transform`, propagation derives their
+  `GlobalTransform`, and the Skinning phase builds each skin palette from them in model space
+  (`inverse(model GlobalTransform) × bone GlobalTransform × inverse bind`).
 - **UI events are applied before the update, outputs to the platform after it**: the UI is immediate
   mode, so the events it recorded are dispatched into `World` at the start of the frame and the update
   sees them the same frame (Bevy: input and `bevy_egui` input in `PreUpdate`, Unreal: the message pump
@@ -326,15 +325,77 @@ Editor windows are the other half: each file in `src/platform/ui/` registers its
 (`src/hooks/ui_window.rs`), reads `LayoutSnapshot` / `ViewportInput` and its own state resource from `World`, and
 sends commands. When to use a hook and when a command is decided in `hierarchy.md`, "Hook or command?".
 
-## Bones are NOT Entities
+## Bones are entities; the skeleton is an asset
 
-- Bones are data within `Skeleton.bones: Vec<Bone>`
-- Bones identified by `BoneId` (u32 index), not `Entity`
-- Constraints reference bones via `BoneId`
-
-This is a deliberate design choice: skeleton data is a small, structured hierarchy that benefits from
-contiguous memory (Vec) rather than ECS entity overhead. Flecs also recognizes this pattern —
-small structural hierarchies can use optimized storage rather than full entity relationships.
+- The skeleton's structure (parent links, bind pose, names) is the `Skeleton` asset (`Skeleton.bones`), shared
+  by every instance that uses it.
+- Each bone of a loaded model is an entity carrying `BoneEntity { skeleton_id, bone_id }`, parented like the
+  bones (`src/ecs/systems/bone_entity_systems.rs`, a model load hook). The root bones hang under one
+  skeleton root entity per skeleton (`SkeletonBoneTable::root`), a child of the model entity whose `Transform`
+  is `Skeleton::root_transform`, so a bone's `GlobalTransform` needs no further factor.
+- `SkeletonBones` on the model entity is the one `BoneId` → `Entity` table. `BoneId` stays the persistent id
+  (clip tracks, sidecars, import / export); resolve it to the entity through that table, never by name.
+- Asset or entity: if editing one copy must change the other, it is an asset; if not, it is an entity.
+- The pose of a bone is its entity's `Transform` (local to the parent bone) and nowhere else: the animation
+  phase writes it (`write_bone_pose`), propagation derives `GlobalTransform`, and skinning, gizmos and every
+  reader take the bone's world transform from there (`bone_world_transforms`, `bone_model_transforms`). An
+  edit of the skeleton asset respawns the bone entities (`rebuild_bone_entities`).
+- A user edit of an animation-driven entity is a `PendingTransformEdit` on that entity, never a direct
+  `Transform` write: the gizmo and the Inspector go through `write_edited_transform`, evaluation uses the
+  pending value in place of the curve sample, setting a key removes the edits of the keyed skeleton and
+  starting playback removes all of them. A bone that loses its edit takes its rest transform until a pose is
+  evaluated for it (`rest_bone_transform`). In a frame that evaluates no pose for a skeleton (no active clip
+  instance), the animation phase writes its pending edits to the bones' `Transform`
+  (`write_pending_edits_of_unposed_bones`). The meshes of a model are posed from its bone entities every
+  frame, whether or not a pose was evaluated for them.
+  A pending bone edit is in the lengths of its skeleton: baking a model scale scales its translation
+  (`scale_pending_bone_edit_translations`).
+  A bone the spring simulation writes is read-only (`TransformEditTarget::ReadOnly`): its edit is dropped and
+  the transform gizmo is not shown for it.
+- A selected bone is a selected entity: `HierarchyState` holds the one selection and there is no bone selection
+  state. Readers that need a `BoneId` derive it (`active_selected_bone`, `selected_bones`); the bone gizmo's
+  highlight adds the descendants (`bone_highlight`). Only the clicked bone is selected; deleting it removes its
+  subtree through the skeleton edit (`AssetEditCommand::RemoveBones`), never through generic entity removal.
+  A selection that is not empty has an active entity: when the active bone leaves with an edit, the lowest
+  remaining selected entity becomes active.
+  What the user left on a bone entity (selection, expansion, pending edit) is one `CarriedBoneState`, named
+  by bone: `rebuild_bone_entities` carries it over to the respawned entities, a skeleton edit that renumbers
+  bones calls `renumber_bone_state` for its skeleton first, and a snapshot restore holds it across the rebuild.
+- The hierarchy window shows one entity tree through two tabs (`query_hierarchy_tree`): the Entities tab leaves
+  out every skeleton root with its bones, the Bones tab starts at the root bones. A bone row is an entity row:
+  its expansion is the bone entity's `EditorDisplay.expanded`, part of the `CarriedBoneState`. There is no
+  bone row type, bone expansion set or per-entity "hidden" flag.
+- Whether the bone gizmo shows a bone is the bone entity's `BoneGizmoVisible`. Render prep derives it every
+  frame from the draw mode, the highlight and the spring chain bones (`compute_shown_bones`,
+  `write_bone_visibility`); the gizmo meshes, the bone pick and the spring gizmo read it back
+  (`displayed_bone_visibility`). There is no per-bone flag list in `BoneGizmoData`. `Visible` stays a user
+  value: no system derives it, so a bone entity does not carry one for the gizmo.
+- A bone changes parent through the skeleton edit (`AssetEditCommand::ReparentBones`, `Skeleton::reparent_bone`):
+  the new parent is a bone of the same skeleton or the skeleton root, the rest pose in skeleton space is kept,
+  and the bones are renumbered only when the parent-before-child order needs it (skins and every bone
+  reference follow the `BoneRemap`). A move whose rest pose under the new parent would be sheared is refused
+  (`SkeletonEditError::ShearedLocalPose`). The keys of the moved bone follow the change of parent frame in every
+  clip (`track_change_parent_frame`, which keeps held segments held); a humanoid role bone is keyed in the
+  standard space and needs none. Whether the keys can follow is decided before the skeleton is touched
+  (`keyed_parent_frame_change`), with the rig's role bones named by their ids before the edit. Its pending
+  edit follows the same change (`pending_edit_change_parent_frame`).
+  A rotation channel is followed along its keyed motion, so a keyed turn of more than half a revolution keeps
+  its direction and count. A snapshot restore (undo, redo, the rollback of a failed edit) takes the pending
+  edit of every bone whose parent differs back through `Skeleton::parent_frame_changes_to`.
+  The Bones tab sends it from a row drag (`HierarchyEvent::ReparentBone`); dragging a selected bone moves
+  every topmost selected bone in one edit, except a selected bone the new parent is or hangs under. A drop
+  onto the dragged bone or its own subtree moves nothing.
+- A skeleton edit command names its target by `SkeletonId` and `BoneId` (`AssetEditCommand::AddBone`,
+  `RemoveBones`, `ReparentBones`, `SetBoneOffset`); bones that leave or move together are one command, so the
+  ids are those of the skeleton before the edit. Only the batch command line names bones as text
+  (`AssetEditCommand::EditSkeletonByName`), resolved when the edit runs, after the edits queued before it.
+  An edit records the `BoneRemap` of its steps (`SkeletonEdit`); undo passes its inverse and redo the remap itself to `restore_skeleton_snapshot`, so the
+  selection, the expansion and the timeline rows stay on the same bones.
+- Bone entities and skeleton roots carry `StructureLocked`: their existence and parent mirror the `Skeleton`
+  asset. Generic entity code (selection delete, any future entity reparent) checks the marker and never deletes
+  or reparents such an entity by itself; it leaves with its owner (deleting the model entity takes the tree)
+  or through the asset edit (`RemoveBones`, `ReparentBones`, `rebuild_bone_entities`). An entity that mirrors
+  another asset's structure takes the same marker instead of a new check in the generic code.
 
 ## Reference Projects
 
@@ -418,4 +479,4 @@ small structural hierarchies can use optimized storage rather than full entity r
 | Module depends on types only, not logic | Flecs | Platform layer reads resources, sends events only |
 | Pure domain layer (no World dependency) | Bevy (per-crate), Flecs (module independence) | `thyllore-anim-core` / `thyllore-effect-core` have no ECS dependency |
 | Contiguous memory for bulk data | Flecs, Bevy, Unreal | `Vec<Bone>`, `Vec<Keyframe>` for animation data |
-| Animation before Transform propagation | Bevy, Unity DOTS | `run_animation_phase_ecs` before `run_transform_propagate_phase` |
+| Animation before Transform propagation | Bevy, Unity DOTS | `run_animation_phase_ecs` before `run_transform_propagate_phase`, skinning after it |

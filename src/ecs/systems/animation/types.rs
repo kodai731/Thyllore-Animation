@@ -1,11 +1,34 @@
-use glam::Mat4;
-
 use crate::ecs::resource::AnimationType;
-use thyllore_anim_core::SkeletonId;
+use crate::ecs::world::Entity;
+use thyllore_anim_core::{SkeletonId, SkeletonPose};
 
+pub struct EvaluatedSkeletonPose {
+    pub entity: Entity,
+    pub skeleton_id: SkeletonId,
+    pub pose: SkeletonPose,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PosedSkinnedMesh {
+    pub entity: Entity,
+    pub skeleton_id: SkeletonId,
+    pub mesh_idx: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PosedNodeMesh {
+    pub entity: Entity,
+    pub skeleton_id: SkeletonId,
+    pub mesh_idx: usize,
+    pub node_animation_scale: f32,
+}
+
+#[derive(Default)]
 pub struct AnimationEvalResult {
-    pub updated_meshes: Vec<usize>,
-    pub bone_transforms: Option<(SkeletonId, Vec<Mat4>, AnimationType)>,
+    pub skeleton_poses: Vec<EvaluatedSkeletonPose>,
+    pub posed_skinned_meshes: Vec<PosedSkinnedMesh>,
+    pub posed_node_meshes: Vec<PosedNodeMesh>,
+    pub displayed_skeleton: Option<SkeletonId>,
 }
 
 #[derive(Clone)]
@@ -20,7 +43,7 @@ pub(crate) struct ActiveInstanceInfo {
 }
 
 pub(crate) struct AnimatedEntityInfo {
-    pub(crate) entity: crate::ecs::world::Entity,
+    pub(crate) entity: Entity,
     pub(crate) active_instances: Vec<ActiveInstanceInfo>,
     pub(crate) skeleton_id: SkeletonId,
     pub(crate) mesh_idx: usize,

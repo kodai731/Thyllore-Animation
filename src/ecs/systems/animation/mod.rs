@@ -5,7 +5,9 @@ pub(crate) mod pipeline;
 pub(crate) mod post_process;
 mod types;
 
-pub use apply::compute_node_global_transforms;
+pub(crate) use apply::apply_node_animation_to_single_mesh;
+pub use apply::node_model_transform;
+pub use apply::pose_skinned_mesh;
 pub use pipeline::run_animation_pipeline;
-pub use types::AnimationEvalResult;
 pub(crate) use types::{ActiveInstanceInfo, AnimatedEntityInfo};
+pub use types::{AnimationEvalResult, EvaluatedSkeletonPose, PosedNodeMesh, PosedSkinnedMesh};

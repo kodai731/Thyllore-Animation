@@ -8,6 +8,8 @@ use thyllore_avatar_core::cloth_setup::ChainGenRequest;
 use crate::ecs::resource::SkeletonSnapshot;
 use crate::ecs::world::Entity;
 use crate::hooks::batch_capture::BatchCapture;
+use thyllore_anim_core::{BoneId, SkeletonId};
+use thyllore_model_core::BoneRemap;
 
 /// Commands recorded during event dispatch and applied by `App`, one queue per stage of the apply order.
 pub struct CommandQueue<C> {
@@ -74,6 +76,45 @@ pub enum AssetEditCommand {
         path: PathBuf,
     },
     AddBone {
+        skeleton_id: SkeletonId,
+        parent: BoneId,
+        name: String,
+        local_offset: Vec3,
+    },
+    /// Every bone leaves with its subtree, as one edit.
+    RemoveBones {
+        skeleton_id: SkeletonId,
+        bones: Vec<BoneId>,
+    },
+    /// `parent` is a bone of the same skeleton, or `None` for the skeleton root; one edit moves every bone.
+    ReparentBones {
+        skeleton_id: SkeletonId,
+        bones: Vec<BoneId>,
+        parent: Option<BoneId>,
+    },
+    SetBoneOffset {
+        skeleton_id: SkeletonId,
+        bone: BoneId,
+        local_offset: Vec3,
+    },
+    /// Names bones of the displayed skeleton; they are resolved when the edit runs, after the edits queued
+    /// before it.
+    EditSkeletonByName(NamedSkeletonEdit),
+    /// `bones_in_snapshot` tells where each bone of the current skeleton is in the snapshot's.
+    RestoreSkeletonSnapshot {
+        snapshot: Box<SkeletonSnapshot>,
+        bones_in_snapshot: BoneRemap,
+    },
+    ApplyModelScale {
+        factor: f32,
+        history: ScaleHistory,
+    },
+}
+
+/// A skeleton edit as the batch command line names it.
+#[derive(Clone, Debug)]
+pub enum NamedSkeletonEdit {
+    AddBone {
         parent: String,
         name: String,
         local_offset: Vec3,
@@ -81,16 +122,13 @@ pub enum AssetEditCommand {
     RemoveBone {
         bone: String,
     },
+    ReparentBone {
+        bone: String,
+        parent: Option<String>,
+    },
     SetBoneOffset {
         bone: String,
         local_offset: Vec3,
-    },
-    RestoreSkeletonSnapshot {
-        snapshot: Box<SkeletonSnapshot>,
-    },
-    ApplyModelScale {
-        factor: f32,
-        history: ScaleHistory,
     },
 }
 

@@ -5,9 +5,12 @@ use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use thyllore_anim_core::{compute_pose_global_transforms, create_pose_from_rest};
+use thyllore_anim_core::{
+    compute_pose_global_transforms, create_pose_from_rest, BoneLocalPose, Skeleton, SkeletonPose,
+};
 use thyllore_animation::ecs::systems::{
-    apply_pose_overrides, compute_local_override_from_global_translation, sample_clip_to_pose,
+    apply_pending_bone_edits, local_transform_after_drag, node_model_transform,
+    sample_clip_to_pose, GizmoDrag,
 };
 use thyllore_importer_core::ModelLoadResult;
 use thyllore_vulkan_core::resource::NodeData;
@@ -149,6 +152,45 @@ fn compute_skinned_bounds(load_result: &ModelLoadResult, time: f32) -> (Vec3, Ve
     (min, max)
 }
 
+fn moved_bone_local_pose(
+    skeleton: &Skeleton,
+    rest_globals: &[Mat4],
+    bone_index: usize,
+    new_position: Vec3,
+) -> BoneLocalPose {
+    let model_from_parent = skeleton.bones[bone_index]
+        .parent_id
+        .map_or(skeleton.root_transform, |parent_id| {
+            rest_globals[parent_id as usize]
+        });
+    let moved = local_transform_after_drag(
+        rest_globals[bone_index],
+        model_from_parent,
+        GizmoDrag::MoveTo(new_position),
+    );
+
+    BoneLocalPose {
+        translation: moved.translation,
+        rotation: moved.rotation,
+        scale: moved.scale,
+    }
+}
+
+fn posed_node_transforms(
+    nodes: &[NodeData],
+    skeleton: &Skeleton,
+    pose: &SkeletonPose,
+) -> Vec<Mat4> {
+    let model_from_bone = compute_pose_global_transforms(skeleton, pose);
+    nodes
+        .iter()
+        .map(|node| {
+            node_model_transform(nodes, skeleton, &model_from_bone, node.index)
+                .expect("every node resolves to a transform")
+        })
+        .collect()
+}
+
 fn compute_node_animation_bounds(load_result: &ModelLoadResult, time: f32) -> (Vec3, Vec3) {
     let skeleton = load_result
         .skeletons
@@ -159,7 +201,7 @@ fn compute_node_animation_bounds(load_result: &ModelLoadResult, time: f32) -> (V
     let mut pose = create_pose_from_rest(skeleton);
     sample_clip_to_pose(clip, time, skeleton, &mut pose, false);
 
-    let mut nodes: Vec<NodeData> = load_result
+    let nodes: Vec<NodeData> = load_result
         .nodes
         .iter()
         .map(|n| NodeData {
@@ -167,11 +209,10 @@ fn compute_node_animation_bounds(load_result: &ModelLoadResult, time: f32) -> (V
             name: n.name.clone(),
             parent_index: n.parent_index,
             local_transform: n.local_transform,
-            global_transform: Mat4::IDENTITY,
         })
         .collect();
 
-    thyllore_animation::ecs::systems::compute_node_global_transforms(&mut nodes, skeleton, &pose);
+    let node_globals = posed_node_transforms(&nodes, skeleton, &pose);
 
     let mut min = Vec3::new(f32::MAX, f32::MAX, f32::MAX);
     let mut max = Vec3::new(f32::MIN, f32::MIN, f32::MIN);
@@ -183,12 +224,11 @@ fn compute_node_animation_bounds(load_result: &ModelLoadResult, time: f32) -> (V
             None => continue,
         };
 
-        let node = match nodes.iter().find(|n| n.index == node_idx) {
-            Some(n) => n,
-            None => continue,
+        let Some(node_position) = nodes.iter().position(|n| n.index == node_idx) else {
+            continue;
         };
 
-        let transform = node.global_transform;
+        let transform = node_globals[node_position];
 
         for v in &mesh.local_vertices {
             has_vertex = true;
@@ -462,7 +502,7 @@ fn test_fbx_stickman_bone_vs_node_positions() {
     let rest_pose = create_pose_from_rest(skeleton);
     let bone_globals = compute_pose_global_transforms(skeleton, &rest_pose);
 
-    let mut nodes: Vec<NodeData> = load_result
+    let nodes: Vec<NodeData> = load_result
         .nodes
         .iter()
         .map(|n| NodeData {
@@ -470,12 +510,9 @@ fn test_fbx_stickman_bone_vs_node_positions() {
             name: n.name.clone(),
             parent_index: n.parent_index,
             local_transform: n.local_transform,
-            global_transform: Mat4::IDENTITY,
         })
         .collect();
-    thyllore_animation::ecs::systems::compute_node_global_transforms(
-        &mut nodes, skeleton, &rest_pose,
-    );
+    let node_globals = posed_node_transforms(&nodes, skeleton, &rest_pose);
 
     eprintln!("\n--- Bone positions (skeleton path) ---");
     for bone in &skeleton.bones {
@@ -494,8 +531,7 @@ fn test_fbx_stickman_bone_vs_node_positions() {
     }
 
     eprintln!("\n--- Node positions (node path) ---");
-    for node in &nodes {
-        let t = &node.global_transform;
+    for (node, t) in nodes.iter().zip(&node_globals) {
         eprintln!(
             "  node[{}] '{}': pos=({:.4}, {:.4}, {:.4})",
             node.index,
@@ -519,11 +555,12 @@ fn test_fbx_stickman_bone_vs_node_positions() {
             bone_globals[idx].col(3)[2],
         );
 
-        if let Some(node) = nodes.iter().find(|n| n.name == bone.name) {
+        if let Some(node_position) = nodes.iter().position(|n| n.name == bone.name) {
+            let node_global = node_globals[node_position];
             let node_pos = Vec3::new(
-                node.global_transform.col(3)[0],
-                node.global_transform.col(3)[1],
-                node.global_transform.col(3)[2],
+                node_global.col(3)[0],
+                node_global.col(3)[1],
+                node_global.col(3)[2],
             );
             let diff = ((bone_pos.x - node_pos.x).powi(2)
                 + (bone_pos.y - node_pos.y).powi(2)
@@ -570,7 +607,7 @@ fn test_fbx_stickman_bone_vs_node_positions() {
 }
 
 #[test]
-fn test_bone_pose_override_roundtrip() {
+fn test_pending_bone_edit_roundtrip() {
     let model_path = "assets/models/stickman/stickman_bin.fbx";
     if !Path::new(model_path).exists() {
         eprintln!("Skipping: {} not found", model_path);
@@ -604,29 +641,17 @@ fn test_bone_pose_override_roundtrip() {
         );
         let new_pos = original_pos + Vec3::new(0.5, 0.0, 0.0);
 
-        let override_local = compute_local_override_from_global_translation(
-            skeleton,
-            &rest_globals,
-            bone.id,
-            new_pos,
-        );
-        let Some(override_pose) = override_local else {
-            eprintln!(
-                "  bone[{}] '{}': override computation failed",
-                idx, bone.name
-            );
-            continue;
-        };
+        let override_pose = moved_bone_local_pose(skeleton, &rest_globals, idx, new_pos);
 
         let mut overrides = std::collections::HashMap::new();
         overrides.insert(bone.id, override_pose);
 
         let mut overridden_pose = rest_pose.clone();
-        apply_pose_overrides(&mut overridden_pose, &overrides);
+        apply_pending_bone_edits(&mut overridden_pose, &overrides);
 
         let pose_globals = compute_pose_global_transforms(skeleton, &overridden_pose);
 
-        let mut nodes: Vec<NodeData> = load_result
+        let nodes: Vec<NodeData> = load_result
             .nodes
             .iter()
             .map(|n| NodeData {
@@ -634,14 +659,9 @@ fn test_bone_pose_override_roundtrip() {
                 name: n.name.clone(),
                 parent_index: n.parent_index,
                 local_transform: n.local_transform,
-                global_transform: Mat4::IDENTITY,
             })
             .collect();
-        thyllore_animation::ecs::systems::compute_node_global_transforms(
-            &mut nodes,
-            skeleton,
-            &overridden_pose,
-        );
+        let node_globals = posed_node_transforms(&nodes, skeleton, &overridden_pose);
 
         let pose_pos = Vec3::new(
             pose_globals[idx].col(3)[0],
@@ -649,13 +669,11 @@ fn test_bone_pose_override_roundtrip() {
             pose_globals[idx].col(3)[2],
         );
 
-        let node_pos = nodes.iter().find(|n| n.name == bone.name).map(|n| {
-            Vec3::new(
-                n.global_transform.col(3)[0],
-                n.global_transform.col(3)[1],
-                n.global_transform.col(3)[2],
-            )
-        });
+        let node_pos = nodes
+            .iter()
+            .position(|n| n.name == bone.name)
+            .map(|node_position| node_globals[node_position])
+            .map(|n| Vec3::new(n.col(3)[0], n.col(3)[1], n.col(3)[2]));
 
         let pose_diff = ((pose_pos.x - new_pos.x).powi(2)
             + (pose_pos.y - new_pos.y).powi(2)
@@ -720,7 +738,7 @@ fn test_bone_pose_override_roundtrip() {
 }
 
 #[test]
-fn test_gltf_bone_pose_override_roundtrip() {
+fn test_gltf_pending_bone_edit_roundtrip() {
     let model_path = "assets/models/stickman/stickman.glb";
     if !Path::new(model_path).exists() {
         eprintln!("Skipping: {} not found", model_path);
@@ -772,25 +790,17 @@ fn test_gltf_bone_pose_override_roundtrip() {
         );
         let new_pos = original_pos + Vec3::new(0.5, 0.0, 0.0);
 
-        let override_local = compute_local_override_from_global_translation(
-            skeleton,
-            &rest_globals,
-            bone.id,
-            new_pos,
-        );
-        let Some(override_pose) = override_local else {
-            continue;
-        };
+        let override_pose = moved_bone_local_pose(skeleton, &rest_globals, idx, new_pos);
 
         let mut overrides = std::collections::HashMap::new();
         overrides.insert(bone.id, override_pose);
 
         let mut overridden_pose = rest_pose.clone();
-        apply_pose_overrides(&mut overridden_pose, &overrides);
+        apply_pending_bone_edits(&mut overridden_pose, &overrides);
 
         let pose_globals = compute_pose_global_transforms(skeleton, &overridden_pose);
 
-        let mut nodes: Vec<NodeData> = load_result
+        let nodes: Vec<NodeData> = load_result
             .nodes
             .iter()
             .map(|n| NodeData {
@@ -798,14 +808,9 @@ fn test_gltf_bone_pose_override_roundtrip() {
                 name: n.name.clone(),
                 parent_index: n.parent_index,
                 local_transform: n.local_transform,
-                global_transform: Mat4::IDENTITY,
             })
             .collect();
-        thyllore_animation::ecs::systems::compute_node_global_transforms(
-            &mut nodes,
-            skeleton,
-            &overridden_pose,
-        );
+        let node_globals = posed_node_transforms(&nodes, skeleton, &overridden_pose);
 
         let pose_pos = Vec3::new(
             pose_globals[idx].col(3)[0],
@@ -813,13 +818,11 @@ fn test_gltf_bone_pose_override_roundtrip() {
             pose_globals[idx].col(3)[2],
         );
 
-        let node_pos = nodes.iter().find(|n| n.name == bone.name).map(|n| {
-            Vec3::new(
-                n.global_transform.col(3)[0],
-                n.global_transform.col(3)[1],
-                n.global_transform.col(3)[2],
-            )
-        });
+        let node_pos = nodes
+            .iter()
+            .position(|n| n.name == bone.name)
+            .map(|node_position| node_globals[node_position])
+            .map(|n| Vec3::new(n.col(3)[0], n.col(3)[1], n.col(3)[2]));
 
         let bone_node_diff = node_pos.map(|np| {
             ((np.x - pose_pos.x).powi(2)
@@ -894,7 +897,6 @@ fn test_gltf_bone_pose_override_roundtrip() {
                     name: n.name.clone(),
                     parent_index: n.parent_index,
                     local_transform: n.local_transform,
-                    global_transform: Mat4::IDENTITY,
                 })
                 .collect();
             if let Some(rn) = test_nodes.iter().find(|n| n.name == rb.name) {

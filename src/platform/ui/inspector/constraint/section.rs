@@ -5,7 +5,7 @@ use thyllore_scene_core::{FieldPath, ScalarParam, SceneFields};
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::{ConstraintEntry, ConstraintSet};
-use crate::ecs::resource::{BakeForm, ConstraintEditorState, HierarchyState};
+use crate::ecs::resource::{BakeForm, ConstraintEditorState};
 use crate::ecs::systems::phases::event_dispatch::constraint::ConstraintEvent;
 use crate::ecs::world::{Animator, Entity, World};
 use thyllore_anim_core::{BoneId, ConstraintType};
@@ -32,7 +32,6 @@ pub(crate) struct ConstraintSectionView {
 pub(crate) fn constraint_section(
     world: &World,
     assets: &AssetStorage,
-    hierarchy_state: &HierarchyState,
     default_bone: Option<BoneId>,
 ) -> Box<dyn FormSection> {
     let target_entity = find_animated_entity(world);
@@ -56,7 +55,8 @@ pub(crate) fn constraint_section(
         None => (3, BakeForm::default()),
     };
 
-    let selected_bone_name = hierarchy_state.selected_bone_id.and_then(|id| {
+    let selected_bone = crate::ecs::systems::active_selected_bone(world);
+    let selected_bone_name = selected_bone.and_then(|id| {
         bone_list
             .iter()
             .find(|(bid, _)| *bid == id)
@@ -67,7 +67,7 @@ pub(crate) fn constraint_section(
         entity: target_entity,
         entries,
         bones: bone_list,
-        selected_bone: hierarchy_state.selected_bone_id,
+        selected_bone,
         selected_bone_name,
         default_bone,
         add_type_index,

@@ -3,7 +3,8 @@ use thyllore_math_core::{Aabb, BoundingSphere};
 
 use crate::asset::AssetStorage;
 use crate::ecs::resource::BoneGizmoData;
-use crate::ecs::resource::{HierarchyDisplayMode, HierarchyState};
+use crate::ecs::resource::HierarchyState;
+use crate::ecs::systems::displayed_bone_id;
 use crate::ecs::world::{Children, Entity, GlobalTransform, MeshRef, World};
 use thyllore_vulkan_core::resource::{GraphicsResources, MeshBuffer};
 
@@ -16,20 +17,15 @@ pub fn selection_bounding_sphere(
     graphics: &GraphicsResources,
 ) -> Option<BoundingSphere> {
     let state = world.resource::<HierarchyState>();
-    match state.display_mode {
-        HierarchyDisplayMode::Bones => state
-            .selected_bone_id
-            .and_then(|bone_id| bone_bounding_sphere(world, assets, bone_id)),
-        HierarchyDisplayMode::Entities => {
-            let mut entities: Vec<Entity> = state.multi_selection.iter().copied().collect();
-            entities.sort_unstable();
-            BoundingSphere::union_all(
-                entities
-                    .into_iter()
-                    .filter_map(|entity| entity_bounding_sphere(world, assets, graphics, entity)),
-            )
+    let mut entities: Vec<Entity> = state.multi_selection.iter().copied().collect();
+    entities.sort_unstable();
+
+    BoundingSphere::union_all(entities.into_iter().filter_map(|entity| {
+        match displayed_bone_id(world, entity) {
+            Some(bone_id) => bone_bounding_sphere(world, assets, bone_id),
+            None => entity_bounding_sphere(world, assets, graphics, entity),
         }
-    }
+    }))
 }
 
 pub fn entity_bounding_sphere(
@@ -87,7 +83,7 @@ pub fn bone_bounding_sphere(
 ) -> Option<BoundingSphere> {
     let bone_gizmo = world.get_resource::<BoneGizmoData>()?;
     let skeleton = assets.get_skeleton_by_skeleton_id(bone_gizmo.cached_skeleton_id?)?;
-    let globals = &bone_gizmo.cached_global_transforms;
+    let globals = &crate::ecs::systems::displayed_bone_world_transforms(world);
     let bone = skeleton.get_bone(bone_id)?;
     let center = translation_of(globals.get(bone_id as usize)?);
 

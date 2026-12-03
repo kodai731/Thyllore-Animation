@@ -4,14 +4,30 @@ use glam::Vec3;
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
 use crate::ecs::resource::{
-    AssetEditCommand, AssetEditQueue, HierarchyDisplayMode, HierarchyState,
+    AssetEditCommand, AssetEditQueue, HierarchyDisplayMode, HierarchyState, NamedSkeletonEdit,
 };
+use crate::ecs::systems::displayed_skeleton_id;
+use crate::ecs::systems::phases::event_dispatch::constraint::ConstraintEvent;
 use crate::ecs::systems::phases::event_dispatch::edit_history::EditHistoryEvent;
 use crate::ecs::systems::phases::event_dispatch::hierarchy::HierarchyEvent;
+use crate::ecs::systems::phases::event_dispatch::timeline::TimelineEvent;
 use crate::ecs::world::World;
+use thyllore_anim_core::{BoneId, Skeleton};
 use thyllore_vulkan_core::resource::GraphicsResources;
 
 use super::batch_run_systems::{unit_action_parse, BatchAction};
+
+#[derive(Debug, Default)]
+struct SetBoneKey;
+
+impl BatchAction for SetBoneKey {
+    fn name(&self) -> &'static str {
+        "set_bone_key"
+    }
+    fn apply(&self, world: &mut World) {
+        world.send_command(TimelineEvent::BoneSetKey);
+    }
+}
 
 #[derive(Debug, Default)]
 struct Undo;
@@ -37,10 +53,85 @@ impl BatchAction for Redo {
     }
 }
 
+#[derive(Debug, Default)]
+struct CreateTestConstraints;
+
+impl BatchAction for CreateTestConstraints {
+    fn name(&self) -> &'static str {
+        "create_test_constraints"
+    }
+    fn apply(&self, world: &mut World) {
+        world.send_command(ConstraintEvent::CreateTestConstraints);
+    }
+}
+
+fn resolve_bone(skeleton: &Skeleton, name: &str) -> Result<BoneId> {
+    skeleton
+        .bone_name_to_id
+        .get(name)
+        .copied()
+        .ok_or_else(|| anyhow!("bone \"{name}\" not found"))
+}
+
+/// Turns the names into ids of the displayed skeleton as it is now.
+pub fn resolve_named_skeleton_edit(
+    world: &World,
+    assets: &AssetStorage,
+    edit: NamedSkeletonEdit,
+) -> Result<AssetEditCommand> {
+    let skeleton_id = displayed_skeleton_id(world)
+        .ok_or_else(|| anyhow!("skeleton edit {edit:?} needs a displayed skeleton"))?;
+    let skeleton = assets
+        .get_skeleton_by_skeleton_id(skeleton_id)
+        .ok_or_else(|| anyhow!("skeleton {skeleton_id} is not loaded"))?;
+
+    Ok(match edit {
+        NamedSkeletonEdit::AddBone {
+            parent,
+            name,
+            local_offset,
+        } => AssetEditCommand::AddBone {
+            skeleton_id,
+            parent: resolve_bone(skeleton, &parent)?,
+            name,
+            local_offset,
+        },
+        NamedSkeletonEdit::RemoveBone { bone } => AssetEditCommand::RemoveBones {
+            skeleton_id,
+            bones: vec![resolve_bone(skeleton, &bone)?],
+        },
+        NamedSkeletonEdit::ReparentBone { bone, parent } => AssetEditCommand::ReparentBones {
+            skeleton_id,
+            bones: vec![resolve_bone(skeleton, &bone)?],
+            parent: parent
+                .map(|parent| resolve_bone(skeleton, &parent))
+                .transpose()?,
+        },
+        NamedSkeletonEdit::SetBoneOffset { bone, local_offset } => {
+            AssetEditCommand::SetBoneOffset {
+                skeleton_id,
+                bone: resolve_bone(skeleton, &bone)?,
+                local_offset,
+            }
+        }
+    })
+}
+
+#[derive(Debug)]
+struct QueueSkeletonEdit(NamedSkeletonEdit);
+
+impl UiCommand for QueueSkeletonEdit {
+    fn apply(self: Box<Self>, world: &mut World, _: &mut AssetStorage, _: &GraphicsResources) {
+        world
+            .resource_mut::<AssetEditQueue>()
+            .push(AssetEditCommand::EditSkeletonByName(self.0));
+    }
+}
+
 #[derive(Debug)]
 struct QueuedSkeletonEdit {
     name: &'static str,
-    command: AssetEditCommand,
+    edit: NamedSkeletonEdit,
 }
 
 impl BatchAction for QueuedSkeletonEdit {
@@ -48,9 +139,7 @@ impl BatchAction for QueuedSkeletonEdit {
         self.name
     }
     fn apply(&self, world: &mut World) {
-        world
-            .resource_mut::<AssetEditQueue>()
-            .push(self.command.clone());
+        world.send_command(QueueSkeletonEdit(self.edit.clone()));
     }
 }
 
@@ -84,17 +173,17 @@ fn add_bone_parse(text: &str) -> Option<Result<Box<dyn BatchAction>>> {
     if parts.len() != 5 {
         return Some(Err(anyhow!("{ADD_BONE_USAGE}")));
     }
-    let command = (|| -> Result<AssetEditCommand> {
-        Ok(AssetEditCommand::AddBone {
+    let edit = (|| -> Result<NamedSkeletonEdit> {
+        Ok(NamedSkeletonEdit::AddBone {
             parent: non_empty(parts[0], ADD_BONE_USAGE)?,
             name: non_empty(parts[1], ADD_BONE_USAGE)?,
             local_offset: parse_offset(&parts[2..], ADD_BONE_USAGE)?,
         })
     })();
-    Some(command.map(|command| {
+    Some(edit.map(|edit| {
         Box::new(QueuedSkeletonEdit {
             name: "add_bone",
-            command,
+            edit,
         }) as Box<dyn BatchAction>
     }))
 }
@@ -106,7 +195,32 @@ fn remove_bone_parse(text: &str) -> Option<Result<Box<dyn BatchAction>>> {
     Some(non_empty(spec, REMOVE_BONE_USAGE).map(|bone| {
         Box::new(QueuedSkeletonEdit {
             name: "remove_bone",
-            command: AssetEditCommand::RemoveBone { bone },
+            edit: NamedSkeletonEdit::RemoveBone { bone },
+        }) as Box<dyn BatchAction>
+    }))
+}
+
+const REPARENT_BONE_USAGE: &str =
+    "reparent_bone expects reparent_bone=<name>,<parent> or reparent_bone=<name> for the skeleton root";
+
+fn reparent_bone_parse(text: &str) -> Option<Result<Box<dyn BatchAction>>> {
+    let spec = text.strip_prefix("reparent_bone=")?;
+    let (bone, parent) = match spec.split_once(',') {
+        Some((bone, parent)) => (bone, Some(parent)),
+        None => (spec, None),
+    };
+    let edit = (|| -> Result<NamedSkeletonEdit> {
+        Ok(NamedSkeletonEdit::ReparentBone {
+            bone: non_empty(bone, REPARENT_BONE_USAGE)?,
+            parent: parent
+                .map(|name| non_empty(name, REPARENT_BONE_USAGE))
+                .transpose()?,
+        })
+    })();
+    Some(edit.map(|edit| {
+        Box::new(QueuedSkeletonEdit {
+            name: "reparent_bone",
+            edit,
         }) as Box<dyn BatchAction>
     }))
 }
@@ -119,16 +233,16 @@ fn set_bone_offset_parse(text: &str) -> Option<Result<Box<dyn BatchAction>>> {
     if parts.len() != 4 {
         return Some(Err(anyhow!("{SET_BONE_OFFSET_USAGE}")));
     }
-    let command = (|| -> Result<AssetEditCommand> {
-        Ok(AssetEditCommand::SetBoneOffset {
+    let edit = (|| -> Result<NamedSkeletonEdit> {
+        Ok(NamedSkeletonEdit::SetBoneOffset {
             bone: non_empty(parts[0], SET_BONE_OFFSET_USAGE)?,
             local_offset: parse_offset(&parts[1..], SET_BONE_OFFSET_USAGE)?,
         })
     })();
-    Some(command.map(|command| {
+    Some(edit.map(|edit| {
         Box::new(QueuedSkeletonEdit {
             name: "set_bone_offset",
-            command,
+            edit,
         }) as Box<dyn BatchAction>
     }))
 }
@@ -182,9 +296,15 @@ fn select_bone_parse(text: &str) -> Option<Result<Box<dyn BatchAction>>> {
 crate::batch_action!("add_bone", add_bone_parse);
 crate::batch_action!("select_bone", select_bone_parse);
 crate::batch_action!("remove_bone", remove_bone_parse);
+crate::batch_action!("reparent_bone", reparent_bone_parse);
 crate::batch_action!("set_bone_offset", set_bone_offset_parse);
+crate::batch_action!("set_bone_key", unit_action_parse::<SetBoneKey>);
 crate::batch_action!("undo", unit_action_parse::<Undo>);
 crate::batch_action!("redo", unit_action_parse::<Redo>);
+crate::batch_action!(
+    "create_test_constraints",
+    unit_action_parse::<CreateTestConstraints>
+);
 
 #[cfg(test)]
 mod tests {
@@ -205,14 +325,83 @@ mod tests {
             "add_bone=,hair_root,0,0.1,0",
             "add_bone=Head,hair_root,0,nan,0",
             "remove_bone= ",
+            "reparent_bone= ",
+            "reparent_bone=Head, ",
             "set_bone_offset=Head,1,2",
         ] {
             let parsed = add_bone_parse(spec)
                 .or_else(|| remove_bone_parse(spec))
+                .or_else(|| reparent_bone_parse(spec))
                 .or_else(|| set_bone_offset_parse(spec))
                 .expect("prefix matches");
             assert!(parsed.is_err(), "{spec}");
         }
+    }
+
+    fn world_displaying_a_chain_of_three() -> (World, AssetStorage) {
+        use crate::asset::SkeletonAsset;
+        use crate::ecs::resource::BoneGizmoData;
+
+        const SKELETON: thyllore_anim_core::SkeletonId = 4;
+        let mut skeleton = Skeleton::new("chain");
+        skeleton.id = SKELETON;
+        let root = skeleton.add_bone("root", None);
+        skeleton.add_bone("first", Some(root));
+        skeleton.add_bone("second", Some(root));
+
+        let mut assets = AssetStorage::new();
+        assets.add_skeleton(SkeletonAsset {
+            id: 0,
+            skeleton_id: SKELETON,
+            skeleton,
+        });
+        let mut world = World::new();
+        world.insert_resource(AssetEditQueue::default());
+        world.insert_resource(BoneGizmoData {
+            cached_skeleton_id: Some(SKELETON),
+            ..Default::default()
+        });
+
+        (world, assets)
+    }
+
+    #[test]
+    fn a_batch_skeleton_edit_is_queued_by_name() {
+        let (mut world, mut assets) = world_displaying_a_chain_of_three();
+        let edit = NamedSkeletonEdit::RemoveBone {
+            bone: "second".to_string(),
+        };
+
+        Box::new(QueueSkeletonEdit(edit)).apply(
+            &mut world,
+            &mut assets,
+            &GraphicsResources::default(),
+        );
+
+        let queued = world.resource_mut::<AssetEditQueue>().take();
+        assert!(matches!(
+            queued.as_slice(),
+            [AssetEditCommand::EditSkeletonByName(
+                NamedSkeletonEdit::RemoveBone { .. }
+            )]
+        ));
+    }
+
+    #[test]
+    fn a_named_bone_resolves_to_its_id_after_the_edits_before_it() {
+        let (world, mut assets) = world_displaying_a_chain_of_three();
+        let remove_second = NamedSkeletonEdit::RemoveBone {
+            bone: "second".to_string(),
+        };
+        let skeleton = &mut assets.skeletons.values_mut().next().unwrap().skeleton;
+        skeleton.remove_bone(1).unwrap();
+
+        let resolved = resolve_named_skeleton_edit(&world, &assets, remove_second).unwrap();
+
+        assert!(matches!(
+            resolved,
+            AssetEditCommand::RemoveBones { ref bones, .. } if bones == &[1]
+        ));
     }
 
     #[test]
@@ -224,6 +413,12 @@ mod tests {
                 .name(),
             "remove_bone"
         );
+        for spec in ["reparent_bone=hair_00_01,Head", "reparent_bone=hair_00_01"] {
+            assert_eq!(
+                reparent_bone_parse(spec).unwrap().unwrap().name(),
+                "reparent_bone"
+            );
+        }
         assert_eq!(
             set_bone_offset_parse("set_bone_offset=hair_00_01,0,-5,0")
                 .unwrap()

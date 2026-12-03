@@ -24,20 +24,20 @@ fn inspector_form(
     };
     let hierarchy_state = world.resource::<HierarchyState>().clone();
 
-    let sections = match inspector_target(&hierarchy_state) {
+    let sections = match inspector_target(world, &hierarchy_state) {
         Some(InspectorTarget::Entity(entity)) => {
             let data = collect_inspector_data(world, entity, assets, graphics);
             let mut sections: Vec<Box<dyn FormSection>> = entity_sections(world, &data);
-            sections.push(constraint_section(world, assets, &hierarchy_state, None));
+            sections.push(constraint_section(world, assets, None));
             sections.extend(mesh_spring_section(world, assets, graphics, entity));
-            sections.push(spring_bone_section(world, assets, &hierarchy_state));
+            sections.push(spring_bone_section(world, assets));
             sections.extend(blend_shape_sections(world, entity, assets, graphics));
             sections
         }
         Some(InspectorTarget::Bone(bone_id)) => vec![
             bone_section(assets, bone_id),
             bone_spring_section(world, assets, bone_id),
-            constraint_section(world, assets, &hierarchy_state, Some(bone_id)),
+            constraint_section(world, assets, Some(bone_id)),
         ],
         None => vec![no_selection_section()],
     };

@@ -13,8 +13,8 @@ use crate::ecs::systems::avatar_submesh_role_systems::{
 use crate::ecs::systems::spring_bone_edit_systems::reset_spring_bone_state;
 use crate::ecs::systems::spring_bone_systems::spring_space_for_entity;
 use crate::ecs::systems::{
-    capture_skeleton_snapshot, record_skeleton_edit, refresh_after_skeleton_edit,
-    remove_bone_subtree, restore_skeleton_snapshot,
+    avatar_skeleton_id, begin_skeleton_edit, record_skeleton_edit, refresh_after_skeleton_edit,
+    remove_bone_subtree, revert_skeleton_edit, SkeletonEdit,
 };
 use crate::ecs::world::World;
 use glam::Vec3;
@@ -486,23 +486,23 @@ pub fn generate_and_apply_chain_bones(
     graphics: &mut GraphicsResources,
     request: &ChainGenRequest,
 ) -> anyhow::Result<()> {
-    let before = capture_skeleton_snapshot(world, assets, graphics);
+    let skeleton_id =
+        avatar_skeleton_id(assets).ok_or_else(|| anyhow::anyhow!("no skeleton is loaded"))?;
+    let mut edit = begin_skeleton_edit(world, assets, graphics, skeleton_id)?;
     let has_fitted = world
         .iter_components::<SpringBoneSetup>()
         .any(|(_, setup)| setup.has_fitted_body_colliders());
     if !has_fitted {
         fit_body_colliders(world, assets, graphics, &CapsuleFitParams::default());
     }
-    match replace_generated_chains(world, assets, graphics, request) {
+    match replace_generated_chains(world, assets, graphics, &mut edit, request) {
         Ok((replaced, generated)) => {
             apply_chain_generation(world, assets, graphics, generated, replaced);
-            record_skeleton_edit(world, assets, graphics, before, "Generate chains");
+            record_skeleton_edit(world, assets, graphics, edit, "Generate chains");
             Ok(())
         }
         Err(e) => {
-            if let Some(before) = before {
-                restore_skeleton_snapshot(world, assets, graphics, before);
-            }
+            revert_skeleton_edit(world, assets, graphics, edit);
             Err(e)
         }
     }
@@ -512,11 +512,12 @@ fn remove_generated_chains(
     world: &mut World,
     assets: &mut AssetStorage,
     graphics: &mut GraphicsResources,
+    edit: &mut SkeletonEdit,
     target: &SubmeshSelector,
 ) -> anyhow::Result<usize> {
     let mut removed_chains = 0;
     while let Some(root_joint) = first_generated_root_joint(world, target) {
-        remove_bone_subtree(world, assets, graphics, root_joint)?;
+        remove_bone_subtree(world, assets, graphics, edit, root_joint)?;
         removed_chains += 1;
     }
     Ok(removed_chains)
@@ -526,9 +527,10 @@ fn replace_generated_chains(
     world: &mut World,
     assets: &mut AssetStorage,
     graphics: &mut GraphicsResources,
+    edit: &mut SkeletonEdit,
     request: &ChainGenRequest,
 ) -> anyhow::Result<(usize, GeneratedChainBones)> {
-    let replaced = remove_generated_chains(world, assets, graphics, &request.target)?;
+    let replaced = remove_generated_chains(world, assets, graphics, edit, &request.target)?;
     let generated = generate_chain_bones(world, assets, graphics, request)?;
     Ok((replaced, generated))
 }

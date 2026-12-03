@@ -37,6 +37,27 @@ fn feed_injected_mouse(io: &mut imgui::Io, injected: &mut InjectedInput) {
         io.add_mouse_button_event(click.button, true);
         injected.held_click_button = Some(click.button);
     }
+
+    feed_injected_drag(io, injected);
+}
+
+/// A held drag moves to its next position each frame and releases the button once none is left.
+fn feed_injected_drag(io: &mut imgui::Io, injected: &mut InjectedInput) {
+    if let Some(mut positions) = injected.held_drag_positions.take() {
+        match positions.pop_front() {
+            Some(position) => {
+                io.add_mouse_pos_event(position);
+                injected.held_drag_positions = Some(positions);
+            }
+            None => io.add_mouse_button_event(imgui::MouseButton::Left, false),
+        }
+    }
+
+    if let Some(drag) = injected.pending_drag.take() {
+        io.add_mouse_pos_event(drag.press_position);
+        io.add_mouse_button_event(imgui::MouseButton::Left, true);
+        injected.held_drag_positions = Some(drag.later_positions);
+    }
 }
 
 pub(super) fn apply_injected_window_focus(ui: &imgui::Ui, world: &World) {

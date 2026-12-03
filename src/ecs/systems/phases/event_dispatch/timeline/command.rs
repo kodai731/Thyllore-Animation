@@ -2,14 +2,13 @@ use crate::asset::AssetStorage;
 use crate::ecs::component::{scalar_domain_for_entity, ClipSchedule};
 use crate::ecs::events::UiCommand;
 use crate::ecs::resource::{
-    BonePoseOverride, ClipLibrary, ClipPreview, CurveTrackRef, SelectedKeyframe, SelectionModifier,
-    TimelineState,
+    ClipLibrary, ClipPreview, CurveTrackRef, SelectedKeyframe, SelectionModifier, TimelineState,
 };
-use crate::ecs::systems::clip_schedule_switch_source;
 use crate::ecs::systems::timeline::{
     timeline_apply_selection, timeline_select_clip, timeline_set_keyframe_selection,
     timeline_toggle_track_expanded, timeline_zoom_in, timeline_zoom_out,
 };
+use crate::ecs::systems::{clip_schedule_switch_source, discard_pending_transform_edits};
 use crate::ecs::world::World;
 use thyllore_anim_core::editable::{
     BezierHandle, CurveExtrapolation, InterpolationType, KeyframeId, PropertyType, SourceClipId,
@@ -154,7 +153,7 @@ pub(super) fn dispatch_timeline_events(
     for event in events {
         match event {
             TimelineEvent::SelectClip(source_id) => retarget_schedules(world, *source_id),
-            TimelineEvent::Play => clear_pose_overrides(world),
+            TimelineEvent::Play => discard_pending_transform_edits(world, assets),
             _ => {}
         }
     }
@@ -201,12 +200,6 @@ fn retarget_schedules(world: &mut World, source_id: SourceClipId) {
         if let Some(schedule) = world.get_component_mut::<ClipSchedule>(entity) {
             clip_schedule_switch_source(schedule, source_id, duration);
         }
-    }
-}
-
-fn clear_pose_overrides(world: &mut World) {
-    if let Some(mut overrides) = world.get_resource_mut::<BonePoseOverride>() {
-        overrides.clear();
     }
 }
 

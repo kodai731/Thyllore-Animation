@@ -1,14 +1,13 @@
 use anyhow::Result;
 
-use glam::Mat4;
-
 use crate::ecs::context::EcsContext;
-use crate::ecs::resource::{AnimationType, UpdatePhaseTimings};
+use crate::ecs::resource::UpdatePhaseTimings;
 use crate::ecs::systems::phases::{
-    run_animation_phase_ecs, run_animation_phase_gpu, run_first_phase, run_input_phase,
-    run_onion_skin_phase, run_render_prep_phase, run_timeline_phase, run_transform_propagate_phase,
-    run_view_phase_ecs,
+    run_animation_phase_ecs, run_first_phase, run_input_phase, run_onion_skin_phase,
+    run_render_prep_phase, run_skinning_phase, run_timeline_phase, run_transform_propagate_phase,
+    run_view_phase_ecs, SkinningInputs,
 };
+use crate::ecs::systems::{PosedNodeMesh, PosedSkinnedMesh};
 use crate::ecs::FrameContext;
 use thyllore_anim_core::SkeletonId;
 
@@ -21,6 +20,7 @@ pub enum FramePhase {
     Timeline,
     Animation,
     TransformPropagate,
+    Skinning,
     OnionSkin,
     RenderPrep,
     Last,
@@ -36,6 +36,7 @@ impl FramePhase {
             Self::Timeline => "timeline",
             Self::Animation => "animation",
             Self::TransformPropagate => "transform_propagate",
+            Self::Skinning => "skinning",
             Self::OnionSkin => "onion_skin",
             Self::RenderPrep => "render_prep",
             Self::Last => "last",
@@ -47,7 +48,7 @@ impl FramePhase {
     }
 }
 
-pub const FRAME_SCHEDULE: [FramePhase; 10] = [
+pub const FRAME_SCHEDULE: [FramePhase; 11] = [
     FramePhase::EventDispatch,
     FramePhase::First,
     FramePhase::Input,
@@ -55,6 +56,7 @@ pub const FRAME_SCHEDULE: [FramePhase; 10] = [
     FramePhase::Timeline,
     FramePhase::Animation,
     FramePhase::TransformPropagate,
+    FramePhase::Skinning,
     FramePhase::OnionSkin,
     FramePhase::RenderPrep,
     FramePhase::Last,
@@ -67,23 +69,18 @@ pub fn update_phases() -> impl Iterator<Item = FramePhase> {
         .filter(|phase| phase.runs_in_update())
 }
 
+#[derive(Default)]
 struct Carry {
     updated_meshes: Vec<usize>,
-    bone_transforms: Option<(SkeletonId, Vec<Mat4>, AnimationType)>,
-}
-
-impl Carry {
-    fn new() -> Self {
-        Self {
-            updated_meshes: Vec::new(),
-            bone_transforms: None,
-        }
-    }
+    recolored_meshes: Vec<usize>,
+    posed_skinned_meshes: Vec<PosedSkinnedMesh>,
+    posed_node_meshes: Vec<PosedNodeMesh>,
+    displayed_skeleton: Option<SkeletonId>,
 }
 
 pub unsafe fn run_frame(ctx: &mut FrameContext) -> Result<()> {
     let mut stages: Vec<(String, f32)> = Vec::new();
-    let mut carry = Carry::new();
+    let mut carry = Carry::default();
 
     for phase in update_phases() {
         let t = std::time::Instant::now();
@@ -131,12 +128,23 @@ unsafe fn run_update_phase(
         }
         FramePhase::Animation => {
             let animation_updates = run_animation_phase_ecs(ctx);
-            run_animation_phase_gpu(ctx, &animation_updates)?;
             carry.updated_meshes = animation_updates.updated_meshes;
-            carry.bone_transforms = animation_updates.bone_transforms;
+            carry.recolored_meshes = animation_updates.recolored_meshes;
+            carry.posed_skinned_meshes = animation_updates.posed_skinned_meshes;
+            carry.posed_node_meshes = animation_updates.posed_node_meshes;
+            carry.displayed_skeleton = animation_updates.displayed_skeleton;
         }
         FramePhase::TransformPropagate => {
-            run_transform_propagate_phase(ctx, carry.bone_transforms.take());
+            run_transform_propagate_phase(ctx, carry.displayed_skeleton.take());
+        }
+        FramePhase::Skinning => {
+            let inputs = SkinningInputs {
+                posed_skinned_meshes: std::mem::take(&mut carry.posed_skinned_meshes),
+                posed_node_meshes: std::mem::take(&mut carry.posed_node_meshes),
+                updated_meshes: std::mem::take(&mut carry.updated_meshes),
+                recolored_meshes: std::mem::take(&mut carry.recolored_meshes),
+            };
+            carry.updated_meshes = run_skinning_phase(ctx, inputs)?;
         }
         FramePhase::OnionSkin => {
             run_onion_skin_phase(ctx, &carry.updated_meshes)?;
@@ -178,5 +186,14 @@ mod tests {
             FRAME_SCHEDULE[animation_index + 1],
             FramePhase::TransformPropagate
         );
+    }
+
+    #[test]
+    fn skinning_reads_the_transforms_propagated_in_the_same_frame() {
+        let propagate_index = FRAME_SCHEDULE
+            .iter()
+            .position(|phase| *phase == FramePhase::TransformPropagate)
+            .unwrap();
+        assert_eq!(FRAME_SCHEDULE[propagate_index + 1], FramePhase::Skinning);
     }
 }

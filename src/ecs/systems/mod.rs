@@ -14,9 +14,10 @@ mod avatar_submesh_geometry_systems;
 mod avatar_submesh_role_systems;
 mod batch_run_systems;
 mod billboard_systems;
-mod bone_draw_set;
+mod bone_entity_systems;
 mod bone_gizmo_systems;
-mod bone_pose_override_systems;
+mod bone_selection_systems;
+mod bone_visibility_systems;
 mod camera_systems;
 mod clip_delete_systems;
 mod clip_library_systems;
@@ -69,6 +70,7 @@ mod motion_path_systems;
 mod object_picking_systems;
 mod onion_skinning_systems;
 mod panel_layout_systems;
+mod pending_transform_edit_systems;
 pub mod phases;
 mod physical_camera_systems;
 mod pointer_systems;
@@ -113,9 +115,14 @@ pub use avatar_sidecar_systems::*;
 pub use avatar_submesh_role_systems::*;
 pub use batch_run_systems::*;
 pub use billboard_systems::*;
-pub use bone_draw_set::*;
+pub use bone_entity_systems::{
+    bone_model_transforms, bone_world_transforms, find_bone_entity, find_skeleton_owner,
+    rebuild_bone_entities, renumber_bone_state, rest_bone_transform, restore_bone_state,
+    skeleton_owner_world_transform, take_bone_state, write_bone_pose, CarriedBoneState,
+};
 pub use bone_gizmo_systems::*;
-pub use bone_pose_override_systems::*;
+pub use bone_selection_systems::*;
+pub use bone_visibility_systems::*;
 pub use camera_systems::*;
 pub use clip_delete_systems::*;
 pub use clip_library_systems::*;
@@ -158,6 +165,7 @@ pub use motion_path_systems::*;
 pub use object_picking_systems::*;
 pub use onion_skinning_systems::*;
 pub use panel_layout_systems::*;
+pub use pending_transform_edit_systems::*;
 pub use physical_camera_systems::*;
 pub use pointer_systems::*;
 pub use pose_blend_systems::*;
@@ -167,12 +175,14 @@ pub use render_data_systems::*;
 pub use scalar_clip_systems::*;
 pub use scheduled_clip_systems::*;
 pub use selection_bounds::*;
+pub use skeleton_batch_actions::resolve_named_skeleton_edit;
 pub use skeleton_edit_systems::{
-    add_skeleton_bone, refresh_after_skeleton_edit, remove_skeleton_bone,
+    add_skeleton_bone, refresh_after_skeleton_edit, remove_skeleton_bones, reparent_skeleton_bones,
     restore_skeleton_snapshot, set_skeleton_bone_offset,
 };
 pub(crate) use skeleton_edit_systems::{
-    capture_skeleton_snapshot, record_skeleton_edit, remove_bone_subtree,
+    avatar_skeleton_id, begin_skeleton_edit, record_skeleton_edit, remove_bone_subtree,
+    revert_skeleton_edit, SkeletonEdit,
 };
 pub use skeleton_pose_systems::*;
 pub use spring_bone_gizmo_systems::*;

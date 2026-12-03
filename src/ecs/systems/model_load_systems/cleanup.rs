@@ -4,8 +4,7 @@ use super::clips::restart_batch_playback;
 use super::gpu::release_model_gpu_resources;
 use crate::asset::AssetStorage;
 use crate::ecs::resource::{
-    BakedHumanoidClips, BonePoseOverride, ClipLibrary, MeshAssets, NodeAssets, PoseApplyCache,
-    TimelineState,
+    BakedHumanoidClips, ClipLibrary, MeshAssets, NodeAssets, PoseApplyCache, TimelineState,
 };
 use crate::ecs::systems::{clip_library_rebuild_playable_assets, invalidate_humanoid_rig};
 use crate::ecs::world::World;
@@ -52,7 +51,6 @@ fn reset_model_world_state(world: &mut World) {
 
     world.resource_mut::<MeshAssets>().meshes.clear();
     world.resource_mut::<NodeAssets>().nodes.clear();
-    world.resource_mut::<BonePoseOverride>().overrides.clear();
 
     if let Some(mut pose_apply_cache) = world.get_resource_mut::<PoseApplyCache>() {
         *pose_apply_cache = PoseApplyCache::default();
@@ -76,7 +74,6 @@ mod tests {
         world.insert_resource(TimelineState::default());
         world.insert_resource(MeshAssets::default());
         world.insert_resource(NodeAssets::default());
-        world.insert_resource(BonePoseOverride::default());
         world.insert_resource(BakedHumanoidClips::default());
         world
     }
@@ -85,14 +82,12 @@ mod tests {
     fn reset_model_world_state_forgets_applied_poses() {
         let mut world = make_world_with_model_resources();
         let mut cache = PoseApplyCache::default();
-        cache.skinned_cache.insert(6, vec![Mat4::IDENTITY]);
         cache.node_cache.insert(9, (Mat4::IDENTITY, 1.0));
         world.insert_resource(cache);
 
         reset_model_world_state(&mut world);
 
         let cache = world.resource::<PoseApplyCache>();
-        assert!(cache.skinned_cache.is_empty());
         assert!(cache.node_cache.is_empty());
     }
 

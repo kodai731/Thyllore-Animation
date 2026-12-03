@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 
 use crate::ecs::world::Entity;
-use thyllore_anim_core::BoneId;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum HierarchyDisplayMode {
@@ -39,8 +38,6 @@ pub struct HierarchyState {
     pub type_ahead: TypeAheadBuffer,
 
     pub display_mode: HierarchyDisplayMode,
-    pub selected_bone_id: Option<BoneId>,
-    pub expanded_bone_ids: HashSet<BoneId>,
 }
 
 crate::startup_resource!(HierarchyState, Editor);

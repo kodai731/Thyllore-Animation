@@ -1,16 +1,14 @@
-use std::collections::HashMap;
-
 use glam::Mat4;
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::{ConstraintSet, SpringBoneSetup, WithSpringBone};
 use crate::ecs::resource::{SpringBoneMode, SpringBoneState};
-use crate::ecs::systems::apply_pose_overrides;
 use crate::ecs::systems::spring_bone_systems::spring_space_for_entity;
+use crate::ecs::systems::{apply_pending_bone_edits, pending_bone_edits};
 use crate::ecs::world::World;
 use thyllore_anim_core::spring_bone::SpringSpace;
 use thyllore_anim_core::{compute_pose_global_transforms, create_pose_from_rest};
-use thyllore_anim_core::{BoneId, BoneLocalPose, SkeletonId, SkeletonPose};
+use thyllore_anim_core::{SkeletonId, SkeletonPose};
 
 use super::evaluate::evaluate_entity_blend;
 use super::AnimatedEntityInfo;
@@ -32,9 +30,8 @@ pub(crate) fn compute_spring_bone_result(
     world: &World,
     assets: &AssetStorage,
     shared_constraints: &Option<ConstraintSet>,
-    pose_overrides: &HashMap<BoneId, BoneLocalPose>,
     dt: f32,
-) -> Option<(SkeletonId, Vec<Mat4>, SkeletonPose)> {
+) -> Option<(SkeletonId, SkeletonPose)> {
     let info = entities
         .iter()
         .find(|e| world.has_component::<WithSpringBone>(e.entity))?;
@@ -48,9 +45,8 @@ pub(crate) fn compute_spring_bone_result(
         apply_constraints(cs, skeleton, &mut pose);
     }
 
-    if !pose_overrides.is_empty() {
-        apply_pose_overrides(&mut pose, pose_overrides);
-    }
+    let pending_edits = pending_bone_edits(world, info.entity, info.skeleton_id);
+    apply_pending_bone_edits(&mut pose, &pending_edits);
 
     let mut globals = compute_pose_global_transforms(skeleton, &pose);
 
@@ -65,7 +61,7 @@ pub(crate) fn compute_spring_bone_result(
         space,
     );
 
-    Some((info.skeleton_id, globals, pose))
+    Some((info.skeleton_id, pose))
 }
 
 fn apply_spring_bone_simulation(

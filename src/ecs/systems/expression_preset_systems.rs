@@ -6,28 +6,37 @@ use thyllore_avatar_core::expression::{expression_library_path, load_library, sa
 use thyllore_avatar_core::vrchat::gesture_template_library;
 
 use crate::asset::AssetStorage;
-use crate::ecs::component::MorphWeights;
-use crate::ecs::resource::ExpressionLibraryState;
+use crate::ecs::component::{ModelExpressionLibrary, MorphWeights};
 use crate::ecs::systems::find_model_path;
+use crate::ecs::systems::model_load_systems::{
+    find_active_model_component, find_active_model_entity, loaded_model_entities,
+    model_sidecar_base,
+};
 use crate::ecs::systems::morph_weight_systems::for_each_morph_sibling;
 use crate::ecs::world::{Entity, World};
 use thyllore_model_core::MeshMorph;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
+/// Gives every loaded model that has none yet the expression library saved beside its file.
 pub fn sync_expression_library(world: &mut World) {
-    let Some(model_path) = find_model_path(world) else {
-        return;
-    };
+    let unsynced_models: Vec<Entity> = loaded_model_entities(world)
+        .into_iter()
+        .filter(|entity| !world.has_component::<ModelExpressionLibrary>(*entity))
+        .collect();
 
-    let Some(mut state) = world.get_resource_mut::<ExpressionLibraryState>() else {
-        return;
-    };
-    if state.source_model_path == model_path {
-        return;
+    for model_entity in unsynced_models {
+        let library =
+            load_expression_library_or_templates(&model_sidecar_base(world, model_entity));
+        world.insert_component(model_entity, ModelExpressionLibrary { library });
     }
+}
 
-    state.library = load_expression_library_or_templates(Path::new(&model_path));
-    state.source_model_path = model_path;
+fn find_active_expression_library_mut(world: &mut World) -> Option<&mut ExpressionLibrary> {
+    let model_entity = find_active_model_entity(world)?;
+
+    world
+        .get_component_mut::<ModelExpressionLibrary>(model_entity)
+        .map(|model_library| &mut model_library.library)
 }
 
 fn load_expression_library_or_templates(model_path: &Path) -> ExpressionLibrary {
@@ -55,9 +64,8 @@ pub fn apply_expression_preset(
     preset_index: usize,
     morph: &MeshMorph,
 ) {
-    let Some(application) = world
-        .get_resource::<ExpressionLibraryState>()
-        .and_then(|state| {
+    let Some(application) =
+        find_active_model_component::<ModelExpressionLibrary>(world).and_then(|state| {
             state.library.presets.get(preset_index).map(|preset| {
                 apply_preset(preset, &morph.channel_names(), &morph.default_weights())
             })
@@ -112,10 +120,10 @@ pub fn capture_expression_preset(
     }
 
     let preset = capture_preset(name, channel_names, &weights);
-    let Some(mut state) = world.get_resource_mut::<ExpressionLibraryState>() else {
+    let Some(library) = find_active_expression_library_mut(world) else {
         return;
     };
-    let presets = &mut state.library.presets;
+    let presets = &mut library.presets;
     match presets
         .iter_mut()
         .find(|existing| existing.name == preset.name)
@@ -126,17 +134,17 @@ pub fn capture_expression_preset(
 }
 
 pub fn remove_expression_preset(world: &mut World, preset_index: usize) {
-    let Some(mut state) = world.get_resource_mut::<ExpressionLibraryState>() else {
+    let Some(library) = find_active_expression_library_mut(world) else {
         return;
     };
-    if preset_index >= state.library.presets.len() {
+    if preset_index >= library.presets.len() {
         log_warn!(
             "Cannot remove expression preset {}: out of range",
             preset_index
         );
         return;
     }
-    let removed = state.library.presets.remove(preset_index);
+    let removed = library.presets.remove(preset_index);
     log!("Removed expression preset {}", removed.name);
 }
 
@@ -145,7 +153,7 @@ pub fn save_expression_library(world: &World) {
         log_warn!("Cannot save expression library: no model loaded");
         return;
     };
-    let Some(state) = world.get_resource::<ExpressionLibraryState>() else {
+    let Some(state) = find_active_model_component::<ModelExpressionLibrary>(world) else {
         return;
     };
 

@@ -3,8 +3,10 @@ use std::sync::LazyLock;
 use thyllore_anim_core::spring_bone::{CapsuleFitParams, CAPSULE_FIT_UI_PARAMS};
 use thyllore_scene_core::{FieldPath, ScalarParam, SceneFields};
 
+use crate::ecs::component::AvatarSetupState;
+use crate::ecs::component::ImportedFbx;
 use crate::ecs::events::{send_dialog_request, DialogRequest};
-use crate::ecs::resource::{AvatarSetupState, FbxModelCache};
+use crate::ecs::systems::model_load_systems::find_active_model_component;
 use crate::ecs::systems::phases::event_dispatch::avatar_setup::AvatarSetupEvent;
 use crate::platform::ui::ui_rows::UiRow;
 
@@ -80,9 +82,7 @@ pub(super) fn rows() -> Vec<UiRow<ExportView>> {
             ui.text_disabled("sidecar JSON, expression .anim files, current clip .anim");
         }),
         UiRow::Canvas(|ui, world, _view| {
-            let has_fbx_model = world
-                .get_resource::<FbxModelCache>()
-                .map_or(false, |cache| cache.fbx_model().is_some());
+            let has_fbx_model = find_active_model_component::<ImportedFbx>(world).is_some();
             if has_fbx_model {
                 if ui.button("Export FBX") {
                     send_dialog_request(world, DialogRequest::ExportModelFbx);

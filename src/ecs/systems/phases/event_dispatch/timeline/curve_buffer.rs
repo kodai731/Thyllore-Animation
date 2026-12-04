@@ -93,7 +93,7 @@ mod tests {
             &mut assets,
             EditableAnimationClip::new(0, "model".to_string()),
         );
-        library.model_clip_ids.insert(clip_id);
+        library.adopt_model_clips_for_test([clip_id]);
         library.mark_clean(clip_id);
         let timeline_state = TimelineState {
             current_clip_id: Some(clip_id),

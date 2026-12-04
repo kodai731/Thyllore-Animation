@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use thyllore_avatar_core::material::MaterialTextureRemap;
 use thyllore_avatar_core::material::{
@@ -6,10 +6,13 @@ use thyllore_avatar_core::material::{
     save_material_texture_remap,
 };
 
-use crate::ecs::resource::{MaterialTextureSaveState, MaterialTextureSlot, MaterialTextureState};
-use crate::ecs::systems::find_model_path;
-use crate::ecs::systems::model_load_systems::{find_loaded_model_entity, request_model_reload};
-use crate::ecs::world::World;
+use crate::asset::AssetStorage;
+use crate::ecs::component::{MaterialTextureSaveState, MaterialTextureSlot, MaterialTextureState};
+use crate::ecs::systems::model_load_systems::{
+    find_active_model_entity, loaded_model_entities, model_mesh_indices, model_sidecar_base,
+    request_model_reload,
+};
+use crate::ecs::world::{Entity, World};
 use thyllore_vulkan_core::resource::GraphicsResources;
 
 pub fn load_model_texture_remap(model_path: &str) -> MaterialTextureRemap {
@@ -31,36 +34,47 @@ pub fn load_model_texture_remap(model_path: &str) -> MaterialTextureRemap {
     })
 }
 
-pub fn sync_material_textures(world: &mut World, graphics: &GraphicsResources) {
-    let Some(model_path) = find_model_path(world) else {
-        return;
-    };
-    let is_synced = world
-        .get_resource::<MaterialTextureState>()
-        .is_none_or(|state| state.source_model_path == model_path);
-    if is_synced {
-        return;
-    }
-
-    let remap = load_model_texture_remap(&model_path);
-    let slots = collect_material_names(graphics)
+/// Gives every loaded model that has none yet the texture remap saved beside its file.
+pub fn sync_material_textures(
+    world: &mut World,
+    assets: &AssetStorage,
+    graphics: &GraphicsResources,
+) {
+    let unsynced_models: Vec<Entity> = loaded_model_entities(world)
         .into_iter()
-        .map(|material| MaterialTextureSlot {
-            texture: remap.textures.get(&material).cloned(),
-            material,
-        })
+        .filter(|entity| !world.has_component::<MaterialTextureState>(*entity))
         .collect();
 
-    let mut state = world.resource_mut::<MaterialTextureState>();
-    state.slots = slots;
-    state.save_state = MaterialTextureSaveState::Saved;
-    state.source_model_path = model_path;
+    for model_entity in unsynced_models {
+        let model_path = model_sidecar_base(world, model_entity);
+        let remap = load_model_texture_remap(&model_path.to_string_lossy());
+        let mesh_indices = model_mesh_indices(world, assets, model_entity);
+        let slots = collect_material_names(graphics, &mesh_indices)
+            .into_iter()
+            .map(|material| MaterialTextureSlot {
+                texture: remap.textures.get(&material).cloned(),
+                material,
+            })
+            .collect();
+
+        world.insert_component(
+            model_entity,
+            MaterialTextureState {
+                slots,
+                save_state: MaterialTextureSaveState::Saved,
+            },
+        );
+    }
 }
 
-fn collect_material_names(graphics: &GraphicsResources) -> Vec<String> {
+fn collect_material_names(graphics: &GraphicsResources, mesh_indices: &[usize]) -> Vec<String> {
     let mut material_names: Vec<String> = Vec::new();
-    for material_id in &graphics.mesh_material_ids {
-        let Some(material) = graphics.materials.get(*material_id) else {
+    for mesh_index in mesh_indices {
+        let material = graphics
+            .mesh_material_ids
+            .get(*mesh_index)
+            .and_then(|material_id| graphics.materials.get(*material_id));
+        let Some(material) = material else {
             continue;
         };
         if !material_names.contains(&material.name) {
@@ -70,25 +84,36 @@ fn collect_material_names(graphics: &GraphicsResources) -> Vec<String> {
     material_names
 }
 
+/// The texture remap of the model the editor works on, with the file its paths are relative to.
+fn find_active_material_textures(
+    world: &mut World,
+) -> Option<(PathBuf, &mut MaterialTextureState)> {
+    let model_entity = find_active_model_entity(world)?;
+    let model_path = model_sidecar_base(world, model_entity);
+    let state = world.get_component_mut::<MaterialTextureState>(model_entity)?;
+
+    Some((model_path, state))
+}
+
 pub fn set_material_texture(world: &mut World, material: &str, texture_file: Option<&Path>) {
-    let mut state = world.resource_mut::<MaterialTextureState>();
+    let Some((model_path, state)) = find_active_material_textures(world) else {
+        msg_error!("Cannot assign texture: no model is being edited");
+        return;
+    };
 
     let texture = match texture_file {
-        Some(texture_file) => {
-            let model_path = Path::new(&state.source_model_path);
-            match make_model_relative_path(texture_file, model_path) {
-                Ok(relative_path) => Some(relative_path),
-                Err(error) => {
-                    msg_error!(
-                        "Cannot assign texture {} to material {}: {}",
-                        texture_file.display(),
-                        material,
-                        error
-                    );
-                    return;
-                }
+        Some(texture_file) => match make_model_relative_path(texture_file, &model_path) {
+            Ok(relative_path) => Some(relative_path),
+            Err(error) => {
+                msg_error!(
+                    "Cannot assign texture {} to material {}: {}",
+                    texture_file.display(),
+                    material,
+                    error
+                );
+                return;
             }
-        }
+        },
         None => None,
     };
 
@@ -108,14 +133,13 @@ pub fn set_material_texture(world: &mut World, material: &str, texture_file: Opt
 }
 
 pub fn save_material_textures(world: &mut World) {
-    let mut state = world.resource_mut::<MaterialTextureState>();
-    if state.source_model_path.is_empty() {
+    let Some((model_path, state)) = find_active_material_textures(world) else {
         msg_warn!("Cannot save material textures: no model loaded");
         return;
-    }
+    };
 
     let remap = build_texture_remap(&state.slots);
-    let remap_path = material_texture_remap_path(Path::new(&state.source_model_path));
+    let remap_path = material_texture_remap_path(&model_path);
     if let Err(error) = save_material_texture_remap(&remap_path, &remap) {
         let reason = format!("Cannot write {}: {}", remap_path.display(), error);
         msg_error!("{}", reason);
@@ -123,11 +147,9 @@ pub fn save_material_textures(world: &mut World) {
         return;
     }
     msg_info!("Saved material textures to {}", remap_path.display());
-
     state.save_state = MaterialTextureSaveState::Saved;
-    drop(state);
 
-    if let Some(model_entity) = find_loaded_model_entity(world) {
+    if let Some(model_entity) = find_active_model_entity(world) {
         request_model_reload(world, model_entity);
     }
 }
@@ -148,15 +170,29 @@ fn build_texture_remap(slots: &[MaterialTextureSlot]) -> MaterialTextureRemap {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ecs::systems::model_load_systems::{
+        find_active_model_component, spawn_loaded_model_for_test,
+    };
+
+    fn world_with_model_at(model_file: &str, slots: Vec<MaterialTextureSlot>) -> World {
+        let mut world = World::new();
+        let model_entity = spawn_loaded_model_for_test(&mut world, model_file);
+        world.insert_component(
+            model_entity,
+            MaterialTextureState {
+                slots,
+                save_state: MaterialTextureSaveState::Saved,
+            },
+        );
+        world
+    }
 
     fn make_world(slots: Vec<MaterialTextureSlot>) -> World {
-        let mut world = World::new();
-        world.insert_resource(MaterialTextureState {
-            source_model_path: "/models/avatar/FBX/avatar.fbx".to_string(),
-            slots,
-            save_state: MaterialTextureSaveState::Saved,
-        });
-        world
+        world_with_model_at("/models/avatar/FBX/avatar.fbx", slots)
+    }
+
+    fn edited_textures(world: &World) -> &MaterialTextureState {
+        find_active_model_component::<MaterialTextureState>(world).expect("material textures")
     }
 
     fn make_slot(material: &str, texture: Option<&str>) -> MaterialTextureSlot {
@@ -176,7 +212,7 @@ mod tests {
             Some(Path::new("/models/avatar/Textures/skin.png")),
         );
 
-        let state = world.resource::<MaterialTextureState>();
+        let state = edited_textures(&world);
         assert_eq!(
             state.slots,
             vec![make_slot("skin", Some("../Textures/skin.png"))]
@@ -190,7 +226,7 @@ mod tests {
 
         set_material_texture(&mut world, "skin", None);
 
-        let state = world.resource::<MaterialTextureState>();
+        let state = edited_textures(&world);
         assert_eq!(state.save_state, MaterialTextureSaveState::Saved);
     }
 
@@ -204,25 +240,25 @@ mod tests {
             Some(Path::new("/models/avatar/hair.png")),
         );
 
-        let state = world.resource::<MaterialTextureState>();
+        let state = edited_textures(&world);
         assert_eq!(state.slots, vec![make_slot("skin", None)]);
         assert_eq!(state.save_state, MaterialTextureSaveState::Saved);
     }
 
     #[test]
     fn test_save_failure_is_kept_in_state_without_reload() {
-        let mut world = make_world(vec![make_slot("skin", Some("skin.png"))]);
-        world
-            .resource_mut::<MaterialTextureState>()
-            .source_model_path = "/missing_material_texture_dir/avatar.fbx".to_string();
+        let mut world = world_with_model_at(
+            "/missing_material_texture_dir/avatar.fbx",
+            vec![make_slot("skin", Some("skin.png"))],
+        );
 
         save_material_textures(&mut world);
 
         assert!(world
-            .iter_components::<crate::ecs::component::ModelSource>()
+            .iter_components::<crate::ecs::component::ModelLoadMark>()
             .next()
             .is_none());
-        let state = world.resource::<MaterialTextureState>();
+        let state = edited_textures(&world);
         assert!(matches!(
             state.save_state,
             MaterialTextureSaveState::SaveFailed { .. }

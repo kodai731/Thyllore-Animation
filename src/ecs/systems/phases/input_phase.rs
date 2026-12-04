@@ -1,3 +1,4 @@
+use crate::ecs::systems::model_load_systems::find_active_model_with;
 use anyhow::Result;
 use glam::{Quat, Vec2, Vec3};
 
@@ -879,7 +880,7 @@ fn sync_curve_editor_bone(ctx: &mut EcsContext, new_active_bone: Option<BoneId>)
 fn find_animated_entity_transform(world: &crate::ecs::world::World) -> Option<Mat4> {
     use crate::ecs::world::{Animator, GlobalTransform};
 
-    let (entity, _) = world.iter_components::<Animator>().next()?;
+    let entity = find_active_model_with::<Animator>(world)?;
     world
         .get_component::<GlobalTransform>(entity)
         .map(|gt| gt.0)

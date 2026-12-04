@@ -1,5 +1,6 @@
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
+use crate::ecs::systems::find_model_skeleton;
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::{BoneId, ConstraintId, ConstraintType};
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -124,8 +125,8 @@ fn dispatch_constraint_bake_events(
             continue;
         };
 
-        let skeleton = match assets.skeletons.values().next() {
-            Some(skel_asset) => skel_asset.skeleton.clone(),
+        let skeleton = match find_model_skeleton(world, assets, *entity) {
+            Some(skeleton) => skeleton.clone(),
             None => {
                 log_error!("Bake failed: no skeleton found");
                 continue;

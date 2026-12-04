@@ -1,5 +1,6 @@
 use crate::ecs::component::ClipSchedule;
-use crate::ecs::resource::{ClipLibrary, HumanoidRigState, TimelineState};
+use crate::ecs::resource::{ClipLibrary, TimelineState};
+use crate::ecs::systems::humanoid_rig_systems::find_model_rig;
 use crate::ecs::systems::timeline::timeline_select_clip;
 use crate::ecs::systems::unresolved_clip_roles;
 use crate::ecs::systems::{clip_schedule_add_instance, clip_schedule_remove_instance};
@@ -18,7 +19,7 @@ pub fn add_clip_instance(
         let library = world.resource::<ClipLibrary>();
         let clip = library.get(source_id);
         if let Some(clip) = clip {
-            warn_unresolved_roles(world, clip);
+            warn_unresolved_roles(world, entity, clip);
         }
         clip.map(|c| c.duration).unwrap_or(1.0)
     };
@@ -32,9 +33,8 @@ pub fn add_clip_instance(
     }
 }
 
-fn warn_unresolved_roles(world: &World, clip: &EditableAnimationClip) {
-    let rig_state = world.get_resource::<HumanoidRigState>();
-    let Some(rig) = rig_state.as_ref().and_then(|state| state.rig.as_ref()) else {
+fn warn_unresolved_roles(world: &World, entity: Entity, clip: &EditableAnimationClip) {
+    let Some(rig) = find_model_rig(world, entity) else {
         return;
     };
     let unresolved = unresolved_clip_roles(clip, Some(&rig.mapping));

@@ -8,11 +8,12 @@ use thyllore_avatar_core::cloth_setup::{SubmeshKey, SubmeshRole};
 use thyllore_avatar_core::vrchat::SidecarHiddenTriangles;
 
 use crate::asset::AssetStorage;
-use crate::ecs::resource::{AvatarSetupState, NodeAssets};
+use crate::ecs::component::AvatarSetupState;
 use crate::ecs::systems::avatar_submesh_role_systems::{
-    collect_submesh_meshes, skin_geometry_to_model,
+    collect_model_submesh_meshes, skin_geometry_to_model,
 };
-use crate::ecs::world::World;
+use crate::ecs::systems::model_load_systems::find_active_model_with;
+use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::Skeleton;
 use thyllore_vulkan_core::resource::GraphicsResources;
 use thyllore_vulkan_core::resource::MeshBuffer;
@@ -23,16 +24,20 @@ pub fn compute_hidden_triangles(
     graphics: &GraphicsResources,
     params: &HiddenMaskParams,
 ) {
-    let pairs = {
-        let node_assets = world.resource::<NodeAssets>();
-        collect_submesh_meshes(assets, graphics, &node_assets.nodes)
+    let Some(model_entity) = find_active_model_with::<AvatarSetupState>(world) else {
+        msg_warn!("Cannot compute the hidden mask: no model is being edited");
+        return;
     };
+    let pairs = collect_model_submesh_meshes(world, assets, graphics, model_entity);
+    let submesh_roles = world
+        .get_component::<AvatarSetupState>(model_entity)
+        .map(|state| state.submesh_roles.clone())
+        .unwrap_or_default();
     let (skin_submeshes, garment_pairs) = {
-        let state = world.resource::<AvatarSetupState>();
         let filter_by_role = |role: SubmeshRole| -> Vec<(SubmeshKey, usize)> {
             pairs
                 .iter()
-                .filter(|(key, _)| state.submesh_roles.get(key) == Some(&role))
+                .filter(|(key, _)| submesh_roles.get(key) == Some(&role))
                 .cloned()
                 .collect()
         };
@@ -58,14 +63,12 @@ pub fn compute_hidden_triangles(
     };
     let total: usize = hidden_triangles.values().map(Vec::len).sum();
 
-    let previously_hidden: Vec<SubmeshKey> = world
-        .resource::<AvatarSetupState>()
-        .hidden_triangles
-        .keys()
-        .cloned()
-        .collect();
+    let Some(state) = world.get_component_mut::<AvatarSetupState>(model_entity) else {
+        return;
+    };
+    let previously_hidden: Vec<SubmeshKey> = state.hidden_triangles.keys().cloned().collect();
     let meshes = mask_targets(&pairs, &previously_hidden, &hidden_triangles);
-    world.resource_mut::<AvatarSetupState>().hidden_triangles = hidden_triangles;
+    state.hidden_triangles = hidden_triangles;
 
     msg_info!(
         "Computed {} hidden triangles across {} skin submeshes",
@@ -103,20 +106,18 @@ fn push_apply_hidden_triangles(world: &mut World, meshes: Vec<(usize, Vec<u32>)>
         .push(crate::ecs::resource::OutputCommand::ApplyHiddenTriangles { meshes });
 }
 
-/// Restore the hidden triangles a sidecar saved: into the setup state and onto the skin meshes.
+/// Restore the hidden triangles a sidecar saved: into the model's setup and onto its skin meshes.
 pub fn restore_hidden_triangles(
     world: &mut World,
     assets: &AssetStorage,
     graphics: &GraphicsResources,
+    model_entity: Entity,
     saved: &[SidecarHiddenTriangles],
 ) {
     if saved.is_empty() {
         return;
     }
-    let pairs = {
-        let node_assets = world.resource::<NodeAssets>();
-        collect_submesh_meshes(assets, graphics, &node_assets.nodes)
-    };
+    let pairs = collect_model_submesh_meshes(world, assets, graphics, model_entity);
 
     let mut hidden_triangles: BTreeMap<SubmeshKey, Vec<u32>> = BTreeMap::new();
     let mut meshes: Vec<(usize, Vec<u32>)> = Vec::new();
@@ -148,7 +149,9 @@ pub fn restore_hidden_triangles(
         hidden_triangles.insert(key, entry.triangles.clone());
     }
 
-    world.resource_mut::<AvatarSetupState>().hidden_triangles = hidden_triangles;
+    if let Some(state) = world.get_component_mut::<AvatarSetupState>(model_entity) {
+        state.hidden_triangles = hidden_triangles;
+    }
     push_apply_hidden_triangles(world, meshes);
 }
 

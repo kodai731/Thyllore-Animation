@@ -1,5 +1,6 @@
 use crate::asset::AssetStorage;
-use crate::ecs::resource::{ModelState, TextToAnimationState, TextToAnimationStatus};
+use crate::ecs::component::ImportedModel;
+use crate::ecs::resource::{TextToAnimationState, TextToAnimationStatus};
 use crate::ecs::world::Entity;
 use thyllore_anim_core::editable::EditableAnimationClip;
 
@@ -9,8 +10,9 @@ pub enum RigPresence {
     Absent,
 }
 
-pub fn detect_rig_presence(model_state: &ModelState, assets: &AssetStorage) -> RigPresence {
-    if model_state.has_skinned_meshes && !assets.skeletons.is_empty() {
+pub fn detect_rig_presence(model: Option<&ImportedModel>, assets: &AssetStorage) -> RigPresence {
+    let has_skinned_meshes = model.is_some_and(|imported| imported.has_skinned_meshes);
+    if has_skinned_meshes && !assets.skeletons.is_empty() {
         RigPresence::Present
     } else {
         RigPresence::Absent
@@ -87,12 +89,12 @@ pub fn text_to_animation_cancel(state: &mut TextToAnimationState) {
 mod tests {
     use super::*;
     use crate::asset::{AssetStorage, SkeletonAsset};
-    use crate::ecs::resource::ModelState;
 
-    fn make_model_state(has_skinned: bool) -> ModelState {
-        let mut s = ModelState::default();
-        s.has_skinned_meshes = has_skinned;
-        s
+    fn make_model_state(has_skinned: bool) -> ImportedModel {
+        ImportedModel {
+            has_skinned_meshes: has_skinned,
+            ..ImportedModel::default()
+        }
     }
 
     fn make_assets_with_skeleton() -> AssetStorage {
@@ -109,21 +111,30 @@ mod tests {
     fn detect_rig_present_when_skinned_and_skeleton_loaded() {
         let model = make_model_state(true);
         let assets = make_assets_with_skeleton();
-        assert_eq!(detect_rig_presence(&model, &assets), RigPresence::Present);
+        assert_eq!(
+            detect_rig_presence(Some(&model), &assets),
+            RigPresence::Present
+        );
     }
 
     #[test]
     fn detect_rig_absent_when_no_skin_flag() {
         let model = make_model_state(false);
         let assets = make_assets_with_skeleton();
-        assert_eq!(detect_rig_presence(&model, &assets), RigPresence::Absent);
+        assert_eq!(
+            detect_rig_presence(Some(&model), &assets),
+            RigPresence::Absent
+        );
     }
 
     #[test]
     fn detect_rig_absent_when_no_skeleton_asset() {
         let model = make_model_state(true);
         let assets = AssetStorage::new();
-        assert_eq!(detect_rig_presence(&model, &assets), RigPresence::Absent);
+        assert_eq!(
+            detect_rig_presence(Some(&model), &assets),
+            RigPresence::Absent
+        );
     }
 
     #[test]

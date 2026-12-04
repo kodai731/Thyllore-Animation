@@ -48,7 +48,7 @@ fn dispatch_text_to_animation_events(
     world: &mut crate::ecs::world::World,
     assets: &crate::asset::AssetStorage,
 ) {
-    use crate::ecs::resource::{AutoRigState, ModelState, TextToAnimationState};
+    use crate::ecs::resource::{AutoRigState, TextToAnimationState};
     use crate::ecs::systems::{
         auto_rig_submit, detect_rig_presence, text_to_animation_begin, text_to_animation_cancel,
         RigPresence,
@@ -88,10 +88,10 @@ fn dispatch_text_to_animation_events(
                     }
                 };
 
-                let rig_present = {
-                    let model_state = world.resource::<ModelState>();
-                    detect_rig_presence(&model_state, assets)
-                };
+                let rig_present = detect_rig_presence(
+                    crate::ecs::systems::model_load_systems::find_active_model_component(world),
+                    assets,
+                );
 
                 if !world.contains_resource::<GrpcThreadHandle>() {
                     ensure_mesh_server_running(world);
@@ -189,7 +189,7 @@ fn read_glb_bytes(
 fn find_first_entity_with_glb_source(
     world: &crate::ecs::world::World,
 ) -> Option<crate::ecs::world::Entity> {
-    crate::ecs::systems::model_load_systems::find_loaded_model_entity(world)
+    crate::ecs::systems::model_load_systems::find_active_model_entity(world)
 }
 
 fn dispatch_model_loaded_for_animation(

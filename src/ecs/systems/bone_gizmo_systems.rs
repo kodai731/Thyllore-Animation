@@ -1607,7 +1607,7 @@ mod tests {
 
 pub fn bone_gizmo_reset_for_loaded_model(
     world: &mut World,
-    assets: &AssetStorage,
+    _assets: &AssetStorage,
     loaded: &LoadedModel,
 ) {
     let mut bone_gizmo = world.resource_mut::<BoneGizmoData>();
@@ -1618,14 +1618,6 @@ pub fn bone_gizmo_reset_for_loaded_model(
     bone_gizmo.wire_mesh.vertices.clear();
     bone_gizmo.wire_mesh.indices.clear();
 
-    let Some(skeleton_asset) = assets.skeletons.values().next() else {
-        drop(bone_gizmo);
-        skeleton_gizmos_clear(world);
-        return;
-    };
-
-    bone_gizmo.visible = true;
-    bone_gizmo.cached_skeleton_id = Some(skeleton_asset.skeleton_id);
     bone_gizmo.mesh_scale = bone_gizmo_mesh_scale(loaded.load_result);
 }
 

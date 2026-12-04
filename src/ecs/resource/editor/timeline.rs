@@ -96,8 +96,6 @@ pub enum ZoomFit {
 #[derive(Clone, Debug)]
 pub struct TimelineState {
     pub current_clip_id: Option<SourceClipId>,
-    /// The clip the scene names while the library does not hold it; the model load that brings it selects it.
-    pub requested_clip_name: Option<String>,
     pub preview: ClipPreview,
     pub current_time: f32,
     pub playing: bool,
@@ -129,7 +127,6 @@ impl TimelineState {
     pub fn new() -> Self {
         Self {
             current_clip_id: None,
-            requested_clip_name: None,
             preview: ClipPreview::Solo,
             current_time: 0.0,
             playing: false,

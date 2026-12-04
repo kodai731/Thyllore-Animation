@@ -1,9 +1,11 @@
 use glam::Mat4;
 use serde_json::{json, Value};
 
+use crate::ecs::component::ImportedModel;
 use crate::ecs::resource::{
-    Camera, DebugViewState, LightState, ModelState, ProjectionData, SceneState, TimelineState,
+    Camera, DebugViewState, LightState, ProjectionData, SceneState, TimelineState,
 };
+use crate::ecs::systems::model_load_systems::find_active_model_component;
 use crate::ecs::systems::{
     compute_camera_direction, compute_camera_position, compute_camera_right, compute_camera_up,
     find_model_path,
@@ -17,7 +19,7 @@ pub fn build_scene_json(world: &World) -> Value {
         .get_resource::<SceneState>()
         .and_then(|s| s.current_scene_path.clone())
         .map(|p| p.to_string_lossy().to_string());
-    let model = world.get_resource::<ModelState>().map(|m| {
+    let model = find_active_model_component::<ImportedModel>(world).map(|m| {
         json!({
             "path": find_model_path(world),
             "has_skinned_meshes": m.has_skinned_meshes,

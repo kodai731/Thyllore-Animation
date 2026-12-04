@@ -1,9 +1,7 @@
-use thyllore_avatar_core::humanoid::HumanoidMapping;
-
 use thyllore_vulkan_core::descriptor::{
     FrameDescriptorSet, MaterialId, MaterialManager, ObjectDescriptorSet,
 };
-use thyllore_vulkan_core::resource::{MeshBuffer, NodeData};
+use thyllore_vulkan_core::resource::MeshBuffer;
 
 #[derive(Clone, Debug, Default)]
 pub struct GpuDescriptors {
@@ -39,12 +37,6 @@ impl MaterialRegistry {
 pub use thyllore_anim_core::AnimationType;
 
 #[derive(Clone, Debug, Default)]
-pub struct ModelState {
-    pub has_skinned_meshes: bool,
-    pub imported_humanoid: Option<HumanoidMapping>,
-}
-
-#[derive(Clone, Debug, Default)]
 pub struct MeshAssets {
     pub meshes: Vec<MeshBuffer>,
 }
@@ -56,16 +48,5 @@ impl MeshAssets {
 
     pub fn mesh_count(&self) -> usize {
         self.meshes.len()
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct NodeAssets {
-    pub nodes: Vec<NodeData>,
-}
-
-impl NodeAssets {
-    pub fn new() -> Self {
-        Self { nodes: Vec::new() }
     }
 }

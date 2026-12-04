@@ -1,3 +1,4 @@
+use crate::ecs::systems::model_load_systems::find_active_model_with;
 use std::sync::LazyLock;
 
 use thyllore_anim_core::spring_bone::{ColliderShape, SpringColliderDef, SpringColliderGroup};
@@ -5,10 +6,9 @@ use thyllore_scene_core::{FieldPath, ScalarParam, SceneFields};
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::{SpringBoneSetup, SpringChain, WithSpringBone};
-use crate::ecs::resource::{
-    AddChainForm, AddColliderForm, AvatarSetupState, SpringBoneInspectorState,
-};
+use crate::ecs::resource::{AddChainForm, AddColliderForm, SpringBoneInspectorState};
 use crate::ecs::resource::{SpringBoneGizmoData, SpringChainGizmoMode};
+use crate::ecs::systems::find_active_avatar_setup;
 use crate::ecs::systems::phases::event_dispatch::spring_bone::SpringBoneEvent;
 use crate::ecs::world::{Entity, World};
 use thyllore_avatar_core::humanoid::HumanoidRole;
@@ -77,8 +77,7 @@ impl SpringView {
 /// The bone a new chain or collider targets before the user picks one: the selected bone, else Head.
 fn default_form_bone(world: &World, selected_bone: Option<BoneId>) -> Option<BoneId> {
     selected_bone.or_else(|| {
-        world
-            .get_resource::<AvatarSetupState>()?
+        find_active_avatar_setup(world)?
             .mapping
             .by_role
             .get(&HumanoidRole::Head)
@@ -112,7 +111,7 @@ pub(crate) fn spring_bone_section(world: &World, assets: &AssetStorage) -> Box<d
             return message_section("Spring Bones", true, "No SpringBoneSetup".to_string());
         }
     };
-    let bone_list = collect_bone_list(assets);
+    let bone_list = collect_bone_list(world, assets);
 
     let (collider_gizmo_visible, chain_gizmo_mode) = world
         .get_resource::<SpringBoneGizmoData>()
@@ -171,10 +170,7 @@ fn commit_spring_view(world: &World, shown: &SpringView, view: &SpringView) {
 }
 
 fn find_spring_bone_entity(world: &World) -> Option<Entity> {
-    world
-        .iter_components::<WithSpringBone>()
-        .next()
-        .map(|(e, _)| e)
+    find_active_model_with::<WithSpringBone>(world)
 }
 
 pub(super) fn section_rows() -> Vec<UiRow<SpringView>> {
@@ -336,7 +332,9 @@ fn gizmo_rows() -> Vec<UiRow<SpringView>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ecs::component::AvatarSetupState;
     use crate::ecs::events::UiCommandQueue;
+    use crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test;
 
     fn make_world() -> World {
         let mut world = World::new();
@@ -412,12 +410,13 @@ mod tests {
 
     fn world_with_head_mapped(head: BoneId) -> World {
         let mut world = make_world();
+        let model_entity = spawn_loaded_model_for_test(&mut world, "model.fbx");
         let mut state = AvatarSetupState::default();
         state
             .mapping
             .by_role
             .insert(HumanoidRole::Head, head as usize);
-        world.insert_resource(state);
+        world.insert_component(model_entity, state);
         world
     }
 

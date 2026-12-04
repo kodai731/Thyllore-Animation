@@ -1,3 +1,4 @@
+use crate::ecs::systems::find_model_skeleton;
 use std::collections::HashMap;
 
 use glam::{Mat4, Vec3};
@@ -5,9 +6,9 @@ use serde::Serialize;
 use thyllore_avatar_core::humanoid::HumanoidRole;
 
 use crate::asset::AssetStorage;
-use crate::ecs::resource::{BakedHumanoidClips, ClipLibrary, HumanoidRigState, TimelineState};
-use crate::ecs::systems::find_preview_owner;
+use crate::ecs::resource::{BakedHumanoidClips, ClipLibrary, TimelineState};
 use crate::ecs::systems::skeleton_pose_systems::sample_clip_to_pose;
+use crate::ecs::systems::{find_model_rig, find_preview_owner};
 use crate::ecs::world::Entity;
 use crate::ecs::world::World;
 use thyllore_anim_core::{compute_pose_global_transforms, create_pose_from_rest};
@@ -129,9 +130,8 @@ pub fn resolve_animation_debug_target<'a>(
     assets: &'a AssetStorage,
 ) -> Option<AnimationDebugTarget<'a>> {
     let owner = find_preview_owner(world)?;
-    let skeleton = assets.skeletons.values().next().map(|a| &a.skeleton)?;
-    let rig_state = world.get_resource::<HumanoidRigState>()?;
-    let rig = rig_state.rig.as_ref()?;
+    let skeleton = find_model_skeleton(world, assets, owner)?;
+    let rig = find_model_rig(world, owner)?;
 
     let role_by_bone: HashMap<BoneId, HumanoidRole> = rig
         .mapping

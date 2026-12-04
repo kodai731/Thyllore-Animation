@@ -10,13 +10,14 @@ use thyllore_model_core::{
 };
 
 use crate::asset::AssetStorage;
-use crate::ecs::component::{ConstraintSet, SpringBoneSetup};
-use crate::ecs::resource::{ClipLibrary, FbxModelCache, HumanoidRigState, NodeAssets};
+use crate::ecs::component::{ConstraintSet, ImportedFbx, ImportedModel, SpringBoneSetup};
+use crate::ecs::resource::ClipLibrary;
+use crate::ecs::systems::humanoid_rig_systems::find_active_model_rig;
 use crate::ecs::systems::refresh_after_skeleton_edit;
 use crate::ecs::systems::request_bake_scan;
 use crate::ecs::systems::scale_pending_bone_edit_translations;
 use crate::ecs::world::{Entity, MeshRef, Parent, Transform, World};
-use thyllore_anim_core::BoneId;
+use thyllore_anim_core::{BoneId, SkeletonId};
 use thyllore_vulkan_core::resource::GraphicsResources;
 
 const UNIFORM_SCALE_TOLERANCE: f32 = 1e-4;
@@ -68,7 +69,15 @@ pub fn apply_model_scale(
     );
 
     request_bake_scan(world);
-    refresh_after_skeleton_edit(world, assets, graphics);
+    let mut scaled_skeleton_ids: Vec<SkeletonId> = assets
+        .skeletons
+        .values()
+        .map(|skeleton_asset| skeleton_asset.skeleton_id)
+        .collect();
+    scaled_skeleton_ids.sort_unstable();
+    for skeleton_id in scaled_skeleton_ids {
+        refresh_after_skeleton_edit(world, assets, graphics, skeleton_id);
+    }
     Ok(previous_root_scales)
 }
 
@@ -78,9 +87,6 @@ fn scale_assets(assets: &mut AssetStorage, factor: f32) {
     }
     for clip_asset in assets.animation_clips.values_mut() {
         scale_animation_clip_translations(&mut clip_asset.clip, factor);
-    }
-    for node_asset in assets.nodes.values_mut() {
-        node_asset.local_transform = scale_translation(&node_asset.local_transform, factor);
     }
 }
 
@@ -99,20 +105,15 @@ fn scale_graphics_meshes(graphics: &mut GraphicsResources, factor: f32) {
 fn scale_world_data(world: &mut World, factor: f32) {
     let model_space_bones = model_space_bone_filter(world);
 
-    if let Some(mut cache) = world.get_resource_mut::<FbxModelCache>() {
-        if let Some(fbx_model) = cache.fbx_model_mut() {
-            scale_fbx_model(fbx_model, factor);
-        }
+    for (_, imported_fbx) in world.iter_components_mut::<ImportedFbx>() {
+        scale_fbx_model(&mut imported_fbx.fbx_model, factor);
     }
-    if let Some(mut node_assets) = world.get_resource_mut::<NodeAssets>() {
-        for node in &mut node_assets.nodes {
+    for (_, imported) in world.iter_components_mut::<ImportedModel>() {
+        for node in &mut imported.nodes {
             node.local_transform = scale_translation(&node.local_transform, factor);
         }
     }
     if let Some(mut clip_library) = world.get_resource_mut::<ClipLibrary>() {
-        for skeleton in &mut clip_library.animation.skeletons {
-            scale_skeleton(skeleton, factor);
-        }
         for source in clip_library.source_clips.values_mut() {
             scale_editable_clip_translations(&mut source.editable_clip, factor, |bone| {
                 model_space_bones(bone)
@@ -136,10 +137,8 @@ fn scale_world_data(world: &mut World, factor: f32) {
 
 /// Humanoid tracks hold normalised values that do not depend on the model's size; every other bone is model space.
 fn model_space_bone_filter(world: &World) -> impl Fn(BoneId) -> bool {
-    let humanoid_bones: Vec<BoneId> = world
-        .get_resource::<HumanoidRigState>()
-        .and_then(|state| state.rig.as_ref().map(|rig| rig.mapping.clone()))
-        .map(|mapping| mapping.by_role.values().map(|&b| b as BoneId).collect())
+    let humanoid_bones: Vec<BoneId> = find_active_model_rig(world)
+        .map(|rig| rig.mapping.by_role.values().map(|&b| b as BoneId).collect())
         .unwrap_or_default();
     move |bone| !humanoid_bones.contains(&bone)
 }

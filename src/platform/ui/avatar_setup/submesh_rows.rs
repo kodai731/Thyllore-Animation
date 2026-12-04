@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use crate::ecs::resource::AvatarSetupState;
+use crate::ecs::component::AvatarSetupState;
 use crate::ecs::systems::phases::event_dispatch::avatar_setup::AvatarSetupEvent;
 use crate::ecs::world::World;
 use crate::platform::ui::ui_rows::{ChoiceOption, ListRows, UiRow};

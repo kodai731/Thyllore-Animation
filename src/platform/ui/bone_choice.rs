@@ -1,12 +1,14 @@
 use crate::asset::AssetStorage;
+use crate::ecs::systems::find_active_skeleton;
+use crate::ecs::world::World;
 use thyllore_anim_core::BoneId;
 
 use crate::platform::ui::ui_rows::ChoiceOption;
 
-pub(super) fn collect_bone_list(assets: &AssetStorage) -> Vec<(BoneId, String)> {
-    let skeleton = match assets.skeletons.values().next() {
-        Some(skel_asset) => &skel_asset.skeleton,
-        None => return Vec::new(),
+/// The bones of the model the editor works on, as the choices of a bone field.
+pub(super) fn collect_bone_list(world: &World, assets: &AssetStorage) -> Vec<(BoneId, String)> {
+    let Some(skeleton) = find_active_skeleton(world, assets) else {
+        return Vec::new();
     };
 
     skeleton

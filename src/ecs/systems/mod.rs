@@ -181,8 +181,8 @@ pub use skeleton_edit_systems::{
     restore_skeleton_snapshot, set_skeleton_bone_offset,
 };
 pub(crate) use skeleton_edit_systems::{
-    avatar_skeleton_id, begin_skeleton_edit, record_skeleton_edit, remove_bone_subtree,
-    revert_skeleton_edit, SkeletonEdit,
+    begin_skeleton_edit, record_skeleton_edit, remove_bone_subtree, revert_skeleton_edit,
+    SkeletonEdit,
 };
 pub use skeleton_pose_systems::*;
 pub use spring_bone_gizmo_systems::*;

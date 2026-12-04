@@ -7,7 +7,7 @@ use thyllore_avatar_core::humanoid::AvatarRig;
 use thyllore_avatar_core::humanoid::HumanoidMapping;
 use thyllore_avatar_core::humanoid::HumanoidRole;
 
-use crate::ecs::resource::HumanoidRig;
+use crate::ecs::component::HumanoidRig;
 use crate::ecs::systems::avatar_setup_systems::skeleton_to_bone_inputs;
 use crate::ecs::systems::build_role_retarget_context;
 use thyllore_anim_core::Skeleton;
@@ -99,40 +99,97 @@ pub fn build_track_name_table(
 use thyllore_anim_core::editable::clip_remap_bone_ids;
 
 use crate::asset::AssetStorage;
-use crate::ecs::resource::{ClipLibrary, HumanoidRigState, ModelState};
-use crate::ecs::systems::avatar_setup_systems::{find_first_skeleton, find_model_path};
-use crate::ecs::world::World;
+use crate::ecs::component::{ImportedModel, ModelHumanoidRig};
+use crate::ecs::resource::ClipLibrary;
+use crate::ecs::systems::model_load_systems::{
+    find_active_model_component, find_active_model_entity, loaded_model_entities,
+    model_sidecar_base,
+};
+use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::SourceClipId;
+use thyllore_anim_core::SkeletonId;
 
+/// Builds the rig of every loaded model whose rig is missing or was built from another file.
 pub fn sync_humanoid_rig(world: &mut World, assets: &AssetStorage) {
-    let Some(model_path) = find_model_path(world) else {
-        return;
-    };
+    for model_entity in loaded_model_entities(world) {
+        sync_model_humanoid_rig(world, assets, model_entity);
+    }
+}
+
+fn sync_model_humanoid_rig(world: &mut World, assets: &AssetStorage, model_entity: Entity) {
+    let model_path = model_sidecar_base(world, model_entity)
+        .to_string_lossy()
+        .into_owned();
     let is_synced = world
-        .get_resource::<HumanoidRigState>()
-        .is_none_or(|state| state.source_model_path == model_path);
+        .get_component::<ModelHumanoidRig>(model_entity)
+        .is_some_and(|model_rig| model_rig.source_model_path == model_path);
     if is_synced {
         return;
     }
-    let Some(skeleton) = find_first_skeleton(assets) else {
+    let Some(skeleton) = find_model_skeleton(world, assets, model_entity) else {
         return;
     };
 
-    let imported = world.resource::<ModelState>().imported_humanoid.clone();
+    let imported = world
+        .get_component::<ImportedModel>(model_entity)
+        .and_then(|imported_model| imported_model.imported_humanoid.clone());
     let rig = build_humanoid_rig(Path::new(&model_path), skeleton, imported.as_ref());
 
-    {
-        let mut state = world.resource_mut::<HumanoidRigState>();
-        state.rig = rig;
-        state.source_model_path = model_path;
-        state.revision += 1;
-    }
+    let previous_revision = world
+        .get_component::<ModelHumanoidRig>(model_entity)
+        .map_or(0, |model_rig| model_rig.revision);
+    world.insert_component(
+        model_entity,
+        ModelHumanoidRig {
+            source_model_path: model_path,
+            revision: previous_revision + 1,
+            rig,
+        },
+    );
 
-    remap_user_clips_to_model(world, assets);
+    remap_user_clips_to_model(world, assets, model_entity);
 }
 
-fn remap_user_clips_to_model(world: &mut World, assets: &AssetStorage) {
-    let Some(table) = engine_bone_name_to_id(world, assets) else {
+/// The skeleton a model's file brought; a file brings at most one skeleton the rig can describe.
+pub fn find_model_skeleton<'a>(
+    world: &World,
+    assets: &'a AssetStorage,
+    model_entity: Entity,
+) -> Option<&'a Skeleton> {
+    let skeleton_id = *world
+        .get_component::<ImportedModel>(model_entity)?
+        .skeleton_ids
+        .first()?;
+
+    assets.get_skeleton_by_skeleton_id(skeleton_id)
+}
+
+/// The first skeleton of the model the editor works on.
+pub fn find_active_skeleton<'a>(world: &World, assets: &'a AssetStorage) -> Option<&'a Skeleton> {
+    find_model_skeleton(world, assets, find_active_model_entity(world)?)
+}
+
+/// The id of the first skeleton of the model the editor works on.
+pub fn find_active_skeleton_id(world: &World) -> Option<SkeletonId> {
+    find_active_model_component::<ImportedModel>(world)?
+        .skeleton_ids
+        .first()
+        .copied()
+}
+
+pub fn find_model_rig(world: &World, model_entity: Entity) -> Option<&HumanoidRig> {
+    world
+        .get_component::<ModelHumanoidRig>(model_entity)?
+        .rig
+        .as_ref()
+}
+
+pub fn find_active_model_rig(world: &World) -> Option<&HumanoidRig> {
+    find_model_rig(world, find_active_model_entity(world)?)
+}
+
+fn remap_user_clips_to_model(world: &mut World, assets: &AssetStorage, model_entity: Entity) {
+    let Some(table) = model_bone_name_to_id(world, assets, model_entity) else {
         return;
     };
     let Some(mut library) = world.get_resource_mut::<ClipLibrary>() else {
@@ -142,7 +199,7 @@ fn remap_user_clips_to_model(world: &mut World, assets: &AssetStorage) {
     let user_clip_ids: Vec<SourceClipId> = library
         .source_clips
         .keys()
-        .filter(|id| !library.model_clip_ids.contains(id))
+        .filter(|id| !library.is_model_clip(**id))
         .copied()
         .collect();
 
@@ -165,29 +222,36 @@ fn remap_user_clips_to_model(world: &mut World, assets: &AssetStorage) {
 }
 
 /// An invalidated rig is gone until the next sync, so nothing bakes onto a skeleton it was not built from.
-pub fn invalidate_humanoid_rig(world: &mut World) {
-    if let Some(mut state) = world.get_resource_mut::<HumanoidRigState>() {
-        state.source_model_path.clear();
-        state.rig = None;
+pub fn invalidate_humanoid_rig(world: &mut World, model_entity: Entity) {
+    if let Some(model_rig) = world.get_component_mut::<ModelHumanoidRig>(model_entity) {
+        model_rig.source_model_path.clear();
+        model_rig.rig = None;
     }
 }
 
 /// The rig caches data of the skeleton it was built from; a skeleton or mapping change rebuilds it at once.
-pub fn rebuild_humanoid_rig(world: &mut World, assets: &AssetStorage) {
-    invalidate_humanoid_rig(world);
-    sync_humanoid_rig(world, assets);
+pub fn rebuild_humanoid_rig(world: &mut World, assets: &AssetStorage, model_entity: Entity) {
+    invalidate_humanoid_rig(world, model_entity);
+    sync_model_humanoid_rig(world, assets, model_entity);
+}
+
+fn model_bone_name_to_id(
+    world: &World,
+    assets: &AssetStorage,
+    model_entity: Entity,
+) -> Option<HashMap<String, BoneId>> {
+    if let Some(rig) = find_model_rig(world, model_entity) {
+        return Some(rig.track_bones.clone());
+    }
+    find_model_skeleton(world, assets, model_entity)
+        .map(|skeleton| skeleton.bone_name_to_id.clone())
 }
 
 pub fn engine_bone_name_to_id(
     world: &World,
     assets: &AssetStorage,
 ) -> Option<HashMap<String, BoneId>> {
-    if let Some(state) = world.get_resource::<HumanoidRigState>() {
-        if let Some(ref rig) = state.rig {
-            return Some(rig.track_bones.clone());
-        }
-    }
-    find_first_skeleton(assets).map(|skeleton| skeleton.bone_name_to_id.clone())
+    model_bone_name_to_id(world, assets, find_active_model_entity(world)?)
 }
 
 #[cfg(test)]
@@ -288,18 +352,56 @@ mod tests {
         let (mut world, assets) = test_humanoid_world(&fbx_path);
 
         sync_humanoid_rig(&mut world, &assets);
-        let revision_after_first = world.resource::<HumanoidRigState>().revision;
+        let revision_after_first = test_model_rig(&world).revision;
         assert_eq!(
             revision_after_first, 1,
             "first sync should increment revision to 1"
         );
 
         sync_humanoid_rig(&mut world, &assets);
-        let revision_after_second = world.resource::<HumanoidRigState>().revision;
+        let revision_after_second = test_model_rig(&world).revision;
         assert_eq!(
             revision_after_second, 1,
             "second sync should not increment revision (idempotent)"
         );
+    }
+
+    #[test]
+    fn each_loaded_model_gets_its_own_rig() {
+        let temp_dir = tempfile::tempdir().expect("failed to create temp dir");
+        let (fbx_path, _) = copy_test_humanoid_fixture(temp_dir.path());
+        let (mut world, mut assets) = test_humanoid_world(&fbx_path);
+        let first_model = find_active_model_entity(&world).expect("the fixture holds a model");
+
+        let mut boneless = Skeleton::new("prop");
+        boneless.id = 1;
+        boneless.add_bone("root", None);
+        assets.add_skeleton(crate::asset::SkeletonAsset {
+            id: 0,
+            skeleton_id: 1,
+            skeleton: boneless,
+        });
+        let prop_path = temp_dir.path().join("prop.fbx");
+        let second_model = crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test(
+            &mut world,
+            &prop_path.to_string_lossy(),
+        );
+        world.insert_component(
+            second_model,
+            ImportedModel {
+                skeleton_ids: vec![1],
+                ..Default::default()
+            },
+        );
+
+        sync_humanoid_rig(&mut world, &assets);
+
+        assert!(find_model_rig(&world, first_model).is_some_and(|rig| rig.confirmed));
+        let prop_rig = world
+            .get_component::<ModelHumanoidRig>(second_model)
+            .expect("the second model was synced");
+        assert!(prop_rig.rig.is_none());
+        assert_eq!(prop_rig.revision, 1);
     }
 
     #[test]
@@ -316,23 +418,21 @@ mod tests {
         let (mut world, assets) = test_humanoid_world(&fbx_path);
 
         sync_humanoid_rig(&mut world, &assets);
-        assert_eq!(world.resource::<HumanoidRigState>().revision, 1);
+        assert_eq!(test_model_rig(&world).revision, 1);
 
-        invalidate_humanoid_rig(&mut world);
+        let model_entity = find_active_model_entity(&world).expect("the fixture holds a model");
+        invalidate_humanoid_rig(&mut world, model_entity);
         assert!(
-            world
-                .resource::<HumanoidRigState>()
-                .source_model_path
-                .is_empty(),
+            test_model_rig(&world).source_model_path.is_empty(),
             "invalidate should clear source_model_path"
         );
         assert!(
-            world.resource::<HumanoidRigState>().rig.is_none(),
+            test_model_rig(&world).rig.is_none(),
             "invalidate should drop the rig built for the previous skeleton"
         );
 
         sync_humanoid_rig(&mut world, &assets);
-        let revision_after_rebuild = world.resource::<HumanoidRigState>().revision;
+        let revision_after_rebuild = test_model_rig(&world).revision;
         assert_eq!(
             revision_after_rebuild, 2,
             "sync after invalidate should increment revision again"
@@ -367,7 +467,7 @@ mod tests {
 
         sync_humanoid_rig(&mut world, &assets);
 
-        let state = world.resource::<HumanoidRigState>();
+        let state = test_model_rig(&world);
         let rig = state.rig.as_ref().expect("rig should be Some");
         let expected_bone_id = *rig.track_bones.get("Head").expect("Head in track_bones");
 
@@ -432,14 +532,14 @@ mod tests {
 
         sync_humanoid_rig(&mut world, &assets);
         {
-            let state = world.resource::<HumanoidRigState>();
+            let state = test_model_rig(&world);
             assert!(state.rig.is_none(), "rig should be None for generic model");
             assert_eq!(state.revision, 1, "revision should be 1 after first sync");
         }
 
         sync_humanoid_rig(&mut world, &assets);
         {
-            let state = world.resource::<HumanoidRigState>();
+            let state = test_model_rig(&world);
             assert!(
                 state.rig.is_none(),
                 "rig should still be None after second sync"
@@ -511,11 +611,41 @@ pub(crate) fn test_humanoid_world(fbx_path: &Path) -> (World, AssetStorage) {
     });
 
     let mut world = World::new();
-    world.insert_resource(HumanoidRigState::default());
-    world.insert_resource(crate::ecs::resource::ModelState::default());
-    crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test(&mut world, &model_path);
+    let model_entity = crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test(
+        &mut world,
+        &model_path,
+    );
+    world.insert_component(
+        model_entity,
+        ImportedModel {
+            skeleton_ids: vec![0],
+            ..Default::default()
+        },
+    );
+    crate::ecs::systems::bone_entity_systems::spawn_skeleton_bones_for_test(
+        &mut world,
+        &assets,
+        model_entity,
+        &[0],
+    );
 
     (world, assets)
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_model_rig(world: &mut World, rig: Option<HumanoidRig>) {
+    let model_entity = find_active_model_entity(world).expect("the test world holds a model");
+    let mut model_rig = test_model_rig(world);
+    model_rig.rig = rig;
+    world.insert_component(model_entity, model_rig);
+}
+
+#[cfg(test)]
+pub(crate) fn test_model_rig(world: &World) -> ModelHumanoidRig {
+    find_active_model_entity(world)
+        .and_then(|model_entity| world.get_component::<ModelHumanoidRig>(model_entity))
+        .cloned()
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

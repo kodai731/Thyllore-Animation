@@ -16,7 +16,6 @@ pub struct AnimationUpdates {
     pub recolored_meshes: Vec<usize>,
     pub posed_skinned_meshes: Vec<PosedSkinnedMesh>,
     pub posed_node_meshes: Vec<PosedNodeMesh>,
-    pub displayed_skeleton: Option<SkeletonId>,
 }
 
 pub fn run_animation_phase_ecs(ctx: &mut FrameContext) -> AnimationUpdates {
@@ -48,7 +47,7 @@ pub fn run_animation_phase_ecs(ctx: &mut FrameContext) -> AnimationUpdates {
     );
 
     let t = Instant::now();
-    sync_material_textures(ctx.world, ctx.graphics);
+    sync_material_textures(ctx.world, ctx.assets, ctx.graphics);
     sub.insert(
         "sync_material_textures".to_string(),
         t.elapsed().as_secs_f32() * 1000.0,
@@ -129,7 +128,6 @@ pub fn run_animation_phase_ecs(ctx: &mut FrameContext) -> AnimationUpdates {
         recolored_meshes,
         posed_skinned_meshes: eval_result.posed_skinned_meshes,
         posed_node_meshes: eval_result.posed_node_meshes,
-        displayed_skeleton: eval_result.displayed_skeleton,
     }
 }
 

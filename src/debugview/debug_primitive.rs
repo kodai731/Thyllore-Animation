@@ -90,35 +90,17 @@ impl App {
     pub unsafe fn delete_entities(&mut self, entities: &[u64]) -> Result<()> {
         self.rrdevice.wait_idle()?;
 
-        for &entity in entities {
-            let mesh_ref = self
-                .data
-                .ecs_world
-                .get_component::<crate::ecs::world::MeshRef>(entity)
-                .cloned();
-
-            if let Some(mesh_ref) = mesh_ref {
-                let graphics_mesh_index = self
-                    .data
-                    .ecs_assets
-                    .get_mesh(mesh_ref.mesh_asset_id)
-                    .map(|m| m.graphics_mesh_index);
-
-                if let Some(idx) = graphics_mesh_index {
-                    if idx < self.data.graphics_resources.meshes.len() {
-                        self.data.graphics_resources.meshes[idx].render_to_gbuffer = false;
-                        self.data.graphics_resources.meshes[idx].destroy(&self.rrdevice);
-                    }
-                }
-            }
-
-            self.data.ecs_world.despawn(entity);
-        }
-
         let command_pool = self.resource::<CommandState>().pool.clone();
         let (mut gpu, world, assets) =
             self.data
                 .scene_parts(&self.instance, &self.rrdevice, &command_pool);
+
+        for &entity in entities {
+            crate::ecs::systems::model_load_systems::release_entity_contents(
+                entity, &mut gpu, world, assets,
+            )?;
+            world.despawn(entity);
+        }
         crate::ecs::systems::rebuild_scene_acceleration(&mut gpu, world, assets)?;
 
         log!("Deleted {} entities with GPU cleanup", entities.len());

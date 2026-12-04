@@ -1,5 +1,5 @@
 use super::*;
-use crate::ecs::systems::humanoid_rig_systems::sync_humanoid_rig;
+use crate::ecs::systems::humanoid_rig_systems::{find_active_skeleton_id, sync_humanoid_rig};
 use glam::{Mat4, UVec4};
 
 fn build_skin(influences: &[[(u32, f32); 4]]) -> SkinData {
@@ -86,26 +86,31 @@ fn removed_root_weight_is_dropped_and_the_rest_renormalized() {
 }
 
 #[test]
-fn restore_owned_components_removes_setups_the_snapshot_does_not_have() {
+fn restoring_a_snapshot_without_a_setup_removes_the_setup_of_the_owner_only() {
     let mut world = World::new();
-    let created_by_edit = world.spawn();
-    world.insert_component(created_by_edit, SpringBoneSetup::default());
-    world.insert_component(created_by_edit, WithSpringBone);
+    let owner = world.spawn();
+    let other_model = world.spawn();
+    for model in [owner, other_model] {
+        world.insert_component(model, SpringBoneSetup::default());
+        world.insert_component(model, WithSpringBone);
+    }
 
-    restore_owned_components::<SpringBoneSetup, WithSpringBone>(&mut world, Vec::new());
+    restore_owned_component::<SpringBoneSetup, WithSpringBone>(&mut world, owner, None);
 
-    assert!(!world.has_component::<SpringBoneSetup>(created_by_edit));
-    assert!(!world.has_component::<WithSpringBone>(created_by_edit));
+    assert!(!world.has_component::<SpringBoneSetup>(owner));
+    assert!(!world.has_component::<WithSpringBone>(owner));
+    assert!(world.has_component::<SpringBoneSetup>(other_model));
+    assert!(world.has_component::<WithSpringBone>(other_model));
 }
 
 #[test]
-fn restore_owned_components_reinserts_setups_the_snapshot_has() {
+fn restoring_a_snapshot_with_a_setup_gives_it_back_to_the_owner() {
     let mut world = World::new();
     let owner = world.spawn();
     let mut setup = SpringBoneSetup::default();
     setup.next_chain_id = 7;
 
-    restore_owned_components::<SpringBoneSetup, WithSpringBone>(&mut world, vec![(owner, setup)]);
+    restore_owned_component::<SpringBoneSetup, WithSpringBone>(&mut world, owner, Some(setup));
 
     assert_eq!(
         world
@@ -190,16 +195,14 @@ fn humanoid_mapping_follows_renumbered_bones_and_drops_removed_roles() {
     use thyllore_avatar_core::humanoid::HumanoidRole;
 
     let (_, remap, _) = remove_middle_of_three();
-    let mut world = World::new();
     let mut state = AvatarSetupState::default();
     state.mapping.by_role.insert(HumanoidRole::Hips, 0);
     state.mapping.by_role.insert(HumanoidRole::Spine, 1);
     state.mapping.by_role.insert(HumanoidRole::Head, 3);
-    world.insert_resource(state);
 
-    remap_humanoid_mapping(&mut world, &remap);
+    remap_humanoid_mapping(&mut state, &remap);
 
-    let mapping = &world.resource::<AvatarSetupState>().mapping;
+    let mapping = &state.mapping;
     assert_eq!(mapping.by_role.get(&HumanoidRole::Hips), Some(&0));
     assert_eq!(mapping.by_role.get(&HumanoidRole::Spine), None);
     assert_eq!(mapping.by_role.get(&HumanoidRole::Head), Some(&1));
@@ -255,11 +258,25 @@ fn skeleton_snapshot_carries_the_humanoid_mapping() {
     use crate::asset::SkeletonAsset;
     use thyllore_avatar_core::humanoid::HumanoidRole;
 
+    use crate::ecs::component::{SkeletonBoneTable, SkeletonBones};
+
     let mut world = World::new();
     world.insert_resource(ClipLibrary::new());
     let mut state = AvatarSetupState::default();
     state.mapping.by_role.insert(HumanoidRole::Head, 2);
-    world.insert_resource(state);
+    let owner = world.spawn();
+    let skeleton_root = world.spawn();
+    world.insert_component(owner, state);
+    world.insert_component(
+        owner,
+        SkeletonBones {
+            tables: vec![SkeletonBoneTable {
+                skeleton_id: 0,
+                root: skeleton_root,
+                entities: Vec::new(),
+            }],
+        },
+    );
     let mut assets = AssetStorage::new();
     assets.add_skeleton(SkeletonAsset {
         id: 0,
@@ -279,16 +296,13 @@ fn skeleton_snapshot_carries_the_humanoid_mapping() {
 fn humanoid_edit_world(fbx_path: &std::path::Path) -> (World, AssetStorage) {
     let (mut world, assets) =
         crate::ecs::systems::humanoid_rig_systems::test_humanoid_world(fbx_path);
-    world.insert_resource(AvatarSetupState::default());
     world.insert_resource(ClipLibrary::default());
-    world.insert_resource(FbxModelCache::empty());
     sync_humanoid_rig(&mut world, &assets);
     (world, assets)
 }
 
 fn rig_hips_height(world: &World) -> f32 {
-    world
-        .resource::<crate::ecs::resource::HumanoidRigState>()
+    crate::ecs::systems::humanoid_rig_systems::test_model_rig(&world)
         .rig
         .as_ref()
         .expect("test_humanoid builds a rig")
@@ -325,7 +339,7 @@ fn adding_a_bone_registers_it_in_the_rig_track_table() {
         crate::ecs::systems::humanoid_rig_systems::copy_test_humanoid_fixture(temp_dir.path());
     let (mut world, mut assets) = humanoid_edit_world(&fbx_path);
     let graphics = GraphicsResources::default();
-    let skeleton_id = avatar_skeleton_id(&assets).unwrap();
+    let skeleton_id = find_active_skeleton_id(&world).unwrap();
     let hips = assets
         .get_skeleton_by_skeleton_id(skeleton_id)
         .unwrap()
@@ -372,8 +386,6 @@ fn skeleton_edit_world(skeleton_ids: &[SkeletonId]) -> (World, AssetStorage) {
 
     let mut world = World::new();
     world.insert_resource(ClipLibrary::new());
-    world.insert_resource(AvatarSetupState::default());
-    world.insert_resource(FbxModelCache::empty());
     world.insert_resource(EditHistory::default());
     world.insert_resource(HierarchyState::default());
     world.insert_resource(AssetEditQueue::default());
@@ -830,11 +842,14 @@ fn name_tip_a_humanoid_role(world: &mut World) {
     let (fbx_path, _) =
         crate::ecs::systems::humanoid_rig_systems::copy_test_humanoid_fixture(temp_dir.path());
     let (humanoid_world, _) = humanoid_edit_world(&fbx_path);
-    let mut rig_state = humanoid_world.resource::<HumanoidRigState>().clone();
+    let mut rig_state =
+        crate::ecs::systems::humanoid_rig_systems::test_model_rig(&humanoid_world).clone();
     let rig = rig_state.rig.as_mut().expect("test_humanoid builds a rig");
     rig.mapping.by_role = [(HumanoidRole::Head, 2)].into_iter().collect();
 
-    world.insert_resource(rig_state);
+    let edited_model = crate::ecs::systems::find_skeleton_owner(world, EDITED_SKELETON)
+        .expect("the edited skeleton has an owner");
+    world.insert_component(edited_model, rig_state);
 }
 
 #[test]

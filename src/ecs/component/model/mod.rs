@@ -1,11 +1,23 @@
+mod avatar_setup;
+mod clip_request;
+mod expression_library;
 mod generated_glb;
+mod humanoid_rig;
+mod imported;
 mod load_mark;
+mod material_texture;
 mod morph_channel_catalog;
 mod morph_weights;
 mod source;
 
+pub use avatar_setup::*;
+pub use clip_request::*;
+pub use expression_library::*;
 pub use generated_glb::*;
+pub use humanoid_rig::*;
+pub use imported::*;
 pub use load_mark::*;
+pub use material_texture::*;
 pub use morph_channel_catalog::*;
 pub use morph_weights::*;
 pub use source::*;

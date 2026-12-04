@@ -9,7 +9,6 @@ use crate::ecs::systems::phases::{
 };
 use crate::ecs::systems::{PosedNodeMesh, PosedSkinnedMesh};
 use crate::ecs::FrameContext;
-use thyllore_anim_core::SkeletonId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FramePhase {
@@ -75,7 +74,6 @@ struct Carry {
     recolored_meshes: Vec<usize>,
     posed_skinned_meshes: Vec<PosedSkinnedMesh>,
     posed_node_meshes: Vec<PosedNodeMesh>,
-    displayed_skeleton: Option<SkeletonId>,
 }
 
 pub unsafe fn run_frame(ctx: &mut FrameContext) -> Result<()> {
@@ -132,10 +130,9 @@ unsafe fn run_update_phase(
             carry.recolored_meshes = animation_updates.recolored_meshes;
             carry.posed_skinned_meshes = animation_updates.posed_skinned_meshes;
             carry.posed_node_meshes = animation_updates.posed_node_meshes;
-            carry.displayed_skeleton = animation_updates.displayed_skeleton;
         }
         FramePhase::TransformPropagate => {
-            run_transform_propagate_phase(ctx, carry.displayed_skeleton.take());
+            run_transform_propagate_phase(ctx);
         }
         FramePhase::Skinning => {
             let inputs = SkinningInputs {

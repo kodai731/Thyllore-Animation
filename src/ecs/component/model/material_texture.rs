@@ -1,11 +1,9 @@
+/// The texture each material of the model entity that carries it is remapped to, and whether that is saved.
 #[derive(Clone, Debug, Default)]
 pub struct MaterialTextureState {
-    pub source_model_path: String,
     pub slots: Vec<MaterialTextureSlot>,
     pub save_state: MaterialTextureSaveState,
 }
-
-crate::startup_resource!(MaterialTextureState, Editor);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MaterialTextureSlot {

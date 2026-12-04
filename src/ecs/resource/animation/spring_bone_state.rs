@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+
+use crate::ecs::world::Entity;
 use thyllore_anim_core::spring_bone::SpringSimulation;
 use thyllore_anim_core::BoneId;
 
@@ -11,8 +14,8 @@ pub enum SpringBoneMode {
 
 #[derive(Clone, Debug, Default)]
 pub struct SpringBoneState {
-    pub simulation: SpringSimulation,
-    pub initialized: bool,
+    /// The running simulation of every model entity; a model without an entry starts from rest.
+    pub simulations: HashMap<Entity, SpringSimulation>,
     pub mode: SpringBoneMode,
     pub baked_clip_source_id: Option<u64>,
     pub baked_bone_ids: Vec<BoneId>,

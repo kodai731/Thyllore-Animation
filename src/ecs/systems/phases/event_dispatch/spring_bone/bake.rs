@@ -2,6 +2,8 @@ use super::event::SpringBoneEvent;
 use crate::asset::AssetStorage;
 use crate::ecs::component::ClipSchedule;
 use crate::ecs::resource::ClipLibrary;
+use crate::ecs::systems::find_active_skeleton;
+use crate::ecs::systems::model_load_systems::find_active_model_with;
 use crate::ecs::systems::spring_bone_systems::spring_space_for_entity;
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::spring_bone::SpringSpace;
@@ -58,18 +60,15 @@ pub(super) fn find_spring_bake_inputs(
     use crate::ecs::component::{ConstraintSet, SpringBoneSetup, WithSpringBone};
     use crate::ecs::resource::{BakedHumanoidClips, TimelineState};
 
-    let skeleton = match assets.skeletons.values().next() {
-        Some(skel_asset) => skel_asset.skeleton.clone(),
+    let skeleton = match find_active_skeleton(world, assets) {
+        Some(skeleton) => skeleton.clone(),
         None => {
             msg_warn!("Spring bone bake failed: no skeleton found");
             return None;
         }
     };
 
-    let spring_entity = world
-        .iter_components::<WithSpringBone>()
-        .next()
-        .map(|(entity, _)| entity);
+    let spring_entity = find_active_model_with::<WithSpringBone>(world);
 
     let Some(entity) = spring_entity else {
         msg_warn!("Spring bone bake failed: no WithSpringBone entity");
@@ -270,7 +269,7 @@ pub fn handle_spring_bone_discard(world: &mut World) {
     spring_state.baked_clip_source_id = None;
     spring_state.baked_bone_ids = Vec::new();
     spring_state.original_clip_source_id = None;
-    spring_state.initialized = false;
+    spring_state.simulations.clear();
     drop(spring_state);
 
     if let (Some(orig_id), Some(baked_source_id)) = (original_id, baked_id) {

@@ -1,4 +1,4 @@
-use crate::ecs::resource::{MaterialTextureSaveState, MaterialTextureState};
+use crate::ecs::component::{MaterialTextureSaveState, MaterialTextureState};
 use crate::ecs::systems::phases::event_dispatch::avatar_setup::AvatarSetupEvent;
 use crate::ecs::world::World;
 use crate::platform::ui::ui_rows::{ListRows, UiRow};

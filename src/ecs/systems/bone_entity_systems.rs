@@ -138,6 +138,16 @@ fn spawn_skeleton_bones(
     world.insert_component(owner, SkeletonBones { tables });
 }
 
+#[cfg(test)]
+pub(crate) fn spawn_skeleton_bones_for_test(
+    world: &mut World,
+    assets: &AssetStorage,
+    owner: Entity,
+    skeleton_ids: &[SkeletonId],
+) {
+    spawn_skeleton_bones(world, assets, owner, skeleton_ids);
+}
+
 fn warn_about_sheared_skeleton_roots(skeletons: &[Skeleton]) {
     for skeleton in skeletons {
         if has_shear(&skeleton.root_transform) {

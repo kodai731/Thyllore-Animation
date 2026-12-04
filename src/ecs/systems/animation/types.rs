@@ -28,7 +28,6 @@ pub struct AnimationEvalResult {
     pub skeleton_poses: Vec<EvaluatedSkeletonPose>,
     pub posed_skinned_meshes: Vec<PosedSkinnedMesh>,
     pub posed_node_meshes: Vec<PosedNodeMesh>,
-    pub displayed_skeleton: Option<SkeletonId>,
 }
 
 #[derive(Clone)]

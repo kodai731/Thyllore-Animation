@@ -35,9 +35,11 @@ pub(crate) fn collect_animated_entities(
         .get_resource::<SpringBoneState>()
         .map_or(false, |s| s.mode == SpringBoneMode::Baked);
     let should_log = is_baked
-        && world
-            .get_resource::<SpringBoneState>()
-            .map_or(false, |s| s.simulation.frame_count < 3);
+        && world.get_resource::<SpringBoneState>().map_or(false, |s| {
+            s.simulations
+                .values()
+                .all(|simulation| simulation.frame_count < 3)
+        });
 
     let solo_clip_id = world
         .get_resource::<TimelineState>()

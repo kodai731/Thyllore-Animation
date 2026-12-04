@@ -1,3 +1,4 @@
+use crate::ecs::systems::model_load_systems::find_active_model_with;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -39,7 +40,7 @@ pub(crate) fn constraint_section(
         return message_section("Constraints", true, "No animated entity".to_string());
     };
 
-    let bone_list: Rc<[(BoneId, String)]> = collect_bone_list(assets).into();
+    let bone_list: Rc<[(BoneId, String)]> = collect_bone_list(world, assets).into();
 
     let constraint_set = world.get_component::<ConstraintSet>(target_entity);
     let entries = match constraint_set {
@@ -99,7 +100,7 @@ fn commit_constraint_view(
 }
 
 fn find_animated_entity(world: &World) -> Option<Entity> {
-    world.component_entities::<Animator>().into_iter().next()
+    find_active_model_with::<Animator>(world)
 }
 
 pub(crate) fn section_rows(view: &ConstraintSectionView) -> Vec<UiRow<ConstraintSectionView>> {

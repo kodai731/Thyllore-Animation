@@ -185,9 +185,7 @@ mod tests {
 
     fn model_clip_with_three_keys() -> (TimelineState, ClipLibrary) {
         let (state, mut library) = clip_with_three_keys();
-        library
-            .model_clip_ids
-            .extend(state.current_clip_id.iter().copied());
+        library.adopt_model_clips_for_test(state.current_clip_id);
         (state, library)
     }
 

@@ -7,7 +7,7 @@ use super::entities::SceneEntity;
 use crate::hooks::scene::SceneValue;
 use thyllore_anim_core::editable::EditableAnimationClip;
 
-pub const SCENE_FORMAT_VERSION: u32 = 9;
+pub const SCENE_FORMAT_VERSION: u32 = 10;
 pub(super) const ANIMATIONS_DIR_NAME: &str = "animations";
 
 /// On-disk scene: the clip files, every registered resource and entity component keyed by its type key.

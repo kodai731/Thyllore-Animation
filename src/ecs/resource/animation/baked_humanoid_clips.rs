@@ -8,8 +8,9 @@ use thyllore_anim_core::editable::{EditableAnimationClip, SourceClipId};
 pub struct BakedHumanoidClips {
     pub by_key: HashMap<(SourceClipId, crate::ecs::world::Entity), BakedHumanoidClip>,
     pub failed: HashSet<(SourceClipId, crate::ecs::world::Entity)>,
-    pub rig_revision: u64,
-    pub inferred_warned_revision: Option<u64>,
+    /// The rig revision of each model entity its baked clips were built with.
+    pub rig_revisions: HashMap<crate::ecs::world::Entity, u64>,
+    pub inferred_warned_revisions: HashMap<crate::ecs::world::Entity, u64>,
     pub scan_requested: bool,
     pub last_view: Option<(Option<SourceClipId>, ClipPreview, u32)>,
 }

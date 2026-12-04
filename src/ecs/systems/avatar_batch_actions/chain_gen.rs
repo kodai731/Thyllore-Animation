@@ -1,4 +1,4 @@
-use crate::ecs::resource::AvatarSetupState;
+use crate::ecs::systems::avatar_setup_systems::find_active_avatar_setup;
 use crate::ecs::systems::batch_run_systems::BatchAction;
 use crate::ecs::systems::phases::event_dispatch::avatar_setup::AvatarSetupEvent;
 use crate::ecs::world::World;
@@ -109,10 +109,10 @@ impl BatchAction for SubmeshRoleAction {
         "submesh_role"
     }
     fn apply(&self, world: &mut World) {
-        let keys: Vec<SubmeshKey> = world
-            .resource::<AvatarSetupState>()
-            .submesh_roles
-            .keys()
+        let keys: Vec<SubmeshKey> = find_active_avatar_setup(world)
+            .map(|state| state.submesh_roles.keys())
+            .into_iter()
+            .flatten()
             .filter(|key| self.target.matches(key))
             .cloned()
             .collect();

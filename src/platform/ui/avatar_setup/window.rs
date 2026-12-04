@@ -1,4 +1,7 @@
-use crate::ecs::resource::{AvatarSetupState, MaterialTextureState};
+use crate::ecs::component::{AvatarSetupState, MaterialTextureState};
+use crate::ecs::resource::AvatarSetupWindowState;
+use crate::ecs::systems::find_active_avatar_setup;
+use crate::ecs::systems::model_load_systems::find_active_model_component;
 use crate::ecs::systems::phases::event_dispatch::avatar_setup::AvatarSetupEvent;
 use crate::ecs::world::World;
 use crate::platform::ui::form_window::{FormPlacement, FormWindow, TabsSection};
@@ -17,11 +20,14 @@ fn avatar_setup_form(
     _assets: &crate::asset::AssetStorage,
     _graphics: &GraphicsResources,
 ) -> Option<FormWindow> {
-    let state = world.resource::<AvatarSetupState>().clone();
-    if !state.is_open {
+    if !world.resource::<AvatarSetupWindowState>().is_open {
         return None;
     }
-    let material_view = MaterialView::from_state(&world.resource::<MaterialTextureState>());
+    let state = find_active_avatar_setup(world).cloned().unwrap_or_default();
+    let material_view = MaterialView::from_state(
+        find_active_model_component::<MaterialTextureState>(world)
+            .unwrap_or(&MaterialTextureState::default()),
+    );
     let tabs: Vec<(
         &'static str,
         Vec<Box<dyn crate::platform::ui::form_window::FormSection>>,
@@ -104,14 +110,16 @@ fn commit_stats(world: &World, shown: &StatsView, view: &StatsView) {
     }
 }
 
-fn commit_export(world: &World, _shown: &ExportView, view: &ExportView) {
-    if let Some(mut state) = world.get_resource_mut::<AvatarSetupState>() {
-        state.body_collider_fit = view.body_collider_fit.clone();
+fn commit_export(world: &World, shown: &ExportView, view: &ExportView) {
+    if view.body_collider_fit != shown.body_collider_fit {
+        world.send_command(AvatarSetupEvent::SetBodyColliderFit(
+            view.body_collider_fit.clone(),
+        ));
     }
 }
 
 fn close_avatar_setup(world: &World) {
-    if let Some(mut state) = world.get_resource_mut::<AvatarSetupState>() {
+    if let Some(mut state) = world.get_resource_mut::<AvatarSetupWindowState>() {
         state.is_open = false;
     }
 }
@@ -204,46 +212,43 @@ fn format_geometry_warning(warning: &GeometryWarning) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::resource::AvatarSetupState;
+    use crate::ecs::events::UiCommandQueue;
     use thyllore_anim_core::spring_bone::CapsuleFitParams;
     use thyllore_avatar_core::vrchat::Platform;
+
+    fn sent_command_count(world: &World) -> usize {
+        world.resource_mut::<UiCommandQueue>().drain().count()
+    }
 
     #[test]
     fn test_commit_export_no_change() {
         let mut world = World::new();
-        world.insert_resource(AvatarSetupState::default());
-        let fit = world
-            .resource::<AvatarSetupState>()
-            .body_collider_fit
-            .clone();
-
+        world.insert_resource(UiCommandQueue::default());
         let view = ExportView {
-            body_collider_fit: fit.clone(),
+            body_collider_fit: CapsuleFitParams::default(),
         };
+
         commit_export(&world, &view, &view);
 
-        assert_eq!(world.resource::<AvatarSetupState>().body_collider_fit, fit);
+        assert_eq!(sent_command_count(&world), 0);
     }
 
     #[test]
     fn test_commit_export_change() {
         let mut world = World::new();
-        world.insert_resource(AvatarSetupState::default());
-
+        world.insert_resource(UiCommandQueue::default());
         let shown = ExportView {
             body_collider_fit: Default::default(),
         };
         let mut changed = CapsuleFitParams::default();
         changed.min_vertex_count += 1;
         let view = ExportView {
-            body_collider_fit: changed.clone(),
+            body_collider_fit: changed,
         };
+
         commit_export(&world, &shown, &view);
 
-        assert_eq!(
-            world.resource::<AvatarSetupState>().body_collider_fit,
-            changed
-        );
+        assert_eq!(sent_command_count(&world), 1);
     }
 
     #[test]
@@ -276,13 +281,11 @@ mod tests {
     #[test]
     fn test_close_avatar_setup() {
         let mut world = World::new();
-        let mut state = AvatarSetupState::default();
-        state.is_open = true;
-        world.insert_resource(state);
+        world.insert_resource(AvatarSetupWindowState { is_open: true });
 
         close_avatar_setup(&world);
 
-        assert!(!world.resource::<AvatarSetupState>().is_open);
+        assert!(!world.resource::<AvatarSetupWindowState>().is_open);
     }
 
     #[test]

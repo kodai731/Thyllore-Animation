@@ -115,6 +115,16 @@ impl MaterialManager {
         self.materials.get(&id)
     }
 
+    /// The caller guarantees the device is idle: the set goes back to the allocator for reuse.
+    pub unsafe fn remove_material(&mut self, rrdevice: &RRDevice, id: MaterialId) {
+        let Some(mut material) = self.materials.remove(&id) else {
+            return;
+        };
+
+        material.uniform_buffer.destroy(&rrdevice.device());
+        self.layout.release_set(rrdevice, material.descriptor_set);
+    }
+
     /// The caller guarantees the device is idle: the sets go back to the allocator for reuse.
     pub unsafe fn clear_materials(&mut self, rrdevice: &RRDevice) {
         for material in self.materials.values_mut() {

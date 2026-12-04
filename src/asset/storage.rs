@@ -68,6 +68,7 @@ pub struct AssetStorage {
     pub animation_clips: HashMap<AssetId, AnimationClipAsset>,
     pub nodes: HashMap<AssetId, NodeAsset>,
     next_id: AssetId,
+    next_skeleton_id: SkeletonId,
 }
 
 impl AssetStorage {
@@ -79,12 +80,20 @@ impl AssetStorage {
             animation_clips: HashMap::new(),
             nodes: HashMap::new(),
             next_id: 1,
+            next_skeleton_id: 0,
         }
     }
 
     pub fn allocate_id(&mut self) -> AssetId {
         let id = self.next_id;
         self.next_id += 1;
+        id
+    }
+
+    /// Unique among every skeleton this storage ever held, so two loaded models never share an id.
+    pub fn allocate_skeleton_id(&mut self) -> SkeletonId {
+        let id = self.next_skeleton_id;
+        self.next_skeleton_id += 1;
         id
     }
 

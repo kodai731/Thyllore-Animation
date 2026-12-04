@@ -1,3 +1,5 @@
+use crate::ecs::systems::find_model_skeleton;
+use crate::ecs::systems::model_load_systems::find_active_model_with;
 use glam::Vec3;
 
 use crate::asset::AssetStorage;
@@ -10,22 +12,16 @@ use thyllore_anim_core::{
 };
 
 pub fn create_test_constraints(world: &mut World, assets: &AssetStorage) {
-    let entities = world.component_entities::<Animator>();
-    if entities.is_empty() {
+    let Some(model_entity) = find_active_model_with::<Animator>(world) else {
         log!("No animated entity found for test constraints");
         return;
-    }
-
-    let skeleton = match assets.skeletons.values().next() {
-        Some(asset) => &asset.skeleton,
-        None => {
-            log!("No skeleton found in AssetStorage");
-            return;
-        }
+    };
+    let Some(skeleton) = find_model_skeleton(world, assets, model_entity) else {
+        log!("No skeleton found in AssetStorage");
+        return;
     };
 
-    let first_entity = entities[0];
-    create_constraints_for_entity(world, skeleton, first_entity);
+    create_constraints_for_entity(world, skeleton, model_entity);
 
     if world.contains_resource::<ConstraintGizmoData>() {
         let mut cg = world.resource_mut::<ConstraintGizmoData>();

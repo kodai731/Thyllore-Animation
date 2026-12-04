@@ -8,11 +8,12 @@ use thyllore_avatar_core::vrchat::Platform;
 use crate::asset::AssetStorage;
 use crate::ecs::events::{send_dialog_request, DialogRequest, UiCommand};
 use crate::ecs::resource::OutputQueue;
+use crate::ecs::systems::model_load_systems::find_active_model_entity;
 use crate::ecs::systems::{
     compute_hidden_triangles, export_unity_avatar, fit_body_colliders, open_avatar_setup,
     rebuild_humanoid_rig, save_humanoid_mapping, save_material_textures, select_submesh_entity,
-    set_avatar_rank_platform, set_chain_gen_settings, set_humanoid_role, set_material_texture,
-    set_submesh_attachment, set_submesh_role, use_existing_bones_as_springs,
+    set_avatar_rank_platform, set_body_collider_fit, set_chain_gen_settings, set_humanoid_role,
+    set_material_texture, set_submesh_attachment, set_submesh_role, use_existing_bones_as_springs,
 };
 use crate::ecs::world::World;
 use thyllore_anim_core::BoneId;
@@ -28,6 +29,7 @@ pub enum AvatarSetupEvent {
     },
     SaveHumanoidMapping,
     SetAvatarRankPlatform(Platform),
+    SetBodyColliderFit(CapsuleFitParams),
     ExportUnityAvatar,
     UseExistingBonesAsSprings {
         root: BoneId,
@@ -79,10 +81,15 @@ impl UiCommand for AvatarSetupEvent {
             }
             AvatarSetupEvent::SaveHumanoidMapping => {
                 save_humanoid_mapping(world);
-                rebuild_humanoid_rig(world, assets);
+                if let Some(model_entity) = find_active_model_entity(world) {
+                    rebuild_humanoid_rig(world, assets, model_entity);
+                }
             }
             AvatarSetupEvent::SetAvatarRankPlatform(platform) => {
                 set_avatar_rank_platform(world, platform)
+            }
+            AvatarSetupEvent::SetBodyColliderFit(body_collider_fit) => {
+                set_body_collider_fit(world, body_collider_fit)
             }
             AvatarSetupEvent::ExportUnityAvatar => export_unity_avatar(world, assets, graphics),
             AvatarSetupEvent::UseExistingBonesAsSprings { root, min_joints } => {

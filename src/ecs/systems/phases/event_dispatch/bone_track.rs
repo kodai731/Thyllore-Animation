@@ -1,7 +1,8 @@
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
-use crate::ecs::resource::{ClipLibrary, HumanoidRigState, TimelineState};
-use crate::ecs::systems::avatar_setup_systems::find_first_skeleton;
+use crate::ecs::resource::{ClipLibrary, TimelineState};
+use crate::ecs::systems::find_active_model_rig;
+use crate::ecs::systems::find_active_skeleton;
 use crate::ecs::world::World;
 use thyllore_anim_core::BoneId;
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -37,12 +38,11 @@ impl UiCommand for EnsureBoneTrack {
 }
 
 fn resolve_track_name(world: &World, assets: &AssetStorage, bone_id: BoneId) -> Option<String> {
-    let rig_track_name = world
-        .get_resource::<HumanoidRigState>()
-        .and_then(|state| state.rig.as_ref()?.track_names.get(&bone_id).cloned());
+    let rig_track_name =
+        find_active_model_rig(world).and_then(|rig| rig.track_names.get(&bone_id).cloned());
 
     rig_track_name.or_else(|| {
-        find_first_skeleton(assets)?
+        find_active_skeleton(world, assets)?
             .bones
             .get(bone_id as usize)
             .map(|bone| bone.name.clone())
@@ -54,6 +54,7 @@ mod tests {
     use super::*;
     use thyllore_avatar_core::humanoid::HumanoidRole;
 
+    use crate::ecs::systems::avatar_setup_systems::find_first_skeleton;
     use crate::ecs::systems::humanoid_rig_systems::{
         build_humanoid_rig, copy_test_humanoid_fixture, test_humanoid_world,
     };
@@ -69,7 +70,7 @@ mod tests {
             .clone();
         let rig = build_humanoid_rig(&fbx_path, &skeleton, None).expect("fixture is humanoid");
         let head_bone_id = rig.mapping.by_role[&HumanoidRole::Head] as BoneId;
-        world.resource_mut::<HumanoidRigState>().rig = Some(rig);
+        crate::ecs::systems::humanoid_rig_systems::set_test_model_rig(&mut world, Some(rig));
 
         let clip_id: SourceClipId = 1;
         let mut clip_library = ClipLibrary::new();

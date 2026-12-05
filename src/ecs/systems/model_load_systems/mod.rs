@@ -18,7 +18,8 @@ pub(crate) use source::spawn_loaded_model_for_test;
 pub use source::{
     confirm_model_load_request, find_active_model_component, find_active_model_component_mut,
     find_active_model_entity, find_active_model_file, find_active_model_nodes,
-    find_active_model_with, has_model_glb, is_active_model_gltf, is_model_load_pending,
-    loaded_model_entities, model_mesh_assets, model_mesh_indices, model_sidecar_base,
-    read_active_gltf_model, read_model_glb, request_model_reload, spawn_model_source,
+    find_active_model_with, find_model_entity_holding, has_model_glb, is_active_model_gltf,
+    is_model_load_pending, loaded_model_entities, model_mesh_assets, model_mesh_indices,
+    model_sidecar_base, read_active_gltf_model, read_model_glb, request_model_reload,
+    spawn_model_source,
 };

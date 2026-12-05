@@ -9,8 +9,8 @@ use crate::asset::AssetStorage;
 use crate::ecs::component::{ModelExpressionLibrary, MorphWeights};
 use crate::ecs::systems::find_model_path;
 use crate::ecs::systems::model_load_systems::{
-    find_active_model_component, find_active_model_entity, loaded_model_entities,
-    model_sidecar_base,
+    find_active_model_component, find_active_model_entity, find_model_entity_holding,
+    loaded_model_entities, model_sidecar_base,
 };
 use crate::ecs::systems::morph_weight_systems::for_each_morph_sibling;
 use crate::ecs::world::{Entity, World};
@@ -39,6 +39,14 @@ fn find_active_expression_library_mut(world: &mut World) -> Option<&mut Expressi
         .map(|model_library| &mut model_library.library)
 }
 
+fn find_expression_library_of(world: &World, entity: Entity) -> Option<&ExpressionLibrary> {
+    let model_entity = find_model_entity_holding(world, entity)?;
+
+    world
+        .get_component::<ModelExpressionLibrary>(model_entity)
+        .map(|model_library| &model_library.library)
+}
+
 fn load_expression_library_or_templates(model_path: &Path) -> ExpressionLibrary {
     let library_path = expression_library_path(model_path);
     if !library_path.exists() {
@@ -64,13 +72,12 @@ pub fn apply_expression_preset(
     preset_index: usize,
     morph: &MeshMorph,
 ) {
-    let Some(application) =
-        find_active_model_component::<ModelExpressionLibrary>(world).and_then(|state| {
-            state.library.presets.get(preset_index).map(|preset| {
-                apply_preset(preset, &morph.channel_names(), &morph.default_weights())
-            })
-        })
-    else {
+    let Some(application) = find_expression_library_of(world, entity).and_then(|library| {
+        library
+            .presets
+            .get(preset_index)
+            .map(|preset| apply_preset(preset, &morph.channel_names(), &morph.default_weights()))
+    }) else {
         return;
     };
 
@@ -120,7 +127,10 @@ pub fn capture_expression_preset(
     }
 
     let preset = capture_preset(name, channel_names, &weights);
-    let Some(library) = find_active_expression_library_mut(world) else {
+    let Some(library) = find_model_entity_holding(world, entity)
+        .and_then(|model_entity| world.get_component_mut::<ModelExpressionLibrary>(model_entity))
+        .map(|model_library| &mut model_library.library)
+    else {
         return;
     };
     let presets = &mut library.presets;
@@ -178,4 +188,50 @@ pub fn apply_expression_preset_on_siblings(
     for_each_morph_sibling(world, assets, graphics, entity, |world, sibling, morph| {
         apply_expression_preset(world, sibling, preset_index, morph);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ecs::resource::HierarchyState;
+    use crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test;
+
+    fn spawn_model_with_morph_mesh(world: &mut World, model_file: &str) -> (Entity, Entity) {
+        let model_entity = spawn_loaded_model_for_test(world, model_file);
+        world.insert_component(model_entity, ModelExpressionLibrary::default());
+        let morph_mesh = world
+            .entity()
+            .with_name("face")
+            .with_parent(model_entity)
+            .build();
+        world.insert_component(morph_mesh, MorphWeights { weights: vec![1.0] });
+
+        (model_entity, morph_mesh)
+    }
+
+    fn preset_names(world: &World, model_entity: Entity) -> Vec<String> {
+        world
+            .get_component::<ModelExpressionLibrary>(model_entity)
+            .map(|model_library| &model_library.library.presets)
+            .into_iter()
+            .flatten()
+            .map(|preset| preset.name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_captured_preset_goes_to_the_model_the_mesh_belongs_to() {
+        let mut world = World::new();
+        let (first_model, _) = spawn_model_with_morph_mesh(&mut world, "first.fbx");
+        let (second_model, second_mesh) = spawn_model_with_morph_mesh(&mut world, "second.fbx");
+        world.insert_resource(HierarchyState {
+            selected_entity: Some(first_model),
+            ..Default::default()
+        });
+
+        capture_expression_preset(&mut world, second_mesh, "smile", &["Smile".to_string()]);
+
+        assert!(preset_names(&world, first_model).is_empty());
+        assert_eq!(preset_names(&world, second_model), ["smile"]);
+    }
 }

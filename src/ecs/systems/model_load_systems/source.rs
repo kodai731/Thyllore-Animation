@@ -108,6 +108,10 @@ pub fn find_active_model_entity(world: &World) -> Option<Entity> {
     })
 }
 
+pub fn find_model_entity_holding(world: &World, entity: Entity) -> Option<Entity> {
+    find_model_holding(world, &loaded_model_entities(world), entity)
+}
+
 fn find_model_holding(world: &World, models: &[Entity], entity: Entity) -> Option<Entity> {
     let mut ancestor = Some(entity);
     while let Some(current) = ancestor {

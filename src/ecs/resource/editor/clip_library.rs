@@ -5,12 +5,15 @@ use crate::ecs::world::Entity;
 use thyllore_anim_core::editable::{EditableAnimationClip, SourceClip, SourceClipId};
 
 /// One load of a model entity; the clips it brought are that model's until the entity loads again or leaves.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct ModelLoadSerial(u64);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModelLoad {
+    owner: Entity,
+    serial: u64,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipOrigin {
-    Model(ModelLoadSerial),
+    Model(ModelLoad),
     User,
 }
 
@@ -33,9 +36,9 @@ pub struct ClipLibrary {
     pub dirty_sources: HashSet<SourceClipId>,
     pub next_source_id: SourceClipId,
     pub source_to_asset_id: HashMap<SourceClipId, AssetId>,
-    model_clip_loads: HashMap<SourceClipId, ModelLoadSerial>,
-    model_load_owners: HashMap<ModelLoadSerial, Entity>,
-    last_model_load: ModelLoadSerial,
+    model_clip_loads: HashMap<SourceClipId, ModelLoad>,
+    live_model_loads: HashMap<Entity, ModelLoad>,
+    last_model_load_serial: u64,
     released_asset_ids: Vec<AssetId>,
 }
 
@@ -47,8 +50,8 @@ impl ClipLibrary {
             next_source_id: 1,
             source_to_asset_id: HashMap::new(),
             model_clip_loads: HashMap::new(),
-            model_load_owners: HashMap::new(),
-            last_model_load: ModelLoadSerial::default(),
+            live_model_loads: HashMap::new(),
+            last_model_load_serial: 0,
             released_asset_ids: Vec::new(),
         }
     }
@@ -63,41 +66,48 @@ impl ClipLibrary {
         self.source_to_asset_id.clear();
     }
 
-    /// Starts a load of `owner`; the clips it brings are adopted with the returned serial.
-    pub fn begin_model_load(&mut self, owner: Entity) -> ModelLoadSerial {
-        self.last_model_load.0 += 1;
-        self.model_load_owners.insert(self.last_model_load, owner);
-        self.last_model_load
+    /// Starts the one live load of `owner`; the clips it brings are adopted with the returned load.
+    pub fn begin_model_load(&mut self, owner: Entity) -> ModelLoad {
+        self.last_model_load_serial += 1;
+        let load = ModelLoad {
+            owner,
+            serial: self.last_model_load_serial,
+        };
+
+        let unreleased_load = self.live_model_loads.insert(owner, load);
+        debug_assert!(
+            unreleased_load.is_none(),
+            "model entity {owner} loads again before its clips were released"
+        );
+        load
     }
 
-    pub fn adopt_model_clip(&mut self, id: SourceClipId, load: ModelLoadSerial) {
+    pub fn adopt_model_clip(&mut self, id: SourceClipId, load: ModelLoad) {
         self.model_clip_loads.insert(id, load);
+    }
+
+    fn is_live_load(&self, load: ModelLoad) -> bool {
+        self.live_model_loads.get(&load.owner) == Some(&load)
     }
 
     /// Makes the clip one of `owner`'s model clips, as if the load that gave the model its meshes brought it.
     pub fn adopt_clip_of_model(&mut self, id: SourceClipId, owner: Entity) {
-        let live_load = self
-            .model_load_owners
-            .iter()
-            .find(|(_, load_owner)| **load_owner == owner)
-            .map(|(load, _)| *load);
-        let load = match live_load {
-            Some(load) => load,
+        let load = match self.live_model_loads.get(&owner) {
+            Some(live_load) => *live_load,
             None => self.begin_model_load(owner),
         };
 
         self.model_clip_loads.insert(id, load);
     }
 
-    /// Removes the clips `owner`'s file brought and ends its loads; a clip the user edited stays.
+    /// Removes the clips `owner`'s file brought and ends its load; a clip the user edited stays.
     pub fn release_model_clips(&mut self, owner: Entity) -> Vec<SourceClipId> {
-        self.model_load_owners
-            .retain(|_, load_owner| *load_owner != owner);
+        self.live_model_loads.remove(&owner);
 
         let released_ids: Vec<SourceClipId> = self
             .model_clip_loads
             .iter()
-            .filter(|(_, load)| !self.model_load_owners.contains_key(load))
+            .filter(|(_, load)| load.owner == owner)
             .map(|(id, _)| *id)
             .collect();
         for id in &released_ids {
@@ -119,9 +129,9 @@ impl ClipLibrary {
 
     /// The model entity whose file brought the clip, while the clip is still what the file brought.
     pub fn model_clip_owner(&self, id: SourceClipId) -> Option<Entity> {
-        let load = self.model_clip_loads.get(&id)?;
+        let load = *self.model_clip_loads.get(&id)?;
 
-        self.model_load_owners.get(load).copied()
+        self.is_live_load(load).then_some(load.owner)
     }
 
     /// A loaded clip the model did not bring stays selected across a model load.
@@ -205,7 +215,7 @@ impl ClipLibrary {
         }
 
         match origin {
-            ClipOrigin::Model(load) if self.model_load_owners.contains_key(&load) => {
+            ClipOrigin::Model(load) if self.is_live_load(load) => {
                 self.model_clip_loads.insert(id, load);
             }
             ClipOrigin::Model(_) | ClipOrigin::User => {
@@ -300,7 +310,10 @@ mod tests {
 
         let removed = library.remove(CLIP_ID).expect("removed clip");
 
-        assert_eq!(removed.origin, ClipOrigin::Model(library.last_model_load));
+        assert_eq!(
+            removed.origin,
+            ClipOrigin::Model(library.live_model_loads[&MODEL])
+        );
         assert!(library.get(CLIP_ID).is_none());
         assert!(!library.is_model_clip(CLIP_ID));
         assert!(!library.is_dirty(CLIP_ID));
@@ -359,6 +372,16 @@ mod tests {
         library.restore(CLIP_ID, removed);
 
         assert_eq!(library.origin(CLIP_ID), ClipOrigin::User);
+    }
+
+    #[test]
+    fn a_clip_adopted_for_a_loaded_model_joins_the_load_of_its_file_clips() {
+        let mut library = library_with_model_clip();
+        let adopted_clip_id = CLIP_ID + 1;
+
+        library.adopt_clip_of_model(adopted_clip_id, MODEL);
+
+        assert_eq!(library.origin(adopted_clip_id), library.origin(CLIP_ID));
     }
 
     #[test]

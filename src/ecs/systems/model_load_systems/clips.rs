@@ -2,7 +2,7 @@ use std::path::Path;
 
 use crate::asset::{AssetStorage, SkeletonAsset};
 use crate::ecs::component::ModelClipRequest;
-use crate::ecs::resource::{BatchRun, ClipLibrary, ModelLoadSerial, TimelineState};
+use crate::ecs::resource::{BatchRun, ClipLibrary, ModelLoad, TimelineState};
 use crate::ecs::systems::{
     build_humanoid_rig, convert_clip_to_standard_space, timeline_apply_fit_zoom,
     vrm_humanoid_to_mapping,
@@ -66,7 +66,7 @@ pub(super) fn register_loaded_clips(
 struct BroughtClips<'a> {
     model_file: &'a Path,
     load_result: &'a ModelLoadResult,
-    model_load: ModelLoadSerial,
+    model_load: ModelLoad,
     requested_clip_name: Option<&'a str>,
 }
 

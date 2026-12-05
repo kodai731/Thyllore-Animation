@@ -279,7 +279,7 @@ fn collect_gizmo_render_data(
 
     if ctx.world.contains_resource::<BoneGizmoData>() {
         let bone_gizmo = ctx.world.resource::<BoneGizmoData>();
-        if bone_gizmo.visible {
+        if bone_gizmo.shows_skeleton() {
             render_data_vec.extend(bone_gizmo_render_data(&bone_gizmo, frame_slot));
         }
     }

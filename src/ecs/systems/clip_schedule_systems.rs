@@ -172,6 +172,21 @@ pub fn clip_schedule_effective_weight(schedule: &ClipSchedule, instance_id: Clip
         None => inst_weight,
     }
 }
+
+/// The entity that plays a clip; the lowest id when several schedule it, so the answer does not depend on order.
+pub fn find_clip_scheduler(world: &World, clip_id: SourceClipId) -> Option<Entity> {
+    world
+        .iter_components::<ClipSchedule>()
+        .filter(|(_, schedule)| {
+            schedule
+                .instances
+                .iter()
+                .any(|instance| instance.source_id == clip_id)
+        })
+        .map(|(entity, _)| entity)
+        .min()
+}
+
 pub fn find_preview_owner(world: &World) -> Option<Entity> {
     if let Some(selected) = world.resource::<HierarchyState>().selected_entity {
         return find_clip_schedule_owner(world, selected);

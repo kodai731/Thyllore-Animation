@@ -4,6 +4,7 @@ use crate::ecs::component::ClipSchedule;
 use crate::ecs::resource::{ClipRevision, RemovedClip, RemovedPose, SkeletonSnapshot};
 use crate::ecs::world::Entity;
 use thyllore_anim_core::editable::{EditableAnimationClip, SourceClip, SourceClipId};
+use thyllore_anim_core::SkeletonId;
 use thyllore_model_core::BoneRemap;
 
 /// What deleting a clip changed besides the library, so an undo puts all of it back.
@@ -182,6 +183,24 @@ impl EditHistory {
             after: EditCommandAfter::Skeleton(after),
         };
         self.push_entry(entry);
+    }
+
+    /// A skeleton that left the scene cannot take a snapshot back, so its entries leave with it.
+    pub fn forget_skeletons(&mut self, released_skeleton_ids: &[SkeletonId]) {
+        let names_released_skeleton = |entry: &EditEntry| match &entry.command {
+            EditCommand::SkeletonModified { before, .. } => {
+                released_skeleton_ids.contains(&before.skeleton_id)
+            }
+            EditCommand::ClipModified { .. }
+            | EditCommand::ScheduleModified { .. }
+            | EditCommand::ClipAdded { .. }
+            | EditCommand::ClipRemoved { .. }
+            | EditCommand::ModelScaled { .. } => false,
+        };
+
+        for stack in [&mut self.undo_stack, &mut self.redo_stack] {
+            stack.retain(|entry| !names_released_skeleton(entry));
+        }
     }
 
     pub fn push_model_scale(
@@ -417,5 +436,51 @@ mod tests {
                 "Remove bone"
             ]
         );
+    }
+
+    fn make_skeleton_snapshot(skeleton_id: SkeletonId) -> SkeletonSnapshot {
+        SkeletonSnapshot {
+            skeleton_id,
+            skeleton: thyllore_anim_core::Skeleton::new("s"),
+            skins: Vec::new(),
+            spring_setup: None,
+            constraint_set: None,
+            clip_tracks: Vec::new(),
+            humanoid_mapping: Default::default(),
+        }
+    }
+
+    fn push_bone_edit(history: &mut EditHistory, skeleton_id: SkeletonId) {
+        history.push_skeleton_edit(
+            make_skeleton_snapshot(skeleton_id),
+            make_skeleton_snapshot(skeleton_id),
+            BoneRemap::identity(0),
+            "Add bone",
+        );
+    }
+
+    #[test]
+    fn released_skeleton_takes_its_entries_out_of_both_stacks() {
+        let mut history = EditHistory::default();
+        push_bone_edit(&mut history, 0);
+        history.push_clip_edit(
+            1,
+            make_dummy_revision("before"),
+            make_dummy_clip("after"),
+            "Move keyframe",
+        );
+        push_bone_edit(&mut history, 1);
+        push_bone_edit(&mut history, 0);
+        let undone = history.pop_undo().expect("the last bone edit");
+        history.push_to_redo(undone);
+
+        history.forget_skeletons(&[0]);
+
+        assert!(!history.can_redo());
+        assert_eq!(history.undo_description(), Some("Add bone"));
+        history.pop_undo();
+        assert_eq!(history.undo_description(), Some("Move keyframe"));
+        history.pop_undo();
+        assert!(!history.can_undo());
     }
 }

@@ -44,13 +44,8 @@ fn sync_displayed_skeleton(world: &mut crate::ecs::world::World) {
     let displayed_skeleton = world.resource::<BoneGizmoData>().cached_skeleton_id;
 
     match (active_skeleton, displayed_skeleton) {
-        (Some(_), Some(_)) => {
+        (Some(_), _) => {
             world.resource_mut::<BoneGizmoData>().cached_skeleton_id = active_skeleton;
-        }
-        (Some(_), None) => {
-            let mut bone_gizmo = world.resource_mut::<BoneGizmoData>();
-            bone_gizmo.cached_skeleton_id = active_skeleton;
-            bone_gizmo.visible = true;
         }
         (None, Some(_)) => skeleton_gizmos_clear(world),
         (None, None) => {}
@@ -131,8 +126,39 @@ mod tests {
         sync_displayed_skeleton(&mut world);
 
         let bone_gizmo = world.resource::<BoneGizmoData>();
-        assert!(!bone_gizmo.visible);
+        assert!(!bone_gizmo.shows_skeleton());
         assert!(bone_gizmo.cached_skeleton_id.is_none());
+    }
+
+    #[test]
+    fn hidden_bone_gizmo_stays_hidden_when_a_model_becomes_the_one_being_edited() {
+        let mut world = world_showing_skeleton(1);
+        world.resource_mut::<BoneGizmoData>().visible = false;
+        spawn_model_with_skeleton(&mut world, 4);
+        let selected_model = spawn_model_with_skeleton(&mut world, 7);
+        world.insert_resource(HierarchyState::default());
+
+        sync_displayed_skeleton(&mut world);
+        world.resource_mut::<HierarchyState>().selected_entity = Some(selected_model);
+        sync_displayed_skeleton(&mut world);
+
+        let bone_gizmo = world.resource::<BoneGizmoData>();
+        assert_eq!(bone_gizmo.cached_skeleton_id, Some(7));
+        assert!(!bone_gizmo.visible);
+    }
+
+    #[test]
+    fn shown_bone_gizmo_comes_back_with_the_model_being_edited() {
+        let mut world = world_showing_skeleton(1);
+        spawn_model_with_skeleton(&mut world, 4);
+        let selected_model = spawn_model_with_skeleton(&mut world, 7);
+        world.insert_resource(HierarchyState::default());
+
+        sync_displayed_skeleton(&mut world);
+        world.resource_mut::<HierarchyState>().selected_entity = Some(selected_model);
+        sync_displayed_skeleton(&mut world);
+
+        assert!(world.resource::<BoneGizmoData>().shows_skeleton());
     }
 
     #[test]

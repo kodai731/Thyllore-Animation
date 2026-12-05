@@ -6,7 +6,8 @@ use crate::ecs::component::{
     ModelHumanoidRig, SkeletonBones, SpringBoneSetup, WithSpringBone,
 };
 use crate::ecs::resource::{
-    BakedHumanoidClips, ClipLibrary, HierarchyState, PoseApplyCache, SpringBoneState, TimelineState,
+    BakedHumanoidClips, ClipLibrary, EditHistory, HierarchyState, PoseApplyCache, SpringBoneState,
+    TimelineState,
 };
 use crate::ecs::world::{Animator, Children, Entity, MeshRef, World};
 use crate::ecs::GpuSceneContext;
@@ -124,6 +125,9 @@ fn release_skeletons(model_entity: Entity, world: &World, assets: &mut AssetStor
     assets
         .skeletons
         .retain(|_, skeleton_asset| !imported.skeleton_ids.contains(&skeleton_asset.skeleton_id));
+    if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
+        edit_history.forget_skeletons(&imported.skeleton_ids);
+    }
 }
 
 /// The clips the file brought leave with the model; a schedule keeps only what is still in the library.

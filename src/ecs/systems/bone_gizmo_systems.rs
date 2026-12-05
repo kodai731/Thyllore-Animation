@@ -1618,6 +1618,9 @@ pub fn bone_gizmo_reset_for_loaded_model(
     bone_gizmo.wire_mesh.vertices.clear();
     bone_gizmo.wire_mesh.indices.clear();
 
+    if !loaded.load_result.skeletons.is_empty() {
+        bone_gizmo.visible = true;
+    }
     bone_gizmo.mesh_scale = bone_gizmo_mesh_scale(loaded.load_result);
 }
 
@@ -1632,7 +1635,6 @@ pub fn displayed_bone_world_transforms(world: &World) -> Vec<Mat4> {
 pub fn skeleton_gizmos_clear(world: &mut World) {
     {
         let mut bone_gizmo = world.resource_mut::<BoneGizmoData>();
-        bone_gizmo.visible = false;
         bone_gizmo.cached_skeleton_id = None;
         bone_gizmo.stick_mesh.vertices.clear();
         bone_gizmo.stick_mesh.indices.clear();

@@ -12,11 +12,14 @@ use thyllore_model_core::{
 use crate::asset::AssetStorage;
 use crate::ecs::component::{ConstraintSet, ImportedFbx, ImportedModel, SpringBoneSetup};
 use crate::ecs::resource::ClipLibrary;
-use crate::ecs::systems::humanoid_rig_systems::find_active_model_rig;
+use crate::ecs::systems::find_clip_scheduler;
+use crate::ecs::systems::humanoid_rig_systems::find_model_rig;
+use crate::ecs::systems::model_load_systems::find_active_model_entity;
 use crate::ecs::systems::refresh_after_skeleton_edit;
 use crate::ecs::systems::request_bake_scan;
 use crate::ecs::systems::scale_pending_bone_edit_translations;
 use crate::ecs::world::{Entity, MeshRef, Parent, Transform, World};
+use thyllore_anim_core::editable::SourceClipId;
 use thyllore_anim_core::{BoneId, SkeletonId};
 use thyllore_vulkan_core::resource::GraphicsResources;
 
@@ -103,8 +106,6 @@ fn scale_graphics_meshes(graphics: &mut GraphicsResources, factor: f32) {
 }
 
 fn scale_world_data(world: &mut World, factor: f32) {
-    let model_space_bones = model_space_bone_filter(world);
-
     for (_, imported_fbx) in world.iter_components_mut::<ImportedFbx>() {
         scale_fbx_model(&mut imported_fbx.fbx_model, factor);
     }
@@ -113,13 +114,7 @@ fn scale_world_data(world: &mut World, factor: f32) {
             node.local_transform = scale_translation(&node.local_transform, factor);
         }
     }
-    if let Some(mut clip_library) = world.get_resource_mut::<ClipLibrary>() {
-        for source in clip_library.source_clips.values_mut() {
-            scale_editable_clip_translations(&mut source.editable_clip, factor, |bone| {
-                model_space_bones(bone)
-            });
-        }
-    }
+    scale_library_clips(world, factor);
 
     for (_, setup) in world.iter_components_mut::<SpringBoneSetup>() {
         scale_spring_setup(setup, factor);
@@ -136,11 +131,39 @@ fn scale_world_data(world: &mut World, factor: f32) {
 }
 
 /// Humanoid tracks hold normalised values that do not depend on the model's size; every other bone is model space.
-fn model_space_bone_filter(world: &World) -> impl Fn(BoneId) -> bool {
-    let humanoid_bones: Vec<BoneId> = find_active_model_rig(world)
+fn scale_library_clips(world: &World, factor: f32) {
+    let Some(mut clip_library) = world.get_resource_mut::<ClipLibrary>() else {
+        return;
+    };
+
+    let clip_ids: Vec<SourceClipId> = clip_library.all_clip_ids().copied().collect();
+    for clip_id in clip_ids {
+        let humanoid_bones = find_humanoid_bones_of_clip(world, &clip_library, clip_id);
+        let Some(source) = clip_library.source_clips.get_mut(&clip_id) else {
+            continue;
+        };
+
+        scale_editable_clip_translations(&mut source.editable_clip, factor, |bone| {
+            !humanoid_bones.contains(&bone)
+        });
+    }
+}
+
+/// A clip's bone ids are those of the model that brought it, otherwise of the model that plays it.
+fn find_humanoid_bones_of_clip(
+    world: &World,
+    clip_library: &ClipLibrary,
+    clip_id: SourceClipId,
+) -> Vec<BoneId> {
+    let clip_model = clip_library
+        .model_clip_owner(clip_id)
+        .or_else(|| find_clip_scheduler(world, clip_id))
+        .or_else(|| find_active_model_entity(world));
+
+    clip_model
+        .and_then(|model_entity| find_model_rig(world, model_entity))
         .map(|rig| rig.mapping.by_role.values().map(|&b| b as BoneId).collect())
-        .unwrap_or_default();
-    move |bone| !humanoid_bones.contains(&bone)
+        .unwrap_or_default()
 }
 
 /// Entities whose `Transform` scales the loaded meshes: the parents of the mesh entities.
@@ -259,6 +282,62 @@ mod tests {
         }
 
         assert!(pending_entity_scale(&world).is_err());
+    }
+
+    #[test]
+    fn humanoid_tracks_keep_their_values_while_no_model_is_the_one_being_edited() {
+        use crate::ecs::systems::humanoid_rig_systems::{
+            copy_test_humanoid_fixture, sync_humanoid_rig, test_humanoid_world,
+        };
+        use crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test;
+        use thyllore_anim_core::editable::{
+            curve_add_keyframe, EditableAnimationClip, PropertyType, SourceClip,
+        };
+
+        let temp_dir = tempfile::tempdir().expect("failed to create temp dir");
+        let (fbx_path, _) = copy_test_humanoid_fixture(temp_dir.path());
+        let (mut world, assets) = test_humanoid_world(&fbx_path);
+        sync_humanoid_rig(&mut world, &assets);
+        let humanoid_model = find_active_model_entity(&world).expect("the fixture holds a model");
+        let role_bones: Vec<BoneId> = find_model_rig(&world, humanoid_model)
+            .expect("the fixture is a humanoid")
+            .mapping
+            .by_role
+            .values()
+            .map(|&bone| bone as BoneId)
+            .collect();
+        let humanoid_bone = role_bones[0];
+        let model_space_bone = role_bones.iter().max().expect("a role bone") + 1;
+
+        let clip_id: SourceClipId = 1;
+        let mut clip = EditableAnimationClip::new(clip_id, "model clip".to_string());
+        for bone_id in [humanoid_bone, model_space_bone] {
+            let track = clip.add_track(bone_id, format!("bone {bone_id}"));
+            curve_add_keyframe(track.get_curve_mut(PropertyType::TranslationX), 0.0, 1.0);
+        }
+        let mut library = ClipLibrary::new();
+        library
+            .source_clips
+            .insert(clip_id, SourceClip::new(clip_id, clip));
+        library.adopt_clip_of_model(clip_id, humanoid_model);
+        world.insert_resource(library);
+
+        spawn_loaded_model_for_test(&mut world, "prop.fbx");
+        assert!(find_active_model_entity(&world).is_none());
+
+        scale_library_clips(&world, 0.01);
+
+        let library = world.resource::<ClipLibrary>();
+        let clip = library.get(clip_id).expect("the clip stays in the library");
+        let translation_x = |bone_id: BoneId| {
+            clip.get_track(bone_id)
+                .expect("the track stays")
+                .translation_x
+                .keyframes[0]
+                .value
+        };
+        assert_eq!(translation_x(humanoid_bone), 1.0);
+        assert_eq!(translation_x(model_space_bone), 0.01);
     }
 
     #[test]

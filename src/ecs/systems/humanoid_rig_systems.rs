@@ -101,6 +101,7 @@ use thyllore_anim_core::editable::clip_remap_bone_ids;
 use crate::asset::AssetStorage;
 use crate::ecs::component::{ImportedModel, ModelHumanoidRig};
 use crate::ecs::resource::ClipLibrary;
+use crate::ecs::systems::find_clip_scheduler;
 use crate::ecs::systems::model_load_systems::{
     find_active_model_component, find_active_model_entity, loaded_model_entities,
     model_sidecar_base,
@@ -196,11 +197,13 @@ fn remap_user_clips_to_model(world: &mut World, assets: &AssetStorage, model_ent
         return;
     };
 
+    let is_bound_to_another_model = |clip_id: SourceClipId| {
+        find_clip_scheduler(world, clip_id).is_some_and(|scheduler| scheduler != model_entity)
+    };
     let user_clip_ids: Vec<SourceClipId> = library
-        .source_clips
-        .keys()
-        .filter(|id| !library.is_model_clip(**id))
-        .copied()
+        .user_clip_ids()
+        .into_iter()
+        .filter(|clip_id| !is_bound_to_another_model(*clip_id))
         .collect();
 
     for id in user_clip_ids {
@@ -477,6 +480,39 @@ mod tests {
             .get_track(expected_bone_id)
             .expect("track should be at remapped bone id");
         assert_eq!(track.bone_id, expected_bone_id);
+    }
+
+    #[test]
+    fn sync_leaves_a_user_clip_that_another_entity_plays() {
+        use crate::ecs::component::ClipSchedule;
+        use crate::ecs::systems::clip_schedule_add_instance;
+
+        let temp_dir = tempfile::tempdir().expect("failed to create temp dir");
+        let (fbx_path, _) = copy_test_humanoid_fixture(temp_dir.path());
+        let (mut world, assets) = test_humanoid_world(&fbx_path);
+        world.insert_resource(ClipLibrary::new());
+
+        let source_id: SourceClipId = 1;
+        let bone_id_on_the_playing_model = 999;
+        {
+            let mut library = world.resource_mut::<ClipLibrary>();
+            let mut clip = EditableAnimationClip::new(source_id, "user".to_string());
+            clip.add_track(bone_id_on_the_playing_model, "Head".to_string());
+            library
+                .source_clips
+                .insert(source_id, SourceClip::new(source_id, clip));
+        }
+        let playing_model = world.spawn();
+        let mut schedule = ClipSchedule::new();
+        clip_schedule_add_instance(&mut schedule, source_id, 1.0);
+        world.insert_component(playing_model, schedule);
+
+        sync_humanoid_rig(&mut world, &assets);
+
+        let library = world.resource::<ClipLibrary>();
+        let clip = library.get(source_id).expect("clip should exist");
+        assert!(clip.get_track(bone_id_on_the_playing_model).is_some());
+        assert!(clip.unbound_tracks.is_empty());
     }
 
     #[test]

@@ -56,6 +56,13 @@ impl Default for BoneGizmoData {
     }
 }
 
+impl BoneGizmoData {
+    /// `visible` is what the user chose; the gizmo is drawn only while there is a skeleton to show.
+    pub fn shows_skeleton(&self) -> bool {
+        self.visible && self.cached_skeleton_id.is_some()
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct GridMeshData {
     pub mesh: StaticLineMesh,

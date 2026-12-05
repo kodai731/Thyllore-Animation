@@ -300,7 +300,7 @@ fn process_bone_selection(ctx: &mut EcsContext) -> Result<bool> {
 
     let (visible, display_style) = {
         let bone_gizmo = ctx.world.resource::<BoneGizmoData>();
-        (bone_gizmo.visible, bone_gizmo.display_style)
+        (bone_gizmo.shows_skeleton(), bone_gizmo.display_style)
     };
 
     if !visible || display_style != BoneDisplayStyle::Octahedral {
@@ -800,7 +800,7 @@ fn transform_gizmo_target(ctx: &EcsContext) -> Option<Entity> {
     let bone_gizmo_visible = ctx
         .world
         .get_resource::<BoneGizmoData>()
-        .is_some_and(|bone_gizmo| bone_gizmo.visible);
+        .is_some_and(|bone_gizmo| bone_gizmo.shows_skeleton());
     bone_gizmo_visible.then_some(selected_entity)
 }
 

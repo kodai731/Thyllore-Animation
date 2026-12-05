@@ -44,7 +44,8 @@ paths:
 - `SceneLoadCommand::LoadModel { entity }` (`src/app/command.rs`) runs `load_scene_model` (`scene_model.rs`)
   through `App::rebuild_scene` (`src/app/scene_rebuild.rs`). The loader reads the file, releases what an
   earlier load gave the entity (`release.rs::release_model_contents`: descendants, the GPU meshes and their
-  `MeshAsset`s, skeletons, the model's clips, the components a load attached), uploads the meshes and attaches
+  `MeshAsset`s, skeletons with the undo entries that name them (`EditHistory::forget_skeletons`; every load
+  gives its skeletons new ids), the model's clips, the components a load attached), uploads the meshes and attaches
   them with the animation (`replace.rs::attach_loaded_model`), runs `ModelLoadHooks`
   (`src/hooks/model_load.rs`) without naming a domain, and rebuilds the acceleration structures. The world is
   never reset: every other entity, the other models included, keeps its id and its contents. The only
@@ -72,7 +73,12 @@ paths:
   a `ModelSource` path is relative to that scene's assets directory.
 - The model the editor works on is derived, not stored (`find_active_model_entity`, `source.rs`): the model the
   active selection belongs to, otherwise the only loaded model, otherwise none. With several models and no
-  selection there is no active model: the bone gizmo is hidden and the model panels are empty.
+  selection there is no active model: the bone gizmo has no skeleton to show and the model panels are empty.
+  `BoneGizmoData.visible` is the user's choice and only a model load that brings a skeleton turns it on; what is
+  drawn is `BoneGizmoData::shows_skeleton`, so a change of selection never changes the choice.
+  The bone ids of a clip are those of the model that brought it, otherwise of the entity that plays it
+  (`find_clip_scheduler`): a rig sync rebinds a user clip only when no other entity plays it, and a scale bake
+  takes the humanoid bones of each clip from that model's rig.
   `find_active_model_file` / `_component` / `_nodes`, `find_active_skeleton` and `find_active_model_rig` read
   through it; sidecars, the expression library, the texture remap and exports key on that model's file. Code
   that must cover every model iterates `loaded_model_entities`, never "the first" model or skeleton.

@@ -290,11 +290,8 @@ pub(super) fn apply_motion_response(
         (state.prompt.clone(), state.duration_seconds)
     };
 
-    let bone_name_to_id = assets
-        .skeletons
-        .values()
-        .next()
-        .map(|sa| sa.skeleton.bone_name_to_id.clone())
+    let bone_name_to_id = crate::ecs::systems::find_active_skeleton(world, assets)
+        .map(|skeleton| skeleton.bone_name_to_id.clone())
         .unwrap_or_default();
 
     let clip_name = format!("t2a_{}", prompt_to_snake_case(&prompt, 30));

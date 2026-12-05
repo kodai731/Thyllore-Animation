@@ -113,8 +113,8 @@ final_vertex_position = global_transform * local_vertex_position * scale_factor
    bone entities, exactly as for a skinned model
 2. After propagation, the skinning phase resolves each mesh's node with `node_model_transform()`
    (`animation/apply.rs`): the posed transform of the nearest bone at or above the node (`Bone::node_index`),
-   then the rest transforms of the nodes between that bone and the mesh node. `NodeAssets` holds only the
-   imported node hierarchy; it is never posed
+   then the rest transforms of the nodes between that bone and the mesh node. `ImportedModel.nodes` on the model
+   entity holds only the imported node hierarchy; it is never posed
 3. `apply_node_animation_to_single_mesh()` applies that transform to the mesh's `base_vertices`, then
    multiplies by `node_animation_scale`
 

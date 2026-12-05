@@ -192,7 +192,6 @@ primitive spawn / delete) it lives in `src/debugview/`.
 | `water/` | Water effect data, render targets, history snapshot, trace blocks, batch capture |
 | `wind/` | Wind effect data, render targets, batch capture |
 | `app/` | App command and exit, message log, scene state, Vulkan validation report |
-| `model/` | FBX and glTF model caches, material texture slots, humanoid rig |
 | `animation/` | Pose apply cache, spring bone state, morph track playback, baked humanoid clips |
 | `ml/` | Auto-rig, gRPC server process, inference actor, text-to-animation / text-to-mesh state |
 
@@ -205,7 +204,7 @@ primitive spawn / delete) it lives in `src/debugview/`.
 | `animation/` | animation meta, clip schedule and track snapshot, constraint set, motion path, scalar channel and the effect scalar domain registry, spring bone |
 | `editor/` | entity icon and editor display, gizmo re-exports, markers, locator |
 | `render/` | camera state, render handles, field-driven look |
-| `model/` | model source (the file a model entity loads), load mark (reload requested / failed), generated GLB, morph weights |
+| `model/` | model source (the file a model entity loads), load mark (reload requested / failed), generated GLB, morph weights, and what a model owns: imported data (nodes, skeleton ids, FBX scene), humanoid rig, clip request, avatar setup, expression library, material texture slots |
 | `ml/` | inference actor |
 | `mesh/` | GPU mesh types |
 | `flame/` | Flame effect components |
@@ -270,7 +269,7 @@ The effect trace pass (`shaders/raytracing/`, `raytracing_systems.rs::ensure_eff
 shared by every effect: its descriptor set is effect independent and an effect's own data reaches its hit
 shader only through that address, never through an extra descriptor set or push constant.
 `model_load.rs` holds the `ModelLoadHook` contract (name, stage, apply) and the `model_load_hook!` macro:
-a domain that needs to react once a model replaced the scene model (attach loaded constraints or spring
+a domain that needs to react once a model entity received its loaded contents (attach loaded constraints or spring
 bones, reset a gizmo) registers its handler from its own system file at link time (`inventory`), rig
 handlers run before display handlers, and `src/ecs/systems/model_load_systems/` runs `ModelLoadHooks` generically without
 naming any domain. `effect_spawn.rs` holds the `EffectSpawnHook` contract (key, max instances, spawn
@@ -529,8 +528,7 @@ runs a scene rebuild closure such as `src/ecs/systems/model_load_systems/`; ever
 load touches is inserted once at startup by a `startup_resource!` / `startup_hook!` registration or by `src/app/init/`, never lazily during a load), `render_context.rs`, `post_process/`,
 `features/` (see below). Model loading itself (`source.rs` the model entity: spawn, path
 resolution, the loaded model lookup and the dispatch prep hook that requests the load of a model entity without
-mesh children, `replace.rs` mesh upload, attachment to the model entity and additive part load, `keep_scene.rs` the two entry points, which keep the scene's own entities
-and scheduled clips across the replacement and rebuild the acceleration structures once, `gpu.rs` mesh upload, `cleanup.rs` scene model reset, `caches.rs` / `nodes.rs` / `clips.rs` /
+mesh children, `replace.rs` attachment of a read file to the model entity and additive part load, `scene_model.rs` the two entry points, which load one model entity and leave every other entity as it is, `release.rs` what a model gives back when it reloads or leaves, `gpu.rs` mesh upload and release, `clip_request.rs` / `placement.rs` the model entity's saved clip and transform, `clips.rs` /
 `entities.rs` `World` and `AssetStorage` registration; a loaded model is posed by the first frame's animation phase, not by the loader) is
 `src/ecs/systems/model_load_systems/`; texture file resolution is `thyllore-importer-core`
 (`resolve_mesh_texture`); the acceleration structure build is `RayTracingData::build_acceleration_structures`

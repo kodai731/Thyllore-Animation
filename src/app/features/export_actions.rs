@@ -8,7 +8,9 @@ use crate::ecs::resource::{ClipLibrary, TimelineState};
 use crate::ecs::systems::model_load_systems::{
     find_active_model_component, read_active_gltf_model,
 };
-use crate::ecs::systems::{bake_to_bone_clip, find_active_model_rig, vrm_humanoid_bones};
+use crate::ecs::systems::{
+    bake_to_bone_clip, find_active_model_rig, find_active_skeleton, vrm_humanoid_bones,
+};
 use thyllore_anim_core::editable::EditableAnimationClip;
 use thyllore_anim_core::Skeleton;
 
@@ -124,13 +126,7 @@ pub(crate) fn export_model_fbx(app: &App, path: &Path) {
         msg_error!("FBX export failed: the loaded model did not come from an FBX file");
         return;
     };
-    let Some(skeleton) = app
-        .data
-        .ecs_assets
-        .skeletons
-        .values()
-        .next()
-        .map(|asset| asset.skeleton.clone())
+    let Some(skeleton) = find_active_skeleton(&app.data.ecs_world, &app.data.ecs_assets).cloned()
     else {
         msg_error!("FBX export failed: no skeleton is loaded");
         return;
@@ -176,13 +172,7 @@ pub(crate) fn clip_with_skeleton(
     let clip = library.get(source_id).cloned()?;
     drop(library);
 
-    let skeleton = app
-        .data
-        .ecs_assets
-        .skeletons
-        .values()
-        .next()
-        .map(|sa| sa.skeleton.clone())?;
+    let skeleton = find_active_skeleton(&app.data.ecs_world, &app.data.ecs_assets).cloned()?;
 
     let Some(rig) = find_active_model_rig(&app.data.ecs_world) else {
         return Some((clip, skeleton));

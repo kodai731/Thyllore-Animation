@@ -87,11 +87,7 @@ fn dispatch_spring_bone_edit_events(
 ) {
     use crate::ecs::systems::spring_bone_edit_systems::*;
 
-    let skeleton = assets
-        .skeletons
-        .values()
-        .next()
-        .map(|sa| sa.skeleton.clone());
+    let skeleton = crate::ecs::systems::find_active_skeleton(world, assets).cloned();
 
     for event in events {
         match event {

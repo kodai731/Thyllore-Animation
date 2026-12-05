@@ -35,7 +35,7 @@ fn inspector_form(
             sections
         }
         Some(InspectorTarget::Bone(bone_id)) => vec![
-            bone_section(assets, bone_id),
+            bone_section(world, assets, bone_id),
             bone_spring_section(world, assets, bone_id),
             constraint_section(world, assets, Some(bone_id)),
         ],

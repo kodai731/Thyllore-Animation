@@ -59,6 +59,8 @@ pub enum SceneLoadCommand {
     LoadModelFromMemory {
         glb_data: Vec<u8>,
         source: crate::ecs::events::ModelLoadSource,
+        /// The model the bytes were made from; it leaves the scene with the generated models.
+        replaced_model: Option<crate::ecs::world::Entity>,
     },
     SpawnDebugPrimitive {
         kind: crate::ecs::events::DebugPrimitiveKind,

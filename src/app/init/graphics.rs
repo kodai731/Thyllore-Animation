@@ -2,9 +2,7 @@ use crate::app::{App, AppData};
 
 use crate::ecs::component::RenderInfo;
 use crate::ecs::resource::GridMeshData;
-use crate::ecs::resource::{
-    ClipLibrary, GpuDescriptors, MaterialRegistry, MeshAssets, ModelState, NodeAssets,
-};
+use crate::ecs::resource::{ClipLibrary, GpuDescriptors, MaterialRegistry, MeshAssets};
 use crate::ecs::systems::{create_default_grid_scale, create_grid_mesh};
 use crate::vulkanr::context::{PipelineState, RenderConfig, RenderTargets, SwapchainState};
 use thyllore_vulkan_core::command::*;
@@ -58,9 +56,7 @@ impl App {
         data.ecs_world.insert_resource(gpu_descriptors);
         data.ecs_world.insert_resource(material_registry);
         data.ecs_world.insert_resource(ClipLibrary::new());
-        data.ecs_world.insert_resource(ModelState::default());
         data.ecs_world.insert_resource(MeshAssets::new());
-        data.ecs_world.insert_resource(NodeAssets::new());
 
         let viewport_width = rrswapchain.swapchain_extent().width;
         let viewport_height = rrswapchain.swapchain_extent().height;

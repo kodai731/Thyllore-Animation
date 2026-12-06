@@ -432,7 +432,7 @@ mod tests {
             &mut assets,
             EditableAnimationClip::new(0, "walk".to_string()),
         );
-        library.model_clip_ids.insert(clip_id);
+        library.adopt_model_clips_for_test([clip_id]);
         let before = library.revision(clip_id).expect("revision");
         library.get_mut(clip_id).expect("clip").duration = 2.0;
         let after = library.get(clip_id).cloned().expect("clip");

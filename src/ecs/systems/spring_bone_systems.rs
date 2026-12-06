@@ -1,6 +1,5 @@
 use crate::asset::AssetStorage;
-use crate::ecs::component::{SpringBoneSetup, WithSpringBone};
-use crate::ecs::resource::{SpringBoneMode, SpringBoneState};
+use crate::ecs::component::{SpringBake, SpringBoneSetup, WithSpringBone};
 use crate::ecs::systems::find_skeleton_owner;
 use crate::ecs::world::MeshRef;
 use crate::ecs::world::{Animator, Entity, Parent, Transform, World};
@@ -12,17 +11,10 @@ use thyllore_anim_core::{BoneId, SkeletonId};
 use thyllore_vulkan_core::resource::GraphicsResources;
 
 pub fn is_spring_simulated_bone(world: &World, skeleton_id: SkeletonId, bone_id: BoneId) -> bool {
-    let simulation_runs = world
-        .get_resource::<SpringBoneState>()
-        .is_some_and(|state| state.mode == SpringBoneMode::Realtime);
-    if !simulation_runs {
-        return false;
-    }
-
     let Some(owner) = find_skeleton_owner(world, skeleton_id) else {
         return false;
     };
-    if !world.has_component::<WithSpringBone>(owner) {
+    if world.has_component::<SpringBake>(owner) || !world.has_component::<WithSpringBone>(owner) {
         return false;
     }
 

@@ -2,14 +2,13 @@ use anyhow::Result;
 use glam::{Mat4, Vec3, Vec4};
 
 use crate::asset::AssetStorage;
-use crate::ecs::component::{ColorVertex, LineMesh};
+use crate::ecs::component::{AnimationMeta, ColorVertex, ImportedModel, LineMesh};
 use crate::ecs::resource::MeshAssets;
 use crate::ecs::resource::{BoneGizmoData, ConstraintGizmoData, SpringBoneGizmoData};
 use crate::ecs::systems::BoneHighlight;
-use crate::ecs::world::World;
+use crate::ecs::world::{Entity, World};
 use crate::hooks::model_load::LoadedModel;
 use thyllore_anim_core::Skeleton;
-use thyllore_importer_core::ModelLoadResult;
 use thyllore_math_core::ScreenSpaceScale;
 use thyllore_math_core::{ray_to_triangle_barycentric, ray_to_triangle_intersection};
 
@@ -1607,7 +1606,7 @@ mod tests {
 
 pub fn bone_gizmo_reset_for_loaded_model(
     world: &mut World,
-    assets: &AssetStorage,
+    _assets: &AssetStorage,
     loaded: &LoadedModel,
 ) {
     let mut bone_gizmo = world.resource_mut::<BoneGizmoData>();
@@ -1618,15 +1617,9 @@ pub fn bone_gizmo_reset_for_loaded_model(
     bone_gizmo.wire_mesh.vertices.clear();
     bone_gizmo.wire_mesh.indices.clear();
 
-    let Some(skeleton_asset) = assets.skeletons.values().next() else {
-        drop(bone_gizmo);
-        skeleton_gizmos_clear(world);
-        return;
-    };
-
-    bone_gizmo.visible = true;
-    bone_gizmo.cached_skeleton_id = Some(skeleton_asset.skeleton_id);
-    bone_gizmo.mesh_scale = bone_gizmo_mesh_scale(loaded.load_result);
+    if !loaded.load_result.skeletons.is_empty() {
+        bone_gizmo.visible = true;
+    }
 }
 
 pub fn displayed_bone_world_transforms(world: &World) -> Vec<Mat4> {
@@ -1640,7 +1633,6 @@ pub fn displayed_bone_world_transforms(world: &World) -> Vec<Mat4> {
 pub fn skeleton_gizmos_clear(world: &mut World) {
     {
         let mut bone_gizmo = world.resource_mut::<BoneGizmoData>();
-        bone_gizmo.visible = false;
         bone_gizmo.cached_skeleton_id = None;
         bone_gizmo.stick_mesh.vertices.clear();
         bone_gizmo.stick_mesh.indices.clear();
@@ -1662,12 +1654,18 @@ pub fn skeleton_gizmos_clear(world: &mut World) {
     }
 }
 
-fn bone_gizmo_mesh_scale(load_result: &ModelLoadResult) -> f32 {
-    if load_result.has_skinned_meshes {
-        1.0
-    } else {
-        load_result.node_animation_scale
+/// The bones of a model without skinned meshes are drawn at the scale its node animation applies.
+pub fn model_bone_gizmo_scale(world: &World, model_entity: Entity) -> f32 {
+    let has_skinned_meshes = world
+        .get_component::<ImportedModel>(model_entity)
+        .is_some_and(|imported| imported.has_skinned_meshes);
+    if has_skinned_meshes {
+        return 1.0;
     }
+
+    world
+        .get_component::<AnimationMeta>(model_entity)
+        .map_or(1.0, |meta| meta.node_animation_scale)
 }
 
 crate::model_load_hook!("bone_gizmo", Display, bone_gizmo_reset_for_loaded_model);

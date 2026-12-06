@@ -1,5 +1,5 @@
+use crate::ecs::component::AvatarSetupState;
 use crate::ecs::events::UiCommand;
-use crate::ecs::resource::AvatarSetupState;
 use crate::ecs::systems::phases::event_dispatch::avatar_setup::AvatarSetupEvent;
 use crate::ecs::world::World;
 use crate::platform::ui::ui_rows::{ChoiceOption, NamedChoice, UiRow};

@@ -2,26 +2,23 @@ use thyllore_avatar_core::humanoid::HumanoidRole;
 
 use super::bone_label::{format_bone_label, order_bone_ids_by_role};
 use super::window::{get_current_clip, ALL_PROPERTY_TYPES};
-use crate::ecs::component::{scalar_channel_for_property, ScalarChannelDomain};
-use crate::ecs::resource::{
-    ClipLibrary, CurveEditorState, CurveEditorTarget, HumanoidRigState, TimelineState,
-};
+use crate::ecs::component::{scalar_channel_for_property, ScalarChannelDomain, SpringBake};
+use crate::ecs::resource::{ClipLibrary, CurveEditorState, CurveEditorTarget, TimelineState};
+use crate::ecs::systems::find_active_model_rig;
+use crate::ecs::systems::model_load_systems::find_active_model_component;
 use crate::ecs::systems::phases::event_dispatch::scalar_curve::ScalarCurveEvent;
 use crate::ecs::world::World;
 use thyllore_anim_core::editable::{EditableAnimationClip, PropertyType};
 use thyllore_anim_core::BoneId;
 
 pub(super) fn collect_humanoid_bone_roles(world: &World) -> Vec<(BoneId, HumanoidRole)> {
-    world
-        .get_resource::<HumanoidRigState>()
-        .and_then(|state| {
-            state.rig.as_ref().map(|rig| {
-                rig.mapping
-                    .by_role
-                    .iter()
-                    .map(|(role, &bone_index)| (bone_index as BoneId, *role))
-                    .collect()
-            })
+    find_active_model_rig(world)
+        .map(|rig| {
+            rig.mapping
+                .by_role
+                .iter()
+                .map(|(role, &bone_index)| (bone_index as BoneId, *role))
+                .collect()
         })
         .unwrap_or_default()
 }
@@ -83,11 +80,10 @@ pub(super) fn build_track_list(
     ui.text("Bones:");
     ui.separator();
 
-    let rig_state = world.get_resource::<HumanoidRigState>();
-    let rig_track_names = rig_state
-        .as_ref()
-        .and_then(|state| state.rig.as_ref())
-        .map(|rig| &rig.track_names);
+    let rig_track_names = find_active_model_rig(world).map(|rig| &rig.track_names);
+    let spring_baked_bone_ids = find_active_model_component::<SpringBake>(world)
+        .map(|bake| bake.baked_bone_ids.as_slice())
+        .unwrap_or_default();
 
     for bone_id in collect_listed_bone_ids(clip, bone_roles) {
         let bone_name = match clip.tracks.get(&bone_id) {
@@ -98,7 +94,7 @@ pub(super) fn build_track_list(
             },
         };
         let is_selected = editor_state.selected_bone_id() == Some(bone_id);
-        let is_spring_bone = timeline_state.baked_bone_ids.contains(&bone_id);
+        let is_spring_bone = spring_baked_bone_ids.contains(&bone_id);
         let role = find_bone_role(bone_roles, bone_id);
         let label = if role.is_some() {
             let role_label = format_bone_label(bone_name, role);
@@ -359,17 +355,17 @@ mod tests {
     fn mapped_bones_list_rotation_curves_before_any_key_exists() {
         use crate::ecs::systems::{
             build_humanoid_rig, copy_test_humanoid_fixture, find_first_skeleton,
-            test_humanoid_world,
+            set_test_model_rig, test_humanoid_world,
         };
 
         let temp_dir = tempfile::tempdir().expect("failed to create temp dir");
         let (fbx_path, _) = copy_test_humanoid_fixture(temp_dir.path());
-        let (world, assets) = test_humanoid_world(&fbx_path);
+        let (mut world, assets) = test_humanoid_world(&fbx_path);
         let skeleton = find_first_skeleton(&assets)
             .expect("fixture has a skeleton")
             .clone();
-        world.resource_mut::<HumanoidRigState>().rig =
-            Some(build_humanoid_rig(&fbx_path, &skeleton, None).expect("fixture is humanoid"));
+        let rig = build_humanoid_rig(&fbx_path, &skeleton, None).expect("fixture is humanoid");
+        set_test_model_rig(&mut world, Some(rig));
 
         let bone_roles = collect_humanoid_bone_roles(&world);
         let role_bone = |role: HumanoidRole| {

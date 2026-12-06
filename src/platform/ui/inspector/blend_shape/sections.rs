@@ -2,8 +2,9 @@ use super::expression_presets::{
     commit_expression_presets_view, expression_presets_rows, ExpressionPresetsView,
 };
 use crate::asset::AssetStorage;
-use crate::ecs::component::{MorphChannelCatalog, MorphWeights};
-use crate::ecs::resource::{BlendShapeInspectorState, ExpressionLibraryState};
+use crate::ecs::component::{ModelExpressionLibrary, MorphChannelCatalog, MorphWeights};
+use crate::ecs::resource::{BlendShapeInspectorState, ExpressionCaptureState};
+use crate::ecs::systems::model_load_systems::find_active_model_component;
 use crate::ecs::systems::phases::event_dispatch::morph::MorphEvent;
 use crate::ecs::systems::{find_expression_morph_entity, find_mesh_morph};
 use crate::ecs::world::{Entity, World};
@@ -68,19 +69,21 @@ pub(crate) fn blend_shape_sections(
     }
 
     if let Some(expression_entity) = find_expression_morph_entity(world, assets, graphics) {
-        let (capture_name, presets): (String, Vec<(String, usize)>) = world
-            .get_resource::<ExpressionLibraryState>()
-            .map(|state| {
-                let capture_name = state.capture_name.clone();
-                let presets: Vec<(String, usize)> = state
-                    .library
-                    .presets
-                    .iter()
-                    .map(|preset| (preset.name.clone(), preset.weights.len()))
-                    .collect();
-                (capture_name, presets)
-            })
-            .unwrap_or((String::new(), Vec::new()));
+        let capture_name = world
+            .get_resource::<ExpressionCaptureState>()
+            .map(|state| state.capture_name.clone())
+            .unwrap_or_default();
+        let presets: Vec<(String, usize)> =
+            find_active_model_component::<ModelExpressionLibrary>(world)
+                .map(|state| {
+                    state
+                        .library
+                        .presets
+                        .iter()
+                        .map(|preset| (preset.name.clone(), preset.weights.len()))
+                        .collect()
+                })
+                .unwrap_or_default();
         let view = ExpressionPresetsView {
             entity: expression_entity,
             presets,

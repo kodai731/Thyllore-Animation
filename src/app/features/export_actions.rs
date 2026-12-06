@@ -3,10 +3,14 @@ use std::path::Path;
 use thyllore_avatar_core::humanoid::humanoid_mapping_path;
 
 use crate::app::App;
-use crate::ecs::resource::{
-    ClipLibrary, FbxModelCache, GltfModelCache, HumanoidRigState, TimelineState,
+use crate::ecs::component::ImportedFbx;
+use crate::ecs::resource::{ClipLibrary, TimelineState};
+use crate::ecs::systems::model_load_systems::{
+    find_active_model_component, read_active_gltf_model,
 };
-use crate::ecs::systems::{bake_to_bone_clip, vrm_humanoid_bones};
+use crate::ecs::systems::{
+    bake_to_bone_clip, find_active_model_rig, find_active_skeleton, vrm_humanoid_bones,
+};
 use thyllore_anim_core::editable::EditableAnimationClip;
 use thyllore_anim_core::Skeleton;
 
@@ -15,22 +19,18 @@ pub(crate) fn export_clip_fbx(app: &App, source_id: u64, path: &Path) {
         return;
     };
 
-    let (fbx_model, has_skinned_meshes) = app
-        .data
-        .ecs_world
-        .get_resource::<FbxModelCache>()
-        .map(|cache| (cache.fbx_model().cloned(), cache.has_skinned_meshes()))
-        .unwrap_or((None, false));
-
-    let result = match fbx_model {
-        Some(fbx_model) => {
-            thyllore_exporter_core::fbx::export_full_fbx(&fbx_model, Some(&clip), &skeleton, path)
-        }
+    let result = match find_active_model_component::<ImportedFbx>(&app.data.ecs_world) {
+        Some(imported_fbx) => thyllore_exporter_core::fbx::export_full_fbx(
+            &imported_fbx.fbx_model,
+            Some(&clip),
+            &skeleton,
+            path,
+        ),
         None => thyllore_exporter_core::fbx::export_animation_fbx(
             &clip,
             &skeleton,
             path,
-            has_skinned_meshes,
+            false,
             thyllore_file_format_core::fbx::FbxAxesInfo::default(),
             24.0,
         ),
@@ -65,10 +65,8 @@ fn copy_humanoid_sidecar(app: &App, output_path: &Path) {
 }
 
 fn current_vrm_humanoid_bones(app: &App) -> Vec<(String, usize)> {
-    app.data
-        .ecs_world
-        .get_resource::<HumanoidRigState>()
-        .and_then(|state| state.rig.as_ref().map(vrm_humanoid_bones))
+    find_active_model_rig(&app.data.ecs_world)
+        .map(vrm_humanoid_bones)
         .unwrap_or_default()
 }
 
@@ -89,12 +87,7 @@ pub(crate) fn export_clip_gltf(app: &App, source_id: u64, path: &Path) {
         return;
     };
 
-    let source_bytes = app
-        .data
-        .ecs_world
-        .get_resource::<GltfModelCache>()
-        .and_then(|cache| resolve_glb_bytes(&cache));
-    let Some(source_bytes) = source_bytes else {
+    let Some(source_bytes) = read_active_gltf_model(&app.data.ecs_world) else {
         msg_error!("glTF export failed: no source glTF/GLB model loaded");
         return;
     };
@@ -129,28 +122,22 @@ pub(crate) fn export_clip_gltf_animation_only(app: &App, source_id: u64, path: &
 
 /// The loaded FBX model with its current skeleton and skin weights, without any clip.
 pub(crate) fn export_model_fbx(app: &App, path: &Path) {
-    let fbx_model = app
-        .data
-        .ecs_world
-        .get_resource::<FbxModelCache>()
-        .and_then(|cache| cache.fbx_model().cloned());
-    let Some(fbx_model) = fbx_model else {
+    let Some(imported_fbx) = find_active_model_component::<ImportedFbx>(&app.data.ecs_world) else {
         msg_error!("FBX export failed: the loaded model did not come from an FBX file");
         return;
     };
-    let Some(skeleton) = app
-        .data
-        .ecs_assets
-        .skeletons
-        .values()
-        .next()
-        .map(|asset| asset.skeleton.clone())
+    let Some(skeleton) = find_active_skeleton(&app.data.ecs_world, &app.data.ecs_assets).cloned()
     else {
         msg_error!("FBX export failed: no skeleton is loaded");
         return;
     };
 
-    match thyllore_exporter_core::fbx::export_full_fbx(&fbx_model, None, &skeleton, path) {
+    match thyllore_exporter_core::fbx::export_full_fbx(
+        &imported_fbx.fbx_model,
+        None,
+        &skeleton,
+        path,
+    ) {
         Ok(()) => {
             msg_info!("FBX exported: {:?}", path);
             copy_humanoid_sidecar(app, path);
@@ -166,12 +153,7 @@ pub(crate) fn export_model_fbx(app: &App, path: &Path) {
 }
 
 pub(crate) fn export_model_gltf(app: &App, path: &Path) {
-    let glb_bytes = app
-        .data
-        .ecs_world
-        .get_resource::<GltfModelCache>()
-        .and_then(|cache| resolve_glb_bytes(&cache));
-    let Some(glb_bytes) = glb_bytes else {
+    let Some(glb_bytes) = read_active_gltf_model(&app.data.ecs_world) else {
         msg_error!("glTF export failed: no model data available");
         return;
     };
@@ -190,16 +172,9 @@ pub(crate) fn clip_with_skeleton(
     let clip = library.get(source_id).cloned()?;
     drop(library);
 
-    let skeleton = app
-        .data
-        .ecs_assets
-        .skeletons
-        .values()
-        .next()
-        .map(|sa| sa.skeleton.clone())?;
+    let skeleton = find_active_skeleton(&app.data.ecs_world, &app.data.ecs_assets).cloned()?;
 
-    let rig_state = app.data.ecs_world.get_resource::<HumanoidRigState>();
-    let Some(rig) = rig_state.as_ref().and_then(|state| state.rig.as_ref()) else {
+    let Some(rig) = find_active_model_rig(&app.data.ecs_world) else {
         return Some((clip, skeleton));
     };
 
@@ -217,17 +192,6 @@ pub(crate) fn clip_with_skeleton(
             None
         }
     }
-}
-
-fn resolve_glb_bytes(cache: &GltfModelCache) -> Option<Vec<u8>> {
-    if let Some(ref data) = cache.glb_data {
-        return Some(data.clone());
-    }
-
-    cache
-        .source_path
-        .as_ref()
-        .and_then(|path| std::fs::read(path).ok())
 }
 
 pub(crate) fn extract_clip_name_from_path(path: &Path) -> String {

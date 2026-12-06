@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::rc::Rc;
@@ -60,8 +61,10 @@ pub struct GraphicsResources {
     pub frame_set: FrameDescriptorSet,
     pub materials: MaterialManager,
     pub objects: ObjectDescriptorSet,
+    /// Indexed by mesh index; a released mesh leaves an empty, undrawn slot that the next mesh takes.
     pub meshes: Vec<MeshBuffer>,
     pub mesh_material_ids: Vec<MaterialId>,
+    released_mesh_slots: BTreeSet<usize>,
 }
 
 impl GraphicsResources {
@@ -82,6 +85,7 @@ impl GraphicsResources {
             objects,
             meshes: Vec::new(),
             mesh_material_ids: Vec::new(),
+            released_mesh_slots: BTreeSet::new(),
         })
     }
 
@@ -119,13 +123,58 @@ impl GraphicsResources {
         command_pool: &Rc<RRCommandPool>,
         source: &MeshSource,
     ) -> anyhow::Result<usize> {
-        let mesh_index = self.meshes.len();
-        let mesh = self.create_mesh_buffer(instance, rrdevice, command_pool, source, mesh_index)?;
-        let material_id = self.create_material(instance, rrdevice, &mesh, mesh_index, source)?;
+        let released_slot = self.released_mesh_slots.first().copied();
+        let mesh_index = released_slot.unwrap_or(self.meshes.len());
 
-        self.meshes.push(mesh);
-        self.mesh_material_ids.push(material_id);
+        let mut mesh = self.create_mesh_buffer(instance, rrdevice, command_pool, source)?;
+        let material_id = match self.create_material(instance, rrdevice, &mesh, mesh_index, source)
+        {
+            Ok(material_id) => material_id,
+            Err(error) => {
+                mesh.destroy(rrdevice);
+                return Err(error);
+            }
+        };
+        mesh.object_index = match released_slot {
+            Some(slot) => self.meshes[slot].object_index,
+            None => self.objects.allocate_slot(),
+        };
+
+        match released_slot {
+            Some(slot) => {
+                self.meshes[slot] = mesh;
+                self.mesh_material_ids[slot] = material_id;
+                self.released_mesh_slots.remove(&slot);
+            }
+            None => {
+                self.meshes.push(mesh);
+                self.mesh_material_ids.push(material_id);
+            }
+        }
         Ok(mesh_index)
+    }
+
+    /// Destroys one mesh and its material; the caller guarantees the device is idle.
+    pub unsafe fn release_mesh(&mut self, rrdevice: &RRDevice, mesh_index: usize) {
+        if self.released_mesh_slots.contains(&mesh_index) {
+            return;
+        }
+        let Some(mesh) = self.meshes.get_mut(mesh_index) else {
+            return;
+        };
+
+        mesh.destroy(rrdevice);
+        let mut empty_slot = MeshBuffer::default();
+        empty_slot.object_index = mesh.object_index;
+        empty_slot.render_to_gbuffer = false;
+        *mesh = empty_slot;
+        self.materials
+            .remove_material(rrdevice, self.mesh_material_ids[mesh_index]);
+        self.released_mesh_slots.insert(mesh_index);
+    }
+
+    pub fn is_mesh_released(&self, mesh_index: usize) -> bool {
+        self.released_mesh_slots.contains(&mesh_index)
     }
 
     unsafe fn create_mesh_buffer(
@@ -134,7 +183,6 @@ impl GraphicsResources {
         rrdevice: &RRDevice,
         command_pool: &Rc<RRCommandPool>,
         source: &MeshSource,
-        mesh_index: usize,
     ) -> anyhow::Result<MeshBuffer> {
         let mut mesh = MeshBuffer::default();
 
@@ -179,13 +227,6 @@ impl GraphicsResources {
             mesh.vertex_data.indices.as_ptr() as *const c_void,
             mesh.vertex_data.indices.len(),
         )?;
-
-        mesh.object_index = self.objects.allocate_slot();
-        log!(
-            "Allocated object_index {} for mesh {}",
-            mesh.object_index,
-            mesh_index
-        );
 
         Ok(mesh)
     }
@@ -305,6 +346,7 @@ impl GraphicsResources {
         }
         self.meshes.clear();
         self.mesh_material_ids.clear();
+        self.released_mesh_slots.clear();
     }
 }
 

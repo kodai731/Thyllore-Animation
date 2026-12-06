@@ -11,7 +11,7 @@ use thyllore_vulkan_core::resource::GraphicsResources;
 
 use super::collect::collect_animated_entities;
 use super::evaluate::evaluate_entity_blend;
-use super::post_process::{compute_spring_bone_result, find_shared_constraints};
+use super::post_process::compute_spring_bone_poses;
 use super::{
     AnimatedEntityInfo, AnimationEvalResult, EvaluatedSkeletonPose, PosedNodeMesh, PosedSkinnedMesh,
 };
@@ -47,11 +47,8 @@ fn evaluate_blended_animations(
 ) -> AnimationEvalResult {
     let mut result = AnimationEvalResult::default();
 
-    let shared_constraints = find_shared_constraints(entities, world);
-
     let t = Instant::now();
-    let spring_result =
-        compute_spring_bone_result(entities, world, assets, &shared_constraints, dt);
+    let spring_poses = compute_spring_bone_poses(entities, world, assets, dt);
     sub.insert(
         "pipeline.spring".to_string(),
         t.elapsed().as_secs_f32() * 1000.0,
@@ -59,8 +56,7 @@ fn evaluate_blended_animations(
 
     let pose_inputs = SharedPoseInputs {
         assets,
-        constraints: &shared_constraints,
-        spring_result: &spring_result,
+        spring_poses: &spring_poses,
         world,
     };
     let mut pose_was_evaluated: HashMap<(Entity, SkeletonId), bool> = HashMap::new();
@@ -84,9 +80,6 @@ fn evaluate_blended_animations(
                     skeleton_id: info.skeleton_id,
                     pose,
                 }));
-        }
-        if pose_was_evaluated[&key] && result.displayed_skeleton.is_none() {
-            result.displayed_skeleton = Some(info.skeleton_id);
         }
 
         match info.animation_type {
@@ -115,8 +108,7 @@ fn add_elapsed_ms(sub: &mut HashMap<String, f32>, label: &str, started: Instant)
 
 struct SharedPoseInputs<'a> {
     assets: &'a AssetStorage,
-    constraints: &'a Option<ConstraintSet>,
-    spring_result: &'a Option<(SkeletonId, SkeletonPose)>,
+    spring_poses: &'a HashMap<(Entity, SkeletonId), SkeletonPose>,
     world: &'a World,
 }
 
@@ -125,14 +117,8 @@ fn evaluate_skeleton_pose(
     skeleton: &Skeleton,
     inputs: &SharedPoseInputs,
 ) -> Option<SkeletonPose> {
-    let spring_pose = inputs
-        .spring_result
-        .as_ref()
-        .filter(|(skeleton_id, _)| *skeleton_id == info.skeleton_id)
-        .map(|(_, pose)| pose.clone());
-
-    match spring_pose {
-        Some(pose) => Some(pose),
+    match inputs.spring_poses.get(&(info.entity, info.skeleton_id)) {
+        Some(spring_pose) => Some(spring_pose.clone()),
         None => evaluate_posed_blend(info, skeleton, inputs),
     }
 }
@@ -144,7 +130,7 @@ fn evaluate_posed_blend(
 ) -> Option<SkeletonPose> {
     let mut pose = evaluate_entity_blend(info, inputs.assets)?;
 
-    if let Some(constraints) = inputs.constraints {
+    if let Some(constraints) = inputs.world.get_component::<ConstraintSet>(info.entity) {
         apply_constraints(constraints, skeleton, &mut pose);
     }
 
@@ -161,19 +147,95 @@ mod tests {
 
     const SKELETON: SkeletonId = 3;
 
+    fn add_one_bone_skeleton(assets: &mut AssetStorage, skeleton_id: SkeletonId) {
+        let mut skeleton = Skeleton::new("model");
+        skeleton.id = skeleton_id;
+        skeleton.add_bone("root", None);
+        assets.add_skeleton(SkeletonAsset {
+            id: 0,
+            skeleton_id,
+            skeleton,
+        });
+    }
+
+    fn playing_spring_model(
+        world: &mut World,
+        assets: &mut AssetStorage,
+        skeleton_id: SkeletonId,
+    ) -> AnimatedEntityInfo {
+        use crate::asset::AnimationClipAsset;
+        use crate::ecs::component::{SpringBoneSetup, WithSpringBone};
+        use crate::ecs::systems::animation::ActiveInstanceInfo;
+        use thyllore_anim_core::editable::{BlendMode, EaseType};
+        use thyllore_anim_core::AnimationClip;
+
+        add_one_bone_skeleton(assets, skeleton_id);
+        let asset_id = assets.add_animation_clip(AnimationClipAsset {
+            id: 0,
+            clip: AnimationClip::new("idle"),
+        });
+
+        let model_entity = world.spawn();
+        world.insert_component(model_entity, SpringBoneSetup::default());
+        world.insert_component(model_entity, WithSpringBone);
+
+        AnimatedEntityInfo {
+            entity: model_entity,
+            active_instances: vec![ActiveInstanceInfo {
+                asset_id,
+                local_time: 0.0,
+                weight: 1.0,
+                blend_mode: BlendMode::Override,
+                ease_out: EaseType::Linear,
+                start_time: 0.0,
+                end_time: 1.0,
+            }],
+            skeleton_id,
+            mesh_idx: 0,
+            animation_type: AnimationType::Skeletal,
+            node_animation_scale: 1.0,
+            looping: false,
+        }
+    }
+
+    #[test]
+    fn every_model_with_spring_bones_runs_its_own_simulation() {
+        use crate::ecs::resource::SpringBoneState;
+
+        let mut world = World::new();
+        world.insert_resource(SpringBoneState::default());
+        let mut assets = AssetStorage::new();
+        let first_model = playing_spring_model(&mut world, &mut assets, 3);
+        let second_model = playing_spring_model(&mut world, &mut assets, 4);
+        let model_entities = [first_model.entity, second_model.entity];
+
+        let result = evaluate_blended_animations(
+            &[first_model, second_model],
+            &world,
+            &assets,
+            0.016,
+            &mut HashMap::new(),
+        );
+
+        let simulated_entities: Vec<Entity> = model_entities
+            .into_iter()
+            .filter(|entity| {
+                world
+                    .resource::<SpringBoneState>()
+                    .simulations
+                    .contains_key(entity)
+            })
+            .collect();
+        assert_eq!(simulated_entities, model_entities);
+        assert_eq!(result.skeleton_poses.len(), 2);
+    }
+
     #[test]
     fn a_mesh_without_an_active_clip_is_still_posed_from_its_bones() {
         let mut world = World::new();
         let owner = world.spawn();
         let mut assets = AssetStorage::new();
-        let mut skeleton = Skeleton::new("idle");
-        skeleton.id = SKELETON;
-        skeleton.add_bone("root", None);
-        assets.add_skeleton(SkeletonAsset {
-            id: 0,
-            skeleton_id: SKELETON,
-            skeleton,
-        });
+        add_one_bone_skeleton(&mut assets, SKELETON);
         let idle_mesh = AnimatedEntityInfo {
             entity: owner,
             active_instances: Vec::new(),
@@ -188,7 +250,6 @@ mod tests {
             evaluate_blended_animations(&[idle_mesh], &world, &assets, 0.0, &mut HashMap::new());
 
         assert!(result.skeleton_poses.is_empty());
-        assert_eq!(result.displayed_skeleton, None);
         assert_eq!(
             result.posed_skinned_meshes,
             [PosedSkinnedMesh {

@@ -1,5 +1,5 @@
 use crate::ecs::component::CapsuleFitParams;
-use crate::ecs::resource::AvatarSetupState;
+use crate::ecs::systems::avatar_setup_systems::active_humanoid_mapping;
 use crate::ecs::systems::batch_run_systems::BatchAction;
 use crate::ecs::systems::phases::event_dispatch::avatar_setup::AvatarSetupEvent;
 use crate::ecs::systems::phases::event_dispatch::spring_bone::{
@@ -24,9 +24,7 @@ impl BatchAction for UseExistingBonesAsSprings {
         "use_existing_bones_as_springs"
     }
     fn apply(&self, world: &mut World) {
-        let root = world
-            .resource::<AvatarSetupState>()
-            .mapping
+        let root = active_humanoid_mapping(world)
             .by_role
             .get(&self.root)
             .copied();

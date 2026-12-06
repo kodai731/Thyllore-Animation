@@ -1,6 +1,7 @@
 use crate::ecs::component::{AnimationMeta, ClipSchedule};
 use crate::ecs::resource::{AnimationType, ClipLibrary, HierarchyState};
 use crate::ecs::systems::find_clip_schedule_owner;
+use crate::ecs::systems::spring_bone_bake_systems::find_clip_model;
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::{
     ClipGroup, ClipGroupId, ClipInstance, ClipInstanceId, SourceClipId,
@@ -172,7 +173,28 @@ pub fn clip_schedule_effective_weight(schedule: &ClipSchedule, instance_id: Clip
         None => inst_weight,
     }
 }
-pub fn find_preview_owner(world: &World) -> Option<Entity> {
+
+/// The entity that plays a clip; the lowest id when several schedule it, so the answer does not depend on order.
+pub fn find_clip_scheduler(world: &World, clip_id: SourceClipId) -> Option<Entity> {
+    world
+        .iter_components::<ClipSchedule>()
+        .filter(|(_, schedule)| {
+            schedule
+                .instances
+                .iter()
+                .any(|instance| instance.source_id == clip_id)
+        })
+        .map(|(entity, _)| entity)
+        .min()
+}
+
+/// The model a solo preview of the clip poses: the clip's own model, otherwise the one the selection names.
+pub fn find_preview_owner(world: &World, clip_id: SourceClipId) -> Option<Entity> {
+    find_clip_model(world, clip_id).or_else(|| find_selected_schedule_owner(world))
+}
+
+/// The entity whose schedule the selection names, otherwise the only skeletal schedule.
+pub fn find_selected_schedule_owner(world: &World) -> Option<Entity> {
     if let Some(selected) = world.resource::<HierarchyState>().selected_entity {
         return find_clip_schedule_owner(world, selected);
     }
@@ -275,7 +297,7 @@ mod preview_owner_tests {
     #[test]
     fn preview_owner_none_when_ambiguous() {
         let world = make_world(2);
-        let owner = find_preview_owner(&world);
+        let owner = find_preview_owner(&world, 1);
         assert!(
             owner.is_none(),
             "expected None with 2 skeletal clip schedules"
@@ -286,7 +308,23 @@ mod preview_owner_tests {
     fn preview_owner_single_skeletal_schedule() {
         let world = make_world(1);
         let entity = *world.component_entities::<ClipSchedule>().first().unwrap();
-        let owner = find_preview_owner(&world);
+        let owner = find_preview_owner(&world, 1);
         assert_eq!(owner, Some(entity), "expected the single skeletal schedule");
+    }
+
+    #[test]
+    fn preview_owner_is_the_model_that_brought_the_clip_whatever_is_selected() {
+        let mut world = make_world(2);
+        let models = world.component_entities::<ClipSchedule>();
+        let mut library = ClipLibrary::default();
+        library.adopt_clip_of_model(1, models[0]);
+        world.insert_resource(library);
+        world.insert_resource(HierarchyState {
+            selected_entity: Some(models[1]),
+            ..Default::default()
+        });
+
+        assert_eq!(find_preview_owner(&world, 1), Some(models[0]));
+        assert_eq!(find_preview_owner(&world, 2), Some(models[1]));
     }
 }

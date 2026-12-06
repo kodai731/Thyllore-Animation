@@ -1,3 +1,5 @@
+use crate::ecs::systems::find_active_skeleton;
+use crate::ecs::systems::model_load_systems::find_active_model_with;
 use std::rc::Rc;
 
 use thyllore_anim_core::spring_bone::{
@@ -64,18 +66,14 @@ pub(crate) fn bone_spring_section(
     assets: &AssetStorage,
     bone_id: BoneId,
 ) -> Box<dyn FormSection> {
-    let Some(entity) = world
-        .iter_components::<WithSpringBone>()
-        .next()
-        .map(|(entity, _)| entity)
-    else {
+    let Some(entity) = find_active_model_with::<WithSpringBone>(world) else {
         return message_section("Spring", true, "No spring bone entity".to_string());
     };
     let Some(setup) = world.get_component::<SpringBoneSetup>(entity) else {
         return message_section("Spring", true, "No SpringBoneSetup".to_string());
     };
     let inspector_state = world.resource::<SpringBoneInspectorState>().clone();
-    let skeleton = assets.skeletons.values().next().map(|s| &s.skeleton);
+    let skeleton = find_active_skeleton(world, assets);
     let joints = joints_on_bone(&setup, bone_id);
     let ramp_targets = joints
         .iter()
@@ -108,7 +106,7 @@ pub(crate) fn bone_spring_section(
         chain_collider_groups: inspector_state.chain_collider_groups,
         chain_collider_scope: inspector_state.chain_collider_scope,
         colliders: colliders_on_bone(&setup, bone_id),
-        bones: collect_bone_list(assets).into(),
+        bones: collect_bone_list(world, assets).into(),
         chain_length: inspector_state.add_chain.chain_length,
         min_joints: inspector_state.add_chain.min_joints,
     };

@@ -1,10 +1,10 @@
 use crate::asset::AssetStorage;
 use crate::ecs::component::{CapsuleFitParams, SpringBoneSetup};
-use crate::ecs::resource::AvatarSetupState;
 use crate::ecs::systems::avatar_setup_systems::{
-    find_first_skeleton, find_or_create_spring_bone_setup_entity,
+    active_humanoid_mapping, find_active_avatar_setup, find_or_create_spring_bone_setup_entity,
 };
 use crate::ecs::systems::avatar_submesh_role_systems::skin_role_skins;
+use crate::ecs::systems::find_active_skeleton;
 use crate::ecs::systems::spring_bone_edit_systems::reset_spring_bone_state;
 use crate::ecs::world::World;
 use glam::{Mat4, Vec3};
@@ -20,7 +20,7 @@ pub fn fit_body_colliders(
     graphics: &GraphicsResources,
     params: &CapsuleFitParams,
 ) {
-    let Some(skeleton) = find_first_skeleton(assets) else {
+    let Some(skeleton) = find_active_skeleton(world, assets) else {
         msg_error!("Cannot fit body colliders: no skeleton loaded");
         return;
     };
@@ -33,7 +33,7 @@ pub fn fit_body_colliders(
         return;
     }
 
-    let mapping = world.resource::<AvatarSetupState>().mapping.clone();
+    let mapping = active_humanoid_mapping(world);
     let fitted = fit_body_capsules(&skin_data, skeleton, &mapping, params);
     if fitted.is_empty() {
         msg_error!("Cannot fit body colliders: no humanoid body bones are mapped");
@@ -83,6 +83,6 @@ pub(crate) fn fit_body_collider(
         .skeletons
         .values()
         .find(|sa| sa.skeleton_id == skeleton_id)?;
-    let params = &world.resource::<AvatarSetupState>().body_collider_fit;
+    let params = &find_active_avatar_setup(world)?.body_collider_fit;
     fit_bone_capsule(&skins, skeleton.skeleton.get_bone(root)?, params)
 }

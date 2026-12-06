@@ -1,3 +1,4 @@
+use crate::ecs::systems::model_load_systems::find_active_model_with;
 use anyhow::Result;
 use glam::{Quat, Vec2, Vec3};
 
@@ -299,7 +300,7 @@ fn process_bone_selection(ctx: &mut EcsContext) -> Result<bool> {
 
     let (visible, display_style) = {
         let bone_gizmo = ctx.world.resource::<BoneGizmoData>();
-        (bone_gizmo.visible, bone_gizmo.display_style)
+        (bone_gizmo.shows_skeleton(), bone_gizmo.display_style)
     };
 
     if !visible || display_style != BoneDisplayStyle::Octahedral {
@@ -799,7 +800,7 @@ fn transform_gizmo_target(ctx: &EcsContext) -> Option<Entity> {
     let bone_gizmo_visible = ctx
         .world
         .get_resource::<BoneGizmoData>()
-        .is_some_and(|bone_gizmo| bone_gizmo.visible);
+        .is_some_and(|bone_gizmo| bone_gizmo.shows_skeleton());
     bone_gizmo_visible.then_some(selected_entity)
 }
 
@@ -879,7 +880,7 @@ fn sync_curve_editor_bone(ctx: &mut EcsContext, new_active_bone: Option<BoneId>)
 fn find_animated_entity_transform(world: &crate::ecs::world::World) -> Option<Mat4> {
     use crate::ecs::world::{Animator, GlobalTransform};
 
-    let (entity, _) = world.iter_components::<Animator>().next()?;
+    let entity = find_active_model_with::<Animator>(world)?;
     world
         .get_component::<GlobalTransform>(entity)
         .map(|gt| gt.0)

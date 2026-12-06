@@ -27,7 +27,7 @@ pub struct ModelLoadHook {
 
 inventory::collect!(ModelLoadHook);
 
-/// Registers a function that runs once after a model replaced the scene model.
+/// Registers a function that runs once after a model entity received its loaded contents.
 #[macro_export]
 macro_rules! model_load_hook {
     ($name:literal, $stage:ident, $apply:path) => {

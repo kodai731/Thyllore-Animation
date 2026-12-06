@@ -1,31 +1,24 @@
 use std::path::Path;
 
-use super::entities::ModelReplacement;
 use crate::asset::{AssetStorage, SkeletonAsset};
-use crate::ecs::resource::{BatchRun, ClipLibrary, ModelState, TimelineState};
+use crate::ecs::component::ModelClipRequest;
+use crate::ecs::resource::{BatchRun, ClipLibrary, ModelLoad, TimelineState};
 use crate::ecs::systems::{
-    build_humanoid_rig, convert_clip_to_standard_space, find_first_skeleton,
-    timeline_apply_fit_zoom, vrm_humanoid_to_mapping,
+    build_humanoid_rig, convert_clip_to_standard_space, timeline_apply_fit_zoom,
+    vrm_humanoid_to_mapping,
 };
 use crate::ecs::systems::{
     clip_library_register_and_activate, clip_library_register_empty_model_clip, find_best_clip,
-    find_entity_clip_id, select_first_animated_clip, EMPTY_MODEL_CLIP_DURATION_SECONDS,
+    find_clip_scheduler, select_first_animated_clip, EMPTY_MODEL_CLIP_DURATION_SECONDS,
 };
-use crate::ecs::world::{Children, Entity, World};
+use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::{select_kept_clip_id, EditableAnimationClip, SourceClipId};
-use thyllore_anim_core::AnimationClip;
 use thyllore_importer_core::ModelLoadResult;
 
-pub(super) fn register_imported_animation(
-    world: &mut World,
+pub(super) fn register_imported_skeletons(
     load_result: &ModelLoadResult,
     assets: &mut AssetStorage,
 ) {
-    {
-        let mut clip_library = world.resource_mut::<ClipLibrary>();
-        clip_library.animation = load_result.animation_system.clone();
-    }
-
     for skeleton in &load_result.skeletons {
         assets.add_skeleton(SkeletonAsset {
             id: 0,
@@ -33,71 +26,67 @@ pub(super) fn register_imported_animation(
             skeleton: skeleton.clone(),
         });
     }
-
-    let mut model_state = world.resource_mut::<ModelState>();
-    model_state.has_skinned_meshes = load_result.has_skinned_meshes;
-    model_state.imported_humanoid = load_result
-        .vrm_humanoid
-        .as_ref()
-        .and_then(vrm_humanoid_to_mapping);
-}
-
-/// A model that reads its own file again starts on the model clip it was playing.
-pub(super) fn request_played_clip_of_reloading_model(world: &mut World, model_entity: Entity) {
-    if world.get_component::<Children>(model_entity).is_none() {
-        return;
-    }
-    let played_model_clip_name = {
-        let library = world.resource::<ClipLibrary>();
-        find_entity_clip_id(world, model_entity)
-            .filter(|clip_id| library.is_model_clip(*clip_id))
-            .and_then(|clip_id| library.get(clip_id))
-            .map(|clip| clip.name.clone())
-    };
-    let Some(clip_name) = played_model_clip_name else {
-        return;
-    };
-
-    world.resource_mut::<TimelineState>().requested_clip_name = Some(clip_name);
-}
-
-/// A model that replaces another and brings animation starts on its own clip; the old selection stays in the library.
-pub(super) fn release_selection_to_replacing_model(
-    world: &mut World,
-    replacement: ModelReplacement,
-    loaded_clips: &[AnimationClip],
-) {
-    if replacement == ModelReplacement::NothingReplaced || loaded_clips.is_empty() {
-        return;
-    }
-    world.resource_mut::<TimelineState>().current_clip_id = None;
 }
 
 /// Returns the clip the timeline should start on, or `None` for a model that cannot animate.
 pub(super) fn register_loaded_clips(
     world: &mut World,
     assets: &mut AssetStorage,
+    model_entity: Entity,
     model_file: &Path,
-    loaded_clips: &[AnimationClip],
+    load_result: &ModelLoadResult,
 ) -> Option<SourceClipId> {
-    if let Some(first_clip_id) = register_clips_to_library(world, assets, model_file, loaded_clips)
-    {
+    let model_load = world
+        .resource_mut::<ClipLibrary>()
+        .begin_model_load(model_entity);
+    let requested_clip_name = world
+        .get_component::<ModelClipRequest>(model_entity)
+        .map(|request| request.clip_name.clone());
+    world.remove_component::<ModelClipRequest>(model_entity);
+    let brought_clips = BroughtClips {
+        model_file,
+        load_result,
+        model_load,
+        requested_clip_name: requested_clip_name.as_deref(),
+    };
+
+    if let Some(first_clip_id) = register_clips_to_library(world, assets, &brought_clips) {
         return Some(first_clip_id);
     }
-    if assets.skeletons.is_empty() {
+    if load_result.skeletons.is_empty() {
         return None;
     }
-    if let Some(kept_clip_id) = select_kept_clip(world) {
+    if let Some(kept_clip_id) = select_kept_clip(world, model_entity) {
         return Some(kept_clip_id);
     }
-    Some(register_empty_editable_clip(world, assets))
+    Some(register_empty_editable_clip(world, assets, model_entity))
 }
 
-fn select_kept_clip(world: &mut World) -> Option<SourceClipId> {
+/// The clips one load of a model file brings, and the one the scene asked the model to play.
+struct BroughtClips<'a> {
+    model_file: &'a Path,
+    load_result: &'a ModelLoadResult,
+    model_load: ModelLoad,
+    requested_clip_name: Option<&'a str>,
+}
+
+/// A user clip another entity plays holds that entity's bone ids, so the model does not take it over.
+fn select_kept_clip(world: &mut World, model_entity: Entity) -> Option<SourceClipId> {
     let kept_clip_id = {
         let library = world.resource::<ClipLibrary>();
-        let selected = world.resource::<TimelineState>().current_clip_id;
-        select_kept_clip_id(selected, library.all_clip_ids().copied())?
+        let is_free_user_clip = |clip_id: &SourceClipId| {
+            !library.is_model_clip(*clip_id)
+                && find_clip_scheduler(world, *clip_id)
+                    .is_none_or(|scheduler| scheduler == model_entity)
+        };
+        let selected = world
+            .resource::<TimelineState>()
+            .current_clip_id
+            .filter(is_free_user_clip);
+        select_kept_clip_id(
+            selected,
+            library.all_clip_ids().copied().filter(is_free_user_clip),
+        )?
     };
 
     let clip_duration = world
@@ -119,25 +108,26 @@ fn select_kept_clip(world: &mut World) -> Option<SourceClipId> {
 /// The clips of a humanoid model are stored in the standard space, so they play on any humanoid model.
 fn import_editable_clips(
     world: &World,
-    assets: &AssetStorage,
     model_file: &Path,
-    loaded_clips: &[AnimationClip],
+    load_result: &ModelLoadResult,
 ) -> Vec<EditableAnimationClip> {
-    let bone_names: std::collections::HashMap<u32, String> = assets
+    let bone_names: std::collections::HashMap<u32, String> = load_result
         .skeletons
-        .values()
-        .flat_map(|sa| sa.skeleton.bones.iter().map(|b| (b.id, b.name.clone())))
+        .iter()
+        .flat_map(|skeleton| skeleton.bones.iter().map(|b| (b.id, b.name.clone())))
         .collect();
-    let editable_clips = loaded_clips
+    let editable_clips = load_result
+        .clips
         .iter()
         .map(|clip| thyllore_anim_core::editable::clip_from_animation(0, clip, &bone_names));
 
-    let Some(skeleton) = find_first_skeleton(assets) else {
+    let Some(skeleton) = load_result.skeletons.first() else {
         return editable_clips.collect();
     };
-    let imported = world
-        .get_resource::<ModelState>()
-        .and_then(|model_state| model_state.imported_humanoid.clone());
+    let imported = load_result
+        .vrm_humanoid
+        .as_ref()
+        .and_then(vrm_humanoid_to_mapping);
     let Some(rig) = build_humanoid_rig(model_file, skeleton, imported.as_ref()) else {
         return editable_clips.collect();
     };
@@ -155,10 +145,10 @@ fn import_editable_clips(
 fn register_clips_to_library(
     world: &mut World,
     assets: &mut AssetStorage,
-    model_file: &Path,
-    loaded_clips: &[AnimationClip],
+    brought_clips: &BroughtClips,
 ) -> Option<SourceClipId> {
-    let editable_clips = import_editable_clips(world, assets, model_file, loaded_clips);
+    let editable_clips =
+        import_editable_clips(world, brought_clips.model_file, brought_clips.load_result);
 
     let mut model_clips: Vec<(SourceClipId, String)> = Vec::new();
     {
@@ -172,21 +162,18 @@ fn register_clips_to_library(
                 clip_name,
                 editable_id,
             );
+            clip_library.adopt_model_clip(editable_id, brought_clips.model_load);
             model_clips.push((editable_id, clip_name));
         }
-        clip_library
-            .model_clip_ids
-            .extend(model_clips.iter().map(|(id, _)| *id));
     }
 
-    let requested_clip_name = world
-        .resource_mut::<TimelineState>()
-        .requested_clip_name
-        .take();
     let (editable_id, clip_duration) = {
         let clip_library = world.resource::<ClipLibrary>();
-        let editable_id =
-            select_start_clip(&clip_library, &model_clips, requested_clip_name.as_deref())?;
+        let editable_id = select_start_clip(
+            &clip_library,
+            &model_clips,
+            brought_clips.requested_clip_name,
+        )?;
         let clip_duration = clip_library
             .get(editable_id)
             .map(|c| c.duration)
@@ -222,9 +209,16 @@ fn select_start_clip(
     select_first_animated_clip(clip_library, &model_clip_ids)
 }
 
-fn register_empty_editable_clip(world: &mut World, assets: &mut AssetStorage) -> SourceClipId {
-    let source_id =
-        clip_library_register_empty_model_clip(&mut world.resource_mut::<ClipLibrary>(), assets);
+fn register_empty_editable_clip(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    model_entity: Entity,
+) -> SourceClipId {
+    let source_id = clip_library_register_empty_model_clip(
+        &mut world.resource_mut::<ClipLibrary>(),
+        assets,
+        model_entity,
+    );
 
     if !keeps_selected_user_clip(world) {
         world.resource_mut::<TimelineState>().current_clip_id = Some(source_id);
@@ -284,9 +278,42 @@ pub(super) fn keeps_selected_user_clip(world: &World) -> bool {
 mod tests {
     use super::*;
     use glam::Quat;
-    use thyllore_anim_core::{Keyframe, Skeleton, TransformChannel};
+    use thyllore_anim_core::{AnimationClip, Keyframe, Skeleton, TransformChannel};
 
     const MODEL_FILE: &str = "model.fbx";
+
+    fn model_bringing(clips: &[AnimationClip], assets: &AssetStorage) -> ModelLoadResult {
+        ModelLoadResult {
+            clips: clips.to_vec(),
+            skeletons: assets
+                .skeletons
+                .values()
+                .map(|skeleton_asset| skeleton_asset.skeleton.clone())
+                .collect(),
+            ..ModelLoadResult::default()
+        }
+    }
+
+    fn register_loaded_clips_of(
+        world: &mut World,
+        assets: &mut AssetStorage,
+        model_file: &Path,
+        clips: &[AnimationClip],
+    ) -> Option<SourceClipId> {
+        let model_entity = world.spawn();
+        register_clips_loaded_by(world, assets, model_entity, model_file, clips)
+    }
+
+    fn register_clips_loaded_by(
+        world: &mut World,
+        assets: &mut AssetStorage,
+        model_entity: Entity,
+        model_file: &Path,
+        clips: &[AnimationClip],
+    ) -> Option<SourceClipId> {
+        let load_result = model_bringing(clips, assets);
+        register_loaded_clips(world, assets, model_entity, model_file, &load_result)
+    }
 
     #[test]
     fn model_load_keeps_a_selected_user_clip() {
@@ -303,7 +330,8 @@ mod tests {
 
         world.resource_mut::<TimelineState>().current_clip_id = Some(user_source_id);
 
-        register_empty_editable_clip(&mut world, &mut assets);
+        let model_entity = world.spawn();
+        register_empty_editable_clip(&mut world, &mut assets, model_entity);
 
         assert_eq!(
             world.resource::<TimelineState>().current_clip_id,
@@ -333,7 +361,7 @@ mod tests {
         world.resource_mut::<TimelineState>().current_clip_id = Some(user_source_id);
 
         let loaded_clips: Vec<AnimationClip> = vec![AnimationClip::new("fbx")];
-        register_clips_to_library(
+        register_loaded_clips_of(
             &mut world,
             &mut assets,
             Path::new(MODEL_FILE),
@@ -343,86 +371,6 @@ mod tests {
         assert_eq!(
             world.resource::<TimelineState>().current_clip_id,
             Some(user_source_id)
-        );
-    }
-
-    fn world_with_selected_user_clip() -> (World, AssetStorage, SourceClipId) {
-        let mut world = World::new();
-        let mut assets = AssetStorage::default();
-        world.insert_resource(ClipLibrary::default());
-        world.insert_resource(TimelineState::default());
-        assets.add_skeleton(SkeletonAsset {
-            id: 0,
-            skeleton_id: 0,
-            skeleton: Skeleton::default(),
-        });
-
-        let user_clip_id = clip_library_register_and_activate(
-            &mut world.resource_mut::<ClipLibrary>(),
-            &mut assets,
-            EditableAnimationClip::new(0, "user".to_string()),
-        );
-        world.resource_mut::<TimelineState>().current_clip_id = Some(user_clip_id);
-
-        (world, assets, user_clip_id)
-    }
-
-    #[test]
-    fn replacing_model_with_clips_starts_on_its_own_clip() {
-        let (mut world, mut assets, user_clip_id) = world_with_selected_user_clip();
-        let loaded_clips: Vec<AnimationClip> = vec![AnimationClip::new("fbx")];
-
-        release_selection_to_replacing_model(&mut world, ModelReplacement::Replaced, &loaded_clips);
-        let start_clip_id = register_loaded_clips(
-            &mut world,
-            &mut assets,
-            Path::new(MODEL_FILE),
-            &loaded_clips,
-        );
-
-        assert_ne!(start_clip_id, Some(user_clip_id));
-        assert_eq!(
-            world.resource::<TimelineState>().current_clip_id,
-            start_clip_id
-        );
-        assert!(world.resource::<ClipLibrary>().get(user_clip_id).is_some());
-    }
-
-    #[test]
-    fn replacing_model_without_clips_keeps_the_selected_user_clip() {
-        let (mut world, mut assets, user_clip_id) = world_with_selected_user_clip();
-
-        release_selection_to_replacing_model(&mut world, ModelReplacement::Replaced, &[]);
-        let start_clip_id =
-            register_loaded_clips(&mut world, &mut assets, Path::new(MODEL_FILE), &[]);
-
-        assert_eq!(start_clip_id, Some(user_clip_id));
-        assert_eq!(
-            world.resource::<TimelineState>().current_clip_id,
-            Some(user_clip_id)
-        );
-    }
-
-    #[test]
-    fn model_that_replaces_no_model_keeps_the_selected_user_clip() {
-        let (mut world, mut assets, user_clip_id) = world_with_selected_user_clip();
-        let loaded_clips: Vec<AnimationClip> = vec![AnimationClip::new("fbx")];
-
-        release_selection_to_replacing_model(
-            &mut world,
-            ModelReplacement::NothingReplaced,
-            &loaded_clips,
-        );
-        register_loaded_clips(
-            &mut world,
-            &mut assets,
-            Path::new(MODEL_FILE),
-            &loaded_clips,
-        );
-
-        assert_eq!(
-            world.resource::<TimelineState>().current_clip_id,
-            Some(user_clip_id)
         );
     }
 
@@ -449,7 +397,7 @@ mod tests {
         );
         let loaded_clips = vec![AnimationClip::new("empty take"), animated_take];
 
-        let clip_id = register_loaded_clips(&mut world, &mut assets, &model_file, &loaded_clips)
+        let clip_id = register_loaded_clips_of(&mut world, &mut assets, &model_file, &loaded_clips)
             .expect("start clip");
 
         let library = world.resource::<ClipLibrary>();
@@ -461,13 +409,22 @@ mod tests {
             .any(|track| track.bone_name == "Hips"));
     }
 
-    fn world_requesting_clip(requested_clip_name: Option<&str>) -> (World, AssetStorage) {
+    fn world_without_clips() -> (World, AssetStorage) {
         let mut world = World::new();
         world.insert_resource(ClipLibrary::new());
         world.insert_resource(TimelineState::default());
-        world.resource_mut::<TimelineState>().requested_clip_name =
-            requested_clip_name.map(str::to_string);
         (world, AssetStorage::default())
+    }
+
+    fn spawn_model_requesting_clip(world: &mut World, clip_name: &str) -> Entity {
+        let model_entity = world.spawn();
+        world.insert_component(
+            model_entity,
+            ModelClipRequest {
+                clip_name: clip_name.to_string(),
+            },
+        );
+        model_entity
     }
 
     fn current_clip_name(world: &World) -> Option<String> {
@@ -478,67 +435,84 @@ mod tests {
 
     #[test]
     fn model_load_selects_the_model_clip_the_scene_named() {
-        let (mut world, mut assets) = world_requesting_clip(Some("run"));
+        let (mut world, mut assets) = world_without_clips();
+        let model_entity = spawn_model_requesting_clip(&mut world, "run");
         let loaded_clips = vec![AnimationClip::new("walk"), AnimationClip::new("run")];
 
-        let start_clip_id = register_clips_to_library(
+        let start_clip_id = register_clips_loaded_by(
             &mut world,
             &mut assets,
+            model_entity,
             Path::new(MODEL_FILE),
             &loaded_clips,
         );
 
         assert_eq!(current_clip_name(&world).as_deref(), Some("run"));
-        let timeline = world.resource::<TimelineState>();
-        assert_eq!(start_clip_id, timeline.current_clip_id);
-        assert_eq!(timeline.requested_clip_name, None);
+        assert_eq!(
+            start_clip_id,
+            world.resource::<TimelineState>().current_clip_id
+        );
+        assert!(!world.has_component::<ModelClipRequest>(model_entity));
     }
 
     #[test]
-    fn reloading_model_requests_the_model_clip_it_was_playing() {
-        let mut world = World::new();
-        let mut assets = AssetStorage::default();
-        world.insert_resource(ClipLibrary::default());
-        world.insert_resource(TimelineState::default());
-        let model_entity = crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test(
-            &mut world, MODEL_FILE,
+    fn clips_a_model_brought_leave_with_it_and_not_with_another_model() {
+        let (mut world, mut assets) = world_without_clips();
+        let staying_model = world.spawn();
+        let leaving_model = world.spawn();
+        let staying_clip_id = register_clips_loaded_by(
+            &mut world,
+            &mut assets,
+            staying_model,
+            Path::new(MODEL_FILE),
+            &[AnimationClip::new("walk")],
+        )
+        .expect("staying clip");
+        let leaving_clip_id = register_clips_loaded_by(
+            &mut world,
+            &mut assets,
+            leaving_model,
+            Path::new(MODEL_FILE),
+            &[AnimationClip::new("walk")],
+        )
+        .expect("leaving clip");
+
+        let released = world
+            .resource_mut::<ClipLibrary>()
+            .release_model_clips(leaving_model);
+
+        assert_eq!(released, vec![leaving_clip_id]);
+        let library = world.resource::<ClipLibrary>();
+        assert_eq!(
+            library.model_clip_owner(staying_clip_id),
+            Some(staying_model)
         );
-        let played_clip_id = {
-            let mut clip_library = world.resource_mut::<ClipLibrary>();
-            let run_clip = EditableAnimationClip::new(0, "run".to_string());
-            let id = clip_library_register_and_activate(&mut clip_library, &mut assets, run_clip);
-            clip_library.model_clip_ids.insert(id);
-            id
-        };
-        crate::ecs::systems::schedule_entity_clip(&mut world, model_entity, played_clip_id);
-
-        request_played_clip_of_reloading_model(&mut world, model_entity);
-
-        let timeline = world.resource::<TimelineState>();
-        assert_eq!(timeline.requested_clip_name.as_deref(), Some("run"));
+        assert!(library.get(leaving_clip_id).is_none());
     }
 
     #[test]
     fn model_load_starts_on_the_first_clip_when_the_named_one_is_absent() {
-        let (mut world, mut assets) = world_requesting_clip(Some("jump"));
+        let (mut world, mut assets) = world_without_clips();
+        let model_entity = spawn_model_requesting_clip(&mut world, "jump");
         let loaded_clips = vec![AnimationClip::new("walk"), AnimationClip::new("run")];
 
-        register_clips_to_library(
+        register_clips_loaded_by(
             &mut world,
             &mut assets,
+            model_entity,
             Path::new(MODEL_FILE),
             &loaded_clips,
         );
 
         assert_eq!(current_clip_name(&world).as_deref(), Some("walk"));
-        assert_eq!(world.resource::<TimelineState>().requested_clip_name, None);
+        assert!(!world.has_component::<ModelClipRequest>(model_entity));
     }
 
     #[test]
     fn model_load_skips_an_empty_take_for_the_first_animated_clip() {
         use thyllore_anim_core::{Keyframe, TransformChannel};
 
-        let (mut world, mut assets) = world_requesting_clip(None);
+        let (mut world, mut assets) = world_without_clips();
         let mut animated_clip = AnimationClip::new("jog");
         animated_clip.add_channel(
             0,
@@ -550,7 +524,7 @@ mod tests {
         );
         let loaded_clips = vec![AnimationClip::new("empty take"), animated_clip];
 
-        register_clips_to_library(
+        register_loaded_clips_of(
             &mut world,
             &mut assets,
             Path::new(MODEL_FILE),
@@ -564,7 +538,7 @@ mod tests {
     fn model_load_skips_an_empty_take_for_a_morph_only_clip() {
         use thyllore_anim_core::MorphWeightChannel;
 
-        let (mut world, mut assets) = world_requesting_clip(None);
+        let (mut world, mut assets) = world_without_clips();
         let mut expression_clip = AnimationClip::new("smile");
         expression_clip.add_morph_channel(MorphWeightChannel {
             source_mesh: "Face".to_string(),
@@ -573,7 +547,7 @@ mod tests {
         });
         let loaded_clips = vec![AnimationClip::new("empty take"), expression_clip];
 
-        register_clips_to_library(
+        register_loaded_clips_of(
             &mut world,
             &mut assets,
             Path::new(MODEL_FILE),
@@ -603,7 +577,7 @@ mod tests {
         };
 
         let first_clip_id =
-            register_loaded_clips(&mut world, &mut assets, Path::new(MODEL_FILE), &[]);
+            register_loaded_clips_of(&mut world, &mut assets, Path::new(MODEL_FILE), &[]);
 
         assert_eq!(first_clip_id, Some(user_source_id));
         assert_eq!(world.resource::<ClipLibrary>().clip_count(), 1);
@@ -611,6 +585,57 @@ mod tests {
             world.resource::<TimelineState>().current_clip_id,
             Some(user_source_id)
         );
+    }
+
+    #[test]
+    fn model_without_animations_does_not_take_over_a_user_clip_another_entity_plays() {
+        use crate::ecs::component::ClipSchedule;
+        use crate::ecs::systems::clip_schedule_add_instance;
+
+        let (mut world, mut assets) = world_without_clips();
+        assets.add_skeleton(SkeletonAsset {
+            id: 0,
+            skeleton_id: 0,
+            skeleton: Skeleton::default(),
+        });
+        let user_clip = EditableAnimationClip::new(0, "user".to_string());
+        let played_user_clip_id = clip_library_register_and_activate(
+            &mut world.resource_mut::<ClipLibrary>(),
+            &mut assets,
+            user_clip,
+        );
+        let playing_entity = world.spawn();
+        let mut schedule = ClipSchedule::new();
+        clip_schedule_add_instance(&mut schedule, played_user_clip_id, 1.0);
+        world.insert_component(playing_entity, schedule);
+
+        let still_model_clip_id =
+            register_loaded_clips_of(&mut world, &mut assets, Path::new(MODEL_FILE), &[]);
+
+        assert!(still_model_clip_id.is_some());
+        assert_ne!(still_model_clip_id, Some(played_user_clip_id));
+    }
+
+    #[test]
+    fn model_without_animations_does_not_play_the_clip_of_another_model() {
+        let (mut world, mut assets) = world_without_clips();
+        assets.add_skeleton(SkeletonAsset {
+            id: 0,
+            skeleton_id: 0,
+            skeleton: Skeleton::default(),
+        });
+        let animated_model_clip_id = register_loaded_clips_of(
+            &mut world,
+            &mut assets,
+            Path::new(MODEL_FILE),
+            &[AnimationClip::new("walk")],
+        );
+
+        let still_model_clip_id =
+            register_loaded_clips_of(&mut world, &mut assets, Path::new(MODEL_FILE), &[]);
+
+        assert!(still_model_clip_id.is_some());
+        assert_ne!(still_model_clip_id, animated_model_clip_id);
     }
 
     #[test]
@@ -623,7 +648,8 @@ mod tests {
         world.insert_resource(ClipLibrary::default());
         world.insert_resource(TimelineState::default());
 
-        let source_id = register_empty_editable_clip(&mut world, &mut assets);
+        let model_entity = world.spawn();
+        let source_id = register_empty_editable_clip(&mut world, &mut assets, model_entity);
         let mut library = world.resource_mut::<ClipLibrary>();
         let clip = library.get_mut(source_id).expect("clip registered");
         clip.tracks
@@ -648,7 +674,7 @@ mod tests {
         });
 
         let first_clip_id =
-            register_loaded_clips(&mut world, &mut assets, Path::new(MODEL_FILE), &[]);
+            register_loaded_clips_of(&mut world, &mut assets, Path::new(MODEL_FILE), &[]);
 
         assert!(first_clip_id.is_some());
         assert_eq!(world.resource::<ClipLibrary>().clip_count(), 1);
@@ -665,13 +691,14 @@ mod tests {
         let model_source_id = {
             let mut clip_library = world.resource_mut::<ClipLibrary>();
             let id = clip_library_register_and_activate(&mut clip_library, &mut assets, model_clip);
-            clip_library.model_clip_ids.insert(id);
+            clip_library.adopt_model_clips_for_test([id]);
             id
         };
 
         world.resource_mut::<TimelineState>().current_clip_id = Some(model_source_id);
 
-        register_empty_editable_clip(&mut world, &mut assets);
+        let model_entity = world.spawn();
+        register_empty_editable_clip(&mut world, &mut assets, model_entity);
 
         assert_ne!(
             world.resource::<TimelineState>().current_clip_id,

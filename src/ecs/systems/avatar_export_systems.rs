@@ -5,9 +5,11 @@ use thyllore_anim_core::editable::sample_morph_tracks;
 use thyllore_exporter_core::unity::{morph_track_curves, write_expression_anim, write_unity_anim};
 
 use crate::asset::AssetStorage;
-use crate::ecs::resource::{ClipLibrary, ExpressionLibraryState, TimelineState};
+use crate::ecs::component::ModelExpressionLibrary;
+use crate::ecs::resource::{ClipLibrary, TimelineState};
 use crate::ecs::systems::avatar_setup_systems::find_model_path;
 use crate::ecs::systems::avatar_sidecar_systems::{export_avatar_sidecar, find_expression_morph};
+use crate::ecs::systems::model_load_systems::find_active_model_component;
 use crate::ecs::world::World;
 use thyllore_anim_core::editable::EditableAnimationClip;
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -61,7 +63,10 @@ fn export_expression_anims(world: &World, assets: &AssetStorage, graphics: &Grap
         return;
     };
 
-    let library_state = world.resource::<ExpressionLibraryState>();
+    let Some(library_state) = find_active_model_component::<ModelExpressionLibrary>(world) else {
+        msg_error!("Cannot export expression anims: no expression library");
+        return;
+    };
     let presets = &library_state.library.presets;
 
     let morph = match find_expression_morph(world, assets, graphics) {

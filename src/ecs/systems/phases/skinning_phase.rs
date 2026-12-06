@@ -4,9 +4,8 @@ use std::time::Instant;
 use anyhow::Result;
 use glam::Mat4;
 
-use crate::ecs::resource::{
-    NodeAssets, PendingAnimatedMeshUploads, PhaseSubTimings, PoseApplyCache,
-};
+use crate::ecs::component::ImportedModel;
+use crate::ecs::resource::{PendingAnimatedMeshUploads, PhaseSubTimings, PoseApplyCache};
 use crate::ecs::systems::animation::apply_node_animation_to_single_mesh;
 use crate::ecs::systems::{
     bone_model_transforms, node_model_transform, pose_skinned_mesh, PosedNodeMesh, PosedSkinnedMesh,
@@ -141,9 +140,11 @@ fn mesh_node_model_transform(
         .assets
         .get_skeleton_by_skeleton_id(posed_mesh.skeleton_id)?;
     let node_index = ctx.graphics.meshes.get(posed_mesh.mesh_idx)?.node_index?;
-    let node_assets = ctx.world.resource::<NodeAssets>();
+    let imported = ctx
+        .world
+        .get_component::<ImportedModel>(posed_mesh.entity)?;
 
-    node_model_transform(&node_assets.nodes, skeleton, model_from_bone, node_index)
+    node_model_transform(&imported.nodes, skeleton, model_from_bone, node_index)
 }
 
 /// False when the mesh already holds this pose.

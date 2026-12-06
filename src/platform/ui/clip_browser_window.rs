@@ -2,7 +2,8 @@ use imgui::Condition;
 
 use crate::asset::AssetStorage;
 use crate::ecs::events::{send_dialog_request, ClipExportFormat, DialogRequest};
-use crate::ecs::resource::{ClipBrowserState, ClipLibrary, GltfModelCache, TimelineState};
+use crate::ecs::resource::{ClipBrowserState, ClipLibrary, TimelineState};
+use crate::ecs::systems::model_load_systems::is_active_model_gltf;
 use crate::ecs::systems::phases::event_dispatch::clip_browser::ClipBrowserEvent;
 use crate::ecs::systems::phases::event_dispatch::timeline::TimelineEvent;
 use crate::ecs::world::World;
@@ -108,9 +109,7 @@ fn build_toolbar(ui: &imgui::Ui, timeline_state: &TimelineState, world: &World) 
     }
 
     continue_toolbar_row(ui, "glTF", toolbar_right_edge);
-    let has_model = world
-        .get_resource::<GltfModelCache>()
-        .map_or(false, |c| c.has_model());
+    let has_model = is_active_model_gltf(world);
     let gltf_export = clip_export(ClipExportFormat::Gltf)
         .or_else(|| has_model.then_some(DialogRequest::ExportModelGltf));
     if let Some(request) = clip_action_button(ui, "glTF", gltf_export) {

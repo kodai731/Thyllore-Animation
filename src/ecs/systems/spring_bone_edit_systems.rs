@@ -180,7 +180,7 @@ pub fn handle_spring_collider_group_update(
 
 pub(crate) fn reset_spring_bone_state(world: &mut World) {
     if let Some(mut state) = world.get_resource_mut::<SpringBoneState>() {
-        state.initialized = false;
+        state.simulations.clear();
     }
 }
 

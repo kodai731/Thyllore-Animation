@@ -2,18 +2,20 @@ use std::path::Path;
 
 use anyhow::{anyhow, Result};
 
-use super::{caches, cleanup, clips, entities, gpu, nodes};
+use super::{clips, entities, gpu};
 use crate::asset::AssetStorage;
+use crate::ecs::component::{ImportedFbx, ImportedModel};
 use crate::ecs::systems::rebuild_scene_acceleration;
+use crate::ecs::systems::vrm_humanoid_to_mapping;
 use crate::ecs::world::{Entity, World};
 use crate::ecs::GpuSceneContext;
 use crate::hooks::model_load::{run_model_load_hooks, LoadedModel};
-use thyllore_anim_core::editable::SourceClipId;
 use thyllore_file_format_core::fbx::FbxModel;
 use thyllore_importer_core::ModelLoadResult;
 use thyllore_vulkan_core::core::RRSwapchain;
-use thyllore_vulkan_core::resource::GraphicsResources;
+use thyllore_vulkan_core::resource::NodeData;
 
+/// Adds meshes that have no file of their own to the scene, under a new parent entity.
 pub(crate) unsafe fn append_model_to_scene(
     load_result: &ModelLoadResult,
     part_name: &str,
@@ -22,8 +24,7 @@ pub(crate) unsafe fn append_model_to_scene(
     world: &mut World,
     assets: &mut AssetStorage,
 ) -> Result<Entity> {
-    let mesh_index_offset = gpu.graphics.meshes.len();
-    gpu::upload_model_meshes(
+    let mesh_indices = gpu::upload_model_meshes(
         load_result,
         part_name,
         gpu.instance,
@@ -32,17 +33,17 @@ pub(crate) unsafe fn append_model_to_scene(
         swapchain,
         gpu.graphics,
     )?;
-    rebuild_scene_acceleration(gpu, world, assets)?;
 
     let parent_entity = entities::spawn_model_part_entity(part_name, world);
     entities::spawn_mesh_entities(
-        &entities::mesh_entity_names(part_name, &load_result.meshes, mesh_index_offset),
+        &entities::mesh_entity_names(part_name, &load_result.meshes),
         gpu.graphics,
         world,
         assets,
         parent_entity,
-        mesh_index_offset..gpu.graphics.meshes.len(),
+        &mesh_indices,
     );
+    rebuild_scene_acceleration(gpu, world, assets)?;
 
     log!(
         "Additively loaded '{}': {} meshes, total entities={}",
@@ -61,7 +62,7 @@ pub(super) unsafe fn read_model_file(path: &str) -> Result<(ModelLoadResult, Opt
         let (result, fbx_model) =
             thyllore_importer_core::fbx::load_fbx_to_graphics_resources(path)?;
         Ok((ModelLoadResult::from_fbx(result), Some(fbx_model)))
-    } else if caches::is_gltf_path(path) {
+    } else if super::source::is_gltf_file(path) {
         let result = thyllore_importer_core::gltf::load_gltf_file(path)?;
         Ok((ModelLoadResult::from_gltf(result), None))
     } else {
@@ -71,24 +72,26 @@ pub(super) unsafe fn read_model_file(path: &str) -> Result<(ModelLoadResult, Opt
     }
 }
 
-/// Leaves the world without entities and the acceleration structures released, for the caller to restore.
-pub(super) unsafe fn upload_scene_model(
-    load_result: &ModelLoadResult,
-    model_name: &str,
+/// The importer's output for one model file; the FBX scene is kept only for FBX files.
+pub(super) struct ImportedFile<'a> {
+    pub(super) load_result: &'a ModelLoadResult,
+    pub(super) fbx_model: Option<FbxModel>,
+}
+
+/// Uploads the file's meshes and makes `model_entity` their parent, with the file's skeletons and clips.
+pub(super) unsafe fn attach_loaded_model(
+    model_entity: Entity,
+    imported_file: ImportedFile,
+    model_file: &str,
     gpu: &mut GpuSceneContext,
     swapchain: &RRSwapchain,
     world: &mut World,
     assets: &mut AssetStorage,
-    fbx_model: Option<FbxModel>,
-) -> Result<Option<SourceClipId>> {
-    cleanup::reset_scene_model(gpu, world, assets)?;
-    caches::insert_model_caches(world, model_name, fbx_model, gpu.graphics.meshes.len());
-    clips::register_imported_animation(world, load_result, assets);
-    nodes::replace_node_assets(world, assets, load_result);
-
-    gpu::upload_model_meshes(
+) -> Result<()> {
+    let load_result = imported_file.load_result;
+    let mesh_indices = gpu::upload_model_meshes(
         load_result,
-        model_name,
+        model_file,
         gpu.instance,
         gpu.device,
         gpu.command_pool,
@@ -96,26 +99,21 @@ pub(super) unsafe fn upload_scene_model(
         gpu.graphics,
     )?;
 
-    Ok(clips::register_loaded_clips(
+    clips::register_imported_skeletons(load_result, assets);
+    let first_clip_id = clips::register_loaded_clips(
         world,
         assets,
-        Path::new(model_name),
-        &load_result.clips,
-    ))
-}
+        model_entity,
+        Path::new(model_file),
+        load_result,
+    );
 
-pub(super) fn attach_scene_model(
-    model_entity: Entity,
-    first_clip_id: Option<SourceClipId>,
-    load_result: &ModelLoadResult,
-    graphics: &GraphicsResources,
-    world: &mut World,
-    assets: &mut AssetStorage,
-) {
+    attach_imported_data(model_entity, imported_file, &mesh_indices, world);
     entities::attach_model_entities(
         model_entity,
         first_clip_id,
-        graphics,
+        &mesh_indices,
+        gpu.graphics,
         world,
         assets,
         load_result,
@@ -128,4 +126,48 @@ pub(super) fn attach_scene_model(
             load_result,
         },
     );
+
+    Ok(())
+}
+
+fn attach_imported_data(
+    model_entity: Entity,
+    imported_file: ImportedFile,
+    mesh_indices: &[usize],
+    world: &mut World,
+) {
+    let load_result = imported_file.load_result;
+    let nodes = load_result
+        .nodes
+        .iter()
+        .map(|node| NodeData {
+            index: node.index,
+            name: node.name.clone(),
+            parent_index: node.parent_index,
+            local_transform: node.local_transform,
+        })
+        .collect();
+
+    world.insert_component(
+        model_entity,
+        ImportedModel {
+            nodes,
+            skeleton_ids: load_result
+                .skeletons
+                .iter()
+                .map(|skeleton| skeleton.id)
+                .collect(),
+            has_skinned_meshes: load_result.has_skinned_meshes,
+            imported_humanoid: load_result
+                .vrm_humanoid
+                .as_ref()
+                .and_then(vrm_humanoid_to_mapping),
+        },
+    );
+    if let Some(fbx_model) = imported_file.fbx_model {
+        world.insert_component(
+            model_entity,
+            ImportedFbx::new(fbx_model, mesh_indices.to_vec()),
+        );
+    }
 }

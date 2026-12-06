@@ -139,6 +139,10 @@ A resource that belongs in the scene file declares its persisted fields with `de
 registration is done by writing `crate::startup_resource!(T, Editor)` etc. next to the type definition,
 without editing `src/app/init/`.
 
+A resource holds what exists once in the scene. State that exists once per model (imported data, humanoid
+rig, avatar setup, expression library, material texture slots) is a component of the model entity, and a
+system reaches the one the editor works on through `find_active_model_entity` (`model-loading.md`).
+
 Resources correspond to **singleton components** in other ECS frameworks:
 - Flecs: singletons (component added to its own entity)
 - Unity DOTS: singleton components (`GetSingleton<T>()`)

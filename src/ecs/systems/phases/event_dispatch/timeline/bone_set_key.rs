@@ -1,8 +1,9 @@
 use crate::asset::AssetStorage;
 use crate::ecs::resource::BoneGizmoData;
-use crate::ecs::resource::{ClipLibrary, HumanoidRigState, TimelineState};
+use crate::ecs::resource::{ClipLibrary, TimelineState};
 use crate::ecs::systems::{
-    discard_pending_bone_edits, find_skeleton_owner, pending_bone_edits, process_bone_set_key,
+    discard_pending_bone_edits, find_model_rig, find_skeleton_owner, pending_bone_edits,
+    process_bone_set_key,
 };
 use crate::ecs::world::World;
 
@@ -43,14 +44,13 @@ pub(super) fn dispatch_bone_set_key_events(
     let modified = {
         let timeline_state = world.resource::<TimelineState>();
         let mut clip_library = world.resource_mut::<ClipLibrary>();
-        let rig_state = world.resource::<HumanoidRigState>();
         snapshot = ClipSnapshot::capture(&timeline_state, &clip_library);
         process_bone_set_key(
             &pending_edits,
             &mut clip_library,
             &timeline_state,
             &skeleton,
-            rig_state.rig.as_ref(),
+            find_model_rig(world, owner),
         )
     };
     if !modified {

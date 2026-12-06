@@ -1,3 +1,5 @@
+use crate::ecs::systems::find_active_skeleton;
+use crate::ecs::systems::model_load_systems::find_active_model_with;
 use std::rc::Rc;
 
 use thyllore_anim_core::spring_bone::SpringChainId;
@@ -46,10 +48,7 @@ pub(crate) fn mesh_spring_section(
     graphics: &GraphicsResources,
     entity: Entity,
 ) -> Option<Box<dyn FormSection>> {
-    let spring_entity = world
-        .iter_components::<WithSpringBone>()
-        .next()
-        .map(|(entity, _)| entity)?;
+    let spring_entity = find_active_model_with::<WithSpringBone>(world)?;
     let setup = world.get_component::<SpringBoneSetup>(spring_entity)?;
     let chain_ids = chains_skinned_to_entity(world, assets, graphics, &setup, entity);
     if chain_ids.is_empty() {
@@ -68,11 +67,11 @@ pub(crate) fn mesh_spring_section(
             })
         })
         .collect();
-    let skeleton = assets.skeletons.values().next().map(|s| &s.skeleton);
+    let skeleton = find_active_skeleton(world, assets);
     let view = MeshSpringView {
         chain_parent: common_parent(skeleton, chains.iter().map(|chain| chain.root_bone)),
         chains,
-        bones: collect_bone_list(assets).into(),
+        bones: collect_bone_list(world, assets).into(),
     };
 
     Some(rows_section(

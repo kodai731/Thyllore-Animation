@@ -11,10 +11,9 @@ use thyllore_avatar_core::humanoid::{HumanoidMapping, UnresolvedRole};
 use thyllore_avatar_core::stats::AvatarStats;
 use thyllore_avatar_core::vrchat::{Platform, RankReport};
 
+/// The avatar setup of the model entity that carries it: what the user edits and what is derived from it.
 #[derive(Clone, Debug, Default)]
 pub struct AvatarSetupState {
-    pub is_open: bool,
-    pub source_model_path: String,
     pub bones: Vec<BoneInput>,
     pub mapping: HumanoidMapping,
     pub unresolved: Vec<UnresolvedRole>,
@@ -32,5 +31,3 @@ pub struct AvatarSetupState {
     pub chain_gen_report: Option<ChainGenReport>,
     pub body_collider_fit: CapsuleFitParams,
 }
-
-crate::startup_resource!(AvatarSetupState, Editor);

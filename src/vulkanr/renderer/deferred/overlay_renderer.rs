@@ -174,7 +174,7 @@ impl<'a> OverlayRenderer<'a> {
             return Ok(());
         };
 
-        if !bone_gizmo.visible {
+        if !bone_gizmo.shows_skeleton() {
             return Ok(());
         }
 

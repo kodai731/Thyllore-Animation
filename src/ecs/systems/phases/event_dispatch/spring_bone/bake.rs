@@ -1,9 +1,13 @@
 use super::event::SpringBoneEvent;
 use crate::asset::AssetStorage;
-use crate::ecs::component::ClipSchedule;
-use crate::ecs::resource::ClipLibrary;
+use crate::ecs::component::{SpringBake, SpringBakeEdit, SpringBakeSource};
+use crate::ecs::resource::{ClipLibrary, TimelineState};
+use crate::ecs::systems::find_active_skeleton;
+use crate::ecs::systems::model_load_systems::find_active_model_with;
+use crate::ecs::systems::spring_bone_bake_systems::discard_spring_bake;
 use crate::ecs::systems::spring_bone_systems::spring_space_for_entity;
 use crate::ecs::world::{Entity, World};
+use thyllore_anim_core::editable::SourceClipId;
 use thyllore_anim_core::spring_bone::SpringSpace;
 
 pub(super) fn dispatch_spring_bone_bake_events(
@@ -17,10 +21,10 @@ pub(super) fn dispatch_spring_bone_bake_events(
                 handle_spring_bone_bake(world, assets);
             }
             SpringBoneEvent::DiscardBake => {
-                handle_spring_bone_discard(world);
+                discard_active_spring_bake(world);
             }
             SpringBoneEvent::Rebake => {
-                handle_spring_bone_discard(world);
+                discard_active_spring_bake(world);
                 handle_spring_bone_bake(world, assets);
             }
             _ => {}
@@ -28,13 +32,22 @@ pub(super) fn dispatch_spring_bone_bake_events(
     }
 }
 
-pub fn transition_to_baked_override_if_needed(world: &mut World) {
-    use crate::ecs::resource::{SpringBoneMode, SpringBoneState};
+/// An edit of the clip a bake produced marks that bake as edited.
+pub fn mark_edited_spring_bake(world: &mut World) {
+    let Some(edited_clip_id) = world
+        .get_resource::<TimelineState>()
+        .and_then(|timeline| timeline.current_clip_id)
+    else {
+        return;
+    };
 
-    if let Some(mut state) = world.get_resource_mut::<SpringBoneState>() {
-        if state.mode == SpringBoneMode::Baked {
-            state.mode = SpringBoneMode::BakedOverride;
-            log!("Spring bone mode: Baked -> BakedOverride (manual edit detected)");
+    for (model_entity, bake) in world.iter_components_mut::<SpringBake>() {
+        if bake.baked_clip_id == edited_clip_id && bake.edit == SpringBakeEdit::Untouched {
+            bake.edit = SpringBakeEdit::Edited;
+            log!(
+                "Spring bake of model {:?} marked as edited (manual edit detected)",
+                model_entity
+            );
         }
     }
 }
@@ -45,7 +58,7 @@ pub(super) struct SpringBakeInputs {
     pub(super) skeleton: thyllore_anim_core::Skeleton,
     pub(super) setup: crate::ecs::component::SpringBoneSetup,
     pub(super) constraints: Option<crate::ecs::component::ConstraintSet>,
-    pub(super) source_id: Option<u64>,
+    pub(super) source_id: SourceClipId,
     pub(super) looping: bool,
     pub(super) anim_clip: thyllore_anim_core::AnimationClip,
     pub(super) source_editable: thyllore_anim_core::editable::EditableAnimationClip,
@@ -56,20 +69,17 @@ pub(super) fn find_spring_bake_inputs(
     assets: &AssetStorage,
 ) -> Option<SpringBakeInputs> {
     use crate::ecs::component::{ConstraintSet, SpringBoneSetup, WithSpringBone};
-    use crate::ecs::resource::{BakedHumanoidClips, TimelineState};
+    use crate::ecs::resource::BakedHumanoidClips;
 
-    let skeleton = match assets.skeletons.values().next() {
-        Some(skel_asset) => skel_asset.skeleton.clone(),
+    let skeleton = match find_active_skeleton(world, assets) {
+        Some(skeleton) => skeleton.clone(),
         None => {
             msg_warn!("Spring bone bake failed: no skeleton found");
             return None;
         }
     };
 
-    let spring_entity = world
-        .iter_components::<WithSpringBone>()
-        .next()
-        .map(|(entity, _)| entity);
+    let spring_entity = find_active_model_with::<WithSpringBone>(world);
 
     let Some(entity) = spring_entity else {
         msg_warn!("Spring bone bake failed: no WithSpringBone entity");
@@ -148,7 +158,7 @@ pub(super) fn find_spring_bake_inputs(
         skeleton,
         setup,
         constraints,
-        source_id: Some(source_id),
+        source_id,
         looping,
         anim_clip,
         source_editable,
@@ -156,15 +166,18 @@ pub(super) fn find_spring_bake_inputs(
 }
 
 fn handle_spring_bone_bake(world: &mut World, assets: &mut AssetStorage) {
-    use crate::ecs::resource::{SpringBoneMode, SpringBoneState, TimelineState};
     use crate::ecs::systems::spring_bone_bake_systems::{
-        merge_bake_into_clip, spring_bone_bake, BakeConfig,
+        merge_bake_into_clip, replace_first_scheduled_clip, spring_bone_bake, BakeConfig,
     };
 
     let inputs = match find_spring_bake_inputs(world, assets) {
         Some(i) => i,
         None => return,
     };
+    if world.has_component::<SpringBake>(inputs.entity) {
+        msg_warn!("Spring bone bake failed: the model is already baked");
+        return;
+    }
 
     let config = BakeConfig {
         start_time: 0.0,
@@ -198,103 +211,97 @@ fn handle_spring_bone_bake(world: &mut World, assets: &mut AssetStorage) {
         merged.duration
     );
 
-    let new_id = register_baked_clip_and_update_schedules(world, assets, merged, inputs.source_id);
-
-    let baked_bone_ids = bake_result.baked_bone_ids.clone();
-
-    let mut spring_state = world.resource_mut::<SpringBoneState>();
-    spring_state.mode = SpringBoneMode::Baked;
-    spring_state.baked_clip_source_id = Some(new_id);
-    spring_state.baked_bone_ids = bake_result.baked_bone_ids;
-    spring_state.original_clip_source_id = inputs.source_id;
-
-    let mut timeline_state = world.resource_mut::<TimelineState>();
-    timeline_state.current_clip_id = Some(new_id);
-    timeline_state.baked_bone_ids = baked_bone_ids;
-
-    log!("Spring bone baked to new clip (id={})", new_id);
-}
-
-fn register_baked_clip_and_update_schedules(
-    world: &mut World,
-    assets: &mut AssetStorage,
-    clip: thyllore_anim_core::editable::EditableAnimationClip,
-    source_id: Option<u64>,
-) -> u64 {
-    use crate::ecs::systems::clip_library_register_and_activate;
-
-    let mut clip_library = world.resource_mut::<ClipLibrary>();
-    let new_id = clip_library_register_and_activate(&mut clip_library, assets, clip);
-    drop(clip_library);
-
-    let mut updated_count = 0;
-    let schedule_entities = world.component_entities::<ClipSchedule>();
-    log!(
-        "[BakeDebug] ClipSchedule entities count={}, original source_id={:?}",
-        schedule_entities.len(),
-        source_id
+    let baked_clip_id = crate::ecs::systems::clip_library_register_and_activate(
+        &mut world.resource_mut::<ClipLibrary>(),
+        assets,
+        merged,
     );
-    for sched_entity in &schedule_entities {
-        if let Some(schedule) = world.get_component_mut::<ClipSchedule>(*sched_entity) {
-            if let Some(first) = schedule.instances.first_mut() {
-                log!(
-                    "[BakeDebug]   entity {:?}: schedule source_id={}, match={}",
-                    sched_entity,
-                    first.source_id,
-                    Some(first.source_id) == source_id
-                );
-                if Some(first.source_id) == source_id {
-                    first.source_id = new_id;
-                    updated_count += 1;
-                }
-            }
-        }
-    }
+    let is_scheduled =
+        replace_first_scheduled_clip(world, inputs.entity, inputs.source_id, baked_clip_id);
     log!(
-        "[BakeDebug] updated {} ClipSchedule(s) to new source_id={}",
-        updated_count,
-        new_id
+        "[BakeDebug] model {:?}: schedule plays the baked clip={}",
+        inputs.entity,
+        is_scheduled
     );
 
-    new_id
+    world.insert_component(
+        inputs.entity,
+        SpringBake {
+            baked_clip_id,
+            source: SpringBakeSource::Clip(inputs.source_id),
+            baked_bone_ids: bake_result.baked_bone_ids,
+            edit: SpringBakeEdit::Untouched,
+        },
+    );
+    world.resource_mut::<TimelineState>().current_clip_id = Some(baked_clip_id);
+
+    log!("Spring bone baked to new clip (id={})", baked_clip_id);
 }
 
-pub fn handle_spring_bone_discard(world: &mut World) {
-    use crate::ecs::resource::{SpringBoneMode, SpringBoneState, TimelineState};
+fn discard_active_spring_bake(world: &mut World) {
+    match find_active_model_with::<SpringBake>(world) {
+        Some(model_entity) => discard_spring_bake(world, model_entity),
+        None => msg_warn!("Discard spring bone bake: the active model has no bake"),
+    }
+}
 
-    let mut spring_state = world.resource_mut::<SpringBoneState>();
-    let original_id = spring_state.original_clip_source_id;
-    let baked_id = spring_state.baked_clip_source_id;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ecs::component::ClipSchedule;
+    use crate::ecs::systems::{clip_library_register_and_activate, clip_schedule_add_instance};
+    use thyllore_anim_core::editable::EditableAnimationClip;
 
-    spring_state.mode = SpringBoneMode::Realtime;
-    spring_state.baked_clip_source_id = None;
-    spring_state.baked_bone_ids = Vec::new();
-    spring_state.original_clip_source_id = None;
-    spring_state.initialized = false;
-    drop(spring_state);
-
-    if let (Some(orig_id), Some(baked_source_id)) = (original_id, baked_id) {
-        let schedule_entities = world.component_entities::<ClipSchedule>();
-        for entity in &schedule_entities {
-            if let Some(schedule) = world.get_component_mut::<ClipSchedule>(*entity) {
-                if let Some(first) = schedule.instances.first_mut() {
-                    if first.source_id == baked_source_id {
-                        first.source_id = orig_id;
-                    }
-                }
-            }
-        }
+    fn register_clip(world: &World, assets: &mut AssetStorage, name: &str) -> SourceClipId {
+        let clip = EditableAnimationClip::new(0, name.to_string());
+        clip_library_register_and_activate(&mut world.resource_mut::<ClipLibrary>(), assets, clip)
     }
 
-    if let Some(baked_id) = baked_id {
-        world.resource_mut::<ClipLibrary>().remove(baked_id);
+    fn spawn_model_playing(world: &mut World, clip_id: SourceClipId) -> Entity {
+        let model_entity = world.spawn();
+        let mut schedule = ClipSchedule::new();
+        clip_schedule_add_instance(&mut schedule, clip_id, 1.0);
+        world.insert_component(model_entity, schedule);
+        model_entity
     }
 
-    let mut timeline_state = world.resource_mut::<TimelineState>();
-    timeline_state.baked_bone_ids.clear();
-    if let Some(orig) = original_id {
-        timeline_state.current_clip_id = Some(orig);
+    fn world_with_bake_resources() -> World {
+        let mut world = World::new();
+        world.insert_resource(ClipLibrary::default());
+        world.insert_resource(TimelineState::new());
+        world
     }
 
-    log!("Discarded spring bone bake, restored original clip");
+    #[test]
+    fn editing_a_baked_clip_marks_the_bake_that_produced_it() {
+        let mut world = world_with_bake_resources();
+        let mut assets = AssetStorage::default();
+        let original_clip_id = register_clip(&world, &mut assets, "take");
+        let baked_clip_id = register_clip(&world, &mut assets, "take_spring_baked");
+        let baked_model = spawn_model_playing(&mut world, baked_clip_id);
+        world.insert_component(
+            baked_model,
+            SpringBake {
+                baked_clip_id,
+                source: SpringBakeSource::Clip(original_clip_id),
+                baked_bone_ids: Vec::new(),
+                edit: SpringBakeEdit::Untouched,
+            },
+        );
+
+        world.resource_mut::<TimelineState>().current_clip_id = Some(original_clip_id);
+        mark_edited_spring_bake(&mut world);
+        let edit_after_other_clip = world
+            .get_component::<SpringBake>(baked_model)
+            .map(|b| b.edit);
+
+        world.resource_mut::<TimelineState>().current_clip_id = Some(baked_clip_id);
+        mark_edited_spring_bake(&mut world);
+        let edit_after_baked_clip = world
+            .get_component::<SpringBake>(baked_model)
+            .map(|b| b.edit);
+
+        assert_eq!(edit_after_other_clip, Some(SpringBakeEdit::Untouched));
+        assert_eq!(edit_after_baked_clip, Some(SpringBakeEdit::Edited));
+    }
 }

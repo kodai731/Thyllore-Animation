@@ -1,14 +1,19 @@
 use crate::asset::AssetStorage;
-use crate::ecs::resource::{AvatarSetupState, ExpressionLibraryState, MaterialTextureState};
+use crate::ecs::component::{
+    AvatarSetupState, MaterialTextureState, ModelExpressionLibrary, WithSpringBone,
+};
 use crate::ecs::systems::avatar_hidden_mask_systems::restore_hidden_triangles;
 use crate::ecs::systems::avatar_setup_systems::{
-    animated_spring_space, find_first_skeleton, find_model_path,
-    find_or_create_spring_bone_setup_entity, find_spring_bone_setup,
+    find_active_avatar_setup, find_model_path, find_spring_bone_setup,
 };
 use crate::ecs::systems::find_mesh_morph;
+use crate::ecs::systems::model_load_systems::{
+    find_active_model_component, find_active_model_entity, model_sidecar_base,
+};
 use crate::ecs::systems::spring_bone_edit_systems::reset_spring_bone_state;
-use crate::ecs::world::MeshRef;
-use crate::ecs::world::{Entity, World};
+use crate::ecs::systems::spring_bone_systems::spring_space_for_entity;
+use crate::ecs::systems::{find_active_skeleton, find_model_skeleton};
+use crate::ecs::world::{Animator, Children, Entity, World};
 use std::collections::BTreeMap;
 use std::path::Path;
 use thyllore_anim_core::Skeleton;
@@ -48,6 +53,7 @@ use thyllore_model_core::MeshMorph;
 /// Each bone's rest frame in the sidecar's model space, taken at the model's current scale.
 pub(crate) fn current_rest_frames(
     world: &World,
+    model_entity: Entity,
     skeleton: &Skeleton,
     bones: &[BoneInput],
 ) -> anyhow::Result<Vec<BoneRestFrame>> {
@@ -58,19 +64,19 @@ pub(crate) fn current_rest_frames(
     rest_frames_from_globals(
         &rest_globals,
         bones,
-        animated_spring_space(world).world_scale(),
+        spring_space_for_entity(world, model_entity).world_scale(),
     )
 }
 
-/// Restore the setup an earlier export wrote beside the model: submesh roles, the hidden skin
+/// Restore the setup an earlier export wrote beside the model's file: submesh roles, the hidden skin
 /// triangles and spring bones.
 pub(crate) fn apply_avatar_sidecar(
     world: &mut World,
     assets: &AssetStorage,
     graphics: &GraphicsResources,
-    model_path: &Path,
+    model_entity: Entity,
 ) {
-    let path = sidecar_path(model_path);
+    let path = sidecar_path(&model_sidecar_base(world, model_entity));
     if !path.exists() {
         return;
     }
@@ -82,19 +88,25 @@ pub(crate) fn apply_avatar_sidecar(
         }
     };
 
-    {
-        let mut state = world.resource_mut::<AvatarSetupState>();
-        for role in &sidecar.submesh_roles {
-            restore_submesh_role(&mut state, role);
-        }
-    }
-    restore_hidden_triangles(world, assets, graphics, &sidecar.hidden_triangles);
-
-    let Some(skeleton) = find_first_skeleton(assets) else {
+    let Some(state) = world.get_component_mut::<AvatarSetupState>(model_entity) else {
         return;
     };
-    let bones = world.resource::<AvatarSetupState>().bones.clone();
-    let frames = match current_rest_frames(world, skeleton, &bones) {
+    for role in &sidecar.submesh_roles {
+        restore_submesh_role(state, role);
+    }
+    let bones = state.bones.clone();
+    restore_hidden_triangles(
+        world,
+        assets,
+        graphics,
+        model_entity,
+        &sidecar.hidden_triangles,
+    );
+
+    let Some(skeleton) = find_model_skeleton(world, assets, model_entity) else {
+        return;
+    };
+    let frames = match current_rest_frames(world, model_entity, skeleton, &bones) {
         Ok(frames) => frames,
         Err(error) => {
             msg_error!(
@@ -109,11 +121,12 @@ pub(crate) fn apply_avatar_sidecar(
     let chain_count = spring_setup.chains.len();
     let collider_count = spring_setup.colliders.len();
     if chain_count > 0 || collider_count > 0 {
-        let Some(spring_entity) = find_or_create_spring_bone_setup_entity(world) else {
-            msg_warn!("Avatar sidecar has spring bones but no animated model entity");
+        if !world.has_component::<Animator>(model_entity) {
+            msg_warn!("Avatar sidecar has spring bones but the model is not animated");
             return;
-        };
-        world.insert_component(spring_entity, spring_setup);
+        }
+        world.insert_component(model_entity, spring_setup);
+        world.insert_component(model_entity, WithSpringBone);
         reset_spring_bone_state(world);
     }
     msg_info!(
@@ -166,8 +179,13 @@ fn build_avatar_sidecar(
     assets: &AssetStorage,
     graphics: &GraphicsResources,
 ) -> anyhow::Result<AvatarSidecar> {
-    let state = world.resource::<AvatarSetupState>();
-    let library_state = world.resource::<ExpressionLibraryState>();
+    let model_entity = find_active_model_entity(world)
+        .ok_or_else(|| anyhow::anyhow!("no model is being edited"))?;
+    let state = find_active_avatar_setup(world)
+        .ok_or_else(|| anyhow::anyhow!("the model has no avatar setup"))?;
+    let default_library = ModelExpressionLibrary::default();
+    let library_state =
+        find_active_model_component::<ModelExpressionLibrary>(world).unwrap_or(&default_library);
 
     let expression_morph = find_expression_morph(world, assets, graphics);
     let channel_names: Vec<String> = expression_morph
@@ -179,23 +197,27 @@ fn build_avatar_sidecar(
                 .collect()
         })
         .unwrap_or_default();
-    let spring = match (find_spring_bone_setup(world), find_first_skeleton(assets)) {
+    let spring = match (
+        find_spring_bone_setup(world),
+        find_active_skeleton(world, assets),
+    ) {
         (Some(setup), Some(skeleton)) => {
-            let frames = current_rest_frames(world, skeleton, &state.bones)?;
+            let frames = current_rest_frames(world, model_entity, skeleton, &state.bones)?;
             build_sidecar_spring(setup, &state.bones, &frames)
         }
         _ => SidecarSpring::default(),
     };
-    let materials: BTreeMap<String, String> = world
-        .resource::<MaterialTextureState>()
-        .slots
-        .iter()
-        .filter_map(|slot| {
-            slot.texture
-                .as_ref()
-                .map(|texture| (slot.material.clone(), texture.clone()))
-        })
-        .collect();
+    let materials: BTreeMap<String, String> =
+        find_active_model_component::<MaterialTextureState>(world)
+            .map(|textures| textures.slots.as_slice())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|slot| {
+                slot.texture
+                    .as_ref()
+                    .map(|texture| (slot.material.clone(), texture.clone()))
+            })
+            .collect();
 
     Ok(build_sidecar(SidecarInput {
         mapping: &state.mapping,
@@ -212,14 +234,19 @@ fn build_avatar_sidecar(
     }))
 }
 
+/// The mesh of the active model that carries the most expression channels.
 pub(crate) fn find_expression_morph_entity(
     world: &World,
     assets: &AssetStorage,
     graphics: &GraphicsResources,
 ) -> Option<Entity> {
+    let model_entity = find_active_model_entity(world)?;
+
     world
-        .iter_components::<MeshRef>()
-        .filter_map(|(entity, _)| {
+        .get_component::<Children>(model_entity)?
+        .0
+        .iter()
+        .filter_map(|&entity| {
             find_mesh_morph(world, entity, assets, graphics).map(|morph| (entity, morph))
         })
         .filter(|(_, morph)| !morph.channels.is_empty())

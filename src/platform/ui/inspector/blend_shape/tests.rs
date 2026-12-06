@@ -1,4 +1,4 @@
-use crate::ecs::resource::{BlendShapeInspectorState, ExpressionLibraryState};
+use crate::ecs::resource::{BlendShapeInspectorState, ExpressionCaptureState};
 use crate::ecs::world::World;
 use thyllore_avatar_core::expression::ChannelGroup;
 
@@ -203,7 +203,7 @@ fn commit_blend_shape_view_reflects_mirror_edit_change() {
 fn commit_expression_presets_view_no_change_when_shown_equals_view() {
     let mut world = World::new();
     let initial_capture_name = String::new();
-    let state = ExpressionLibraryState::default();
+    let state = ExpressionCaptureState::default();
     world.insert_resource(state);
 
     let view = ExpressionPresetsView {
@@ -214,14 +214,14 @@ fn commit_expression_presets_view_no_change_when_shown_equals_view() {
 
     commit_expression_presets_view(&world, &view, &view);
 
-    let stored = world.get_resource::<ExpressionLibraryState>().unwrap();
+    let stored = world.get_resource::<ExpressionCaptureState>().unwrap();
     assert_eq!(stored.capture_name, initial_capture_name);
 }
 
 #[test]
 fn commit_expression_presets_view_reflects_capture_name_change() {
     let mut world = World::new();
-    let state = ExpressionLibraryState::default();
+    let state = ExpressionCaptureState::default();
     world.insert_resource(state);
 
     let shown = ExpressionPresetsView {
@@ -238,6 +238,6 @@ fn commit_expression_presets_view_reflects_capture_name_change() {
 
     commit_expression_presets_view(&world, &shown, &view);
 
-    let stored = world.get_resource::<ExpressionLibraryState>().unwrap();
+    let stored = world.get_resource::<ExpressionCaptureState>().unwrap();
     assert_eq!(stored.capture_name, "new");
 }

@@ -1,6 +1,6 @@
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
-use crate::ecs::resource::ExpressionLibraryState;
+use crate::ecs::resource::ExpressionCaptureState;
 use crate::ecs::systems::find_expression_morph_entity;
 use crate::ecs::systems::phases::event_dispatch::morph::MorphEvent;
 use crate::ecs::world::{Entity, World};
@@ -140,7 +140,7 @@ pub(super) fn commit_expression_presets_view(
     view: &ExpressionPresetsView,
 ) {
     if view.capture_name != shown.capture_name {
-        if let Some(mut state) = world.get_resource_mut::<ExpressionLibraryState>() {
+        if let Some(mut state) = world.get_resource_mut::<ExpressionCaptureState>() {
             state.capture_name = view.capture_name.clone();
         }
     }

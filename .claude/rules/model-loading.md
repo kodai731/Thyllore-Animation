@@ -21,53 +21,80 @@ paths:
   assets tree (`SceneState::assets_tree`), so a model added to it is always stored absolute. `scene_assets_dir`
   (`src/scene/scene_io.rs`) is the one definition of that directory for models and clip files. A generated mesh
   has no `ModelSource`; its entity carries `GeneratedGlb` (the bytes it was built from) and is not persisted.
-- Whether a model is loaded is computed, never stored: a `ModelSource` entity without `Children` is not loaded.
-  Everything a load parents under the model entity (the mesh entities, and the bone entities a model load hook
-  spawns, see `ecs-architecture.md`) is created by `attach_scene_model` and leaves with the world reset of the
-  next load, so nothing may add a child to an unloaded model entity.
+- A scene holds any number of models. Everything a load brings belongs to its model entity: the mesh and
+  bone entities are its descendants, `ImportedModel` (`src/ecs/component/model/imported.rs`: nodes, the ids of
+  its skeletons, what the importer reported) and `ImportedFbx` are its components, and its clips are owned
+  through `ClipLibrary` (`begin_model_load` / `adopt_model_clip` / `model_clip_owner`). `SkeletonId` is unique
+  in the scene: `ModelLoadResult::assign_skeleton_ids` takes the ids from `AssetStorage::allocate_skeleton_id`
+  before anything is registered. State that is per model is a component of the model entity or a map keyed by
+  it (`ModelHumanoidRig`, `ConstraintSet`, `SpringBoneState.simulations`, `SpringBake`, `AvatarSetupState`,
+  `ModelExpressionLibrary`, `MaterialTextureState`), never one resource for "the model".
+- Whether a model is loaded is computed, never stored: a `ModelSource` entity without `Children` is not loaded,
+  so nothing may add a child to an unloaded model entity.
   `request_pending_model_loads` (`src/ecs/systems/model_load_systems/source.rs`, a `dispatch_prep_hook!`) pushes
-  one `SceneLoadCommand::LoadModel { entity }` per dispatch, so startup and runtime loads share one path. One
-  scene holds one model: the model added last is loaded (`select_model_to_load`), otherwise a model asked to
-  reload, otherwise an unloaded one, and a model replaced before it loaded is reported in the message log. `App`
-  asks the same question again before it starts the load (`confirm_model_load_request`,
-  `src/app/command.rs`): a request overtaken by a model added after it was queued, or one whose model already
-  loaded, is logged and does nothing, and the next dispatch requests the model that is now chosen.
+  one `SceneLoadCommand::LoadModel { entity }` for every model that waits, so startup and runtime loads share
+  one path and the order of the loads carries no meaning. `App` asks again before it starts a load
+  (`confirm_model_load_request`, `src/app/command.rs`): a request whose model loaded or left since it was
+  queued is logged and does nothing.
   To load a model, spawn the entity with `spawn_model_source`; never push the command or call the loader.
 - `ModelLoadMark` (`src/ecs/component/model/load_mark.rs`, not persisted) holds what `Children` cannot say:
   `Added` (`spawn_model_source`: the user added the model to the open scene), `ReloadRequested`
   (`request_model_reload`: the file is read again while the entity keeps its meshes) and `Failed`. The loader
   removes the mark when it starts (`begin_model_load`).
-- `SceneLoadCommand::LoadModel { entity }` (`src/app/command.rs`) runs `load_model_keeping_scene` through
-  `App::rebuild_scene` (`src/app/scene_rebuild.rs`). The loader (`keep_scene.rs`) despawns every other
-  `ModelSource` entity (one scene holds one model), captures the scene's entities, resets the world and uploads
-  the meshes (`replace.rs::upload_scene_model`), restores the entities, attaches the meshes and the animation to
-  the restored model entity (`attach_scene_model`), runs `ModelLoadHooks` (`src/hooks/model_load.rs`) without
-  naming a domain, and rebuilds the acceleration structures once.
-- A failed load leaves no empty model entity, with one exception (`fail_model_load`): the model a scene file
-  names, alone in the scene, keeps its `ModelSource` entity marked `ModelLoadMark::Failed`, so it is not requested
-  again and saving the scene still names the model. A model the user added (`Added`: drop, open button, batch
-  `load_model=`) and a model that fails beside another model, loaded or not, lose their entity. The error goes
-  to the message log. A file without meshes is refused the same way. A failed reload leaves the meshes of the
-  last load in place. A load that fails after it replaced a model (the upload) brings that model's entity back
-  without meshes, so the next dispatch loads it again (`bring_back_replaced_models`); the model that failed is
-  then no longer alone and loses its entity.
-- A generated mesh (`SceneLoadCommand::LoadModelFromMemory`, `load_generated_mesh`) replaces every
-  `ModelSource` entity and loads like a model the user added: the scene's clip request is withheld. Bytes that
-  do not parse change nothing. An upload that fails spawns no generated entity and brings back the models it
-  replaced together with the withheld clip request (`bring_back_replaced_models`).
-- The clip a scene asked of its model (`TimelineState::requested_clip_name`) belongs to that model alone
-  (`ModelLoadOrigin::InScene`): its load consumes the request and its failure discards it. A model the user
-  added (`ModelLoadOrigin::Added`) loads without the request (`withhold_requested_clip`), and its failure leaves
-  the request for the scene's model. Nothing here depends on the order in which entities load.
-- A load respawns the scene's entities, so the edit history follows them to their new ids
-  (`EditHistory::follow_respawned_entities`) and forgets the entries of entities that left.
-- A reload starts on the model clip the model was playing (`request_played_clip_of_reloading_model`).
+- `SceneLoadCommand::LoadModel { entity }` (`src/app/command.rs`) runs `load_scene_model` (`scene_model.rs`)
+  through `App::rebuild_scene` (`src/app/scene_rebuild.rs`). The loader reads the file, releases what an
+  earlier load gave the entity (`release.rs::release_model_contents`: descendants, the GPU meshes and their
+  `MeshAsset`s, skeletons with the undo entries that name them (`EditHistory::forget_skeletons`; every load
+  gives its skeletons new ids), the model's clips, the components a load attached), uploads the meshes and attaches
+  them with the animation (`replace.rs::attach_loaded_model`), runs `ModelLoadHooks`
+  (`src/hooks/model_load.rs`) without naming a domain, and rebuilds the acceleration structures. The world is
+  never reset: every other entity, the other models included, keeps its id and its contents. The only
+  replacement is the reload of the same entity.
+- An entity that leaves the scene releases what it holds (`release_entity_contents`, called by
+  `delete_entities`), so deleting a model frees its GPU meshes, skeletons and clips. A mesh index freed this
+  way is reused by the next upload; code that walks `graphics.meshes` by index skips the free slots.
+- A failed load touches only its own model (`fail_model_load`): a model the user added (`Added`: drop, open
+  button, batch `load_model=`) loses its entity, a model the scene file names keeps its `ModelSource` entity
+  marked `ModelLoadMark::Failed`, so it is not requested again and saving the scene still names it. The error
+  goes to the message log. A file without meshes is refused the same way. A failed reload leaves the meshes
+  of the last load in place; a load that fails after the release (the upload) leaves the entity without
+  contents and is handled like a failed first load.
+- A generated mesh (`SceneLoadCommand::LoadModelFromMemory`, `load_generated_mesh`) replaces the entities
+  that carry `GeneratedGlb` and the model the command names (`replaced_model`: the model an auto-rig result
+  was made from) and stands where that model stood (its `Transform`); every other file model stays. Bytes
+  that do not parse change nothing, and an upload that fails leaves no generated entity.
+- The model clip a model plays is saved with its entity: `ModelClipRequest { clip_name }`
+  (`src/ecs/component/model/clip_request.rs`, type key `model_clip`, `clip_request.rs`). A load schedules the
+  clip of that name among the clips its file brought, and a reload asks for the clip the model was playing
+  (`request_played_model_clip`). A model whose file brings no clip takes over a user clip no other entity
+  plays, never a clip another model brought. There is no scene-wide clip request.
+- Selecting a clip (`TimelineEvent::SelectClip`) schedules it on one model: the model whose file brought the
+  clip (`ClipLibrary::model_clip_owner`), otherwise the active model. Without either, no schedule changes.
+- A spring bake names the clip it was made from as `SpringBakeSource`. A reload gives the model's clips new
+  ids, so `release_spring_bake_source` keeps a released source by name and the `spring_bake` model load hook
+  binds it to the reloaded clip of that name; a bake whose source does not come back is discarded
+  (`src/ecs/systems/spring_bone_bake_systems.rs`).
+- A baked clip belongs to the model that baked it (its tracks hold that model's bone ids). A model that
+  leaves the scene takes the clip of an untouched bake with it (`release_untouched_spring_bake`); an edited
+  one (`SpringBakeEdit::Edited`) stays as a user clip.
+- A solo preview poses the clip's own model (`find_clip_model`: the model whose file brought the clip or that
+  baked it), otherwise the model the selection names (`find_preview_owner`); it never poses the selected model
+  with a clip of another model.
+- Where a model stands is saved with its entity: the `Transform` of the model entity, type key `transform`
+  (`placement.rs`).
 - Save scene writes the open scene's own file (`SceneState::current_scene_path`, the default scene without one):
   a `ModelSource` path is relative to that scene's assets directory.
-- The current model is found, not remembered: `find_loaded_model_entity` / `find_loaded_model_file`
-  (`source.rs`) and `find_model_path` return the loaded model's entity and file. Sidecars, the expression
-  library, the texture remap and exports key on that path; `ModelState` holds only what the importer reported
-  (`has_skinned_meshes`, `imported_humanoid`).
+- The model the editor works on is derived, not stored (`find_active_model_entity`, `source.rs`): the model the
+  active selection belongs to, otherwise the only loaded model, otherwise none. With several models and no
+  selection there is no active model: the bone gizmo has no skeleton to show and the model panels are empty.
+  `BoneGizmoData.visible` is the user's choice and only a model load that brings a skeleton turns it on; what is
+  drawn is `BoneGizmoData::shows_skeleton`, so a change of selection never changes the choice.
+  The bone ids of a clip are those of the model that brought it, otherwise of the entity that plays it
+  (`find_clip_scheduler`): a rig sync rebinds a user clip only when no other entity plays it, and a scale bake
+  takes the humanoid bones of each clip from that model's rig.
+  `find_active_model_file` / `_component` / `_nodes`, `find_active_skeleton` and `find_active_model_rig` read
+  through it; sidecars, the expression library, the texture remap and exports key on that model's file. Code
+  that must cover every model iterates `loaded_model_entities`, never "the first" model or skeleton.
 - What does not need `World` or Vulkan lives in the crates: the mesh texture choice
   (`thyllore_importer_core::resolve_mesh_texture`), the clip kept across a load
   (`thyllore_anim_core::editable::select_kept_clip_id`) and the animation type
@@ -79,9 +106,8 @@ paths:
   `src/app/init/` knows what a model is: the scene's `model_source` entity is restored like any other owner and
   the first dispatch requests its load. There is no hard-coded model path; to change the default model, edit
   the scene file, not the code.
-- Scene files are version 9. A version 8 file keeps its model in a top-level `model: (path: ..)` block and is
-  rejected; `assets/scenes/` is not tracked by git, so every clone converts its own files once:
-  `python3 scripts/scene/migrate_v8_to_v9.py --backup assets/scenes_v8_backup assets/scenes/*.scene.ron`.
+- Scene files are version 10 (`SCENE_FORMAT_VERSION`). A version 9 file is rejected and there is no migration
+  script: `assets/scenes/` is not tracked by git and no scene had to be kept.
   A tool that writes a scene for a model uses `render_model_scene` (`tools/engine_harness.py`).
 - Sample models live under `assets/models/<name>/`; textures are resolved relative to the model file
   (`thyllore-importer-core` `texture/search.rs`, `texture/resolve.rs`).

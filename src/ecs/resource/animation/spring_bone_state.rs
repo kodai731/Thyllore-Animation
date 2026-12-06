@@ -1,22 +1,12 @@
-use thyllore_anim_core::spring_bone::SpringSimulation;
-use thyllore_anim_core::BoneId;
+use std::collections::HashMap;
 
-#[derive(Clone, Debug, PartialEq, Default)]
-pub enum SpringBoneMode {
-    #[default]
-    Realtime,
-    Baked,
-    BakedOverride,
-}
+use crate::ecs::world::Entity;
+use thyllore_anim_core::spring_bone::SpringSimulation;
 
 #[derive(Clone, Debug, Default)]
 pub struct SpringBoneState {
-    pub simulation: SpringSimulation,
-    pub initialized: bool,
-    pub mode: SpringBoneMode,
-    pub baked_clip_source_id: Option<u64>,
-    pub baked_bone_ids: Vec<BoneId>,
-    pub original_clip_source_id: Option<u64>,
+    /// The running simulation of every model entity; a model without an entry starts from rest.
+    pub simulations: HashMap<Entity, SpringSimulation>,
 }
 
 crate::startup_resource!(SpringBoneState, Editor);

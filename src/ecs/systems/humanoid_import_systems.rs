@@ -12,7 +12,7 @@ use thyllore_avatar_core::motion::SampledPose;
 use thyllore_importer_core::gltf::vrm_humanoid_extension::VrmHumanoid;
 use thyllore_math_core::{continuous_euler, decompose, euler_degrees_to_quaternion};
 
-use crate::ecs::resource::HumanoidRig;
+use crate::ecs::component::HumanoidRig;
 use crate::ecs::systems::avatar_setup_systems::compute_bone_global_transform;
 use thyllore_anim_core::{BoneId, Skeleton};
 

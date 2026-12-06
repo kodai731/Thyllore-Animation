@@ -1,5 +1,8 @@
 use crate::asset::AssetStorage;
+use crate::ecs::component::SpringBake;
 use crate::ecs::events::UiCommand;
+use crate::ecs::systems::find_model_skeleton;
+use crate::ecs::systems::spring_bone_bake_systems::discard_spring_bake;
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::{BoneId, ConstraintId, ConstraintType};
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -63,11 +66,8 @@ fn dispatch_debug_constraint_events(
                 create_test_spring_bones(world, assets);
             }
             ConstraintEvent::ClearSpringBones => {
-                let is_baked = world
-                    .get_resource::<crate::ecs::resource::SpringBoneState>()
-                    .map_or(false, |s| s.baked_clip_source_id.is_some());
-                if is_baked {
-                    super::spring_bone::handle_spring_bone_discard(world);
+                for baked_model in world.component_entities::<SpringBake>() {
+                    discard_spring_bake(world, baked_model);
                 }
                 clear_spring_bones(world);
             }
@@ -124,8 +124,8 @@ fn dispatch_constraint_bake_events(
             continue;
         };
 
-        let skeleton = match assets.skeletons.values().next() {
-            Some(skel_asset) => skel_asset.skeleton.clone(),
+        let skeleton = match find_model_skeleton(world, assets, *entity) {
+            Some(skeleton) => skeleton.clone(),
             None => {
                 log_error!("Bake failed: no skeleton found");
                 continue;

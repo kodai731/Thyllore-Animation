@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 
 use crate::asset::{AnimationClipAsset, AssetStorage};
 use crate::ecs::resource::{AssetEditCommand, AssetEditQueue, ClipLibrary};
-use crate::ecs::world::World;
+use crate::ecs::world::{Entity, World};
 use crate::scene::SceneError;
 use thyllore_anim_core::editable::{
     clip_remap_bone_ids, clip_to_animation, EditableAnimationClip, SourceClip, SourceClipId,
@@ -30,13 +30,14 @@ crate::dropped_file_hook!(".anim.ron", load_dropped_clip_file);
 pub fn clip_library_register_empty_model_clip(
     lib: &mut ClipLibrary,
     assets: &mut AssetStorage,
+    owner: Entity,
 ) -> SourceClipId {
     let mut editable = EditableAnimationClip::new(0, "New Animation".to_string());
     editable.duration = EMPTY_MODEL_CLIP_DURATION_SECONDS;
     editable.min_duration = EMPTY_MODEL_CLIP_DURATION_SECONDS;
 
     let source_id = clip_library_register_and_activate(lib, assets, editable);
-    lib.model_clip_ids.insert(source_id);
+    lib.adopt_clip_of_model(source_id, owner);
     source_id
 }
 

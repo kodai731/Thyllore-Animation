@@ -4,6 +4,7 @@ use crate::ecs::resource::Camera;
 use crate::ecs::resource::HierarchyState;
 use crate::ecs::resource::ProjectionData;
 use crate::ecs::resource::{BoneDisplayStyle, BoneGizmoData};
+use crate::ecs::systems::model_load_systems::find_active_model_with;
 use crate::ecs::systems::{
     bone_highlight, chains_skinned_to_entity, compute_shown_bones, displayed_bone_visibility,
     spring_chain_bone_indices, write_bone_visibility,
@@ -147,7 +148,7 @@ pub(super) fn any_bone_drawn(world: &World) -> bool {
 }
 
 pub(super) fn find_spring_bone_setup(world: &World) -> Option<SpringBoneSetup> {
-    let (entity, _) = world.iter_components::<WithSpringBone>().next()?;
+    let entity = find_active_model_with::<WithSpringBone>(world)?;
     world.get_component::<SpringBoneSetup>(entity).cloned()
 }
 

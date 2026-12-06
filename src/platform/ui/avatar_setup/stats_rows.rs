@@ -1,4 +1,4 @@
-use crate::ecs::resource::AvatarSetupState;
+use crate::ecs::component::AvatarSetupState;
 use crate::platform::ui::ui_rows::{ChoiceOption, UiRow};
 use thyllore_avatar_core::vrchat::{PerformanceRank, Platform, RankReport};
 

@@ -71,14 +71,10 @@ impl UiCommand for DumpSkinnedVertices {
             None => return,
         };
 
-        let submesh_meshes = {
-            let node_assets = world.resource::<crate::ecs::resource::NodeAssets>();
-            crate::ecs::systems::avatar_submesh_role_systems::collect_submesh_meshes(
-                assets,
-                graphics,
-                &node_assets.nodes,
-            )
-        };
+        let submesh_meshes =
+            crate::ecs::systems::avatar_submesh_role_systems::collect_active_submesh_meshes(
+                world, assets, graphics,
+            );
 
         let Some(&(_, graphics_mesh_index)) =
             submesh_meshes.iter().find(|(k, _)| *k == self.submesh)

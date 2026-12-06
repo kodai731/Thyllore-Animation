@@ -14,6 +14,7 @@ pub enum AutoRigEvent {
     TextToAnimationCancel,
     ModelLoadedFromMemory {
         source: ModelLoadSource,
+        entity: crate::ecs::world::Entity,
     },
     TextToMeshGenerate {
         prompt: String,
@@ -48,7 +49,7 @@ fn dispatch_text_to_animation_events(
     world: &mut crate::ecs::world::World,
     assets: &crate::asset::AssetStorage,
 ) {
-    use crate::ecs::resource::{AutoRigState, ModelState, TextToAnimationState};
+    use crate::ecs::resource::{AutoRigState, TextToAnimationState};
     use crate::ecs::systems::{
         auto_rig_submit, detect_rig_presence, text_to_animation_begin, text_to_animation_cancel,
         RigPresence,
@@ -88,10 +89,10 @@ fn dispatch_text_to_animation_events(
                     }
                 };
 
-                let rig_present = {
-                    let model_state = world.resource::<ModelState>();
-                    detect_rig_presence(&model_state, assets)
-                };
+                let rig_present = detect_rig_presence(
+                    crate::ecs::systems::model_load_systems::find_active_model_component(world),
+                    assets,
+                );
 
                 if !world.contains_resource::<GrpcThreadHandle>() {
                     ensure_mesh_server_running(world);
@@ -143,7 +144,6 @@ fn dispatch_text_to_animation_events(
                             continue;
                         };
                         let mut auto_rig_state = world.resource_mut::<AutoRigState>();
-                        auto_rig_state.original_glb_backup = Some(glb_data.clone());
                         auto_rig_submit(&mut auto_rig_state, &*handle, glb_data, entity);
                     }
                 }
@@ -186,12 +186,6 @@ fn read_glb_bytes(
     }
 }
 
-fn find_first_entity_with_glb_source(
-    world: &crate::ecs::world::World,
-) -> Option<crate::ecs::world::Entity> {
-    crate::ecs::systems::model_load_systems::find_loaded_model_entity(world)
-}
-
 fn dispatch_model_loaded_for_animation(
     events: &[AutoRigEvent],
     world: &mut crate::ecs::world::World,
@@ -201,7 +195,8 @@ fn dispatch_model_loaded_for_animation(
     use thyllore_grpc_client::{GrpcRequest, GrpcThreadHandle, TextToMotionRequest};
 
     for event in events {
-        if let AutoRigEvent::ModelLoadedFromMemory { source } = event {
+        if let AutoRigEvent::ModelLoadedFromMemory { source, entity } = event {
+            let entity = *entity;
             log!(
                 "dispatch_model_loaded_for_animation: received ModelLoadedFromMemory({:?})",
                 source
@@ -220,18 +215,6 @@ fn dispatch_model_loaded_for_animation(
             if current_status != TextToAnimationStatus::AutoRigApplying {
                 continue;
             }
-
-            let entity = match find_first_entity_with_glb_source(world) {
-                Some(e) => e,
-                None => {
-                    let mut state = world.resource_mut::<TextToAnimationState>();
-                    crate::ecs::systems::text_to_animation_mark_error(
-                        &mut state,
-                        "Rigged model is missing after load".to_string(),
-                    );
-                    continue;
-                }
-            };
 
             let glb_data = match read_glb_bytes(world, entity) {
                 Some(data) => data,
@@ -279,23 +262,35 @@ pub(super) fn apply_motion_response(
     use crate::ecs::resource::{
         ClipLibrary, TextToAnimationState, TextToAnimationStatus, TimelineState,
     };
-    use crate::ecs::systems::{text_to_animation_mark_done, text_to_animation_set_motion_result};
+    use crate::ecs::systems::{
+        find_model_skeleton, text_to_animation_mark_done, text_to_animation_mark_error,
+        text_to_animation_set_motion_result,
+    };
     use thyllore_grpc_client::convert_motion_response_to_clip;
 
-    let (prompt, duration) = {
+    let (prompt, duration, target_entity) = {
         let state = world.resource::<TextToAnimationState>();
         if state.status != TextToAnimationStatus::GeneratingMotion {
             return;
         }
-        (state.prompt.clone(), state.duration_seconds)
+        (
+            state.prompt.clone(),
+            state.duration_seconds,
+            state.target_entity,
+        )
     };
 
-    let bone_name_to_id = assets
-        .skeletons
-        .values()
-        .next()
-        .map(|sa| sa.skeleton.bone_name_to_id.clone())
-        .unwrap_or_default();
+    let target_skeleton =
+        target_entity.and_then(|model_entity| find_model_skeleton(world, assets, model_entity));
+    let Some(target_skeleton) = target_skeleton else {
+        log_error!("TextToAnimation: the model the motion was generated for left the scene");
+        text_to_animation_mark_error(
+            &mut world.resource_mut::<TextToAnimationState>(),
+            "The model the motion was generated for is no longer in the scene".to_string(),
+        );
+        return;
+    };
+    let bone_name_to_id = target_skeleton.bone_name_to_id.clone();
 
     let clip_name = format!("t2a_{}", prompt_to_snake_case(&prompt, 30));
     let clip = convert_motion_response_to_clip(&curves, &clip_name, duration, &bone_name_to_id);
@@ -544,6 +539,7 @@ fn dispatch_text_to_mesh_events(events: &[AutoRigEvent], world: &mut crate::ecs:
                             crate::ecs::resource::SceneLoadCommand::LoadModelFromMemory {
                                 glb_data,
                                 source: crate::ecs::events::ModelLoadSource::TextToMeshOutput,
+                                replaced_model: None,
                             },
                         );
                     log!("TextToMesh: applying generated mesh to scene");
@@ -596,8 +592,7 @@ pub(super) fn apply_rig_response(
     if orchestrated {
         auto_rig.status = AutoRigStatus::Idle;
         auto_rig.rigged_glb_data = None;
-        auto_rig.original_glb_backup = None;
-        auto_rig.target_entity = None;
+        let rigged_model = auto_rig.target_entity.take();
         drop(auto_rig);
 
         let mut state = world.resource_mut::<TextToAnimationState>();
@@ -610,6 +605,7 @@ pub(super) fn apply_rig_response(
                 crate::ecs::resource::SceneLoadCommand::LoadModelFromMemory {
                     glb_data: rigged_glb_data,
                     source: ModelLoadSource::AutoRigOutput,
+                    replaced_model: rigged_model,
                 },
             );
         log!("TextToAnimation: rigged GLB queued for load (orchestrated)");
@@ -723,7 +719,6 @@ fn dispatch_auto_rig_events(events: &[AutoRigEvent], world: &mut crate::ecs::wor
                 let mut state = world.resource_mut::<AutoRigState>();
 
                 if let Some(handle) = handle {
-                    state.original_glb_backup = Some(glb_data.clone());
                     auto_rig_submit(&mut state, &*handle, glb_data, parent_entity);
                 }
             }
@@ -736,14 +731,14 @@ fn dispatch_auto_rig_events(events: &[AutoRigEvent], world: &mut crate::ecs::wor
 
                 if let Some(rigged_glb) = state.rigged_glb_data.take() {
                     state.status = AutoRigStatus::Idle;
-                    state.original_glb_backup = None;
-                    state.target_entity = None;
+                    let rigged_model = state.target_entity.take();
                     world
                         .resource_mut::<crate::ecs::resource::SceneLoadQueue>()
                         .push(
                             crate::ecs::resource::SceneLoadCommand::LoadModelFromMemory {
                                 glb_data: rigged_glb,
                                 source: crate::ecs::events::ModelLoadSource::AutoRigOutput,
+                                replaced_model: rigged_model,
                             },
                         );
                     log!("AutoRig: applying rigged model to scene");
@@ -752,21 +747,6 @@ fn dispatch_auto_rig_events(events: &[AutoRigEvent], world: &mut crate::ecs::wor
 
             AutoRigEvent::AutoRigDiscard => {
                 let mut state = world.resource_mut::<AutoRigState>();
-                if state.status == AutoRigStatus::Previewing {
-                    if let Some(original_glb) = state.original_glb_backup.take() {
-                        auto_rig_cancel(&mut state);
-                        world
-                            .resource_mut::<crate::ecs::resource::SceneLoadQueue>()
-                            .push(
-                                crate::ecs::resource::SceneLoadCommand::LoadModelFromMemory {
-                                    glb_data: original_glb,
-                                    source: crate::ecs::events::ModelLoadSource::UserFile,
-                                },
-                            );
-                        log!("AutoRig: discarding, reverting to original model");
-                        continue;
-                    }
-                }
                 auto_rig_cancel(&mut state);
                 log!("AutoRig: cancelled");
             }

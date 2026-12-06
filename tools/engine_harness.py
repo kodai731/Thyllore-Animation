@@ -89,7 +89,7 @@ def dood_wrap(command: list[str]) -> list[str]:
 def render_model_scene(model_file: Path) -> str:
     """A scene file holding one model entity that loads `model_file`."""
     return f"""(
-    version: 9,
+    version: 10,
     entities: [
         (
             name: "{Path(model_file).stem}",

@@ -1,3 +1,5 @@
+use crate::ecs::systems::find_model_skeleton;
+use crate::ecs::systems::model_load_systems::find_active_model_with;
 use glam::Vec3;
 use thyllore_anim_core::spring_bone::{JointForce, VrmJointForce};
 
@@ -11,21 +13,14 @@ use crate::ecs::world::{Animator, World};
 use thyllore_anim_core::{BoneId, Skeleton};
 
 pub fn create_test_spring_bones(world: &mut World, assets: &AssetStorage) {
-    let entities = world.component_entities::<Animator>();
-    if entities.is_empty() {
+    let Some(first_entity) = find_active_model_with::<Animator>(world) else {
         log!("No animated entity found for spring bones");
         return;
-    }
-
-    let skeleton = match assets.skeletons.values().next() {
-        Some(asset) => &asset.skeleton,
-        None => {
-            log!("No skeleton found in AssetStorage");
-            return;
-        }
     };
-
-    let first_entity = entities[0];
+    let Some(skeleton) = find_model_skeleton(world, assets, first_entity) else {
+        log!("No skeleton found in AssetStorage");
+        return;
+    };
 
     let chains = detect_spring_bone_chains(skeleton);
     if chains.is_empty() {

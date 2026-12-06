@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
-use crate::ecs::resource::{ClipLibrary, HumanoidRig, TimelineState};
+use crate::ecs::component::HumanoidRig;
+use crate::ecs::resource::{ClipLibrary, TimelineState};
 use crate::ecs::systems::humanoid_import_systems::{local_pose_to_standard, StandardBoneKey};
 use thyllore_anim_core::editable::{
     clip_add_keyframe, clip_recalculate_duration, EditableAnimationClip, PropertyType,

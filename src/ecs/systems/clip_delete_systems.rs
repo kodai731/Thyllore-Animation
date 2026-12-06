@@ -46,6 +46,7 @@ pub fn delete_library_clip(
             let created = clip_library_register_empty_model_clip(
                 &mut world.resource_mut::<ClipLibrary>(),
                 assets,
+                models_without_clip[0],
             );
             effects.created_clip = Some(created);
             Some(created)

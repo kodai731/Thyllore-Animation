@@ -1,16 +1,22 @@
 use crate::asset::AssetStorage;
-use crate::ecs::component::{SpringBoneSetup, WithSpringBone};
-use crate::ecs::resource::{AvatarSetupState, ModelState, NodeAssets};
+use crate::ecs::component::{AvatarSetupState, ImportedModel, SpringBoneSetup, WithSpringBone};
+use crate::ecs::resource::AvatarSetupWindowState;
 use crate::ecs::systems::avatar_sidecar_systems::apply_avatar_sidecar;
 use crate::ecs::systems::avatar_stats_systems::count_avatar_stats;
-use crate::ecs::systems::avatar_submesh_role_systems::refresh_submesh_roles;
-use crate::ecs::systems::model_load_systems::find_loaded_model_file;
+use crate::ecs::systems::avatar_submesh_role_systems::{
+    collect_model_submesh_meshes, refresh_submesh_roles,
+};
+use crate::ecs::systems::model_load_systems::find_active_model_with;
+use crate::ecs::systems::model_load_systems::{
+    find_active_model_component, find_active_model_component_mut, find_active_model_file,
+    loaded_model_entities, model_mesh_indices, model_sidecar_base,
+};
 use crate::ecs::systems::spring_bone_edit_systems::handle_spring_chain_add;
-use crate::ecs::systems::spring_bone_systems::spring_space_for_entity;
+use crate::ecs::systems::{find_active_skeleton, find_model_skeleton};
 use crate::ecs::world::{Animator, Entity, World};
 use glam::Mat4;
 use std::path::Path;
-use thyllore_anim_core::spring_bone::SpringSpace;
+use thyllore_anim_core::spring_bone::CapsuleFitParams;
 use thyllore_anim_core::{BoneId, Skeleton};
 use thyllore_avatar_core::humanoid::check_mapping_geometry;
 use thyllore_avatar_core::humanoid::derive_humanoid_frame;
@@ -26,14 +32,6 @@ use thyllore_avatar_core::humanoid::{humanoid_mapping_path, load_or_infer_rig, s
 use thyllore_avatar_core::vrchat::default_thresholds;
 use thyllore_avatar_core::vrchat::{rank_stats, Platform};
 use thyllore_vulkan_core::resource::GraphicsResources;
-
-pub fn animated_spring_space(world: &World) -> SpringSpace {
-    world
-        .iter_components::<Animator>()
-        .map(|(entity, _)| spring_space_for_entity(world, entity))
-        .next()
-        .unwrap_or(SpringSpace::IDENTITY)
-}
 
 pub fn skeleton_to_bone_inputs(skeleton: &Skeleton) -> Vec<BoneInput> {
     skeleton
@@ -67,6 +65,7 @@ pub(crate) fn compute_bone_global_transform(skeleton: &Skeleton, bone_index: usi
     global_transform
 }
 
+#[cfg(test)]
 pub(crate) fn find_first_skeleton(assets: &AssetStorage) -> Option<&Skeleton> {
     assets
         .skeletons
@@ -76,49 +75,74 @@ pub(crate) fn find_first_skeleton(assets: &AssetStorage) -> Option<&Skeleton> {
 }
 
 pub(crate) fn find_spring_bone_setup(world: &World) -> Option<&SpringBoneSetup> {
-    world
-        .iter_components::<SpringBoneSetup>()
-        .next()
-        .map(|(_, setup)| setup)
+    find_active_model_component::<SpringBoneSetup>(world)
 }
 
 pub fn find_model_path(world: &World) -> Option<String> {
-    find_loaded_model_file(world).map(|model_file| model_file.to_string_lossy().into_owned())
+    find_active_model_file(world).map(|model_file| model_file.to_string_lossy().into_owned())
 }
 
+/// Gives every loaded model that has none yet its avatar setup, read from the files beside its file.
 pub fn sync_avatar_setup(world: &mut World, assets: &AssetStorage, graphics: &GraphicsResources) {
-    let Some(model_path) = find_model_path(world) else {
-        return;
-    };
-    let is_synced = world
-        .get_resource::<AvatarSetupState>()
-        .is_none_or(|state| state.source_model_path == model_path);
-    if is_synced {
-        return;
+    let unsynced_models: Vec<Entity> = loaded_model_entities(world)
+        .into_iter()
+        .filter(|entity| !world.has_component::<AvatarSetupState>(*entity))
+        .collect();
+
+    for model_entity in unsynced_models {
+        sync_model_avatar_setup(world, assets, graphics, model_entity);
     }
-    let Some(skeleton) = find_first_skeleton(assets) else {
+}
+
+fn sync_model_avatar_setup(
+    world: &mut World,
+    assets: &AssetStorage,
+    graphics: &GraphicsResources,
+    model_entity: Entity,
+) {
+    let Some(skeleton) = find_model_skeleton(world, assets, model_entity) else {
         return;
     };
+    let model_path = model_sidecar_base(world, model_entity);
 
     let bones = skeleton_to_bone_inputs(skeleton);
-    let imported = world.resource::<ModelState>().imported_humanoid.clone();
+    let imported = world
+        .get_component::<ImportedModel>(model_entity)
+        .and_then(|imported_model| imported_model.imported_humanoid.clone());
     let (mapping, missing_bone_names) =
-        load_or_infer_mapping(Path::new(&model_path), &bones, imported.as_ref());
-    let stats = count_avatar_stats(graphics, Some(skeleton), find_spring_bone_setup(world));
+        load_or_infer_mapping(&model_path, &bones, imported.as_ref());
+    let submeshes = collect_model_submesh_meshes(world, assets, graphics, model_entity);
+    let stats = count_avatar_stats(
+        graphics,
+        &model_mesh_indices(world, assets, model_entity),
+        Some(skeleton),
+        world.get_component::<SpringBoneSetup>(model_entity),
+    );
 
-    let node_assets = world.resource::<NodeAssets>();
-    let mut state = world.resource_mut::<AvatarSetupState>();
-    state.bones = bones;
-    state.mapping = mapping;
-    state.missing_bone_names = missing_bone_names;
-    state.stats = stats;
-    refresh_submesh_roles(&mut state, assets, graphics, &node_assets.nodes);
+    let mut state = AvatarSetupState {
+        bones,
+        mapping,
+        missing_bone_names,
+        stats,
+        ..Default::default()
+    };
+    refresh_submesh_roles(&mut state, &submeshes);
     refresh_avatar_validation(&mut state);
-    state.source_model_path = model_path.clone();
-    drop(state);
-    drop(node_assets);
+    world.insert_component(model_entity, state);
 
-    apply_avatar_sidecar(world, assets, graphics, Path::new(&model_path));
+    apply_avatar_sidecar(world, assets, graphics, model_entity);
+}
+
+/// The avatar setup of the model the editor works on.
+pub fn find_active_avatar_setup(world: &World) -> Option<&AvatarSetupState> {
+    find_active_model_component::<AvatarSetupState>(world)
+}
+
+/// The humanoid mapping of the model the editor works on; empty without one.
+pub fn active_humanoid_mapping(world: &World) -> HumanoidMapping {
+    find_active_avatar_setup(world)
+        .map(|state| state.mapping.clone())
+        .unwrap_or_default()
 }
 
 pub(crate) fn load_or_infer_mapping(
@@ -157,11 +181,13 @@ pub(crate) fn refresh_avatar_validation(state: &mut AvatarSetupState) {
 }
 
 pub fn open_avatar_setup(world: &mut World) {
-    world.resource_mut::<AvatarSetupState>().is_open = true;
+    world.resource_mut::<AvatarSetupWindowState>().is_open = true;
 }
 
 pub fn set_humanoid_role(world: &mut World, role: HumanoidRole, bone: Option<usize>) {
-    let mut state = world.resource_mut::<AvatarSetupState>();
+    let Some(state) = find_active_model_component_mut::<AvatarSetupState>(world) else {
+        return;
+    };
     match bone {
         Some(bone_index) if bone_index < state.bones.len() => {
             state.mapping.by_role.insert(role, bone_index);
@@ -174,13 +200,21 @@ pub fn set_humanoid_role(world: &mut World, role: HumanoidRole, bone: Option<usi
             state.mapping.by_role.remove(&role);
         }
     }
-    refresh_avatar_validation(&mut state);
+    refresh_avatar_validation(state);
 }
 
 pub fn set_avatar_rank_platform(world: &mut World, platform: Platform) {
-    let mut state = world.resource_mut::<AvatarSetupState>();
+    let Some(state) = find_active_model_component_mut::<AvatarSetupState>(world) else {
+        return;
+    };
     state.platform = platform;
-    refresh_avatar_validation(&mut state);
+    refresh_avatar_validation(state);
+}
+
+pub fn set_body_collider_fit(world: &mut World, body_collider_fit: CapsuleFitParams) {
+    if let Some(state) = find_active_model_component_mut::<AvatarSetupState>(world) {
+        state.body_collider_fit = body_collider_fit;
+    }
 }
 
 pub fn save_humanoid_mapping(world: &World) {
@@ -188,7 +222,10 @@ pub fn save_humanoid_mapping(world: &World) {
         msg_error!("Cannot save humanoid mapping: no model loaded");
         return;
     };
-    let state = world.resource::<AvatarSetupState>();
+    let Some(state) = find_active_avatar_setup(world) else {
+        msg_error!("Cannot save humanoid mapping: the model has no avatar setup");
+        return;
+    };
 
     if !state.issues.is_empty() {
         let issue_list: Vec<String> = state.issues.iter().map(|issue| issue.to_string()).collect();
@@ -215,7 +252,7 @@ pub fn use_existing_bones_as_springs(
     root: BoneId,
     min_joints: u32,
 ) {
-    let Some(skeleton) = find_first_skeleton(assets) else {
+    let Some(skeleton) = find_active_skeleton(world, assets) else {
         msg_error!("Cannot add spring chains: no skeleton loaded");
         return;
     };
@@ -224,7 +261,7 @@ pub fn use_existing_bones_as_springs(
         return;
     };
 
-    let mapping = world.resource::<AvatarSetupState>().mapping.clone();
+    let mapping = active_humanoid_mapping(world);
     let chains = find_chains_under(skeleton, &mapping, root, min_joints as usize);
     let root_name = skeleton
         .get_bone(root)
@@ -272,20 +309,15 @@ pub fn find_or_create_spring_bone_setup_entity(world: &mut World) -> Option<Enti
         return Some(entity);
     }
 
-    let model_entity = world
-        .iter_components::<Animator>()
-        .map(|(entity, _)| entity)
-        .next()?;
+    let model_entity = find_active_model_with::<Animator>(world)?;
     world.insert_component(model_entity, SpringBoneSetup::default());
     world.insert_component(model_entity, WithSpringBone);
     Some(model_entity)
 }
 
 fn find_spring_bone_setup_entity(world: &World) -> Option<Entity> {
-    world
-        .iter_components::<WithSpringBone>()
-        .map(|(entity, _)| entity)
-        .find(|&entity| world.has_component::<SpringBoneSetup>(entity))
+    find_active_model_with::<WithSpringBone>(world)
+        .filter(|entity| world.has_component::<SpringBoneSetup>(*entity))
 }
 
 #[cfg(test)]
@@ -325,11 +357,11 @@ mod tests {
     #[test]
     fn test_spring_setup_is_created_on_the_animated_model_when_missing() {
         let mut world = World::new();
-        let model = world
-            .entity()
-            .with_name("model")
-            .with_animator(Animator::new())
-            .build();
+        let model = crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test(
+            &mut world,
+            "model.fbx",
+        );
+        world.insert_component(model, Animator::new());
 
         let created = find_or_create_spring_bone_setup_entity(&mut world);
         let found_again = find_or_create_spring_bone_setup_entity(&mut world);

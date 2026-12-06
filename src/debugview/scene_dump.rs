@@ -6,9 +6,12 @@ impl App {
     pub fn dump_debug_info(&self) {
         log!("========== DUMP DEBUG INFORMATION ==========");
 
-        use crate::ecs::resource::{ClipLibrary, ModelState};
+        use crate::ecs::component::ImportedModel;
+        use crate::ecs::resource::ClipLibrary;
+        use crate::ecs::systems::model_load_systems::find_active_model_component;
         let clip_library = self.resource::<ClipLibrary>();
-        let model_state = self.resource::<ModelState>();
+        let has_skinned_meshes = find_active_model_component::<ImportedModel>(&self.data.ecs_world)
+            .is_some_and(|imported| imported.has_skinned_meshes);
 
         log!("--- Model Info ---");
         log!(
@@ -19,11 +22,11 @@ impl App {
             "  meshes count: {}",
             self.data.graphics_resources.meshes.len()
         );
-        log!("  has_skinned_meshes: {}", model_state.has_skinned_meshes);
+        log!("  has_skinned_meshes: {}", has_skinned_meshes);
         log!("  animation clips count: {}", clip_library.clip_count());
         log!(
             "  skeletons count: {}",
-            clip_library.animation.skeletons.len()
+            self.data.ecs_assets.skeletons.len()
         );
 
         log!("--- GraphicsResources Info ---");

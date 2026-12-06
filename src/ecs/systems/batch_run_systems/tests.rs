@@ -845,23 +845,22 @@ fn template_replaces_a_same_named_bone_clip_with_a_playable_asset() {
 }
 
 fn humanoid_rig_world(dir: &std::path::Path) -> (World, AssetStorage) {
-    use crate::ecs::resource::HumanoidRigState;
     use crate::ecs::systems::humanoid_rig_systems::{
-        build_humanoid_rig, copy_test_humanoid_fixture, test_humanoid_world,
+        build_humanoid_rig, copy_test_humanoid_fixture, set_test_model_rig, test_humanoid_world,
     };
 
     let (fbx_path, _) = copy_test_humanoid_fixture(dir);
     let (mut world, assets) = test_humanoid_world(&fbx_path);
     let skeleton = &assets.skeletons.values().next().unwrap().skeleton;
     let rig = build_humanoid_rig(&fbx_path, skeleton, None).expect("test humanoid has no rig");
-    world.resource_mut::<HumanoidRigState>().rig = Some(rig);
+    set_test_model_rig(&mut world, Some(rig));
     world.insert_resource(ClipLibrary::new());
     world.insert_resource(TimelineState::default());
     (world, assets)
 }
 
 fn role_track_bone(world: &World, role_name: &str) -> thyllore_anim_core::BoneId {
-    let state = world.resource::<crate::ecs::resource::HumanoidRigState>();
+    let state = crate::ecs::systems::humanoid_rig_systems::test_model_rig(&world);
     let rig = state.rig.as_ref().unwrap();
     rig.track_bones[role_name]
 }
@@ -1076,7 +1075,7 @@ fn role_key_builds_the_rig_before_resolving_names() {
         &[anim_edit_parse_spec("key=Head.x@1=20").unwrap()],
     );
 
-    let state = world.resource::<crate::ecs::resource::HumanoidRigState>();
+    let state = crate::ecs::systems::humanoid_rig_systems::test_model_rig(&world);
     let rig = state.rig.as_ref().unwrap();
     let bone_id = rig.track_bones["Head"];
 

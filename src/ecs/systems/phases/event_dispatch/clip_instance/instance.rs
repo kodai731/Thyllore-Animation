@@ -100,10 +100,10 @@ fn apply_clip_instance_event(event: &ClipInstanceEvent, world: &mut World) {
 mod tests {
     use super::*;
     use crate::ecs::component::ClipSchedule;
-    use crate::ecs::resource::{ClipLibrary, HumanoidRigState};
+    use crate::ecs::resource::ClipLibrary;
     use crate::ecs::systems::avatar_setup_systems::find_first_skeleton;
     use crate::ecs::systems::humanoid_rig_systems::{
-        build_humanoid_rig, copy_test_humanoid_fixture, test_humanoid_world,
+        build_humanoid_rig, copy_test_humanoid_fixture, set_test_model_rig, test_humanoid_world,
     };
     use crate::ecs::systems::unresolved_clip_roles;
     use crate::ecs::world::Entity;
@@ -214,7 +214,7 @@ mod tests {
 
         rig.mapping.by_role.remove(&HumanoidRole::Hips);
         assert!(!unresolved_clip_roles(&clip, Some(&rig.mapping)).is_empty());
-        world.resource_mut::<HumanoidRigState>().rig = Some(rig);
+        set_test_model_rig(&mut world, Some(rig));
 
         let mut library = ClipLibrary::default();
         library

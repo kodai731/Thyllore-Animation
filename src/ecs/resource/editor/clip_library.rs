@@ -1,16 +1,19 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::asset::AssetId;
+use crate::ecs::world::Entity;
 use thyllore_anim_core::editable::{EditableAnimationClip, SourceClip, SourceClipId};
-use thyllore_anim_core::AnimationSystem;
 
-/// One replacement of the scene's model; the clips a load brought are the model's only until the next one.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ModelLoadSerial(u64);
+/// One load of a model entity; the clips it brought are that model's until the entity loads again or leaves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModelLoad {
+    owner: Entity,
+    serial: u64,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipOrigin {
-    Model(ModelLoadSerial),
+    Model(ModelLoad),
     User,
 }
 
@@ -29,33 +32,31 @@ pub struct ClipRevision {
 
 #[derive(Clone, Debug, Default)]
 pub struct ClipLibrary {
-    pub animation: AnimationSystem,
-
     pub source_clips: HashMap<SourceClipId, SourceClip>,
     pub dirty_sources: HashSet<SourceClipId>,
     pub next_source_id: SourceClipId,
     pub source_to_asset_id: HashMap<SourceClipId, AssetId>,
-    pub model_clip_ids: HashSet<SourceClipId>,
-    model_load: ModelLoadSerial,
+    model_clip_loads: HashMap<SourceClipId, ModelLoad>,
+    live_model_loads: HashMap<Entity, ModelLoad>,
+    last_model_load_serial: u64,
     released_asset_ids: Vec<AssetId>,
 }
 
 impl ClipLibrary {
     pub fn new() -> Self {
         Self {
-            animation: AnimationSystem::new(),
             source_clips: HashMap::new(),
             dirty_sources: HashSet::new(),
             next_source_id: 1,
             source_to_asset_id: HashMap::new(),
-            model_clip_ids: HashSet::new(),
-            model_load: ModelLoadSerial::default(),
+            model_clip_loads: HashMap::new(),
+            live_model_loads: HashMap::new(),
+            last_model_load_serial: 0,
             released_asset_ids: Vec::new(),
         }
     }
 
     pub fn clear(&mut self) {
-        self.animation.clear();
         self.clear_editable();
     }
 
@@ -65,14 +66,72 @@ impl ClipLibrary {
         self.source_to_asset_id.clear();
     }
 
-    pub fn clear_model_clips(&mut self) {
-        self.animation.clear();
-        let ids: HashSet<SourceClipId> = self.model_clip_ids.clone();
-        self.source_clips.retain(|id, _| !ids.contains(id));
-        self.dirty_sources.retain(|id| !ids.contains(id));
-        self.source_to_asset_id.retain(|id, _| !ids.contains(id));
-        self.model_clip_ids.clear();
-        self.model_load.0 += 1;
+    /// Starts the one live load of `owner`; the clips it brings are adopted with the returned load.
+    pub fn begin_model_load(&mut self, owner: Entity) -> ModelLoad {
+        self.last_model_load_serial += 1;
+        let load = ModelLoad {
+            owner,
+            serial: self.last_model_load_serial,
+        };
+
+        let unreleased_load = self.live_model_loads.insert(owner, load);
+        debug_assert!(
+            unreleased_load.is_none(),
+            "model entity {owner} loads again before its clips were released"
+        );
+        load
+    }
+
+    pub fn adopt_model_clip(&mut self, id: SourceClipId, load: ModelLoad) {
+        self.model_clip_loads.insert(id, load);
+    }
+
+    fn is_live_load(&self, load: ModelLoad) -> bool {
+        self.live_model_loads.get(&load.owner) == Some(&load)
+    }
+
+    /// Makes the clip one of `owner`'s model clips, as if the load that gave the model its meshes brought it.
+    pub fn adopt_clip_of_model(&mut self, id: SourceClipId, owner: Entity) {
+        let load = match self.live_model_loads.get(&owner) {
+            Some(live_load) => *live_load,
+            None => self.begin_model_load(owner),
+        };
+
+        self.model_clip_loads.insert(id, load);
+    }
+
+    /// Removes the clips `owner`'s file brought and ends its load; a clip the user edited stays.
+    pub fn release_model_clips(&mut self, owner: Entity) -> Vec<SourceClipId> {
+        self.live_model_loads.remove(&owner);
+
+        let released_ids: Vec<SourceClipId> = self
+            .model_clip_loads
+            .iter()
+            .filter(|(_, load)| load.owner == owner)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &released_ids {
+            self.remove(*id);
+        }
+        released_ids
+    }
+
+    #[cfg(test)]
+    pub(crate) fn adopt_model_clips_for_test(
+        &mut self,
+        ids: impl IntoIterator<Item = SourceClipId>,
+    ) {
+        const TEST_MODEL: Entity = 0;
+        for id in ids {
+            self.adopt_clip_of_model(id, TEST_MODEL);
+        }
+    }
+
+    /// The model entity whose file brought the clip, while the clip is still what the file brought.
+    pub fn model_clip_owner(&self, id: SourceClipId) -> Option<Entity> {
+        let load = *self.model_clip_loads.get(&id)?;
+
+        self.is_live_load(load).then_some(load.owner)
     }
 
     /// A loaded clip the model did not bring stays selected across a model load.
@@ -82,7 +141,7 @@ impl ClipLibrary {
 
     /// A model clip is still what the model file brought, so the model file is its only source.
     pub fn is_model_clip(&self, id: SourceClipId) -> bool {
-        self.model_clip_ids.contains(&id)
+        self.model_clip_loads.contains_key(&id)
     }
 
     pub fn user_clip_ids(&self) -> Vec<SourceClipId> {
@@ -101,7 +160,7 @@ impl ClipLibrary {
 
     /// Editing a model clip makes it the user's clip.
     pub fn get_mut(&mut self, id: SourceClipId) -> Option<&mut EditableAnimationClip> {
-        self.model_clip_ids.remove(&id);
+        self.model_clip_loads.remove(&id);
         self.dirty_sources.insert(id);
         self.source_clips.get_mut(&id).map(|s| &mut s.editable_clip)
     }
@@ -125,10 +184,9 @@ impl ClipLibrary {
     }
 
     pub fn origin(&self, id: SourceClipId) -> ClipOrigin {
-        if self.is_model_clip(id) {
-            ClipOrigin::Model(self.model_load)
-        } else {
-            ClipOrigin::User
+        match self.model_clip_loads.get(&id) {
+            Some(load) => ClipOrigin::Model(*load),
+            None => ClipOrigin::User,
         }
     }
 
@@ -156,10 +214,13 @@ impl ClipLibrary {
             return;
         }
 
-        if origin == ClipOrigin::Model(self.model_load) {
-            self.model_clip_ids.insert(id);
-        } else {
-            self.model_clip_ids.remove(&id);
+        match origin {
+            ClipOrigin::Model(load) if self.is_live_load(load) => {
+                self.model_clip_loads.insert(id, load);
+            }
+            ClipOrigin::Model(_) | ClipOrigin::User => {
+                self.model_clip_loads.remove(&id);
+            }
         }
     }
 
@@ -168,7 +229,7 @@ impl ClipLibrary {
         let origin = self.origin(id);
 
         self.dirty_sources.remove(&id);
-        self.model_clip_ids.remove(&id);
+        self.model_clip_loads.remove(&id);
         self.released_asset_ids
             .extend(self.source_to_asset_id.remove(&id));
 
@@ -228,6 +289,7 @@ mod tests {
 
     const CLIP_ID: SourceClipId = 7;
     const ASSET_ID: AssetId = 107;
+    const MODEL: Entity = 3;
 
     fn library_with_model_clip() -> ClipLibrary {
         let mut library = ClipLibrary::new();
@@ -236,7 +298,8 @@ mod tests {
             .source_clips
             .insert(CLIP_ID, SourceClip::new(CLIP_ID, clip));
         library.source_to_asset_id.insert(CLIP_ID, ASSET_ID);
-        library.model_clip_ids.insert(CLIP_ID);
+        let load = library.begin_model_load(MODEL);
+        library.adopt_model_clip(CLIP_ID, load);
         library.dirty_sources.insert(CLIP_ID);
         library
     }
@@ -247,7 +310,10 @@ mod tests {
 
         let removed = library.remove(CLIP_ID).expect("removed clip");
 
-        assert_eq!(removed.origin, ClipOrigin::Model(library.model_load));
+        assert_eq!(
+            removed.origin,
+            ClipOrigin::Model(library.live_model_loads[&MODEL])
+        );
         assert!(library.get(CLIP_ID).is_none());
         assert!(!library.is_model_clip(CLIP_ID));
         assert!(!library.is_dirty(CLIP_ID));
@@ -289,7 +355,7 @@ mod tests {
         let mut library = library_with_model_clip();
         let before = library.revision(CLIP_ID).expect("revision");
         library.get_mut(CLIP_ID).expect("clip").duration = 2.0;
-        library.clear_model_clips();
+        library.release_model_clips(MODEL);
 
         library.restore_revision(CLIP_ID, before);
 
@@ -301,11 +367,21 @@ mod tests {
     fn restoring_a_removed_clip_after_the_model_was_replaced_makes_it_the_users() {
         let mut library = library_with_model_clip();
         let removed = library.remove(CLIP_ID).expect("removed clip");
-        library.clear_model_clips();
+        library.release_model_clips(MODEL);
 
         library.restore(CLIP_ID, removed);
 
         assert_eq!(library.origin(CLIP_ID), ClipOrigin::User);
+    }
+
+    #[test]
+    fn a_clip_adopted_for_a_loaded_model_joins_the_load_of_its_file_clips() {
+        let mut library = library_with_model_clip();
+        let adopted_clip_id = CLIP_ID + 1;
+
+        library.adopt_clip_of_model(adopted_clip_id, MODEL);
+
+        assert_eq!(library.origin(adopted_clip_id), library.origin(CLIP_ID));
     }
 
     #[test]
@@ -323,7 +399,8 @@ mod tests {
     fn origin_of_an_unknown_clip_is_not_recorded() {
         let mut library = ClipLibrary::new();
 
-        library.set_origin(CLIP_ID, ClipOrigin::Model(library.model_load));
+        let load = library.begin_model_load(MODEL);
+        library.set_origin(CLIP_ID, ClipOrigin::Model(load));
 
         assert!(!library.is_model_clip(CLIP_ID));
     }

@@ -12,9 +12,10 @@ use crate::ecs::component::{
     EditorDisplay, ScalarChannelDomain,
 };
 use crate::ecs::resource::{
-    AnimationType, AvatarSetupState, ClipLibrary, HierarchyDisplayMode, HierarchyState,
-    HumanoidRigState, TimelineState, UiFocusState,
+    AnimationType, ClipLibrary, HierarchyDisplayMode, HierarchyState, TimelineState, UiFocusState,
 };
+use crate::ecs::systems::avatar_setup_systems::find_active_avatar_setup;
+use crate::ecs::systems::find_active_model_rig;
 use crate::ecs::systems::hierarchy_systems::query_hierarchy_tree;
 use crate::ecs::world::{Entity, World};
 
@@ -154,7 +155,7 @@ struct AnimDumpJson {
 }
 
 fn skeleton_bones_dump(world: &World) -> Vec<SkeletonBoneJson> {
-    let Some(setup) = world.get_resource::<AvatarSetupState>() else {
+    let Some(setup) = find_active_avatar_setup(world) else {
         return Vec::new();
     };
     setup
@@ -227,8 +228,7 @@ fn schedule_instances_json(world: &World, entity: Entity) -> Vec<ScheduleInstanc
 fn collect_role_names_by_bone(world: &World) -> HashMap<BoneId, String> {
     let mut role_names: HashMap<BoneId, String> = HashMap::new();
 
-    let rig_state = world.get_resource::<HumanoidRigState>();
-    if let Some(rig) = rig_state.as_ref().and_then(|state| state.rig.as_ref()) {
+    if let Some(rig) = find_active_model_rig(world) {
         for (role, &bone_index) in &rig.mapping.by_role {
             role_names.insert(bone_index as BoneId, role.unity_name().to_string());
         }
@@ -413,9 +413,7 @@ pub fn batch_anim_dump_json(world: &World, include_tracks: bool) -> serde_json::
         curve_editor: crate::ecs::systems::live_dump::curve_editor_json(world),
         hierarchy: hierarchy_dump(world),
         skeleton_bones: skeleton_bones_dump(world),
-        chain_gen: world
-            .get_resource::<crate::ecs::resource::AvatarSetupState>()
-            .and_then(|state| state.chain_gen_report.clone()),
+        chain_gen: find_active_avatar_setup(world).and_then(|state| state.chain_gen_report.clone()),
     };
     serde_json::to_value(&dump).expect("AnimDumpJson serialization")
 }

@@ -471,9 +471,7 @@ mod tests {
         let edited_model_clip_id = register_clip(&world, &mut assets, "Walk");
         {
             let mut library = world.resource_mut::<ClipLibrary>();
-            library
-                .model_clip_ids
-                .extend([model_clip_id, edited_model_clip_id]);
+            library.adopt_model_clips_for_test([model_clip_id, edited_model_clip_id]);
             library.get_mut(edited_model_clip_id).unwrap().duration = 2.0;
         }
 

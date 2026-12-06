@@ -1,9 +1,10 @@
 use crate::asset::AssetStorage;
-use crate::ecs::component::{scalar_domain_for_entity, ClipSchedule};
+use crate::ecs::component::ClipSchedule;
 use crate::ecs::events::UiCommand;
 use crate::ecs::resource::{
     ClipLibrary, ClipPreview, CurveTrackRef, SelectedKeyframe, SelectionModifier, TimelineState,
 };
+use crate::ecs::systems::model_load_systems::find_active_model_entity;
 use crate::ecs::systems::timeline::{
     timeline_apply_selection, timeline_select_clip, timeline_set_keyframe_selection,
     timeline_toggle_track_expanded, timeline_zoom_in, timeline_zoom_out,
@@ -17,7 +18,7 @@ use thyllore_anim_core::editable::{
 use thyllore_anim_core::BoneId;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-use super::super::spring_bone::transition_to_baked_override_if_needed;
+use super::super::spring_bone::mark_edited_spring_bake;
 use super::bone_set_key::dispatch_bone_set_key_events;
 use super::clipboard::dispatch_keyframe_clipboard_events;
 use super::curve_buffer::dispatch_curve_buffer_events;
@@ -152,7 +153,7 @@ pub(super) fn dispatch_timeline_events(
 
     for event in events {
         match event {
-            TimelineEvent::SelectClip(source_id) => retarget_schedules(world, *source_id),
+            TimelineEvent::SelectClip(source_id) => retarget_model_schedule(world, *source_id),
             TimelineEvent::Play => discard_pending_transform_edits(world, assets),
             _ => {}
         }
@@ -175,31 +176,24 @@ fn apply_and_record_clip_edits(events: &[TimelineEvent], world: &mut World) {
     if let Some(snapshot) = snapshot {
         snapshot.record_mergeable(world, "timeline clip edit");
     }
-    transition_to_baked_override_if_needed(world);
+    mark_edited_spring_bake(world);
 }
 
-/// Scalar-domain entities play their own per-entity clip: timeline clip selection must never
-/// repoint them (or reset their trim).
-fn retarget_schedules(world: &mut World, source_id: SourceClipId) {
-    let duration = {
-        let lib = world.resource::<ClipLibrary>();
-        let duration = lib.get(source_id).map(|c| c.duration).unwrap_or(1.0);
-        log!(
-            "[ClipSelect] source_id={}, asset_id={:?}, duration={:.3}",
-            source_id,
-            lib.get_asset_id_for_source(source_id),
-            duration,
-        );
-        duration
+/// Schedules the selected clip on the model whose file brought it, otherwise on the model the editor works on.
+fn retarget_model_schedule(world: &mut World, source_id: SourceClipId) {
+    let (duration, clip_owner) = {
+        let clip_library = world.resource::<ClipLibrary>();
+        let duration = clip_library
+            .get(source_id)
+            .map_or(1.0, |clip| clip.duration);
+        (duration, clip_library.model_clip_owner(source_id))
     };
 
-    for entity in world.component_entities::<ClipSchedule>() {
-        if scalar_domain_for_entity(world, entity).is_some() {
-            continue;
-        }
-        if let Some(schedule) = world.get_component_mut::<ClipSchedule>(entity) {
-            clip_schedule_switch_source(schedule, source_id, duration);
-        }
+    let Some(model_entity) = clip_owner.or_else(|| find_active_model_entity(world)) else {
+        return;
+    };
+    if let Some(schedule) = world.get_component_mut::<ClipSchedule>(model_entity) {
+        clip_schedule_switch_source(schedule, source_id, duration);
     }
 }
 
@@ -278,9 +272,13 @@ fn apply_view_event(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ecs::resource::HierarchyState;
     use crate::ecs::systems::clip_library_register_and_activate;
     use crate::ecs::systems::find_entity_clip_id;
+    use crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test;
     use crate::ecs::systems::scalar_clip_systems::test_support::spawn_probe_with_clip;
+    use crate::ecs::world::Entity;
+    use crate::scene::world_with_scene_hooks;
     use thyllore_anim_core::editable::{ClipInstance, EditableAnimationClip};
 
     #[test]
@@ -340,5 +338,126 @@ mod tests {
             .unwrap();
         assert_eq!(inst.source_id, probe_clip);
         assert!((inst.clip_out - 3.0).abs() < 1e-6);
+    }
+
+    fn register_clip(world: &World, assets: &mut AssetStorage, name: &str) -> SourceClipId {
+        let clip = EditableAnimationClip::new(0, name.to_string());
+        clip_library_register_and_activate(&mut world.resource_mut::<ClipLibrary>(), assets, clip)
+    }
+
+    fn spawn_model_playing(world: &mut World, model_file: &str, clip_id: SourceClipId) -> Entity {
+        let model = spawn_loaded_model_for_test(world, model_file);
+        let mut schedule = ClipSchedule::new();
+        schedule.instances.push(ClipInstance::new(1, clip_id, 1.0));
+        world.insert_component(model, schedule);
+        model
+    }
+
+    fn played_clip(world: &World, model: Entity) -> SourceClipId {
+        world
+            .get_component::<ClipSchedule>(model)
+            .and_then(|schedule| schedule.first_instance())
+            .map(|instance| instance.source_id)
+            .expect("scheduled clip")
+    }
+
+    struct TwoModels {
+        world: World,
+        assets: AssetStorage,
+        first_model: Entity,
+        second_model: Entity,
+        first_clip: SourceClipId,
+        second_clip: SourceClipId,
+    }
+
+    fn two_models_playing_their_own_clips() -> TwoModels {
+        let mut world = world_with_scene_hooks();
+        world.insert_resource(TimelineState::new());
+        let mut assets = AssetStorage::new();
+
+        let first_clip = register_clip(&world, &mut assets, "first");
+        let second_clip = register_clip(&world, &mut assets, "second");
+        let first_model = spawn_model_playing(&mut world, "first.fbx", first_clip);
+        let second_model = spawn_model_playing(&mut world, "second.fbx", second_clip);
+
+        TwoModels {
+            world,
+            assets,
+            first_model,
+            second_model,
+            first_clip,
+            second_clip,
+        }
+    }
+
+    fn select_entity(world: &mut World, entity: Entity) {
+        world.insert_resource(HierarchyState {
+            selected_entity: Some(entity),
+            ..Default::default()
+        });
+    }
+
+    #[test]
+    fn selected_user_clip_is_scheduled_on_the_active_model_only() {
+        let mut scene = two_models_playing_their_own_clips();
+        let user_clip = register_clip(&scene.world, &mut scene.assets, "user");
+        select_entity(&mut scene.world, scene.second_model);
+
+        dispatch_timeline_events(
+            &[TimelineEvent::SelectClip(user_clip)],
+            &mut scene.world,
+            &scene.assets,
+        );
+
+        assert_eq!(
+            played_clip(&scene.world, scene.first_model),
+            scene.first_clip
+        );
+        assert_eq!(played_clip(&scene.world, scene.second_model), user_clip);
+    }
+
+    #[test]
+    fn selected_model_clip_is_scheduled_on_the_model_that_brought_it() {
+        let mut scene = two_models_playing_their_own_clips();
+        let brought_clip = register_clip(&scene.world, &mut scene.assets, "brought");
+        scene
+            .world
+            .resource_mut::<ClipLibrary>()
+            .adopt_clip_of_model(brought_clip, scene.first_model);
+        select_entity(&mut scene.world, scene.second_model);
+
+        dispatch_timeline_events(
+            &[TimelineEvent::SelectClip(brought_clip)],
+            &mut scene.world,
+            &scene.assets,
+        );
+
+        assert_eq!(played_clip(&scene.world, scene.first_model), brought_clip);
+        assert_eq!(
+            played_clip(&scene.world, scene.second_model),
+            scene.second_clip
+        );
+    }
+
+    #[test]
+    fn selected_user_clip_is_scheduled_nowhere_without_an_active_model() {
+        let mut scene = two_models_playing_their_own_clips();
+        let user_clip = register_clip(&scene.world, &mut scene.assets, "user");
+        scene.world.insert_resource(HierarchyState::default());
+
+        dispatch_timeline_events(
+            &[TimelineEvent::SelectClip(user_clip)],
+            &mut scene.world,
+            &scene.assets,
+        );
+
+        assert_eq!(
+            played_clip(&scene.world, scene.first_model),
+            scene.first_clip
+        );
+        assert_eq!(
+            played_clip(&scene.world, scene.second_model),
+            scene.second_clip
+        );
     }
 }

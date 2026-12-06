@@ -1,20 +1,24 @@
 use crate::asset::AssetStorage;
-use crate::ecs::component::CapsuleFitParams;
-use crate::ecs::resource::{AvatarSetupState, NodeAssets};
+use crate::ecs::component::{AvatarSetupState, CapsuleFitParams};
 use crate::ecs::systems::avatar_collider_systems::{
     fit_body_collider, fit_body_colliders, head_capsule_collider,
 };
 use crate::ecs::systems::avatar_setup_systems::compute_bone_global_transform;
-use crate::ecs::systems::avatar_setup_systems::find_or_create_spring_bone_setup_entity;
+use crate::ecs::systems::avatar_setup_systems::{
+    active_humanoid_mapping, find_active_avatar_setup, find_or_create_spring_bone_setup_entity,
+};
 use crate::ecs::systems::avatar_submesh_geometry_systems::{merge_submesh_geometry, SubmeshPart};
 use crate::ecs::systems::avatar_submesh_role_systems::{
-    collect_submesh_meshes, skin_geometry_to_model, skin_role_surfaces,
+    collect_active_submesh_meshes, skin_geometry_to_model, skin_role_surfaces,
+};
+use crate::ecs::systems::model_load_systems::{
+    find_active_model_component, find_active_model_component_mut,
 };
 use crate::ecs::systems::spring_bone_edit_systems::reset_spring_bone_state;
 use crate::ecs::systems::spring_bone_systems::spring_space_for_entity;
 use crate::ecs::systems::{
-    avatar_skeleton_id, begin_skeleton_edit, record_skeleton_edit, refresh_after_skeleton_edit,
-    remove_bone_subtree, revert_skeleton_edit, SkeletonEdit,
+    begin_skeleton_edit, find_active_skeleton_id, record_skeleton_edit,
+    refresh_after_skeleton_edit, remove_bone_subtree, revert_skeleton_edit, SkeletonEdit,
 };
 use crate::ecs::world::World;
 use glam::Vec3;
@@ -195,8 +199,7 @@ fn resolve_target(
     graphics: &GraphicsResources,
     target: &SubmeshSelector,
 ) -> anyhow::Result<Vec<(SubmeshKey, usize)>> {
-    let node_assets = world.resource::<NodeAssets>();
-    let pairs = collect_submesh_meshes(assets, graphics, &node_assets.nodes);
+    let pairs = collect_active_submesh_meshes(world, assets, graphics);
     let matching: Vec<(SubmeshKey, usize)> = pairs
         .iter()
         .filter(|(key, _)| target.matches(key))
@@ -214,7 +217,8 @@ fn resolve_target(
         );
     }
 
-    let state = world.resource::<AvatarSetupState>();
+    let state = find_active_avatar_setup(world)
+        .ok_or_else(|| anyhow::anyhow!("the model has no avatar setup"))?;
     let mut selected = Vec::new();
     let mut shared_root: Option<HumanoidRole> = None;
     for (key, mesh_index) in matching {
@@ -279,7 +283,7 @@ impl BodyVolume {
 
 /// The volume a garment can rest on: the rig's colliders on torso bones in model space.
 fn body_volume(world: &World, skeleton: &thyllore_model_core::Skeleton) -> BodyVolume {
-    let mapping = &world.resource::<AvatarSetupState>().mapping;
+    let mapping = active_humanoid_mapping(world);
     let roles: Vec<RoleBone> = mapping
         .by_role
         .iter()
@@ -292,9 +296,9 @@ fn body_volume(world: &World, skeleton: &thyllore_model_core::Skeleton) -> BodyV
                 .truncate(),
         })
         .collect();
-    let placed: Vec<BodyCollider> = world
-        .iter_components::<SpringBoneSetup>()
-        .flat_map(|(_, setup)| setup.colliders.iter())
+    let placed: Vec<BodyCollider> = find_active_model_component::<SpringBoneSetup>(world)
+        .into_iter()
+        .flat_map(|setup| setup.colliders.iter())
         .filter(|def| (def.bone_id as usize) < skeleton.bones.len())
         .map(|def| {
             let bone_global = compute_bone_global_transform(skeleton, def.bone_id as usize);
@@ -329,13 +333,14 @@ fn find_root_bone(
     world: &World,
     root: HumanoidRole,
 ) -> anyhow::Result<thyllore_model_core::BoneId> {
-    let state = world.resource::<AvatarSetupState>();
-    let bone_index = state.mapping.bone_of(root).ok_or_else(|| {
-        anyhow::anyhow!(
-            "humanoid role {} is not mapped; confirm the mapping in Avatar Setup",
-            root.unity_name()
-        )
-    })?;
+    let bone_index = active_humanoid_mapping(world)
+        .bone_of(root)
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "humanoid role {} is not mapped; confirm the mapping in Avatar Setup",
+                root.unity_name()
+            )
+        })?;
     Ok(bone_index as thyllore_model_core::BoneId)
 }
 
@@ -487,11 +492,10 @@ pub fn generate_and_apply_chain_bones(
     request: &ChainGenRequest,
 ) -> anyhow::Result<()> {
     let skeleton_id =
-        avatar_skeleton_id(assets).ok_or_else(|| anyhow::anyhow!("no skeleton is loaded"))?;
+        find_active_skeleton_id(world).ok_or_else(|| anyhow::anyhow!("no skeleton is loaded"))?;
     let mut edit = begin_skeleton_edit(world, assets, graphics, skeleton_id)?;
-    let has_fitted = world
-        .iter_components::<SpringBoneSetup>()
-        .any(|(_, setup)| setup.has_fitted_body_colliders());
+    let has_fitted = find_active_model_component::<SpringBoneSetup>(world)
+        .is_some_and(|setup| setup.has_fitted_body_colliders());
     if !has_fitted {
         fit_body_colliders(world, assets, graphics, &CapsuleFitParams::default());
     }
@@ -539,9 +543,9 @@ fn first_generated_root_joint(
     world: &World,
     target: &SubmeshSelector,
 ) -> Option<thyllore_model_core::BoneId> {
-    world
-        .iter_components::<SpringBoneSetup>()
-        .flat_map(|(_, setup)| setup.chains.iter())
+    find_active_model_component::<SpringBoneSetup>(world)
+        .into_iter()
+        .flat_map(|setup| setup.chains.iter())
         .find(|chain| chain.origin.is_generated_on(target))
         .and_then(|chain| chain.joints.first())
         .map(|joint| joint.bone_id)
@@ -560,8 +564,12 @@ fn apply_chain_generation(
 
     let has_root_collider = generated.root_collider.is_some();
     register_spring_chains(world, generated.chains, generated.root_collider);
-    refresh_after_skeleton_edit(world, assets, graphics);
-    world.resource_mut::<AvatarSetupState>().chain_gen_report = Some(report);
+    if let Some(skeleton_id) = find_active_skeleton_id(world) {
+        refresh_after_skeleton_edit(world, assets, graphics, skeleton_id);
+    }
+    if let Some(state) = find_active_model_component_mut::<AvatarSetupState>(world) {
+        state.chain_gen_report = Some(report);
+    }
 
     let collider_note = if has_root_collider {
         " with a fitted root collider"
@@ -604,5 +612,7 @@ fn register_spring_chains(
 }
 
 pub fn set_chain_gen_settings(world: &mut World, settings: ChainGenSettings) {
-    world.resource_mut::<AvatarSetupState>().chain_gen = settings;
+    if let Some(state) = find_active_model_component_mut::<AvatarSetupState>(world) {
+        state.chain_gen = settings;
+    }
 }

@@ -2,7 +2,8 @@ use crate::asset::AssetStorage;
 use crate::ecs::component::{
     ClipGroupSnapshot, ClipInstanceSnapshot, ClipSchedule, ClipTrackEntry, ClipTrackSnapshot,
 };
-use crate::ecs::resource::{ClipLibrary, NodeAssets};
+use crate::ecs::resource::ClipLibrary;
+use crate::ecs::systems::model_load_systems::find_active_model_nodes;
 use crate::ecs::world::{Entity, MeshRef, Name, World};
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_anim_core::{BoneId, Skeleton};
@@ -109,9 +110,7 @@ pub fn resolve_mesh_bone_id(
 }
 
 fn find_node_name_by_index(world: &World, node_index: usize) -> Option<String> {
-    let node_assets = world.get_resource::<NodeAssets>()?;
-    node_assets
-        .nodes
+    find_active_model_nodes(world)
         .iter()
         .find(|n| n.index == node_index)
         .map(|n| n.name.clone())

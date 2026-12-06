@@ -2,14 +2,16 @@ use crate::ecs::component::SpringBoneSetup;
 use std::collections::HashSet;
 use thyllore_anim_core::Skeleton;
 use thyllore_avatar_core::stats::AvatarStats;
-use thyllore_vulkan_core::resource::GraphicsResources;
+use thyllore_vulkan_core::resource::{GraphicsResources, MeshBuffer};
 
+/// The statistics of one model: the meshes at `mesh_indices`, its skeleton and its spring bones.
 pub(crate) fn count_avatar_stats(
     graphics: &GraphicsResources,
+    mesh_indices: &[usize],
     skeleton: Option<&Skeleton>,
     spring_setup: Option<&SpringBoneSetup>,
 ) -> AvatarStats {
-    let mut stats = count_mesh_stats(graphics);
+    let mut stats = count_mesh_stats(graphics, mesh_indices);
     stats.bones = skeleton.map_or(0, |skeleton| skeleton.bones.len() as u32);
     if let Some(setup) = spring_setup {
         stats.spring_chains = setup.chains.len() as u32;
@@ -23,24 +25,28 @@ pub(crate) fn count_avatar_stats(
     stats
 }
 
-pub(crate) fn count_mesh_stats(graphics: &GraphicsResources) -> AvatarStats {
-    let materials: HashSet<_> = graphics.mesh_material_ids.iter().collect();
-    let morph_meshes: HashSet<&str> = graphics
-        .meshes
+fn count_mesh_stats(graphics: &GraphicsResources, mesh_indices: &[usize]) -> AvatarStats {
+    let meshes: Vec<&MeshBuffer> = mesh_indices
+        .iter()
+        .filter_map(|mesh_index| graphics.meshes.get(*mesh_index))
+        .collect();
+    let materials: HashSet<_> = mesh_indices
+        .iter()
+        .filter_map(|mesh_index| graphics.mesh_material_ids.get(*mesh_index))
+        .collect();
+    let morph_meshes: HashSet<&str> = meshes
         .iter()
         .map(|mesh| mesh.morph.source_mesh.as_str())
         .filter(|source_mesh| !source_mesh.is_empty())
         .collect();
 
     AvatarStats {
-        triangles: graphics
-            .meshes
+        triangles: meshes
             .iter()
             .map(|mesh| (mesh.vertex_data.indices.len() / 3) as u32)
             .sum(),
-        meshes: graphics.meshes.len() as u32,
-        skinned_meshes: graphics
-            .meshes
+        meshes: meshes.len() as u32,
+        skinned_meshes: meshes
             .iter()
             .filter(|mesh| mesh.skin_data().is_some())
             .count() as u32,
@@ -88,15 +94,13 @@ mod tests {
 
     #[test]
     fn test_count_avatar_stats() {
-        let graphics = GraphicsResources {
-            meshes: vec![
-                make_mesh(10, "Face", Some(SkinData::default())),
-                make_mesh(4, "Face", None),
-                make_mesh(2, "", Some(SkinData::default())),
-            ],
-            mesh_material_ids: vec![0, 1, 1],
-            ..Default::default()
-        };
+        let mut graphics = GraphicsResources::default();
+        graphics.meshes = vec![
+            make_mesh(10, "Face", Some(SkinData::default())),
+            make_mesh(4, "Face", None),
+            make_mesh(2, "", Some(SkinData::default())),
+        ];
+        graphics.mesh_material_ids = vec![0, 1, 1];
         let setup = SpringBoneSetup {
             chains: vec![SpringChain {
                 joints: vec![SpringJointParam::default(), SpringJointParam::default()],
@@ -106,7 +110,7 @@ mod tests {
         };
         let skeleton = make_chain_skeleton();
 
-        let stats = count_avatar_stats(&graphics, Some(&skeleton), Some(&setup));
+        let stats = count_avatar_stats(&graphics, &[0, 1, 2], Some(&skeleton), Some(&setup));
 
         assert_eq!(stats.triangles, 16);
         assert_eq!(stats.meshes, 3);
@@ -124,7 +128,7 @@ mod tests {
     fn test_count_avatar_stats_without_skeleton_or_springs() {
         let graphics = GraphicsResources::default();
 
-        let stats = count_avatar_stats(&graphics, None, None);
+        let stats = count_avatar_stats(&graphics, &[], None, None);
 
         assert_eq!(stats.triangles, 0);
         assert_eq!(stats.bones, 0);

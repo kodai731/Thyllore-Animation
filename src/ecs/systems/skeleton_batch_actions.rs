@@ -6,11 +6,11 @@ use crate::ecs::events::UiCommand;
 use crate::ecs::resource::{
     AssetEditCommand, AssetEditQueue, HierarchyDisplayMode, HierarchyState, NamedSkeletonEdit,
 };
-use crate::ecs::systems::displayed_skeleton_id;
 use crate::ecs::systems::phases::event_dispatch::constraint::ConstraintEvent;
 use crate::ecs::systems::phases::event_dispatch::edit_history::EditHistoryEvent;
 use crate::ecs::systems::phases::event_dispatch::hierarchy::HierarchyEvent;
 use crate::ecs::systems::phases::event_dispatch::timeline::TimelineEvent;
+use crate::ecs::systems::{displayed_skeleton_id, find_active_skeleton};
 use crate::ecs::world::World;
 use thyllore_anim_core::{BoneId, Skeleton};
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -247,6 +247,13 @@ fn set_bone_offset_parse(text: &str) -> Option<Result<Box<dyn BatchAction>>> {
     }))
 }
 
+fn find_active_bone_named(world: &World, assets: &AssetStorage, name: &str) -> Option<BoneId> {
+    find_active_skeleton(world, assets)?
+        .bone_name_to_id
+        .get(name)
+        .copied()
+}
+
 #[derive(Debug)]
 struct SelectBoneByName(String);
 
@@ -257,12 +264,7 @@ impl UiCommand for SelectBoneByName {
         assets: &mut AssetStorage,
         graphics: &GraphicsResources,
     ) {
-        let bone_id = assets
-            .skeletons
-            .values()
-            .next()
-            .and_then(|asset| asset.skeleton.bone_name_to_id.get(&self.0).copied());
-        let Some(bone_id) = bone_id else {
+        let Some(bone_id) = find_active_bone_named(world, assets, &self.0) else {
             msg_warn!("select_bone: no bone named '{}'", self.0);
             return;
         };
@@ -363,6 +365,57 @@ mod tests {
         });
 
         (world, assets)
+    }
+
+    fn spawn_model_with_bones(
+        world: &mut World,
+        assets: &mut AssetStorage,
+        bone_names: &[&str],
+    ) -> crate::ecs::world::Entity {
+        use crate::asset::SkeletonAsset;
+        use crate::ecs::component::ImportedModel;
+        use crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test;
+
+        let skeleton_id = assets.allocate_skeleton_id();
+        let mut skeleton = Skeleton::new("model");
+        skeleton.id = skeleton_id;
+        for bone_name in bone_names {
+            skeleton.add_bone(bone_name, None);
+        }
+        assets.add_skeleton(SkeletonAsset {
+            id: 0,
+            skeleton_id,
+            skeleton,
+        });
+
+        let model_entity = spawn_loaded_model_for_test(world, "model.fbx");
+        world.insert_component(
+            model_entity,
+            ImportedModel {
+                skeleton_ids: vec![skeleton_id],
+                ..ImportedModel::default()
+            },
+        );
+        model_entity
+    }
+
+    #[test]
+    fn a_bone_name_is_resolved_in_the_model_the_selection_belongs_to() {
+        let mut world = World::new();
+        let mut assets = AssetStorage::new();
+        let first_model = spawn_model_with_bones(&mut world, &mut assets, &["root", "arm"]);
+        let second_model =
+            spawn_model_with_bones(&mut world, &mut assets, &["root", "tail", "arm"]);
+        world.insert_resource(HierarchyState::default());
+
+        assert_eq!(find_active_bone_named(&world, &assets, "arm"), None);
+
+        world.resource_mut::<HierarchyState>().selected_entity = Some(first_model);
+        assert_eq!(find_active_bone_named(&world, &assets, "arm"), Some(1));
+        assert_eq!(find_active_bone_named(&world, &assets, "tail"), None);
+
+        world.resource_mut::<HierarchyState>().selected_entity = Some(second_model);
+        assert_eq!(find_active_bone_named(&world, &assets, "arm"), Some(2));
     }
 
     #[test]

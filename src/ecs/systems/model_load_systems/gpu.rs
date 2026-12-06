@@ -10,7 +10,6 @@ use thyllore_vulkan_core::command::RRCommandPool;
 use thyllore_vulkan_core::core::RRDevice;
 use thyllore_vulkan_core::core::RRSwapchain;
 use thyllore_vulkan_core::resource::GraphicsResources;
-use thyllore_vulkan_core::resource::RayTracingData;
 use thyllore_vulkan_core::resource::{MeshSource, TexturePixels};
 use thyllore_vulkan_core::types::Instance;
 
@@ -22,7 +21,7 @@ pub(super) unsafe fn upload_model_meshes(
     command_pool: &Rc<RRCommandPool>,
     swapchain: &RRSwapchain,
     graphics: &mut GraphicsResources,
-) -> Result<()> {
+) -> Result<Vec<usize>> {
     graphics.ensure_object_capacity(
         instance,
         device,
@@ -32,6 +31,7 @@ pub(super) unsafe fn upload_model_meshes(
 
     let texture_remap = load_model_texture_remap(model_path);
     let mut decoded_files = DecodedTextureFiles::new();
+    let mut mesh_indices = Vec::with_capacity(load_result.meshes.len());
 
     for loaded_mesh in &load_result.meshes {
         let remapped_file = resolve_remapped_texture(
@@ -60,27 +60,26 @@ pub(super) unsafe fn upload_model_meshes(
             base_color_factor: loaded_mesh.base_color_factor,
             morph: &loaded_mesh.morph,
         };
-        graphics.push_mesh(instance, device, command_pool, &source)?;
+        match graphics.push_mesh(instance, device, command_pool, &source) {
+            Ok(mesh_index) => mesh_indices.push(mesh_index),
+            Err(error) => {
+                release_meshes(device, graphics, &mesh_indices)?;
+                return Err(error);
+            }
+        }
     }
 
-    Ok(())
+    Ok(mesh_indices)
 }
 
-pub(super) unsafe fn release_model_gpu_resources(
+unsafe fn release_meshes(
     device: &RRDevice,
     graphics: &mut GraphicsResources,
-    raytracing: &mut RayTracingData,
+    mesh_indices: &[usize],
 ) -> Result<()> {
     device.wait_idle()?;
-
-    if let Some(ref mut accel) = raytracing.acceleration_structure {
-        accel.destroy(device);
+    for mesh_index in mesh_indices {
+        graphics.release_mesh(device, *mesh_index);
     }
-    raytracing.acceleration_structure = None;
-
-    graphics.clear_meshes(device);
-    graphics.mesh_material_ids.clear();
-    graphics.materials.clear_materials(device);
-    graphics.objects.reset_to_reserved();
     Ok(())
 }

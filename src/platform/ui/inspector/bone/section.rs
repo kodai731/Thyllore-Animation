@@ -1,6 +1,7 @@
 use glam::Vec3;
 
 use crate::asset::AssetStorage;
+use crate::ecs::systems::find_active_skeleton;
 use crate::ecs::systems::phases::event_dispatch::hierarchy::HierarchyEvent;
 use crate::ecs::world::World;
 use thyllore_anim_core::{Bone, BoneId, Skeleton};
@@ -18,12 +19,13 @@ pub(crate) struct BoneView {
     pub child_offset: Vec3,
 }
 
-pub(crate) fn bone_section(assets: &AssetStorage, bone_id: BoneId) -> Box<dyn FormSection> {
-    let Some(view) = assets
-        .skeletons
-        .values()
-        .next()
-        .and_then(|skeleton_asset| read_bone_view(&skeleton_asset.skeleton, bone_id))
+pub(crate) fn bone_section(
+    world: &World,
+    assets: &AssetStorage,
+    bone_id: BoneId,
+) -> Box<dyn FormSection> {
+    let Some(view) =
+        find_active_skeleton(world, assets).and_then(|skeleton| read_bone_view(skeleton, bone_id))
     else {
         return message_section("Bone", true, format!("Bone {bone_id} not found"));
     };

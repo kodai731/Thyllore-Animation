@@ -5,9 +5,14 @@ use thyllore_avatar_core::cloth_setup::{
 use glam::{Mat4, UVec4, Vec3, Vec4};
 
 use crate::asset::{AssetStorage, MeshAsset};
-use crate::ecs::resource::{AvatarSetupState, HierarchyState, NodeAssets};
+use crate::ecs::component::{AvatarSetupState, ImportedModel};
+use crate::ecs::resource::HierarchyState;
 use crate::ecs::systems::avatar_setup_systems::compute_bone_global_transform;
 use crate::ecs::systems::hierarchy_systems::{hierarchy_reveal_entity, hierarchy_select};
+use crate::ecs::systems::model_load_systems::{
+    find_active_model_component, find_active_model_component_mut, find_active_model_entity,
+    model_mesh_assets,
+};
 use crate::ecs::world::{Entity, MeshRef, World};
 use thyllore_anim_core::{Skeleton, SkeletonId, SkinData};
 use thyllore_avatar_core::cloth_setup::{RootAttachment, SkinSurface};
@@ -19,25 +24,42 @@ pub(crate) fn skin_geometry_to_model(skeleton: &Skeleton, bone: usize) -> Mat4 {
     compute_bone_global_transform(skeleton, bone) * skeleton.bones[bone].inverse_bind_pose
 }
 
-pub(crate) fn collect_submesh_keys(
+/// The submeshes of the model the editor works on, each with its slot in the graphics mesh list.
+pub(crate) fn collect_active_submesh_meshes(
+    world: &World,
     assets: &AssetStorage,
     graphics: &GraphicsResources,
-    nodes: &[NodeData],
-) -> Vec<SubmeshKey> {
-    collect_submesh_meshes(assets, graphics, nodes)
-        .into_iter()
-        .map(|(key, _)| key)
-        .collect()
+) -> Vec<(SubmeshKey, usize)> {
+    find_active_model_entity(world)
+        .map(|model_entity| collect_model_submesh_meshes(world, assets, graphics, model_entity))
+        .unwrap_or_default()
 }
 
-pub(crate) fn collect_submesh_meshes(
+pub(crate) fn collect_model_submesh_meshes(
+    world: &World,
     assets: &AssetStorage,
+    graphics: &GraphicsResources,
+    model_entity: Entity,
+) -> Vec<(SubmeshKey, usize)> {
+    let nodes = world
+        .get_component::<ImportedModel>(model_entity)
+        .map(|imported| imported.nodes.as_slice())
+        .unwrap_or_default();
+
+    collect_submesh_meshes(
+        &model_mesh_assets(world, assets, model_entity),
+        graphics,
+        nodes,
+    )
+}
+
+fn collect_submesh_meshes(
+    mesh_assets: &[&MeshAsset],
     graphics: &GraphicsResources,
     nodes: &[NodeData],
 ) -> Vec<(SubmeshKey, usize)> {
-    let mut pairs: Vec<(SubmeshKey, usize)> = assets
-        .meshes
-        .values()
+    let mut pairs: Vec<(SubmeshKey, usize)> = mesh_assets
+        .iter()
         .map(|mesh_asset| {
             let node_name = mesh_asset
                 .node_index
@@ -72,13 +94,9 @@ fn build_submesh_key(
     }
 }
 
-pub fn refresh_submesh_roles(
-    state: &mut AvatarSetupState,
-    assets: &AssetStorage,
-    graphics: &GraphicsResources,
-    nodes: &[NodeData],
-) {
-    let keys = collect_submesh_keys(assets, graphics, nodes);
+/// Keeps the roles of the submeshes that are still there and gives the new ones their default role.
+pub fn refresh_submesh_roles(state: &mut AvatarSetupState, submeshes: &[(SubmeshKey, usize)]) {
+    let keys: Vec<SubmeshKey> = submeshes.iter().map(|(key, _)| key.clone()).collect();
     state.submesh_roles = refresh_roles_for_keys(&state.submesh_roles, &keys);
     state
         .submesh_attachments
@@ -86,8 +104,9 @@ pub fn refresh_submesh_roles(
 }
 
 pub fn set_submesh_role(world: &mut World, key: SubmeshKey, role: SubmeshRole) {
-    let mut state = world.resource_mut::<AvatarSetupState>();
-    let Some(assigned) = state.submesh_roles.get_mut(&key) else {
+    let assigned = find_active_model_component_mut::<AvatarSetupState>(world)
+        .and_then(|state| state.submesh_roles.get_mut(&key));
+    let Some(assigned) = assigned else {
         log_warn!(
             "Cannot set submesh role for missing submesh ({}, {})",
             key.mesh,
@@ -103,15 +122,16 @@ pub fn set_submesh_attachment(
     key: SubmeshKey,
     attachment: Option<RootAttachment>,
 ) {
-    let mut state = world.resource_mut::<AvatarSetupState>();
-    if !state.submesh_roles.contains_key(&key) {
+    let state = find_active_model_component_mut::<AvatarSetupState>(world)
+        .filter(|state| state.submesh_roles.contains_key(&key));
+    let Some(state) = state else {
         log_warn!(
             "Cannot set submesh attachment for missing submesh ({}, {})",
             key.mesh,
             key.material
         );
         return;
-    }
+    };
     match attachment {
         Some(a) => {
             state.submesh_attachments.insert(key, a);
@@ -129,8 +149,7 @@ pub fn find_submesh_entity(
     graphics: &GraphicsResources,
     key: &SubmeshKey,
 ) -> Option<Entity> {
-    let nodes = &world.resource::<NodeAssets>().nodes;
-    let (_, mesh_index) = collect_submesh_meshes(assets, graphics, nodes)
+    let (_, mesh_index) = collect_active_submesh_meshes(world, assets, graphics)
         .into_iter()
         .find(|(candidate, _)| candidate == key)?;
     let asset_id = assets
@@ -161,6 +180,15 @@ pub fn select_submesh_entity(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test;
+
+    fn submeshes_of_every_mesh(
+        assets: &AssetStorage,
+        graphics: &GraphicsResources,
+    ) -> Vec<(SubmeshKey, usize)> {
+        let mesh_assets: Vec<&MeshAsset> = assets.meshes.values().collect();
+        collect_submesh_meshes(&mesh_assets, graphics, &[])
+    }
 
     fn make_mesh_asset(name: &str) -> MeshAsset {
         MeshAsset {
@@ -221,12 +249,11 @@ mod tests {
     #[test]
     fn select_submesh_entity_selects_and_reveals_the_mesh_entity() {
         let mut world = World::new();
-        world.insert_resource(NodeAssets::default());
         world.insert_resource(HierarchyState::default());
         let mut assets = AssetStorage::new();
         let graphics = GraphicsResources::default();
         let asset_id = assets.add_mesh(make_mesh_asset("test_humanoid_01"));
-        let parent = world.entity().with_name("model").build();
+        let parent = spawn_loaded_model_for_test(&mut world, "model.fbx");
         let entity = world
             .entity()
             .with_name("test_humanoid_01")
@@ -251,13 +278,14 @@ mod tests {
         assets.add_mesh(make_mesh_asset("Body"));
         assets.add_mesh(make_mesh_asset("Hair"));
         let graphics = GraphicsResources::default();
+        let submeshes = submeshes_of_every_mesh(&assets, &graphics);
         let mut state = AvatarSetupState::default();
-        refresh_submesh_roles(&mut state, &assets, &graphics, &[]);
+        refresh_submesh_roles(&mut state, &submeshes);
 
         state
             .submesh_roles
             .insert(key("Body", ""), SubmeshRole::Accessory);
-        refresh_submesh_roles(&mut state, &assets, &graphics, &[]);
+        refresh_submesh_roles(&mut state, &submeshes);
 
         assert_eq!(state.submesh_roles.len(), 2);
         assert_eq!(
@@ -279,7 +307,7 @@ mod tests {
             .submesh_attachments
             .insert(key("OldSkirt", ""), RootAttachment::Ring);
 
-        refresh_submesh_roles(&mut state, &assets, &graphics, &[]);
+        refresh_submesh_roles(&mut state, &submeshes_of_every_mesh(&assets, &graphics));
 
         assert_eq!(
             state
@@ -294,28 +322,28 @@ mod tests {
     #[test]
     fn test_set_submesh_attachment_overrides_and_clears() {
         let mut world = World::new();
+        let model_entity = spawn_loaded_model_for_test(&mut world, "model.fbx");
         let mut state = AvatarSetupState::default();
         let k = key("Body", "");
         state.submesh_roles.insert(k.clone(), SubmeshRole::Skin);
-        world.insert_resource(state);
+        world.insert_component(model_entity, state);
+        let attachments = |world: &World| {
+            world
+                .get_component::<AvatarSetupState>(model_entity)
+                .expect("avatar setup")
+                .submesh_attachments
+                .clone()
+        };
+
         set_submesh_attachment(&mut world, k.clone(), Some(RootAttachment::Cap));
-        assert_eq!(
-            world.resource::<AvatarSetupState>().submesh_attachments[&k],
-            RootAttachment::Cap
-        );
+        assert_eq!(attachments(&world)[&k], RootAttachment::Cap);
 
         set_submesh_attachment(&mut world, k.clone(), None);
-        assert!(!world
-            .resource::<AvatarSetupState>()
-            .submesh_attachments
-            .contains_key(&k));
+        assert!(!attachments(&world).contains_key(&k));
 
         let unknown = key("Missing", "");
         set_submesh_attachment(&mut world, unknown.clone(), Some(RootAttachment::Ring));
-        assert!(!world
-            .resource::<AvatarSetupState>()
-            .submesh_attachments
-            .contains_key(&unknown));
+        assert!(!attachments(&world).contains_key(&unknown));
     }
 }
 
@@ -325,9 +353,10 @@ fn skin_role_mesh_indices(
     assets: &AssetStorage,
     graphics: &GraphicsResources,
 ) -> Vec<usize> {
-    let node_assets = world.resource::<NodeAssets>();
-    let state = world.resource::<AvatarSetupState>();
-    let mut skin_meshes: Vec<usize> = collect_submesh_meshes(assets, graphics, &node_assets.nodes)
+    let Some(state) = find_active_model_component::<AvatarSetupState>(world) else {
+        return Vec::new();
+    };
+    let mut skin_meshes: Vec<usize> = collect_active_submesh_meshes(world, assets, graphics)
         .into_iter()
         .filter(|(key, _)| {
             state

@@ -6,10 +6,9 @@ use winit::event::Event;
 use winit::event_loop::EventLoopWindowTarget;
 use winit::window::Window;
 
-use super::events::{dispatch_window_event, is_host_pointer_event};
+use super::events::dispatch_window_event;
 use super::key_bindings::{default_bindings, KeyBinding};
 use crate::app::App;
-use crate::ecs::resource::FrameClock;
 use crate::hooks::external_command::{ExternalCommand, ExternalCommandSender};
 use crate::platform::System;
 
@@ -66,10 +65,6 @@ impl FrameDriver {
         else {
             return;
         };
-        if is_host_pointer_event(window_event) && app.resource::<FrameClock>().is_fixed() {
-            return;
-        }
-
         self.platform
             .handle_event(self.imgui.io_mut(), &self.window, event);
         dispatch_window_event(

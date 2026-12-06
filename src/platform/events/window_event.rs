@@ -4,19 +4,6 @@ use crate::app::App;
 use crate::ecs::resource::MouseInput;
 use crate::ecs::systems::phases::event_dispatch::camera::CameraEvent;
 
-/// A fixed-step run takes its pointer from `InjectedInput` alone, so the host's pointer must not reach it.
-pub(crate) fn is_host_pointer_event(event: &WindowEvent) -> bool {
-    matches!(
-        event,
-        WindowEvent::CursorMoved { .. }
-            | WindowEvent::CursorEntered { .. }
-            | WindowEvent::CursorLeft { .. }
-            | WindowEvent::MouseInput { .. }
-            | WindowEvent::MouseWheel { .. }
-            | WindowEvent::Touch(_)
-    )
-}
-
 pub(crate) fn dispatch_window_event(
     event: &WindowEvent,
     window_target: &winit::event_loop::EventLoopWindowTarget<

@@ -68,6 +68,12 @@ paths:
   clip of that name among the clips its file brought, and a reload asks for the clip the model was playing
   (`request_played_model_clip`). A model whose file brings no clip takes over a user clip no other entity
   plays, never a clip another model brought. There is no scene-wide clip request.
+- Selecting a clip (`TimelineEvent::SelectClip`) schedules it on one model: the model whose file brought the
+  clip (`ClipLibrary::model_clip_owner`), otherwise the active model. Without either, no schedule changes.
+- A spring bake names the clip it was made from as `SpringBakeSource`. A reload gives the model's clips new
+  ids, so `release_spring_bake_source` keeps a released source by name and the `spring_bake` model load hook
+  binds it to the reloaded clip of that name; a bake whose source does not come back is discarded
+  (`src/ecs/systems/spring_bone_bake_systems.rs`).
 - Where a model stands is saved with its entity: the `Transform` of the model entity, type key `transform`
   (`placement.rs`).
 - Save scene writes the open scene's own file (`SceneState::current_scene_path`, the default scene without one):

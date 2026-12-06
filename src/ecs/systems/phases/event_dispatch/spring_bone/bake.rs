@@ -1,9 +1,10 @@
 use super::event::SpringBoneEvent;
 use crate::asset::AssetStorage;
-use crate::ecs::component::{ClipSchedule, SpringBake, SpringBakeEdit};
-use crate::ecs::resource::{ClipLibrary, SpringBoneState, TimelineState};
+use crate::ecs::component::{SpringBake, SpringBakeEdit, SpringBakeSource};
+use crate::ecs::resource::{ClipLibrary, TimelineState};
 use crate::ecs::systems::find_active_skeleton;
 use crate::ecs::systems::model_load_systems::find_active_model_with;
+use crate::ecs::systems::spring_bone_bake_systems::discard_spring_bake;
 use crate::ecs::systems::spring_bone_systems::spring_space_for_entity;
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::SourceClipId;
@@ -166,7 +167,7 @@ pub(super) fn find_spring_bake_inputs(
 
 fn handle_spring_bone_bake(world: &mut World, assets: &mut AssetStorage) {
     use crate::ecs::systems::spring_bone_bake_systems::{
-        merge_bake_into_clip, spring_bone_bake, BakeConfig,
+        merge_bake_into_clip, replace_first_scheduled_clip, spring_bone_bake, BakeConfig,
     };
 
     let inputs = match find_spring_bake_inputs(world, assets) {
@@ -227,7 +228,7 @@ fn handle_spring_bone_bake(world: &mut World, assets: &mut AssetStorage) {
         inputs.entity,
         SpringBake {
             baked_clip_id,
-            original_clip_id: inputs.source_id,
+            source: SpringBakeSource::Clip(inputs.source_id),
             baked_bone_ids: bake_result.baked_bone_ids,
             edit: SpringBakeEdit::Untouched,
         },
@@ -237,25 +238,6 @@ fn handle_spring_bone_bake(world: &mut World, assets: &mut AssetStorage) {
     log!("Spring bone baked to new clip (id={})", baked_clip_id);
 }
 
-/// Swaps the clip the model's first instance plays; other models that play `from` keep it.
-fn replace_first_scheduled_clip(
-    world: &mut World,
-    model_entity: Entity,
-    from: SourceClipId,
-    to: SourceClipId,
-) -> bool {
-    let first_instance = world
-        .get_component_mut::<ClipSchedule>(model_entity)
-        .and_then(|schedule| schedule.instances.first_mut())
-        .filter(|instance| instance.source_id == from);
-    let Some(first_instance) = first_instance else {
-        return false;
-    };
-
-    first_instance.source_id = to;
-    true
-}
-
 fn discard_active_spring_bake(world: &mut World) {
     match find_active_model_with::<SpringBake>(world) {
         Some(model_entity) => discard_spring_bake(world, model_entity),
@@ -263,40 +245,10 @@ fn discard_active_spring_bake(world: &mut World) {
     }
 }
 
-/// Takes the model back to its original clip and to the realtime simulation.
-pub fn discard_spring_bake(world: &mut World, model_entity: Entity) {
-    let Some(bake) = world.get_component::<SpringBake>(model_entity).cloned() else {
-        return;
-    };
-    world.remove_component::<SpringBake>(model_entity);
-
-    if let Some(mut spring_state) = world.get_resource_mut::<SpringBoneState>() {
-        spring_state.simulations.remove(&model_entity);
-    }
-    replace_first_scheduled_clip(
-        world,
-        model_entity,
-        bake.baked_clip_id,
-        bake.original_clip_id,
-    );
-    world
-        .resource_mut::<ClipLibrary>()
-        .remove(bake.baked_clip_id);
-
-    let mut timeline_state = world.resource_mut::<TimelineState>();
-    if timeline_state.current_clip_id == Some(bake.baked_clip_id) {
-        timeline_state.current_clip_id = Some(bake.original_clip_id);
-    }
-
-    log!(
-        "Discarded spring bone bake of model {:?}, restored original clip",
-        model_entity
-    );
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ecs::component::ClipSchedule;
     use crate::ecs::systems::{clip_library_register_and_activate, clip_schedule_add_instance};
     use thyllore_anim_core::editable::EditableAnimationClip;
 
@@ -313,86 +265,11 @@ mod tests {
         model_entity
     }
 
-    fn first_scheduled_clip(world: &World, model_entity: Entity) -> Option<SourceClipId> {
-        world
-            .get_component::<ClipSchedule>(model_entity)?
-            .instances
-            .first()
-            .map(|instance| instance.source_id)
-    }
-
     fn world_with_bake_resources() -> World {
         let mut world = World::new();
         world.insert_resource(ClipLibrary::default());
         world.insert_resource(TimelineState::new());
-        world.insert_resource(SpringBoneState::default());
         world
-    }
-
-    #[test]
-    fn a_bake_swaps_the_clip_of_its_model_only() {
-        let mut world = world_with_bake_resources();
-        let mut assets = AssetStorage::default();
-        let shared_clip_id = register_clip(&world, &mut assets, "shared");
-        let baked_clip_id = register_clip(&world, &mut assets, "shared_spring_baked");
-        let baked_model = spawn_model_playing(&mut world, shared_clip_id);
-        let other_model = spawn_model_playing(&mut world, shared_clip_id);
-
-        let is_scheduled =
-            replace_first_scheduled_clip(&mut world, baked_model, shared_clip_id, baked_clip_id);
-
-        assert!(is_scheduled);
-        assert_eq!(
-            first_scheduled_clip(&world, baked_model),
-            Some(baked_clip_id)
-        );
-        assert_eq!(
-            first_scheduled_clip(&world, other_model),
-            Some(shared_clip_id)
-        );
-    }
-
-    #[test]
-    fn discarding_one_bake_keeps_the_bake_of_another_model() {
-        let mut world = world_with_bake_resources();
-        let mut assets = AssetStorage::default();
-        let original_clip_id = register_clip(&world, &mut assets, "take");
-        let first_baked_clip_id = register_clip(&world, &mut assets, "take_spring_baked");
-        let second_baked_clip_id = register_clip(&world, &mut assets, "take_spring_baked");
-        let first_model = spawn_model_playing(&mut world, first_baked_clip_id);
-        let second_model = spawn_model_playing(&mut world, second_baked_clip_id);
-        for (model_entity, baked_clip_id) in [
-            (first_model, first_baked_clip_id),
-            (second_model, second_baked_clip_id),
-        ] {
-            world.insert_component(
-                model_entity,
-                SpringBake {
-                    baked_clip_id,
-                    original_clip_id,
-                    baked_bone_ids: Vec::new(),
-                    edit: SpringBakeEdit::Untouched,
-                },
-            );
-        }
-        world.resource_mut::<TimelineState>().current_clip_id = Some(second_baked_clip_id);
-
-        discard_spring_bake(&mut world, first_model);
-
-        assert!(!world.has_component::<SpringBake>(first_model));
-        assert_eq!(
-            first_scheduled_clip(&world, first_model),
-            Some(original_clip_id)
-        );
-        assert!(world.has_component::<SpringBake>(second_model));
-        assert_eq!(
-            first_scheduled_clip(&world, second_model),
-            Some(second_baked_clip_id)
-        );
-        assert_eq!(
-            world.resource::<TimelineState>().current_clip_id,
-            Some(second_baked_clip_id)
-        );
     }
 
     #[test]
@@ -406,7 +283,7 @@ mod tests {
             baked_model,
             SpringBake {
                 baked_clip_id,
-                original_clip_id,
+                source: SpringBakeSource::Clip(original_clip_id),
                 baked_bone_ids: Vec::new(),
                 edit: SpringBakeEdit::Untouched,
             },

@@ -10,6 +10,7 @@ use crate::ecs::resource::{
     BakedHumanoidClips, ClipLibrary, EditHistory, HierarchyState, PoseApplyCache, SpringBoneState,
     TimelineState,
 };
+use crate::ecs::systems::spring_bone_bake_systems::release_spring_bake_source;
 use crate::ecs::world::{Animator, Children, Entity, MeshRef, World};
 use crate::ecs::GpuSceneContext;
 use thyllore_anim_core::editable::SourceClipId;
@@ -55,6 +56,7 @@ pub(super) unsafe fn release_model_contents(
     world.remove_component::<Children>(model_entity);
 
     release_skeletons(model_entity, world, assets);
+    release_spring_bake_source(world, model_entity);
     release_model_clips(model_entity, world, assets);
     remove_loaded_components(model_entity, world);
 

@@ -91,6 +91,7 @@ pub unsafe fn load_generated_mesh(
     assets: &mut AssetStorage,
 ) -> Result<Entity> {
     use super::entities::{spawn_model_root_entity, GENERATED_MODEL_NAME};
+    use super::release::release_entity_contents;
     use super::source::has_model_glb;
     use crate::ecs::component::GeneratedGlb;
     use crate::ecs::world::Transform;
@@ -112,7 +113,7 @@ pub unsafe fn load_generated_mesh(
     replaced_entities.sort_unstable();
     replaced_entities.dedup();
     for replaced_entity in replaced_entities {
-        release_model_contents(replaced_entity, gpu, world, assets)?;
+        release_entity_contents(replaced_entity, gpu, world, assets)?;
         world.despawn(replaced_entity);
     }
 

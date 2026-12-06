@@ -13,8 +13,7 @@ use thyllore_file_format_core::fbx::FbxModel;
 use thyllore_importer_core::ModelLoadResult;
 use thyllore_vulkan_core::core::RRSwapchain;
 
-/// Loads the file of one model entity. What an earlier load gave the entity is released first; every
-/// other entity of the scene, the other models included, is left as it is.
+/// Loads the file of one model entity in place of what an earlier load gave it; other entities stay.
 pub unsafe fn load_scene_model(
     model_entity: Entity,
     gpu: &mut GpuSceneContext,
@@ -81,17 +80,18 @@ unsafe fn read_model_with_meshes(path: &str) -> Result<(ModelLoadResult, Option<
     Ok((load_result, fbx_model))
 }
 
-/// Puts an in-memory GLB into the scene in place of the generated meshes it holds; file models stay.
-/// Bytes that do not parse change nothing.
+/// Puts an in-memory GLB into the scene in place of the generated models and of `replaced_model`.
 #[cfg(feature = "auto-rig")]
 pub unsafe fn load_generated_mesh(
     glb_data: &[u8],
+    replaced_model: Option<Entity>,
     gpu: &mut GpuSceneContext,
     swapchain: &RRSwapchain,
     world: &mut World,
     assets: &mut AssetStorage,
-) -> Result<()> {
+) -> Result<Entity> {
     use super::entities::{spawn_model_root_entity, GENERATED_MODEL_NAME};
+    use super::source::has_model_glb;
     use crate::ecs::component::GeneratedGlb;
     use crate::hooks::scene::entities_with;
 
@@ -101,7 +101,11 @@ pub unsafe fn load_generated_mesh(
     );
     load_result.assign_skeleton_ids(|| assets.allocate_skeleton_id());
 
-    for replaced_entity in entities_with::<GeneratedGlb>(world) {
+    let mut replaced_entities = entities_with::<GeneratedGlb>(world);
+    replaced_entities.extend(replaced_model.filter(|model| has_model_glb(world, *model)));
+    replaced_entities.sort_unstable();
+    replaced_entities.dedup();
+    for replaced_entity in replaced_entities {
         release_model_contents(replaced_entity, gpu, world, assets)?;
         world.despawn(replaced_entity);
     }
@@ -133,5 +137,5 @@ pub unsafe fn load_generated_mesh(
     }
     let rebuilt = rebuild_scene_acceleration(gpu, world, assets);
 
-    attached.and(rebuilt)
+    attached.and(rebuilt).map(|()| model_entity)
 }

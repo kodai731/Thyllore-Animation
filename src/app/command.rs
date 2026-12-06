@@ -58,12 +58,16 @@ unsafe fn apply_scene_load_command(app: &mut App, command: SceneLoadCommand) {
         }
 
         #[cfg(feature = "auto-rig")]
-        SceneLoadCommand::LoadModelFromMemory { glb_data, source } => {
+        SceneLoadCommand::LoadModelFromMemory {
+            glb_data,
+            source,
+            replaced_model,
+        } => {
             let loaded = app.rebuild_scene(|gpu, swapchain, world, assets| {
-                load_generated_mesh(&glb_data, gpu, swapchain, world, assets)
+                load_generated_mesh(&glb_data, replaced_model, gpu, swapchain, world, assets)
             });
             match loaded {
-                Ok(()) => {
+                Ok(entity) => {
                     msg_info!("Generated mesh loaded successfully");
                     log!(
                         "SceneLoadCommand::LoadModelFromMemory: load OK, sending ModelLoadedFromMemory({:?})",
@@ -71,7 +75,7 @@ unsafe fn apply_scene_load_command(app: &mut App, command: SceneLoadCommand) {
                     );
                     app.data
                         .ecs_world
-                        .send_command(AutoRigEvent::ModelLoadedFromMemory { source });
+                        .send_command(AutoRigEvent::ModelLoadedFromMemory { source, entity });
                 }
                 Err(e) => {
                     log_error!("Failed to load generated mesh: {}", e);

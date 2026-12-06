@@ -203,6 +203,7 @@ fn handle_spring_bone_bake(world: &mut World, assets: &mut AssetStorage) {
 
     let mut spring_state = world.resource_mut::<SpringBoneState>();
     spring_state.mode = SpringBoneMode::Baked;
+    spring_state.baked_model = Some(inputs.entity);
     spring_state.baked_clip_source_id = Some(new_id);
     spring_state.baked_bone_ids = bake_result.baked_bone_ids;
     spring_state.original_clip_source_id = inputs.source_id;
@@ -266,6 +267,7 @@ pub fn handle_spring_bone_discard(world: &mut World) {
     let baked_id = spring_state.baked_clip_source_id;
 
     spring_state.mode = SpringBoneMode::Realtime;
+    spring_state.baked_model = None;
     spring_state.baked_clip_source_id = None;
     spring_state.baked_bone_ids = Vec::new();
     spring_state.original_clip_source_id = None;

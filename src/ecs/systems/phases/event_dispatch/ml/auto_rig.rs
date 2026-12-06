@@ -14,6 +14,7 @@ pub enum AutoRigEvent {
     TextToAnimationCancel,
     ModelLoadedFromMemory {
         source: ModelLoadSource,
+        entity: crate::ecs::world::Entity,
     },
     TextToMeshGenerate {
         prompt: String,
@@ -143,7 +144,6 @@ fn dispatch_text_to_animation_events(
                             continue;
                         };
                         let mut auto_rig_state = world.resource_mut::<AutoRigState>();
-                        auto_rig_state.original_glb_backup = Some(glb_data.clone());
                         auto_rig_submit(&mut auto_rig_state, &*handle, glb_data, entity);
                     }
                 }
@@ -186,12 +186,6 @@ fn read_glb_bytes(
     }
 }
 
-fn find_first_entity_with_glb_source(
-    world: &crate::ecs::world::World,
-) -> Option<crate::ecs::world::Entity> {
-    crate::ecs::systems::model_load_systems::find_active_model_entity(world)
-}
-
 fn dispatch_model_loaded_for_animation(
     events: &[AutoRigEvent],
     world: &mut crate::ecs::world::World,
@@ -201,7 +195,8 @@ fn dispatch_model_loaded_for_animation(
     use thyllore_grpc_client::{GrpcRequest, GrpcThreadHandle, TextToMotionRequest};
 
     for event in events {
-        if let AutoRigEvent::ModelLoadedFromMemory { source } = event {
+        if let AutoRigEvent::ModelLoadedFromMemory { source, entity } = event {
+            let entity = *entity;
             log!(
                 "dispatch_model_loaded_for_animation: received ModelLoadedFromMemory({:?})",
                 source
@@ -220,18 +215,6 @@ fn dispatch_model_loaded_for_animation(
             if current_status != TextToAnimationStatus::AutoRigApplying {
                 continue;
             }
-
-            let entity = match find_first_entity_with_glb_source(world) {
-                Some(e) => e,
-                None => {
-                    let mut state = world.resource_mut::<TextToAnimationState>();
-                    crate::ecs::systems::text_to_animation_mark_error(
-                        &mut state,
-                        "Rigged model is missing after load".to_string(),
-                    );
-                    continue;
-                }
-            };
 
             let glb_data = match read_glb_bytes(world, entity) {
                 Some(data) => data,
@@ -541,6 +524,7 @@ fn dispatch_text_to_mesh_events(events: &[AutoRigEvent], world: &mut crate::ecs:
                             crate::ecs::resource::SceneLoadCommand::LoadModelFromMemory {
                                 glb_data,
                                 source: crate::ecs::events::ModelLoadSource::TextToMeshOutput,
+                                replaced_model: None,
                             },
                         );
                     log!("TextToMesh: applying generated mesh to scene");
@@ -593,8 +577,7 @@ pub(super) fn apply_rig_response(
     if orchestrated {
         auto_rig.status = AutoRigStatus::Idle;
         auto_rig.rigged_glb_data = None;
-        auto_rig.original_glb_backup = None;
-        auto_rig.target_entity = None;
+        let rigged_model = auto_rig.target_entity.take();
         drop(auto_rig);
 
         let mut state = world.resource_mut::<TextToAnimationState>();
@@ -607,6 +590,7 @@ pub(super) fn apply_rig_response(
                 crate::ecs::resource::SceneLoadCommand::LoadModelFromMemory {
                     glb_data: rigged_glb_data,
                     source: ModelLoadSource::AutoRigOutput,
+                    replaced_model: rigged_model,
                 },
             );
         log!("TextToAnimation: rigged GLB queued for load (orchestrated)");
@@ -720,7 +704,6 @@ fn dispatch_auto_rig_events(events: &[AutoRigEvent], world: &mut crate::ecs::wor
                 let mut state = world.resource_mut::<AutoRigState>();
 
                 if let Some(handle) = handle {
-                    state.original_glb_backup = Some(glb_data.clone());
                     auto_rig_submit(&mut state, &*handle, glb_data, parent_entity);
                 }
             }
@@ -733,14 +716,14 @@ fn dispatch_auto_rig_events(events: &[AutoRigEvent], world: &mut crate::ecs::wor
 
                 if let Some(rigged_glb) = state.rigged_glb_data.take() {
                     state.status = AutoRigStatus::Idle;
-                    state.original_glb_backup = None;
-                    state.target_entity = None;
+                    let rigged_model = state.target_entity.take();
                     world
                         .resource_mut::<crate::ecs::resource::SceneLoadQueue>()
                         .push(
                             crate::ecs::resource::SceneLoadCommand::LoadModelFromMemory {
                                 glb_data: rigged_glb,
                                 source: crate::ecs::events::ModelLoadSource::AutoRigOutput,
+                                replaced_model: rigged_model,
                             },
                         );
                     log!("AutoRig: applying rigged model to scene");
@@ -749,21 +732,6 @@ fn dispatch_auto_rig_events(events: &[AutoRigEvent], world: &mut crate::ecs::wor
 
             AutoRigEvent::AutoRigDiscard => {
                 let mut state = world.resource_mut::<AutoRigState>();
-                if state.status == AutoRigStatus::Previewing {
-                    if let Some(original_glb) = state.original_glb_backup.take() {
-                        auto_rig_cancel(&mut state);
-                        world
-                            .resource_mut::<crate::ecs::resource::SceneLoadQueue>()
-                            .push(
-                                crate::ecs::resource::SceneLoadCommand::LoadModelFromMemory {
-                                    glb_data: original_glb,
-                                    source: crate::ecs::events::ModelLoadSource::UserFile,
-                                },
-                            );
-                        log!("AutoRig: discarding, reverting to original model");
-                        continue;
-                    }
-                }
                 auto_rig_cancel(&mut state);
                 log!("AutoRig: cancelled");
             }

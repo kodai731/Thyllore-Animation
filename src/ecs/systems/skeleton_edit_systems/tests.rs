@@ -254,6 +254,32 @@ fn renumbered_clip_tracks_mark_their_source_dirty_for_the_playback_asset() {
 }
 
 #[test]
+fn renumbering_leaves_the_user_clip_another_model_plays() {
+    use crate::ecs::component::ClipSchedule;
+    use crate::ecs::systems::clip_schedule_add_instance;
+    use thyllore_anim_core::editable::{EditableAnimationClip, SourceClip};
+
+    let (_, remap, _) = remove_middle_of_three();
+    let mut world = World::new();
+    let mut clips = ClipLibrary::new();
+    let mut clip = EditableAnimationClip::new(7, "walk".to_string());
+    clip.add_track(3, "side".to_string());
+    clips.source_clips.insert(7, SourceClip::new(7, clip));
+    clips.mark_clean(7);
+    world.insert_resource(clips);
+    let other_model = world.spawn();
+    let mut schedule = ClipSchedule::new();
+    clip_schedule_add_instance(&mut schedule, 7, 1.0);
+    world.insert_component(other_model, schedule);
+
+    remap_bone_references(&mut world, 0, &remap);
+
+    let clips = world.resource::<ClipLibrary>();
+    assert!(!clips.is_dirty(7));
+    assert_eq!(clips.get(7).unwrap().tracks[&3].bone_id, 3);
+}
+
+#[test]
 fn skeleton_snapshot_carries_the_humanoid_mapping() {
     use crate::asset::SkeletonAsset;
     use thyllore_avatar_core::humanoid::HumanoidRole;

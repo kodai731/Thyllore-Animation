@@ -42,7 +42,6 @@ pub fn auto_rig_cancel(state: &mut AutoRigState) {
     state.rigged_glb_data = None;
     state.error_message = None;
     state.source_glb_data = None;
-    state.original_glb_backup = None;
     state.target_entity = None;
     state.last_status_check = None;
 }

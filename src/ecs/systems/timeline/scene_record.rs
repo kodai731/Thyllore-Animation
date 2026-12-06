@@ -8,7 +8,6 @@ use crate::scene::find_scene_clip_file;
 use thyllore_anim_core::editable::SourceClipId;
 
 /// Persisted timeline state: a selected user clip is named by its file; a scene opens stopped.
-/// A model's own clip is restored by the model entity that plays it, not by the timeline.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct TimelineSceneRecord {
     pub current_time: f32,

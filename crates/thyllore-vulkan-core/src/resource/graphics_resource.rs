@@ -127,11 +127,18 @@ impl GraphicsResources {
         let mesh_index = released_slot.unwrap_or(self.meshes.len());
 
         let mut mesh = self.create_mesh_buffer(instance, rrdevice, command_pool, source)?;
+        let material_id = match self.create_material(instance, rrdevice, &mesh, mesh_index, source)
+        {
+            Ok(material_id) => material_id,
+            Err(error) => {
+                mesh.destroy(rrdevice);
+                return Err(error);
+            }
+        };
         mesh.object_index = match released_slot {
             Some(slot) => self.meshes[slot].object_index,
             None => self.objects.allocate_slot(),
         };
-        let material_id = self.create_material(instance, rrdevice, &mesh, mesh_index, source)?;
 
         match released_slot {
             Some(slot) => {

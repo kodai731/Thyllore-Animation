@@ -59,14 +59,15 @@ paths:
   goes to the message log. A file without meshes is refused the same way. A failed reload leaves the meshes
   of the last load in place; a load that fails after the release (the upload) leaves the entity without
   contents and is handled like a failed first load.
-- A generated mesh (`SceneLoadCommand::LoadModelFromMemory`, `load_generated_mesh`) replaces only the
-  entities that carry `GeneratedGlb`; file models stay. Bytes that do not parse change nothing, and an upload
-  that fails leaves no generated entity.
+- A generated mesh (`SceneLoadCommand::LoadModelFromMemory`, `load_generated_mesh`) replaces the entities
+  that carry `GeneratedGlb` and the model the command names (`replaced_model`: the model an auto-rig result
+  was made from); every other file model stays. Bytes that do not parse change nothing, and an upload that
+  fails leaves no generated entity.
 - The model clip a model plays is saved with its entity: `ModelClipRequest { clip_name }`
   (`src/ecs/component/model/clip_request.rs`, type key `model_clip`, `clip_request.rs`). A load schedules the
   clip of that name among the clips its file brought, and a reload asks for the clip the model was playing
-  (`request_played_model_clip`). A model whose file brings no clip takes over a user clip only, never a clip
-  another model brought. There is no scene-wide clip request.
+  (`request_played_model_clip`). A model whose file brings no clip takes over a user clip no other entity
+  plays, never a clip another model brought. There is no scene-wide clip request.
 - Where a model stands is saved with its entity: the `Transform` of the model entity, type key `transform`
   (`placement.rs`).
 - Save scene writes the open scene's own file (`SceneState::current_scene_path`, the default scene without one):

@@ -9,7 +9,7 @@ use crate::ecs::systems::{
 };
 use crate::ecs::systems::{
     clip_library_register_and_activate, clip_library_register_empty_model_clip, find_best_clip,
-    select_first_animated_clip, EMPTY_MODEL_CLIP_DURATION_SECONDS,
+    find_clip_scheduler, select_first_animated_clip, EMPTY_MODEL_CLIP_DURATION_SECONDS,
 };
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::{select_kept_clip_id, EditableAnimationClip, SourceClipId};
@@ -56,7 +56,7 @@ pub(super) fn register_loaded_clips(
     if load_result.skeletons.is_empty() {
         return None;
     }
-    if let Some(kept_clip_id) = select_kept_clip(world) {
+    if let Some(kept_clip_id) = select_kept_clip(world, model_entity) {
         return Some(kept_clip_id);
     }
     Some(register_empty_editable_clip(world, assets, model_entity))
@@ -70,17 +70,22 @@ struct BroughtClips<'a> {
     requested_clip_name: Option<&'a str>,
 }
 
-fn select_kept_clip(world: &mut World) -> Option<SourceClipId> {
+/// A user clip another entity plays holds that entity's bone ids, so the model does not take it over.
+fn select_kept_clip(world: &mut World, model_entity: Entity) -> Option<SourceClipId> {
     let kept_clip_id = {
         let library = world.resource::<ClipLibrary>();
-        let is_user_clip = |clip_id: &SourceClipId| !library.is_model_clip(*clip_id);
+        let is_free_user_clip = |clip_id: &SourceClipId| {
+            !library.is_model_clip(*clip_id)
+                && find_clip_scheduler(world, *clip_id)
+                    .is_none_or(|scheduler| scheduler == model_entity)
+        };
         let selected = world
             .resource::<TimelineState>()
             .current_clip_id
-            .filter(is_user_clip);
+            .filter(is_free_user_clip);
         select_kept_clip_id(
             selected,
-            library.all_clip_ids().copied().filter(is_user_clip),
+            library.all_clip_ids().copied().filter(is_free_user_clip),
         )?
     };
 
@@ -580,6 +585,35 @@ mod tests {
             world.resource::<TimelineState>().current_clip_id,
             Some(user_source_id)
         );
+    }
+
+    #[test]
+    fn model_without_animations_does_not_take_over_a_user_clip_another_entity_plays() {
+        use crate::ecs::component::ClipSchedule;
+        use crate::ecs::systems::clip_schedule_add_instance;
+
+        let (mut world, mut assets) = world_without_clips();
+        assets.add_skeleton(SkeletonAsset {
+            id: 0,
+            skeleton_id: 0,
+            skeleton: Skeleton::default(),
+        });
+        let user_clip = EditableAnimationClip::new(0, "user".to_string());
+        let played_user_clip_id = clip_library_register_and_activate(
+            &mut world.resource_mut::<ClipLibrary>(),
+            &mut assets,
+            user_clip,
+        );
+        let playing_entity = world.spawn();
+        let mut schedule = ClipSchedule::new();
+        clip_schedule_add_instance(&mut schedule, played_user_clip_id, 1.0);
+        world.insert_component(playing_entity, schedule);
+
+        let still_model_clip_id =
+            register_loaded_clips_of(&mut world, &mut assets, Path::new(MODEL_FILE), &[]);
+
+        assert!(still_model_clip_id.is_some());
+        assert_ne!(still_model_clip_id, Some(played_user_clip_id));
     }
 
     #[test]

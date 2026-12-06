@@ -4,7 +4,7 @@ use glam::Mat4;
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::{ConstraintSet, SpringBoneSetup, WithSpringBone};
-use crate::ecs::resource::{SpringBoneMode, SpringBoneState};
+use crate::ecs::resource::SpringBoneState;
 use crate::ecs::systems::spring_bone_systems::spring_space_for_entity;
 use crate::ecs::systems::{apply_pending_bone_edits, pending_bone_edits};
 use crate::ecs::world::{Entity, World};
@@ -103,9 +103,8 @@ fn apply_spring_bone_simulation(
     let Some(mut spring_state) = world.get_resource_mut::<SpringBoneState>() else {
         return;
     };
-    match spring_state.mode {
-        SpringBoneMode::Realtime => {}
-        SpringBoneMode::Baked | SpringBoneMode::BakedOverride => return,
+    if !spring_state.simulates(model_entity) {
+        return;
     }
 
     let simulation = spring_state

@@ -79,7 +79,6 @@ pub(super) struct ImportedFile<'a> {
 }
 
 /// Uploads the file's meshes and makes `model_entity` their parent, with the file's skeletons and clips.
-/// The entity holds nothing of an earlier load when this runs.
 pub(super) unsafe fn attach_loaded_model(
     model_entity: Entity,
     imported_file: ImportedFile,

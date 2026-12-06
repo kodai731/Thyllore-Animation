@@ -4,7 +4,8 @@ use std::time::Instant;
 use crate::ecs::component::ImportedModel;
 use crate::ecs::resource::BoneGizmoData;
 use crate::ecs::resource::PhaseSubTimings;
-use crate::ecs::systems::model_load_systems::find_active_model_component;
+use crate::ecs::systems::model_bone_gizmo_scale;
+use crate::ecs::systems::model_load_systems::find_active_model_entity;
 use crate::ecs::systems::skeleton_gizmos_clear;
 use crate::ecs::systems::transform_propagation_system;
 use crate::ecs::FrameContext;
@@ -34,18 +35,23 @@ pub fn run_transform_propagate_phase(ctx: &mut FrameContext) {
         .insert(TRANSFORM_PROPAGATE_PHASE, sub);
 }
 
-/// The bone gizmo shows the first skeleton of the model the editor works on.
+/// The bone gizmo shows the first skeleton of the model the editor works on, at that model's scale.
 fn sync_displayed_skeleton(world: &mut crate::ecs::world::World) {
     if !world.contains_resource::<BoneGizmoData>() {
         return;
     }
-    let active_skeleton = find_active_model_component::<ImportedModel>(world)
-        .and_then(|imported| imported.skeleton_ids.first().copied());
+    let active_skeleton = find_active_model_entity(world).and_then(|model_entity| {
+        let imported = world.get_component::<ImportedModel>(model_entity)?;
+        let skeleton_id = imported.skeleton_ids.first().copied()?;
+        Some((skeleton_id, model_bone_gizmo_scale(world, model_entity)))
+    });
     let displayed_skeleton = world.resource::<BoneGizmoData>().cached_skeleton_id;
 
     match (active_skeleton, displayed_skeleton) {
-        (Some(_), _) => {
-            world.resource_mut::<BoneGizmoData>().cached_skeleton_id = active_skeleton;
+        (Some((skeleton_id, mesh_scale)), _) => {
+            let mut bone_gizmo = world.resource_mut::<BoneGizmoData>();
+            bone_gizmo.cached_skeleton_id = Some(skeleton_id);
+            bone_gizmo.mesh_scale = mesh_scale;
         }
         (None, Some(_)) => skeleton_gizmos_clear(world),
         (None, None) => {}
@@ -115,6 +121,30 @@ mod tests {
             world.resource::<BoneGizmoData>().cached_skeleton_id,
             Some(7)
         );
+    }
+
+    #[test]
+    fn bone_gizmo_takes_the_scale_of_the_selected_model() {
+        use crate::ecs::component::AnimationMeta;
+        use thyllore_anim_core::AnimationType;
+
+        let mut world = world_showing_skeleton(1);
+        spawn_model_with_skeleton(&mut world, 4);
+        let node_animated_model = spawn_model_with_skeleton(&mut world, 7);
+        world.insert_component(
+            node_animated_model,
+            AnimationMeta {
+                animation_type: AnimationType::Node,
+                node_animation_scale: 0.01,
+            },
+        );
+        let mut hierarchy = HierarchyState::default();
+        hierarchy.selected_entity = Some(node_animated_model);
+        world.insert_resource(hierarchy);
+
+        sync_displayed_skeleton(&mut world);
+
+        assert_eq!(world.resource::<BoneGizmoData>().mesh_scale, 0.01);
     }
 
     #[test]

@@ -53,8 +53,7 @@ pub(super) fn begin_model_load(world: &mut World, model_entity: Entity) -> Model
     }
 }
 
-/// A model the user added leaves when its file does not load; a model the scene names keeps its entity,
-/// so the scene still names it when saved and it is not requested again.
+/// A model the user added leaves when its file does not load; a model the scene names keeps its entity.
 pub(super) fn fail_model_load(
     world: &mut World,
     model_entity: Entity,

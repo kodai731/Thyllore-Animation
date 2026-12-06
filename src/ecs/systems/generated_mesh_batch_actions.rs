@@ -34,6 +34,7 @@ impl BatchAction for LoadGeneratedMesh {
             .push(SceneLoadCommand::LoadModelFromMemory {
                 glb_data,
                 source: ModelLoadSource::TextToMeshOutput,
+                replaced_model: None,
             });
     }
 }

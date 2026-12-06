@@ -16,8 +16,8 @@ use crate::ecs::systems::avatar_setup_systems::{
 use crate::ecs::systems::humanoid_rig_systems::{find_model_rig, rebuild_humanoid_rig};
 use crate::ecs::systems::spring_bone_edit_systems::reset_spring_bone_state;
 use crate::ecs::systems::{
-    find_bone_entity, find_skeleton_owner, pending_edit_change_parent_frame, renumber_bone_state,
-    restore_bone_state, take_bone_state,
+    find_bone_entity, find_clip_scheduler, find_skeleton_owner, pending_edit_change_parent_frame,
+    renumber_bone_state, restore_bone_state, take_bone_state,
 };
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::{track_change_parent_frame, ParentFrameChange, SourceClipId};
@@ -235,7 +235,7 @@ fn reparent_bones(
         let reparented = skeleton.reparent_bone(bone_id, parent_id)?;
 
         if let Some(key_change) = key_change {
-            rekey_bone_under_new_parent(world, bone_id, &key_change);
+            rekey_bone_under_new_parent(world, edit.skeleton_id, bone_id, &key_change);
         }
         if let Some(bone_entity) = find_bone_entity(world, edit.skeleton_id, bone_id) {
             pending_edit_change_parent_frame(world, bone_entity, &reparented.parent_frame_change);
@@ -270,10 +270,16 @@ struct SkeletonBone {
     bone_id: BoneId,
 }
 
-fn clips_keying_bone(clips: &ClipLibrary, bone_id: BoneId) -> Vec<SourceClipId> {
-    clips
-        .all_clip_ids()
-        .copied()
+fn clips_keying_bone(
+    world: &World,
+    clips: &ClipLibrary,
+    skeleton_id: SkeletonId,
+    bone_id: BoneId,
+) -> Vec<SourceClipId> {
+    let owner = find_skeleton_owner(world, skeleton_id);
+
+    clip_ids_keyed_on_bones_of(world, clips, owner)
+        .into_iter()
         .filter(|&id| {
             clips
                 .get(id)
@@ -290,8 +296,13 @@ fn keyed_parent_frame_change(
     bone_id: BoneId,
     parent_frame_change: &Mat4,
 ) -> anyhow::Result<Option<ParentFrameChange>> {
-    let is_keyed = !clips_keying_bone(&world.resource::<ClipLibrary>(), bone_id).is_empty();
-    if !is_keyed || is_keyed_in_standard_space(world, bone_before_edit) {
+    let keying_clips = clips_keying_bone(
+        world,
+        &world.resource::<ClipLibrary>(),
+        bone_before_edit.skeleton_id,
+        bone_id,
+    );
+    if keying_clips.is_empty() || is_keyed_in_standard_space(world, bone_before_edit) {
         return Ok(None);
     }
 
@@ -304,11 +315,16 @@ fn keyed_parent_frame_change(
         })
 }
 
-/// Keeps the keyed motion of a moved bone: its keys in every clip follow the change of parent frame.
-fn rekey_bone_under_new_parent(world: &mut World, bone_id: BoneId, change: &ParentFrameChange) {
+/// Keeps the keyed motion of a moved bone: its keys in every clip of its model follow the change of parent frame.
+fn rekey_bone_under_new_parent(
+    world: &mut World,
+    skeleton_id: SkeletonId,
+    bone_id: BoneId,
+    change: &ParentFrameChange,
+) {
     let mut clips = world.resource_mut::<ClipLibrary>();
 
-    for id in clips_keying_bone(&clips, bone_id) {
+    for id in clips_keying_bone(world, &clips, skeleton_id, bone_id) {
         let track = clips
             .rebind_mut(id)
             .and_then(|clip| clip.tracks.get_mut(&bone_id));
@@ -394,7 +410,7 @@ fn capture_skeleton_snapshot(
         .collect();
     let owner = find_skeleton_owner(world, skeleton_id);
     let clips = world.resource::<ClipLibrary>();
-    let clip_tracks = clip_ids_keyed_on_bones_of(&clips, owner)
+    let clip_tracks = clip_ids_keyed_on_bones_of(world, &clips, owner)
         .into_iter()
         .filter_map(|id| Some((id, clips.get(id)?.tracks.clone())))
         .collect();
@@ -418,15 +434,20 @@ fn capture_skeleton_snapshot(
     })
 }
 
-/// The clips whose tracks name bones of the skeleton `owner` holds: every clip but those another model brought.
-fn clip_ids_keyed_on_bones_of(clips: &ClipLibrary, owner: Option<Entity>) -> Vec<SourceClipId> {
+/// The clips whose tracks name bones of `owner`'s skeleton: those it brought or plays, and those no model does.
+fn clip_ids_keyed_on_bones_of(
+    world: &World,
+    clips: &ClipLibrary,
+    owner: Option<Entity>,
+) -> Vec<SourceClipId> {
     clips
         .all_clip_ids()
         .copied()
         .filter(|id| {
             clips
                 .model_clip_owner(*id)
-                .is_none_or(|clip_owner| Some(clip_owner) == owner)
+                .or_else(|| find_clip_scheduler(world, *id))
+                .is_none_or(|clip_model| Some(clip_model) == owner)
         })
         .collect()
 }
@@ -606,7 +627,7 @@ fn remap_bone_references(world: &mut World, skeleton_id: SkeletonId, remap: &Bon
     }
 
     let mut clips = world.resource_mut::<ClipLibrary>();
-    for id in clip_ids_keyed_on_bones_of(&clips, owner) {
+    for id in clip_ids_keyed_on_bones_of(world, &clips, owner) {
         let Some(clip) = clips.rebind_mut(id) else {
             continue;
         };

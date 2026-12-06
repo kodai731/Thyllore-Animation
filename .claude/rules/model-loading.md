@@ -74,6 +74,12 @@ paths:
   ids, so `release_spring_bake_source` keeps a released source by name and the `spring_bake` model load hook
   binds it to the reloaded clip of that name; a bake whose source does not come back is discarded
   (`src/ecs/systems/spring_bone_bake_systems.rs`).
+- A baked clip belongs to the model that baked it (its tracks hold that model's bone ids). A model that
+  leaves the scene takes the clip of an untouched bake with it (`release_untouched_spring_bake`); an edited
+  one (`SpringBakeEdit::Edited`) stays as a user clip.
+- A solo preview poses the clip's own model (`find_clip_model`: the model whose file brought the clip or that
+  baked it), otherwise the model the selection names (`find_preview_owner`); it never poses the selected model
+  with a clip of another model.
 - Where a model stands is saved with its entity: the `Transform` of the model entity, type key `transform`
   (`placement.rs`).
 - Save scene writes the open scene's own file (`SceneState::current_scene_path`, the default scene without one):

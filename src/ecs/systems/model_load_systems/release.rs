@@ -10,7 +10,9 @@ use crate::ecs::resource::{
     BakedHumanoidClips, ClipLibrary, EditHistory, HierarchyState, PoseApplyCache, SpringBoneState,
     TimelineState,
 };
-use crate::ecs::systems::spring_bone_bake_systems::release_spring_bake_source;
+use crate::ecs::systems::spring_bone_bake_systems::{
+    release_spring_bake_source, release_untouched_spring_bake,
+};
 use crate::ecs::world::{Animator, Children, Entity, MeshRef, World};
 use crate::ecs::GpuSceneContext;
 use thyllore_anim_core::editable::SourceClipId;
@@ -23,6 +25,7 @@ pub(crate) unsafe fn release_entity_contents(
     assets: &mut AssetStorage,
 ) -> Result<()> {
     release_model_contents(entity, gpu, world, assets)?;
+    release_spring_bake_clip(entity, world);
 
     if world.has_component::<MeshRef>(entity) {
         gpu.device.wait_idle()?;
@@ -145,6 +148,12 @@ fn release_model_clips(model_entity: Entity, world: &mut World, assets: &mut Ass
     }
     deselect_clips(world, &released_clip_ids);
     release_baked_clips(model_entity, world, assets, &released_clip_ids);
+}
+
+fn release_spring_bake_clip(model_entity: Entity, world: &mut World) {
+    if let Some(baked_clip_id) = release_untouched_spring_bake(world, model_entity) {
+        deselect_clips(world, &[baked_clip_id]);
+    }
 }
 
 fn unschedule_clips(world: &mut World, released_clip_ids: &[SourceClipId]) {

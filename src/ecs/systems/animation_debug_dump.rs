@@ -8,7 +8,7 @@ use thyllore_avatar_core::humanoid::HumanoidRole;
 use crate::asset::AssetStorage;
 use crate::ecs::resource::{BakedHumanoidClips, ClipLibrary, TimelineState};
 use crate::ecs::systems::skeleton_pose_systems::sample_clip_to_pose;
-use crate::ecs::systems::{find_model_rig, find_preview_owner};
+use crate::ecs::systems::{find_model_rig, find_preview_owner, find_selected_schedule_owner};
 use crate::ecs::world::Entity;
 use crate::ecs::world::World;
 use thyllore_anim_core::{compute_pose_global_transforms, create_pose_from_rest};
@@ -129,7 +129,11 @@ pub fn resolve_animation_debug_target<'a>(
     world: &World,
     assets: &'a AssetStorage,
 ) -> Option<AnimationDebugTarget<'a>> {
-    let owner = find_preview_owner(world)?;
+    let current_clip_id = world.resource::<TimelineState>().current_clip_id;
+    let owner = match current_clip_id {
+        Some(clip_id) => find_preview_owner(world, clip_id),
+        None => find_selected_schedule_owner(world),
+    }?;
     let skeleton = find_model_skeleton(world, assets, owner)?;
     let rig = find_model_rig(world, owner)?;
 
@@ -139,10 +143,6 @@ pub fn resolve_animation_debug_target<'a>(
         .iter()
         .map(|(role, &bone_index)| (bone_index as BoneId, *role))
         .collect();
-
-    let timeline_state = world.resource::<TimelineState>();
-    let current_clip_id = timeline_state.current_clip_id;
-    drop(timeline_state);
 
     let (clip_name, clip_duration, anim_clip) =
         resolve_current_clip(world, current_clip_id, owner, assets);

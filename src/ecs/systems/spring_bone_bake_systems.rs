@@ -2,7 +2,7 @@ use glam::{Mat4, Vec3};
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::{
-    ClipSchedule, ConstraintSet, SpringBake, SpringBakeSource, SpringBoneSetup,
+    ClipSchedule, ConstraintSet, SpringBake, SpringBakeEdit, SpringBakeSource, SpringBoneSetup,
 };
 use crate::ecs::resource::{ClipLibrary, SpringBoneState, TimelineState};
 use crate::ecs::world::{Entity, World};
@@ -395,6 +395,35 @@ pub fn discard_spring_bake(world: &mut World, model_entity: Entity) {
         "Discarded spring bone bake of model {:?}, restored original clip",
         model_entity
     );
+}
+
+/// A model that leaves the scene takes the clip of its bake with it, unless the user edited that clip.
+pub fn release_untouched_spring_bake(
+    world: &mut World,
+    model_entity: Entity,
+) -> Option<SourceClipId> {
+    let baked_clip_id = world
+        .get_component::<SpringBake>(model_entity)
+        .filter(|bake| bake.edit == SpringBakeEdit::Untouched)
+        .map(|bake| bake.baked_clip_id)?;
+
+    world.remove_component::<SpringBake>(model_entity);
+    world.resource_mut::<ClipLibrary>().remove(baked_clip_id);
+    Some(baked_clip_id)
+}
+
+/// The model whose bone ids a clip holds by construction: the one whose file brought it or that baked it.
+pub fn find_clip_model(world: &World, clip_id: SourceClipId) -> Option<Entity> {
+    let clip_owner = world
+        .get_resource::<ClipLibrary>()
+        .and_then(|library| library.model_clip_owner(clip_id));
+
+    clip_owner.or_else(|| {
+        world
+            .iter_components::<SpringBake>()
+            .find(|(_, bake)| bake.baked_clip_id == clip_id)
+            .map(|(model_entity, _)| model_entity)
+    })
 }
 
 /// Before a model's clips are released, a bake made from one of them keeps that clip by name.
@@ -824,7 +853,6 @@ mod tests {
 
     mod bake_state {
         use super::super::*;
-        use crate::ecs::component::SpringBakeEdit;
         use crate::ecs::systems::{clip_library_register_and_activate, clip_schedule_add_instance};
 
         fn register_clip(world: &World, assets: &mut AssetStorage, name: &str) -> SourceClipId {
@@ -1041,6 +1069,45 @@ mod tests {
                 bake_source(&world, baked_model),
                 Some(SpringBakeSource::Clip(user_clip_id))
             );
+        }
+
+        #[test]
+        fn a_leaving_model_takes_its_untouched_bake_clip_and_leaves_an_edited_one() {
+            let mut world = world_with_bake_resources();
+            let mut assets = AssetStorage::default();
+            let (untouched_model, untouched_clip_id) =
+                spawn_model_with_baked_model_clip(&mut world, &mut assets);
+            let (edited_model, edited_clip_id) =
+                spawn_model_with_baked_model_clip(&mut world, &mut assets);
+            if let Some(bake) = world.get_component_mut::<SpringBake>(edited_model) {
+                bake.edit = SpringBakeEdit::Edited;
+            }
+
+            let released_of_untouched = release_untouched_spring_bake(&mut world, untouched_model);
+            let released_of_edited = release_untouched_spring_bake(&mut world, edited_model);
+
+            assert_eq!(released_of_untouched, Some(untouched_clip_id));
+            assert_eq!(released_of_edited, None);
+            let library = world.resource::<ClipLibrary>();
+            assert!(library.get(untouched_clip_id).is_none());
+            assert!(library.get(edited_clip_id).is_some());
+        }
+
+        #[test]
+        fn a_clip_belongs_to_the_model_that_brought_or_baked_it() {
+            let mut world = world_with_bake_resources();
+            let mut assets = AssetStorage::default();
+            let (baked_model, baked_clip_id) =
+                spawn_model_with_baked_model_clip(&mut world, &mut assets);
+            let brought_clip_id = find_clip_named(&world, "take");
+            let user_clip_id = register_clip(&world, &mut assets, "user");
+
+            assert_eq!(find_clip_model(&world, baked_clip_id), Some(baked_model));
+            assert_eq!(
+                brought_clip_id.and_then(|clip_id| find_clip_model(&world, clip_id)),
+                Some(baked_model)
+            );
+            assert_eq!(find_clip_model(&world, user_clip_id), None);
         }
     }
 }

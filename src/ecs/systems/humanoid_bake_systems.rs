@@ -222,7 +222,7 @@ fn collect_needed_bake_keys(world: &World) -> HashSet<(SourceClipId, Entity)> {
             let Some(_clip) = clip_library.get(current_clip_id) else {
                 return needed;
             };
-            if let Some(preview_owner) = find_preview_owner(world) {
+            if let Some(preview_owner) = find_preview_owner(world, current_clip_id) {
                 needed.insert((current_clip_id, preview_owner));
             }
         }

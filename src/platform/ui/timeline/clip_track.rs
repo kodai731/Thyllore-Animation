@@ -90,11 +90,11 @@ pub(super) fn build_clip_tracks_section(
         pixels_per_second,
     );
 
-    let solo_preview: Option<(Entity, SourceClipId)> = (context.state.preview == ClipPreview::Solo
-        && context.state.current_clip_id.is_some())
-    .then(|| find_preview_owner(world))
-    .flatten()
-    .zip(context.state.current_clip_id);
+    let solo_preview: Option<(Entity, SourceClipId)> = context
+        .state
+        .current_clip_id
+        .filter(|_| context.state.preview == ClipPreview::Solo)
+        .and_then(|clip_id| find_preview_owner(world, clip_id).map(|owner| (owner, clip_id)));
     let frame = ClipTrackFrame {
         pointer: track_pointer,
         pixels_per_second,

@@ -46,7 +46,7 @@ pub(crate) fn collect_animated_entities(
         .filter(|timeline| timeline.preview == ClipPreview::Solo)
         .and_then(|timeline| timeline.current_clip_id);
     let solo_preview = solo_clip_id.and_then(|clip_id| {
-        crate::ecs::systems::find_preview_owner(world).map(|owner| (owner, clip_id))
+        crate::ecs::systems::find_preview_owner(world, clip_id).map(|owner| (owner, clip_id))
     });
 
     let empty_baked = BakedHumanoidClips::default();

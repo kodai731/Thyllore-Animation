@@ -3,8 +3,9 @@ use crate::ecs::resource::{
 };
 use crate::ecs::systems::avatar_export_systems::dump_morph_track_samples;
 use crate::ecs::systems::batch_run_systems::{unit_action_parse, BatchAction};
+use crate::ecs::systems::model_load_systems::find_active_model_entity;
 use crate::ecs::systems::phases::event_dispatch::avatar_setup::AvatarSetupEvent;
-use crate::ecs::systems::validate_scale_factor;
+use crate::ecs::systems::{model_scale_edit, validate_scale_factor};
 use crate::ecs::world::World;
 use anyhow::{anyhow, Result};
 use std::path::PathBuf;
@@ -19,10 +20,16 @@ impl BatchAction for ApplyModelScale {
         "apply_model_scale"
     }
     fn apply(&self, world: &mut World) {
+        let Some(model) = find_active_model_entity(world) else {
+            msg_error!("apply_model_scale: select the model to scale");
+            return;
+        };
+
+        let edit = model_scale_edit(world, model, self.factor);
         world
             .resource_mut::<AssetEditQueue>()
             .push(AssetEditCommand::ApplyModelScale {
-                factor: self.factor,
+                edit,
                 history: ScaleHistory::Record,
             });
     }

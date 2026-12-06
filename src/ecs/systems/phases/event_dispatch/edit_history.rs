@@ -3,8 +3,8 @@ use crate::ecs::component::ClipSchedule;
 use crate::ecs::events::UiCommand;
 use crate::ecs::resource::{
     AssetEditCommand, AssetEditQueue, ClipLibrary, ClipOrigin, ClipRevision, EditCommand,
-    EditCommandAfter, EditEntry, EditHistory, RemovedClip, ScaleHistory, SkeletonSnapshot,
-    ToastMessage, UiToast,
+    EditCommandAfter, EditEntry, EditHistory, ModelScaleEdit, RemovedClip, ScaleHistory,
+    SkeletonSnapshot, ToastMessage, UiToast,
 };
 use crate::ecs::systems::{delete_library_clip, restore_deleted_clip};
 use crate::ecs::world::{Entity, World};
@@ -145,15 +145,15 @@ fn dispatch_undo(world: &mut World) {
         }
 
         EditCommand::ModelScaled {
-            factor,
-            root_scales,
+            edit,
+            entity_scale,
             description,
         } => {
             queue_model_scale(
                 world,
-                1.0 / factor,
+                edit.inverse(),
                 ScaleHistory::Revert {
-                    root_scales: root_scales.clone(),
+                    entity_scale: *entity_scale,
                 },
             );
             world
@@ -235,13 +235,11 @@ fn dispatch_redo(world: &mut World, assets: &mut AssetStorage) {
 
         (
             EditCommand::ModelScaled {
-                factor,
-                description,
-                ..
+                edit, description, ..
             },
             EditCommandAfter::Empty,
         ) => {
-            queue_model_scale(world, *factor, ScaleHistory::Replay);
+            queue_model_scale(world, edit.clone(), ScaleHistory::Replay);
             world
                 .resource_mut::<EditHistory>()
                 .push_to_undo(entry.clone());
@@ -268,10 +266,10 @@ fn queue_skeleton_restore(
         });
 }
 
-fn queue_model_scale(world: &mut World, factor: f32, history: ScaleHistory) {
+fn queue_model_scale(world: &mut World, edit: ModelScaleEdit, history: ScaleHistory) {
     world
         .resource_mut::<AssetEditQueue>()
-        .push(AssetEditCommand::ApplyModelScale { factor, history });
+        .push(AssetEditCommand::ApplyModelScale { edit, history });
 }
 
 fn show_history_toast(world: &World, action: &str, description: &str) {
@@ -395,29 +393,48 @@ fn redo_clip_removed(
 mod tests {
     use super::*;
     use glam::Vec3;
+    use thyllore_anim_core::editable::SourceClipId;
 
-    #[test]
-    fn undo_of_a_model_scale_reverts_the_assets_and_the_root_scales() {
+    const SCALED_CLIP: SourceClipId = 7;
+
+    fn world_with_a_recorded_scale(entity_scale: Vec3) -> (World, ModelScaleEdit) {
         let mut world = World::new();
         world.insert_resource(EditHistory::new(8));
         world.insert_resource(AssetEditQueue::default());
         world.insert_resource(UiToast::default());
-        let root = world.spawn();
-        let root_scales = vec![(root, Vec3::new(0.01, 0.01, 0.01))];
+        let edit = ModelScaleEdit {
+            model: world.spawn(),
+            factor: 0.01,
+            clips: vec![SCALED_CLIP],
+        };
         world.resource_mut::<EditHistory>().push_model_scale(
-            0.01,
-            root_scales.clone(),
+            edit.clone(),
+            entity_scale,
             "Apply model scale",
         );
+        (world, edit)
+    }
+
+    fn take_queued_model_scale(world: &World) -> (ModelScaleEdit, ScaleHistory) {
+        let queued = world.resource_mut::<AssetEditQueue>().take();
+        let [AssetEditCommand::ApplyModelScale { edit, history }] = queued.as_slice() else {
+            panic!("expected one ApplyModelScale, got {queued:?}");
+        };
+        (edit.clone(), history.clone())
+    }
+
+    #[test]
+    fn undo_of_a_model_scale_reverts_the_scaled_model_and_its_entity_scale() {
+        let entity_scale = Vec3::new(0.01, 0.01, 0.01);
+        let (mut world, recorded) = world_with_a_recorded_scale(entity_scale);
 
         dispatch_undo(&mut world);
 
-        let queued = world.resource_mut::<AssetEditQueue>().take();
-        let [AssetEditCommand::ApplyModelScale { factor, history }] = queued.as_slice() else {
-            panic!("expected one ApplyModelScale, got {queued:?}");
-        };
-        assert!((factor - 100.0).abs() < 1e-3);
-        assert_eq!(*history, ScaleHistory::Revert { root_scales });
+        let (edit, history) = take_queued_model_scale(&world);
+        assert_eq!(edit.model, recorded.model);
+        assert_eq!(edit.clips, recorded.clips);
+        assert!((edit.factor - 100.0).abs() < 1e-3);
+        assert_eq!(history, ScaleHistory::Revert { entity_scale });
     }
 
     #[test]
@@ -452,24 +469,15 @@ mod tests {
     }
 
     #[test]
-    fn redo_of_a_model_scale_replays_the_bake() {
-        let mut world = World::new();
-        world.insert_resource(EditHistory::new(8));
-        world.insert_resource(AssetEditQueue::default());
-        world.insert_resource(UiToast::default());
-        world
-            .resource_mut::<EditHistory>()
-            .push_model_scale(0.01, Vec::new(), "Apply model scale");
+    fn redo_of_a_model_scale_replays_the_bake_on_the_same_model() {
+        let (mut world, recorded) = world_with_a_recorded_scale(Vec3::new(0.01, 0.01, 0.01));
         dispatch_undo(&mut world);
         world.resource_mut::<AssetEditQueue>().take();
 
         dispatch_redo(&mut world, &mut AssetStorage::default());
 
-        let queued = world.resource_mut::<AssetEditQueue>().take();
-        let [AssetEditCommand::ApplyModelScale { factor, history }] = queued.as_slice() else {
-            panic!("expected one ApplyModelScale, got {queued:?}");
-        };
-        assert!((factor - 0.01).abs() < 1e-6);
-        assert_eq!(*history, ScaleHistory::Replay);
+        let (edit, history) = take_queued_model_scale(&world);
+        assert_eq!(edit, recorded);
+        assert_eq!(history, ScaleHistory::Replay);
     }
 }

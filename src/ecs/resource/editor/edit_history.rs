@@ -1,7 +1,9 @@
 use glam::Vec3;
 
 use crate::ecs::component::ClipSchedule;
-use crate::ecs::resource::{ClipRevision, RemovedClip, RemovedPose, SkeletonSnapshot};
+use crate::ecs::resource::{
+    ClipRevision, ModelScaleEdit, RemovedClip, RemovedPose, SkeletonSnapshot,
+};
 use crate::ecs::world::Entity;
 use thyllore_anim_core::editable::{EditableAnimationClip, SourceClip, SourceClipId};
 use thyllore_anim_core::SkeletonId;
@@ -44,9 +46,10 @@ pub enum EditCommand {
         remap: BoneRemap,
         description: &'static str,
     },
+    /// `entity_scale` is the model entity's scale before the bake set it to 1.
     ModelScaled {
-        factor: f32,
-        root_scales: Vec<(Entity, Vec3)>,
+        edit: ModelScaleEdit,
+        entity_scale: Vec3,
         description: &'static str,
     },
 }
@@ -205,18 +208,34 @@ impl EditHistory {
 
     pub fn push_model_scale(
         &mut self,
-        factor: f32,
-        root_scales: Vec<(Entity, Vec3)>,
+        edit: ModelScaleEdit,
+        entity_scale: Vec3,
         description: &'static str,
     ) {
         self.push_entry(EditEntry {
             command: EditCommand::ModelScaled {
-                factor,
-                root_scales,
+                edit,
+                entity_scale,
                 description,
             },
             after: EditCommandAfter::Empty,
         });
+    }
+
+    /// A model whose contents left the scene has nothing a bake can be taken back from.
+    pub fn forget_model_scales(&mut self, released_model: Entity) {
+        let scales_released_model = |entry: &EditEntry| match &entry.command {
+            EditCommand::ModelScaled { edit, .. } => edit.model == released_model,
+            EditCommand::ClipModified { .. }
+            | EditCommand::ScheduleModified { .. }
+            | EditCommand::ClipAdded { .. }
+            | EditCommand::ClipRemoved { .. }
+            | EditCommand::SkeletonModified { .. } => false,
+        };
+
+        for stack in [&mut self.undo_stack, &mut self.redo_stack] {
+            stack.retain(|entry| !scales_released_model(entry));
+        }
     }
 
     fn push_entry(&mut self, entry: EditEntry) {
@@ -481,6 +500,40 @@ mod tests {
         history.pop_undo();
         assert_eq!(history.undo_description(), Some("Move keyframe"));
         history.pop_undo();
+        assert!(!history.can_undo());
+    }
+
+    fn push_scale_of(history: &mut EditHistory, model: Entity) {
+        let edit = ModelScaleEdit {
+            model,
+            factor: 0.01,
+            clips: Vec::new(),
+        };
+        history.push_model_scale(edit, Vec3::new(0.01, 0.01, 0.01), "Apply model scale");
+    }
+
+    #[test]
+    fn released_model_takes_its_scale_entries_out_of_both_stacks() {
+        const RELEASED_MODEL: Entity = 1;
+        const STAYING_MODEL: Entity = 2;
+        let mut history = EditHistory::default();
+        push_scale_of(&mut history, RELEASED_MODEL);
+        push_scale_of(&mut history, STAYING_MODEL);
+        push_scale_of(&mut history, RELEASED_MODEL);
+        let undone = history.pop_undo().expect("the last scale");
+        history.push_to_redo(undone);
+
+        history.forget_model_scales(RELEASED_MODEL);
+
+        assert!(!history.can_redo());
+        let Some(EditEntry {
+            command: EditCommand::ModelScaled { edit, .. },
+            ..
+        }) = history.pop_undo()
+        else {
+            panic!("the staying model keeps its scale entry");
+        };
+        assert_eq!(edit.model, STAYING_MODEL);
         assert!(!history.can_undo());
     }
 }

@@ -59,6 +59,7 @@ pub(super) unsafe fn release_model_contents(
     world.remove_component::<Children>(model_entity);
 
     release_skeletons(model_entity, world, assets);
+    forget_model_scales(model_entity, world);
     release_spring_bake_source(world, model_entity);
     release_model_clips(model_entity, world, assets);
     remove_loaded_components(model_entity, world);
@@ -132,6 +133,12 @@ fn release_skeletons(model_entity: Entity, world: &World, assets: &mut AssetStor
         .retain(|_, skeleton_asset| !imported.skeleton_ids.contains(&skeleton_asset.skeleton_id));
     if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
         edit_history.forget_skeletons(&imported.skeleton_ids);
+    }
+}
+
+fn forget_model_scales(model_entity: Entity, world: &World) {
+    if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
+        edit_history.forget_model_scales(model_entity);
     }
 }
 

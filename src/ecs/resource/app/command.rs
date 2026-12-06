@@ -8,6 +8,7 @@ use thyllore_avatar_core::cloth_setup::ChainGenRequest;
 use crate::ecs::resource::SkeletonSnapshot;
 use crate::ecs::world::Entity;
 use crate::hooks::batch_capture::BatchCapture;
+use thyllore_anim_core::editable::SourceClipId;
 use thyllore_anim_core::{BoneId, SkeletonId};
 use thyllore_model_core::BoneRemap;
 
@@ -108,7 +109,7 @@ pub enum AssetEditCommand {
         bones_in_snapshot: BoneRemap,
     },
     ApplyModelScale {
-        factor: f32,
+        edit: ModelScaleEdit,
         history: ScaleHistory,
     },
 }
@@ -134,12 +135,30 @@ pub enum NamedSkeletonEdit {
     },
 }
 
-/// Whether a model scale is a new edit, its redo, or its undo that puts the model roots' scale back.
+/// A uniform factor baked into the lengths of one model and of the clips keyed in those lengths.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelScaleEdit {
+    pub model: Entity,
+    pub factor: f32,
+    pub clips: Vec<SourceClipId>,
+}
+
+impl ModelScaleEdit {
+    pub fn inverse(&self) -> Self {
+        Self {
+            model: self.model,
+            factor: 1.0 / self.factor,
+            clips: self.clips.clone(),
+        }
+    }
+}
+
+/// Whether a model scale is a new edit, its redo, or its undo that puts the model's entity scale back.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ScaleHistory {
     Record,
     Replay,
-    Revert { root_scales: Vec<(Entity, Vec3)> },
+    Revert { entity_scale: Vec3 },
 }
 
 /// Applied last: these only read the scene the earlier stages produced.

@@ -80,7 +80,7 @@ unsafe fn read_model_with_meshes(path: &str) -> Result<(ModelLoadResult, Option<
     Ok((load_result, fbx_model))
 }
 
-/// Puts an in-memory GLB into the scene in place of the generated models and of `replaced_model`.
+/// Puts an in-memory GLB where `replaced_model` stands, in place of it and of the generated models.
 #[cfg(feature = "auto-rig")]
 pub unsafe fn load_generated_mesh(
     glb_data: &[u8],
@@ -93,6 +93,7 @@ pub unsafe fn load_generated_mesh(
     use super::entities::{spawn_model_root_entity, GENERATED_MODEL_NAME};
     use super::source::has_model_glb;
     use crate::ecs::component::GeneratedGlb;
+    use crate::ecs::world::Transform;
     use crate::hooks::scene::entities_with;
 
     log!("Loading generated mesh from GLB ({} bytes)", glb_data.len());
@@ -100,6 +101,11 @@ pub unsafe fn load_generated_mesh(
         thyllore_importer_core::gltf::load_gltf_from_slice(glb_data)?,
     );
     load_result.assign_skeleton_ids(|| assets.allocate_skeleton_id());
+
+    let replaced_placement = replaced_model
+        .and_then(|model| world.get_component::<Transform>(model))
+        .cloned()
+        .unwrap_or_default();
 
     let mut replaced_entities = entities_with::<GeneratedGlb>(world);
     replaced_entities.extend(replaced_model.filter(|model| has_model_glb(world, *model)));
@@ -110,7 +116,7 @@ pub unsafe fn load_generated_mesh(
         world.despawn(replaced_entity);
     }
 
-    let model_entity = spawn_model_root_entity(GENERATED_MODEL_NAME, world);
+    let model_entity = spawn_model_root_entity(GENERATED_MODEL_NAME, replaced_placement, world);
     let attached = attach_loaded_model(
         model_entity,
         ImportedFile {

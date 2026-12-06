@@ -1,7 +1,7 @@
 use crate::asset::AssetStorage;
-use crate::ecs::component::{AnimationMeta, ClipSchedule};
+use crate::ecs::component::{AnimationMeta, ClipSchedule, SpringBake, SpringBakeEdit};
 use crate::ecs::resource::{
-    BakedHumanoidClips, ClipLibrary, ClipPreview, SpringBoneMode, SpringBoneState, TimelineState,
+    BakedHumanoidClips, ClipLibrary, ClipPreview, SpringBoneState, TimelineState,
 };
 use crate::ecs::systems::compute_local_time;
 use crate::ecs::world::{Animator, Entity, MeshRef, World};
@@ -32,8 +32,8 @@ pub(crate) fn collect_animated_entities(
     let mut infos = Vec::new();
 
     let is_baked = world
-        .get_resource::<SpringBoneState>()
-        .map_or(false, |s| s.mode == SpringBoneMode::Baked);
+        .iter_components::<SpringBake>()
+        .any(|(_, bake)| bake.edit == SpringBakeEdit::Untouched);
     let should_log = is_baked
         && world.get_resource::<SpringBoneState>().map_or(false, |s| {
             s.simulations

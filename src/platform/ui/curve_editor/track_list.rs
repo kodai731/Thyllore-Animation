@@ -2,9 +2,10 @@ use thyllore_avatar_core::humanoid::HumanoidRole;
 
 use super::bone_label::{format_bone_label, order_bone_ids_by_role};
 use super::window::{get_current_clip, ALL_PROPERTY_TYPES};
-use crate::ecs::component::{scalar_channel_for_property, ScalarChannelDomain};
+use crate::ecs::component::{scalar_channel_for_property, ScalarChannelDomain, SpringBake};
 use crate::ecs::resource::{ClipLibrary, CurveEditorState, CurveEditorTarget, TimelineState};
 use crate::ecs::systems::find_active_model_rig;
+use crate::ecs::systems::model_load_systems::find_active_model_component;
 use crate::ecs::systems::phases::event_dispatch::scalar_curve::ScalarCurveEvent;
 use crate::ecs::world::World;
 use thyllore_anim_core::editable::{EditableAnimationClip, PropertyType};
@@ -80,6 +81,9 @@ pub(super) fn build_track_list(
     ui.separator();
 
     let rig_track_names = find_active_model_rig(world).map(|rig| &rig.track_names);
+    let spring_baked_bone_ids = find_active_model_component::<SpringBake>(world)
+        .map(|bake| bake.baked_bone_ids.as_slice())
+        .unwrap_or_default();
 
     for bone_id in collect_listed_bone_ids(clip, bone_roles) {
         let bone_name = match clip.tracks.get(&bone_id) {
@@ -90,7 +94,7 @@ pub(super) fn build_track_list(
             },
         };
         let is_selected = editor_state.selected_bone_id() == Some(bone_id);
-        let is_spring_bone = timeline_state.baked_bone_ids.contains(&bone_id);
+        let is_spring_bone = spring_baked_bone_ids.contains(&bone_id);
         let role = find_bone_role(bone_roles, bone_id);
         let label = if role.is_some() {
             let role_label = format_bone_label(bone_name, role);

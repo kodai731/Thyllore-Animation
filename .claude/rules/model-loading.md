@@ -27,7 +27,7 @@ paths:
   through `ClipLibrary` (`begin_model_load` / `adopt_model_clip` / `model_clip_owner`). `SkeletonId` is unique
   in the scene: `ModelLoadResult::assign_skeleton_ids` takes the ids from `AssetStorage::allocate_skeleton_id`
   before anything is registered. State that is per model is a component of the model entity or a map keyed by
-  it (`ModelHumanoidRig`, `ConstraintSet`, `SpringBoneState.simulations`, `AvatarSetupState`,
+  it (`ModelHumanoidRig`, `ConstraintSet`, `SpringBoneState.simulations`, `SpringBake`, `AvatarSetupState`,
   `ModelExpressionLibrary`, `MaterialTextureState`), never one resource for "the model".
 - Whether a model is loaded is computed, never stored: a `ModelSource` entity without `Children` is not loaded,
   so nothing may add a child to an unloaded model entity.
@@ -61,8 +61,8 @@ paths:
   contents and is handled like a failed first load.
 - A generated mesh (`SceneLoadCommand::LoadModelFromMemory`, `load_generated_mesh`) replaces the entities
   that carry `GeneratedGlb` and the model the command names (`replaced_model`: the model an auto-rig result
-  was made from); every other file model stays. Bytes that do not parse change nothing, and an upload that
-  fails leaves no generated entity.
+  was made from) and stands where that model stood (its `Transform`); every other file model stays. Bytes
+  that do not parse change nothing, and an upload that fails leaves no generated entity.
 - The model clip a model plays is saved with its entity: `ModelClipRequest { clip_name }`
   (`src/ecs/component/model/clip_request.rs`, type key `model_clip`, `clip_request.rs`). A load schedules the
   clip of that name among the clips its file brought, and a reload asks for the clip the model was playing

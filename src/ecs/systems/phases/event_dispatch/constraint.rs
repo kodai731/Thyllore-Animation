@@ -1,4 +1,5 @@
 use crate::asset::AssetStorage;
+use crate::ecs::component::SpringBake;
 use crate::ecs::events::UiCommand;
 use crate::ecs::systems::find_model_skeleton;
 use crate::ecs::world::{Entity, World};
@@ -64,11 +65,8 @@ fn dispatch_debug_constraint_events(
                 create_test_spring_bones(world, assets);
             }
             ConstraintEvent::ClearSpringBones => {
-                let is_baked = world
-                    .get_resource::<crate::ecs::resource::SpringBoneState>()
-                    .map_or(false, |s| s.baked_clip_source_id.is_some());
-                if is_baked {
-                    super::spring_bone::handle_spring_bone_discard(world);
+                for baked_model in world.component_entities::<SpringBake>() {
+                    super::spring_bone::discard_spring_bake(world, baked_model);
                 }
                 clear_spring_bones(world);
             }

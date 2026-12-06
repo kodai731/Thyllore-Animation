@@ -3,7 +3,7 @@ mod dump;
 mod event;
 mod ramp;
 
-pub use bake::{handle_spring_bone_discard, transition_to_baked_override_if_needed};
+pub use bake::{discard_spring_bake, mark_edited_spring_bake};
 pub use dump::{DumpSkinnedVertices, DumpSpringTails, FitSpringParams};
 pub use event::{SetSpringForceModel, SpringBoneEvent};
 pub use ramp::{

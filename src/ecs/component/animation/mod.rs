@@ -7,6 +7,7 @@ mod meta;
 mod motion_path;
 mod pending_transform_edit;
 mod scalar_channel;
+mod spring_bake;
 mod spring_bone;
 
 pub use bone_entity::*;
@@ -18,4 +19,5 @@ pub use meta::*;
 pub use motion_path::*;
 pub use pending_transform_edit::*;
 pub use scalar_channel::*;
+pub use spring_bake::*;
 pub use spring_bone::*;

@@ -13,8 +13,7 @@ use crate::ecs::systems::model_load_systems::{
 use crate::ecs::systems::spring_bone_edit_systems::reset_spring_bone_state;
 use crate::ecs::systems::spring_bone_systems::spring_space_for_entity;
 use crate::ecs::systems::{find_active_skeleton, find_model_skeleton};
-use crate::ecs::world::MeshRef;
-use crate::ecs::world::{Animator, Entity, World};
+use crate::ecs::world::{Animator, Children, Entity, World};
 use std::collections::BTreeMap;
 use std::path::Path;
 use thyllore_anim_core::Skeleton;
@@ -235,14 +234,19 @@ fn build_avatar_sidecar(
     }))
 }
 
+/// The mesh of the active model that carries the most expression channels.
 pub(crate) fn find_expression_morph_entity(
     world: &World,
     assets: &AssetStorage,
     graphics: &GraphicsResources,
 ) -> Option<Entity> {
+    let model_entity = find_active_model_entity(world)?;
+
     world
-        .iter_components::<MeshRef>()
-        .filter_map(|(entity, _)| {
+        .get_component::<Children>(model_entity)?
+        .0
+        .iter()
+        .filter_map(|&entity| {
             find_mesh_morph(world, entity, assets, graphics).map(|morph| (entity, morph))
         })
         .filter(|(_, morph)| !morph.channels.is_empty())

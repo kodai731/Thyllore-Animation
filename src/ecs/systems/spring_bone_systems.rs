@@ -1,6 +1,5 @@
 use crate::asset::AssetStorage;
-use crate::ecs::component::{SpringBoneSetup, WithSpringBone};
-use crate::ecs::resource::SpringBoneState;
+use crate::ecs::component::{SpringBake, SpringBoneSetup, WithSpringBone};
 use crate::ecs::systems::find_skeleton_owner;
 use crate::ecs::world::MeshRef;
 use crate::ecs::world::{Animator, Entity, Parent, Transform, World};
@@ -15,10 +14,7 @@ pub fn is_spring_simulated_bone(world: &World, skeleton_id: SkeletonId, bone_id:
     let Some(owner) = find_skeleton_owner(world, skeleton_id) else {
         return false;
     };
-    let simulation_runs = world
-        .get_resource::<SpringBoneState>()
-        .is_some_and(|state| state.simulates(owner));
-    if !simulation_runs || !world.has_component::<WithSpringBone>(owner) {
+    if world.has_component::<SpringBake>(owner) || !world.has_component::<WithSpringBone>(owner) {
         return false;
     }
 

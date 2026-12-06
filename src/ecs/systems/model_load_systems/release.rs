@@ -3,7 +3,8 @@ use anyhow::Result;
 use crate::asset::AssetStorage;
 use crate::ecs::component::{
     AnimationMeta, AvatarSetupState, ClipSchedule, Constrained, ConstraintSet, ImportedFbx,
-    ImportedModel, ModelHumanoidRig, SkeletonBones, SpringBoneSetup, WithSpringBone,
+    ImportedModel, MaterialTextureState, ModelHumanoidRig, SkeletonBones, SpringBoneSetup,
+    WithSpringBone,
 };
 use crate::ecs::resource::{
     BakedHumanoidClips, ClipLibrary, EditHistory, HierarchyState, PoseApplyCache, SpringBoneState,
@@ -209,6 +210,7 @@ fn remove_loaded_components(model_entity: Entity, world: &mut World) {
     world.remove_component::<ConstraintSet>(model_entity);
     world.remove_component::<Constrained>(model_entity);
     world.remove_component::<AvatarSetupState>(model_entity);
+    world.remove_component::<MaterialTextureState>(model_entity);
 
     if let Some(mut spring_state) = world.get_resource_mut::<SpringBoneState>() {
         spring_state.simulations.remove(&model_entity);

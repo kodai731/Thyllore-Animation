@@ -114,7 +114,6 @@ pub struct TimelineState {
     pub target_entity: Option<Entity>,
     pub selected_clip_instance: Option<(Entity, ClipInstanceId)>,
     pub snap_settings: SnapSettings,
-    pub baked_bone_ids: Vec<BoneId>,
     /// Furthest end time any scheduled clip instance reaches, refreshed each
     /// frame. Lets the timeline range cover drag-extended instances whose
     /// source clip is shorter (or empty).
@@ -145,7 +144,6 @@ impl TimelineState {
             target_entity: None,
             selected_clip_instance: None,
             snap_settings: SnapSettings::default(),
-            baked_bone_ids: Vec::new(),
             schedule_extent_seconds: 0.0,
         }
     }

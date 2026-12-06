@@ -3,11 +3,12 @@ use thyllore_model_core::{BoneRemap, SkinData, INFLUENCES_PER_VERTEX};
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::{
-    AvatarSetupState, Constrained, ConstraintSet, ImportedFbx, SpringBoneSetup, WithSpringBone,
+    AvatarSetupState, Constrained, ConstraintSet, ImportedFbx, SpringBake, SpringBoneSetup,
+    WithSpringBone,
 };
 use crate::ecs::resource::{
     BoneGizmoData, ClipLibrary, CurveEditorState, CurveEditorTarget, EditHistory, SkeletonSnapshot,
-    SkinSnapshot, SpringBoneState, TimelineState,
+    SkinSnapshot, TimelineState,
 };
 use crate::ecs::storage::Component;
 use crate::ecs::systems::avatar_setup_systems::{
@@ -502,6 +503,7 @@ pub fn restore_skeleton_snapshot(
             snapshot.constraint_set,
         );
         restore_humanoid_mapping(world, owner, snapshot.humanoid_mapping);
+        remap_spring_bake(world, owner, bones_in_snapshot);
     }
     {
         let mut clips = world.resource_mut::<ClipLibrary>();
@@ -660,6 +662,19 @@ fn remap_owned_bone_references(world: &mut World, owner: Entity, remap: &BoneRem
     if let Some(state) = world.get_component_mut::<AvatarSetupState>(owner) {
         remap_humanoid_mapping(state, remap);
     }
+    remap_spring_bake(world, owner, remap);
+}
+
+fn remap_spring_bake(world: &mut World, owner: Entity, remap: &BoneRemap) {
+    let Some(bake) = world.get_component_mut::<SpringBake>(owner) else {
+        return;
+    };
+
+    bake.baked_bone_ids = bake
+        .baked_bone_ids
+        .iter()
+        .filter_map(|&bone| remap.map(bone))
+        .collect();
 }
 
 /// Follows the humanoid roles to their renumbered bones; a role whose bone was removed is dropped and reported.
@@ -766,8 +781,8 @@ fn names_displayed_bones(world: &World, skeleton_id: SkeletonId) -> bool {
         .is_none_or(|displayed| displayed == skeleton_id)
 }
 
-/// Follows the bones of one skeleton through `remap` in the timeline, spring and curve state, which name
-/// bones of the displayed skeleton only.
+/// Follows the bones of one skeleton through `remap` in the timeline and curve state, which name bones of
+/// the displayed skeleton only.
 fn remap_displayed_bone_state(world: &mut World, skeleton_id: SkeletonId, remap: &BoneRemap) {
     if !names_displayed_bones(world, skeleton_id) {
         return;
@@ -776,18 +791,6 @@ fn remap_displayed_bone_state(world: &mut World, skeleton_id: SkeletonId, remap:
     if let Some(mut timeline) = world.get_resource_mut::<TimelineState>() {
         timeline.expanded_tracks = timeline
             .expanded_tracks
-            .iter()
-            .filter_map(|&b| remap.map(b))
-            .collect();
-        timeline.baked_bone_ids = timeline
-            .baked_bone_ids
-            .iter()
-            .filter_map(|&b| remap.map(b))
-            .collect();
-    }
-    if let Some(mut spring) = world.get_resource_mut::<SpringBoneState>() {
-        spring.baked_bone_ids = spring
-            .baked_bone_ids
             .iter()
             .filter_map(|&b| remap.map(b))
             .collect();

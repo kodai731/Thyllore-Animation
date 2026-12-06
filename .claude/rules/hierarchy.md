@@ -201,7 +201,7 @@ primitive spawn / delete) it lives in `src/debugview/`.
 
 | Path | Contents |
 |---|---|
-| `animation/` | animation meta, clip schedule and track snapshot, constraint set, motion path, scalar channel and the effect scalar domain registry, spring bone |
+| `animation/` | animation meta, clip schedule and track snapshot, constraint set, motion path, scalar channel and the effect scalar domain registry, spring bone, spring bake |
 | `editor/` | entity icon and editor display, gizmo re-exports, markers, locator |
 | `render/` | camera state, render handles, field-driven look |
 | `model/` | model source (the file a model entity loads), load mark (reload requested / failed), generated GLB, morph weights, and what a model owns: imported data (nodes, skeleton ids, FBX scene), humanoid rig, clip request, avatar setup, expression library, material texture slots |

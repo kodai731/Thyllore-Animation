@@ -17,7 +17,7 @@ use thyllore_anim_core::editable::{
 use thyllore_anim_core::BoneId;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-use super::super::spring_bone::transition_to_baked_override_if_needed;
+use super::super::spring_bone::mark_edited_spring_bake;
 use super::bone_set_key::dispatch_bone_set_key_events;
 use super::clipboard::dispatch_keyframe_clipboard_events;
 use super::curve_buffer::dispatch_curve_buffer_events;
@@ -175,7 +175,7 @@ fn apply_and_record_clip_edits(events: &[TimelineEvent], world: &mut World) {
     if let Some(snapshot) = snapshot {
         snapshot.record_mergeable(world, "timeline clip edit");
     }
-    transition_to_baked_override_if_needed(world);
+    mark_edited_spring_bake(world);
 }
 
 /// Scalar-domain entities play their own per-entity clip: timeline clip selection must never

@@ -162,23 +162,22 @@ fn build_debug_panel(ui: &imgui::Ui, ecs_world: &World) {
 }
 
 fn build_spring_bone_bake_panel(ui: &imgui::Ui, ecs_world: &World) {
-    use crate::ecs::resource::{SpringBoneMode, SpringBoneState};
+    use crate::ecs::component::{SpringBake, SpringBakeEdit};
+    use crate::ecs::systems::model_load_systems::find_active_model_component;
 
-    let Some(state) = ecs_world.get_resource::<SpringBoneState>() else {
-        return;
-    };
+    let bake = find_active_model_component::<SpringBake>(ecs_world)
+        .map(|bake| (bake.edit, bake.baked_clip_id));
 
     ui.separator();
-    match state.mode {
-        SpringBoneMode::Realtime => {
+    match bake {
+        None => {
             ui.text("Spring Bone: Realtime");
             ui.text_colored([0.5, 0.8, 0.5, 1.0], "  Simulating...");
             if ui.button("Bake Spring Bones") {
                 ecs_world.send_command(SpringBoneEvent::Bake);
             }
         }
-        SpringBoneMode::Baked => {
-            let clip_id = state.baked_clip_source_id.unwrap_or(0);
+        Some((SpringBakeEdit::Untouched, clip_id)) => {
             ui.text(format!("Spring Bone: Baked (clip_id={})", clip_id));
             ui.text_colored(
                 [0.7, 0.7, 0.5, 1.0],
@@ -192,8 +191,7 @@ fn build_spring_bone_bake_panel(ui: &imgui::Ui, ecs_world: &World) {
                 send_dialog_request(ecs_world, DialogRequest::SaveSpringBoneBake);
             }
         }
-        SpringBoneMode::BakedOverride => {
-            let clip_id = state.baked_clip_source_id.unwrap_or(0);
+        Some((SpringBakeEdit::Edited, clip_id)) => {
             ui.text(format!("Spring Bone: BakedOverride (clip_id={})", clip_id));
             ui.text_colored([1.0, 0.7, 0.3, 1.0], "  Manually edited");
             if ui.button("Re-bake") {

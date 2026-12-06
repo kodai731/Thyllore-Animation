@@ -11,11 +11,15 @@ use thyllore_vulkan_core::resource::GraphicsResources;
 pub(super) const GENERATED_MODEL_NAME: &str = "Generated Mesh";
 
 #[cfg(feature = "auto-rig")]
-pub(super) fn spawn_model_root_entity(name: &str, world: &mut World) -> Entity {
+pub(super) fn spawn_model_root_entity(
+    name: &str,
+    placement: Transform,
+    world: &mut World,
+) -> Entity {
     world
         .entity()
         .with_name(name)
-        .with_transform(Transform::default())
+        .with_transform(placement)
         .build()
 }
 

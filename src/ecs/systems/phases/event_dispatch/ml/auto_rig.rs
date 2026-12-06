@@ -262,20 +262,35 @@ pub(super) fn apply_motion_response(
     use crate::ecs::resource::{
         ClipLibrary, TextToAnimationState, TextToAnimationStatus, TimelineState,
     };
-    use crate::ecs::systems::{text_to_animation_mark_done, text_to_animation_set_motion_result};
+    use crate::ecs::systems::{
+        find_model_skeleton, text_to_animation_mark_done, text_to_animation_mark_error,
+        text_to_animation_set_motion_result,
+    };
     use thyllore_grpc_client::convert_motion_response_to_clip;
 
-    let (prompt, duration) = {
+    let (prompt, duration, target_entity) = {
         let state = world.resource::<TextToAnimationState>();
         if state.status != TextToAnimationStatus::GeneratingMotion {
             return;
         }
-        (state.prompt.clone(), state.duration_seconds)
+        (
+            state.prompt.clone(),
+            state.duration_seconds,
+            state.target_entity,
+        )
     };
 
-    let bone_name_to_id = crate::ecs::systems::find_active_skeleton(world, assets)
-        .map(|skeleton| skeleton.bone_name_to_id.clone())
-        .unwrap_or_default();
+    let target_skeleton =
+        target_entity.and_then(|model_entity| find_model_skeleton(world, assets, model_entity));
+    let Some(target_skeleton) = target_skeleton else {
+        log_error!("TextToAnimation: the model the motion was generated for left the scene");
+        text_to_animation_mark_error(
+            &mut world.resource_mut::<TextToAnimationState>(),
+            "The model the motion was generated for is no longer in the scene".to_string(),
+        );
+        return;
+    };
+    let bone_name_to_id = target_skeleton.bone_name_to_id.clone();
 
     let clip_name = format!("t2a_{}", prompt_to_snake_case(&prompt, 30));
     let clip = convert_motion_response_to_clip(&curves, &clip_name, duration, &bone_name_to_id);

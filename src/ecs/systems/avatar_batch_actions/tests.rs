@@ -6,10 +6,12 @@ use thyllore_avatar_core::cloth_setup::{SubmeshKey, SubmeshRole, SubmeshSelector
 
 use super::chain_gen::*;
 use super::material_texture::*;
+use super::model::*;
 use super::morph::*;
 use super::spring::*;
 
 use crate::ecs::events::UiCommandQueue;
+use crate::ecs::resource::{ClipLibrary, OutputQueue};
 
 #[test]
 fn test_morph_weight_parses_channel_names_with_dots_and_colons() {
@@ -325,4 +327,32 @@ fn test_assign_material_texture_rejects_malformed_specs() {
     for spec in ["skin", ":skin.png", "skin:"] {
         assert!(assign_material_texture_spec_parse(spec).is_err(), "{spec}");
     }
+}
+
+#[test]
+fn test_export_clip_fbx_parses_clip_name_and_path() {
+    let action = export_clip_fbx_spec_parse("heave: out/heave.fbx").expect("valid spec");
+
+    assert_eq!(action.clip_name, "heave");
+    assert_eq!(action.path, std::path::PathBuf::from("out/heave.fbx"));
+}
+
+#[test]
+fn test_export_clip_fbx_rejects_malformed_specs() {
+    for spec in ["", "heave", "heave:", ":out/heave.fbx"] {
+        assert!(export_clip_fbx_spec_parse(spec).is_err(), "spec '{spec}'");
+    }
+}
+
+#[test]
+fn test_export_clip_fbx_queues_nothing_for_an_unknown_clip() {
+    let mut world = World::new();
+    world.insert_resource(ClipLibrary::default());
+    world.insert_resource(OutputQueue::default());
+
+    export_clip_fbx_spec_parse("missing:out.fbx")
+        .expect("valid spec")
+        .apply(&mut world);
+
+    assert!(world.resource_mut::<OutputQueue>().take().is_empty());
 }

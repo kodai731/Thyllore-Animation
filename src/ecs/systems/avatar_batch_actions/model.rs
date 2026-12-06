@@ -1,5 +1,5 @@
 use crate::ecs::resource::{
-    AssetEditCommand, AssetEditQueue, OutputCommand, OutputQueue, ScaleHistory,
+    AssetEditCommand, AssetEditQueue, ClipLibrary, OutputCommand, OutputQueue, ScaleHistory,
 };
 use crate::ecs::systems::avatar_export_systems::dump_morph_track_samples;
 use crate::ecs::systems::batch_run_systems::{unit_action_parse, BatchAction};
@@ -100,6 +100,52 @@ pub(super) fn export_model_fbx_parse(text: &str) -> Option<Result<Box<dyn BatchA
         path: PathBuf::from(spec),
     })))
 }
+#[derive(Debug)]
+pub(super) struct ExportClipFbx {
+    pub(super) clip_name: String,
+    pub(super) path: PathBuf,
+}
+
+impl BatchAction for ExportClipFbx {
+    fn name(&self) -> &'static str {
+        "export_clip_fbx"
+    }
+    fn apply(&self, world: &mut World) {
+        let exported_clip = world
+            .resource::<ClipLibrary>()
+            .find_source_by_name(&self.clip_name);
+        let Some(source_id) = exported_clip else {
+            msg_error!("export_clip_fbx: no clip named '{}'", self.clip_name);
+            return;
+        };
+
+        world
+            .resource_mut::<OutputQueue>()
+            .push(OutputCommand::ExportClipFbx {
+                source_id,
+                path: self.path.clone(),
+            });
+    }
+}
+
+pub(super) fn export_clip_fbx_parse(text: &str) -> Option<Result<Box<dyn BatchAction>>> {
+    let spec = text.strip_prefix("export_clip_fbx=")?;
+    Some(export_clip_fbx_spec_parse(spec).map(|action| Box::new(action) as Box<dyn BatchAction>))
+}
+
+pub(super) fn export_clip_fbx_spec_parse(spec: &str) -> Result<ExportClipFbx> {
+    let (clip_name, path) = spec
+        .split_once(':')
+        .map(|(clip_name, path)| (clip_name.trim(), path.trim()))
+        .filter(|(clip_name, path)| !clip_name.is_empty() && !path.is_empty())
+        .ok_or_else(|| anyhow!("export_clip_fbx expects export_clip_fbx=<clip name>:<path.fbx>"))?;
+
+    Ok(ExportClipFbx {
+        clip_name: clip_name.to_string(),
+        path: PathBuf::from(path),
+    })
+}
+
 crate::batch_action!("apply_model_scale", apply_model_scale_parse);
 crate::batch_action!(
     "export_unity_avatar",
@@ -110,3 +156,4 @@ crate::batch_action!(
     unit_action_parse::<DumpMorphTrackSamples>
 );
 crate::batch_action!("export_model_fbx", export_model_fbx_parse);
+crate::batch_action!("export_clip_fbx", export_clip_fbx_parse);

@@ -9,13 +9,18 @@ use crate::ecs::systems::model_load_systems::{
     find_active_model_component, read_active_gltf_model,
 };
 use crate::ecs::systems::{
-    bake_to_bone_clip, find_active_model_rig, find_active_skeleton, vrm_humanoid_bones,
+    bake_to_bone_clip, copy_clip_in_exported_lengths, find_active_model_rig, find_active_skeleton,
+    vrm_humanoid_bones,
 };
 use thyllore_anim_core::editable::EditableAnimationClip;
 use thyllore_anim_core::Skeleton;
 
-pub(crate) fn export_clip_fbx(app: &App, source_id: u64, path: &Path) {
-    let Some((clip, skeleton)) = clip_with_skeleton(app, source_id) else {
+pub(crate) const UNBAKED_EXPORT_FACTOR: f32 = 1.0;
+
+pub(crate) fn export_clip_fbx(app: &App, source_id: u64, path: &Path, baked_factor: f32) {
+    let exported_clip = copy_clip_in_exported_lengths(&app.data.ecs_world, source_id, baked_factor);
+    let Some((clip, skeleton)) = exported_clip.and_then(|clip| bone_clip_with_skeleton(app, clip))
+    else {
         return;
     };
 
@@ -78,7 +83,7 @@ pub(crate) fn export_current_clip_fbx(app: &App, path: &Path) {
     let clip_id = timeline_state.current_clip_id;
     drop(timeline_state);
     if let Some(source_id) = clip_id {
-        export_clip_fbx(app, source_id, path);
+        export_clip_fbx(app, source_id, path, UNBAKED_EXPORT_FACTOR);
     }
 }
 
@@ -168,10 +173,20 @@ pub(crate) fn clip_with_skeleton(
     app: &App,
     source_id: u64,
 ) -> Option<(EditableAnimationClip, Skeleton)> {
-    let library = app.data.ecs_world.resource::<ClipLibrary>();
-    let clip = library.get(source_id).cloned()?;
-    drop(library);
+    let clip = app
+        .data
+        .ecs_world
+        .resource::<ClipLibrary>()
+        .get(source_id)
+        .cloned()?;
 
+    bone_clip_with_skeleton(app, clip)
+}
+
+fn bone_clip_with_skeleton(
+    app: &App,
+    clip: EditableAnimationClip,
+) -> Option<(EditableAnimationClip, Skeleton)> {
     let skeleton = find_active_skeleton(&app.data.ecs_world, &app.data.ecs_assets).cloned()?;
 
     let Some(rig) = find_active_model_rig(&app.data.ecs_world) else {

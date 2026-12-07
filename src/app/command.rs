@@ -9,7 +9,6 @@ use crate::ecs::systems::model_load_systems::load_generated_mesh;
 use crate::ecs::systems::model_load_systems::{confirm_model_load_request, load_scene_model};
 #[cfg(feature = "auto-rig")]
 use crate::ecs::systems::phases::event_dispatch::ml::auto_rig::AutoRigEvent;
-use thyllore_anim_core::editable::SourceClipId;
 
 pub(crate) unsafe fn apply_queued_commands(app: &mut App) {
     for command in take_queued_commands::<EntityRemovalCommand>(app) {
@@ -293,8 +292,8 @@ unsafe fn apply_output_command(app: &mut App, command: OutputCommand) {
         }
 
         OutputCommand::ExportClipFbx { source_id, path } => {
-            if bake_entity_scale_for_export(app, Some(source_id)) {
-                export_actions::export_clip_fbx(app, source_id, &path)
+            if let Some(baked_factor) = bake_entity_scale_for_export(app) {
+                export_actions::export_clip_fbx(app, source_id, &path, baked_factor)
             }
         }
 
@@ -308,7 +307,7 @@ unsafe fn apply_output_command(app: &mut App, command: OutputCommand) {
 
         OutputCommand::ExportModelGltf { path } => export_actions::export_model_gltf(app, &path),
         OutputCommand::ExportModelFbx { path } => {
-            if bake_entity_scale_for_export(app, None) {
+            if bake_entity_scale_for_export(app).is_some() {
                 export_actions::export_model_fbx(app, &path)
             }
         }
@@ -332,23 +331,23 @@ unsafe fn apply_output_command(app: &mut App, command: OutputCommand) {
     }
 }
 
-/// An FBX carries no entity transform, so a scaled model entity is baked into the assets before it is written.
-unsafe fn bake_entity_scale_for_export(app: &mut App, exported_clip: Option<SourceClipId>) -> bool {
-    let pending = crate::ecs::systems::pending_export_scale(&app.data.ecs_world, exported_clip);
-    let edit = match pending {
+/// An FBX carries no entity transform, so the edited model's entity scale is baked first; None stops the export.
+unsafe fn bake_entity_scale_for_export(app: &mut App) -> Option<f32> {
+    let edit = match crate::ecs::systems::pending_export_scale(&app.data.ecs_world) {
         Ok(Some(edit)) => edit,
-        Ok(None) => return true,
+        Ok(None) => return Some(export_actions::UNBAKED_EXPORT_FACTOR),
         Err(e) => {
             msg_error!("FBX export failed: {}", e);
-            return false;
+            return None;
         }
     };
 
+    let baked_factor = edit.factor;
     match apply_model_scale_command(app, edit, ScaleHistory::Record) {
-        Ok(()) => true,
+        Ok(()) => Some(baked_factor),
         Err(e) => {
             msg_error!("FBX export failed: could not bake entity scale: {:?}", e);
-            false
+            None
         }
     }
 }

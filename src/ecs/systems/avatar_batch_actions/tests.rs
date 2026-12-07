@@ -392,6 +392,59 @@ fn test_export_clip_fbx_exports_the_edited_models_clip_when_models_share_a_clip_
 }
 
 #[test]
+fn test_export_clip_fbx_exports_a_user_clip_and_never_a_clip_of_another_model() {
+    let mut world = World::new();
+    let mut assets = AssetStorage::new();
+    world.insert_resource(ClipLibrary::new());
+    world.insert_resource(HierarchyState::default());
+    world.insert_resource(OutputQueue::default());
+    let mut register_clip = |world: &mut World, name: &str| {
+        clip_library_register_and_activate(
+            &mut world.resource_mut::<ClipLibrary>(),
+            &mut assets,
+            EditableAnimationClip::new(0, name.to_string()),
+        )
+    };
+    let edited_model = spawn_loaded_model_for_test(&mut world, "edited.fbx");
+    let other_model = spawn_loaded_model_for_test(&mut world, "other.fbx");
+    let user_clip = register_clip(&mut world, "user take");
+    let other_models_clip = register_clip(&mut world, "other take");
+    world
+        .resource_mut::<ClipLibrary>()
+        .adopt_clip_of_model(other_models_clip, other_model);
+    world.resource_mut::<HierarchyState>().selected_entity = Some(edited_model);
+    let exported_clips = |world: &mut World, spec: &str| {
+        export_clip_fbx_spec_parse(spec)
+            .expect("valid spec")
+            .apply(world);
+        world
+            .resource_mut::<OutputQueue>()
+            .take()
+            .into_iter()
+            .map(|command| match command {
+                OutputCommand::ExportClipFbx { source_id, .. } => source_id,
+                other => panic!("unexpected output command {:?}", other),
+            })
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        exported_clips(&mut world, "user take:out.fbx"),
+        vec![user_clip]
+    );
+    assert!(exported_clips(&mut world, "other take:out.fbx").is_empty());
+}
+
+#[cfg(windows)]
+#[test]
+fn test_export_clip_fbx_keeps_a_drive_letter_after_a_spaced_separator() {
+    let action = export_clip_fbx_spec_parse(r"take: C:\out\take.fbx").expect("valid spec");
+
+    assert_eq!(action.clip_name, "take");
+    assert_eq!(action.path, std::path::PathBuf::from(r"C:\out\take.fbx"));
+}
+
+#[test]
 fn test_export_clip_fbx_rejects_malformed_specs() {
     for spec in ["", "heave", "heave:", ":out/heave.fbx"] {
         assert!(export_clip_fbx_spec_parse(spec).is_err(), "spec '{spec}'");

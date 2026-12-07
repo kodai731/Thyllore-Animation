@@ -135,7 +135,7 @@ pub enum NamedSkeletonEdit {
     },
 }
 
-/// A uniform factor baked into the lengths of one model and of the clips keyed in those lengths.
+/// A uniform factor baked into the lengths of one model and of the clips that model brought or baked.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelScaleEdit {
     pub model: Entity,

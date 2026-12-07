@@ -5,7 +5,8 @@ use crate::ecs::systems::avatar_export_systems::dump_morph_track_samples;
 use crate::ecs::systems::batch_run_systems::{unit_action_parse, BatchAction};
 use crate::ecs::systems::model_load_systems::find_active_model_entity;
 use crate::ecs::systems::phases::event_dispatch::avatar_setup::AvatarSetupEvent;
-use crate::ecs::systems::{clip_ids_in_lengths_of, model_scale_edit, validate_scale_factor};
+use crate::ecs::systems::spring_bone_bake_systems::find_clip_model;
+use crate::ecs::systems::{model_scale_edit, validate_scale_factor};
 use crate::ecs::world::World;
 use anyhow::{anyhow, Result};
 use std::path::PathBuf;
@@ -101,6 +102,7 @@ pub(super) fn export_model_fbx_parse(text: &str) -> Option<Result<Box<dyn BatchA
         path: PathBuf::from(spec),
     })))
 }
+
 #[derive(Debug)]
 pub(super) struct ExportClipFbx {
     pub(super) clip_name: String,
@@ -134,28 +136,28 @@ pub(super) fn export_clip_fbx_parse(text: &str) -> Option<Result<Box<dyn BatchAc
     Some(export_clip_fbx_spec_parse(spec).map(|action| Box::new(action) as Box<dyn BatchAction>))
 }
 
-/// A name several clips share names the one in the lengths of the model being edited.
+/// The edited model exports its own clips and user clips, never a clip of another model.
 fn find_exported_clip(world: &World, clip_name: &str) -> Result<SourceClipId> {
     let named_clips = world
         .resource::<ClipLibrary>()
         .find_sources_by_name(clip_name);
-    if let [only_clip] = named_clips[..] {
-        return Ok(only_clip);
-    }
     if named_clips.is_empty() {
         return Err(anyhow!("no clip named '{}'", clip_name));
     }
 
-    let clips_of_edited_model: Vec<SourceClipId> = find_active_model_entity(world)
-        .map(|model| clip_ids_in_lengths_of(world, model))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|clip_id| named_clips.contains(clip_id))
+    let edited_model = find_active_model_entity(world);
+    let exportable_clips: Vec<SourceClipId> = named_clips
+        .iter()
+        .copied()
+        .filter(|clip_id| {
+            let clip_model = find_clip_model(world, *clip_id);
+            clip_model.is_none() || clip_model == edited_model
+        })
         .collect();
-    match clips_of_edited_model[..] {
+    match exportable_clips[..] {
         [only_clip] => Ok(only_clip),
         _ => Err(anyhow!(
-            "clips {:?} are all named '{}'; select the model whose clip to export",
+            "clips {:?} named '{}' do not name one clip of the edited model; select the model whose clip to export",
             named_clips,
             clip_name
         )),
@@ -179,7 +181,7 @@ fn split_clip_name_and_path(spec: &str) -> Option<(&str, &str)> {
     let (clip_name, path) = spec.rsplit_once(':')?;
 
     match clip_name.rsplit_once(':') {
-        Some((name_before_drive, drive)) if is_windows_drive_path(drive, path) => {
+        Some((name_before_drive, drive)) if is_windows_drive_path(drive.trim(), path) => {
             Some((name_before_drive, &spec[name_before_drive.len() + 1..]))
         }
         _ => Some((clip_name, path)),

@@ -281,6 +281,17 @@ impl ClipLibrary {
             .find(|(_, s)| s.editable_clip.name == name)
             .map(|(id, _)| *id)
     }
+
+    pub fn find_sources_by_name(&self, name: &str) -> Vec<SourceClipId> {
+        let mut clip_ids: Vec<SourceClipId> = self
+            .source_clips
+            .iter()
+            .filter(|(_, source)| source.editable_clip.name == name)
+            .map(|(id, _)| *id)
+            .collect();
+        clip_ids.sort_unstable();
+        clip_ids
+    }
 }
 
 #[cfg(test)]

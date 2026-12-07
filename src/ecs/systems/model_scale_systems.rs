@@ -12,7 +12,7 @@ use thyllore_model_core::{
 use crate::asset::AssetStorage;
 use crate::ecs::component::{ConstraintSet, ImportedFbx, ImportedModel, SpringBoneSetup};
 use crate::ecs::resource::{ClipLibrary, ModelScaleEdit};
-use crate::ecs::systems::find_clip_scheduler;
+use crate::ecs::systems::find_clip_schedulers;
 use crate::ecs::systems::humanoid_rig_systems::find_model_rig;
 use crate::ecs::systems::model_load_systems::{
     find_active_model_entity, loaded_model_entities, model_mesh_indices,
@@ -20,6 +20,7 @@ use crate::ecs::systems::model_load_systems::{
 use crate::ecs::systems::refresh_after_skeleton_edit;
 use crate::ecs::systems::request_bake_scan;
 use crate::ecs::systems::scale_pending_bone_edit_translations;
+use crate::ecs::systems::spring_bone_bake_systems::find_clip_model;
 use crate::ecs::world::{Entity, Transform, World};
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_anim_core::{BoneId, SkeletonId};
@@ -49,36 +50,57 @@ pub fn validate_scale_factor(factor: f32) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The clips keyed in a model's lengths: those its file brought, and those of no model that it plays.
+/// The clips keyed in a model's lengths: those it brought or baked, and those of no model that it plays.
 pub fn clip_ids_in_lengths_of(world: &World, model: Entity) -> Vec<SourceClipId> {
-    let Some(clip_library) = world.get_resource::<ClipLibrary>() else {
-        return Vec::new();
-    };
-
-    let mut clip_ids: Vec<SourceClipId> = clip_library
-        .all_clip_ids()
-        .copied()
-        .filter(|id| find_clip_model(world, &clip_library, *id) == Some(model))
+    let mut clip_ids: Vec<SourceClipId> = all_clip_ids(world)
+        .into_iter()
+        .filter(|clip_id| match find_clip_model(world, *clip_id) {
+            Some(clip_model) => clip_model == model,
+            None => find_clip_schedulers(world, *clip_id).contains(&model),
+        })
         .collect();
     clip_ids.sort_unstable();
     clip_ids
 }
 
-fn find_clip_model(
-    world: &World,
-    clip_library: &ClipLibrary,
-    clip_id: SourceClipId,
-) -> Option<Entity> {
-    clip_library
-        .model_clip_owner(clip_id)
-        .or_else(|| find_clip_scheduler(world, clip_id))
+fn all_clip_ids(world: &World) -> Vec<SourceClipId> {
+    world
+        .get_resource::<ClipLibrary>()
+        .map(|clip_library| clip_library.all_clip_ids().copied().collect())
+        .unwrap_or_default()
+}
+
+fn is_clip_of_no_model(world: &World, clip_id: SourceClipId) -> bool {
+    find_clip_model(world, clip_id).is_none() && find_clip_schedulers(world, clip_id).is_empty()
 }
 
 pub fn model_scale_edit(world: &World, model: Entity, factor: f32) -> ModelScaleEdit {
+    let clips = clip_ids_in_lengths_of(world, model);
+    warn_about_clips_other_models_play(world, model, &clips);
+
     ModelScaleEdit {
         model,
         factor,
-        clips: clip_ids_in_lengths_of(world, model),
+        clips,
+    }
+}
+
+fn warn_about_clips_other_models_play(world: &World, model: Entity, clips: &[SourceClipId]) {
+    for clip_id in clips {
+        let other_schedulers: Vec<Entity> = find_clip_schedulers(world, *clip_id)
+            .into_iter()
+            .filter(|scheduler| *scheduler != model)
+            .collect();
+        let is_shared = find_clip_model(world, *clip_id).is_none() && !other_schedulers.is_empty();
+
+        if is_shared {
+            msg_warn!(
+                "Clip {} is scaled with model {}, and models {:?} play it too",
+                clip_id,
+                model,
+                other_schedulers
+            );
+        }
     }
 }
 
@@ -99,8 +121,7 @@ fn is_same_scale(a: f32, b: f32) -> bool {
     (a - b).abs() <= UNIFORM_SCALE_TOLERANCE * a.abs().max(b.abs()).max(1.0)
 }
 
-/// The bake an FBX export of the edited model needs first, or None when its entity scale is 1.
-/// A clip written with the model is in the model's lengths even when no model brought or plays it.
+/// The bake an FBX export of the edited model needs first; it covers an exported clip of no model too.
 pub fn pending_export_scale(
     world: &World,
     exported_clip: Option<SourceClipId>,
@@ -113,17 +134,12 @@ pub fn pending_export_scale(
     };
 
     let mut edit = model_scale_edit(world, model, factor);
-    let clip_of_no_model = exported_clip.filter(|clip_id| {
-        world
-            .get_resource::<ClipLibrary>()
-            .is_some_and(|clip_library| find_clip_model(world, &clip_library, *clip_id).is_none())
-    });
-    edit.clips.extend(clip_of_no_model);
+    edit.clips
+        .extend(exported_clip.filter(|clip_id| is_clip_of_no_model(world, *clip_id)));
     Ok(Some(edit))
 }
 
-/// Bakes the edit's factor into every length of its model and clips, and resets the model's entity scale
-/// to 1; returns the entity scale as it was before the reset.
+/// Bakes the edit's factor into the lengths of its model and clips; returns the entity scale it reset to 1.
 pub fn apply_model_scale(
     world: &mut World,
     assets: &mut AssetStorage,
@@ -261,7 +277,9 @@ fn replace_model_entity_scale(world: &mut World, model: Entity, entity_scale: Ve
 mod tests {
     use super::*;
     use crate::asset::{MeshAsset, SkeletonAsset};
-    use crate::ecs::component::{ClipSchedule, PendingTransformEdit};
+    use crate::ecs::component::{
+        ClipSchedule, PendingTransformEdit, SpringBake, SpringBakeEdit, SpringBakeSource,
+    };
     use crate::ecs::resource::HierarchyState;
     use crate::ecs::systems::bone_entity_systems::spawn_skeleton_bones_for_test;
     use crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test;
@@ -611,6 +629,53 @@ mod tests {
 
         assert_eq!(clip_ids, vec![model.brought_clip, played_by_model]);
         assert!(!clip_ids.contains(&played_by_no_model));
+    }
+
+    #[test]
+    fn clip_of_no_model_is_in_the_lengths_of_every_model_that_plays_it() {
+        let mut scene = TestScene::new();
+        let lower = scene.spawn_model(0, 1.0);
+        let higher = scene.spawn_model(1, 1.0);
+        let played_by_both = scene.register_clip();
+        scene.schedule_clips(lower.entity, &[played_by_both]);
+        scene.schedule_clips(higher.entity, &[played_by_both]);
+
+        assert_eq!(
+            clip_ids_in_lengths_of(&scene.world, lower.entity),
+            vec![lower.brought_clip, played_by_both]
+        );
+        assert_eq!(
+            clip_ids_in_lengths_of(&scene.world, higher.entity),
+            vec![higher.brought_clip, played_by_both]
+        );
+    }
+
+    #[test]
+    fn spring_baked_clip_stays_in_the_lengths_of_its_model_while_no_model_plays_it() {
+        let mut scene = TestScene::new();
+        let baked_model = scene.spawn_model(0, 1.0);
+        let other = scene.spawn_model(1, 1.0);
+        let baked_clip = scene.register_clip();
+        scene.world.insert_component(
+            baked_model.entity,
+            SpringBake {
+                baked_clip_id: baked_clip,
+                source: SpringBakeSource::Clip(baked_model.brought_clip),
+                baked_bone_ids: vec![ROOT_BONE],
+                edit: SpringBakeEdit::Edited,
+            },
+        );
+
+        assert_eq!(
+            clip_ids_in_lengths_of(&scene.world, baked_model.entity),
+            vec![baked_model.brought_clip, baked_clip]
+        );
+
+        scene.schedule_clips(other.entity, &[baked_clip]);
+        assert_eq!(
+            clip_ids_in_lengths_of(&scene.world, other.entity),
+            vec![other.brought_clip]
+        );
     }
 
     #[test]

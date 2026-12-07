@@ -5,10 +5,11 @@ use crate::ecs::systems::avatar_export_systems::dump_morph_track_samples;
 use crate::ecs::systems::batch_run_systems::{unit_action_parse, BatchAction};
 use crate::ecs::systems::model_load_systems::find_active_model_entity;
 use crate::ecs::systems::phases::event_dispatch::avatar_setup::AvatarSetupEvent;
-use crate::ecs::systems::{model_scale_edit, validate_scale_factor};
+use crate::ecs::systems::{clip_ids_in_lengths_of, model_scale_edit, validate_scale_factor};
 use crate::ecs::world::World;
 use anyhow::{anyhow, Result};
 use std::path::PathBuf;
+use thyllore_anim_core::editable::SourceClipId;
 
 #[derive(Debug)]
 pub(super) struct ApplyModelScale {
@@ -111,12 +112,12 @@ impl BatchAction for ExportClipFbx {
         "export_clip_fbx"
     }
     fn apply(&self, world: &mut World) {
-        let exported_clip = world
-            .resource::<ClipLibrary>()
-            .find_source_by_name(&self.clip_name);
-        let Some(source_id) = exported_clip else {
-            msg_error!("export_clip_fbx: no clip named '{}'", self.clip_name);
-            return;
+        let source_id = match find_exported_clip(world, &self.clip_name) {
+            Ok(source_id) => source_id,
+            Err(e) => {
+                msg_error!("export_clip_fbx: {}", e);
+                return;
+            }
         };
 
         world
@@ -133,9 +134,36 @@ pub(super) fn export_clip_fbx_parse(text: &str) -> Option<Result<Box<dyn BatchAc
     Some(export_clip_fbx_spec_parse(spec).map(|action| Box::new(action) as Box<dyn BatchAction>))
 }
 
+/// A name several clips share names the one in the lengths of the model being edited.
+fn find_exported_clip(world: &World, clip_name: &str) -> Result<SourceClipId> {
+    let named_clips = world
+        .resource::<ClipLibrary>()
+        .find_sources_by_name(clip_name);
+    if let [only_clip] = named_clips[..] {
+        return Ok(only_clip);
+    }
+    if named_clips.is_empty() {
+        return Err(anyhow!("no clip named '{}'", clip_name));
+    }
+
+    let clips_of_edited_model: Vec<SourceClipId> = find_active_model_entity(world)
+        .map(|model| clip_ids_in_lengths_of(world, model))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|clip_id| named_clips.contains(clip_id))
+        .collect();
+    match clips_of_edited_model[..] {
+        [only_clip] => Ok(only_clip),
+        _ => Err(anyhow!(
+            "clips {:?} are all named '{}'; select the model whose clip to export",
+            named_clips,
+            clip_name
+        )),
+    }
+}
+
 pub(super) fn export_clip_fbx_spec_parse(spec: &str) -> Result<ExportClipFbx> {
-    let (clip_name, path) = spec
-        .split_once(':')
+    let (clip_name, path) = split_clip_name_and_path(spec)
         .map(|(clip_name, path)| (clip_name.trim(), path.trim()))
         .filter(|(clip_name, path)| !clip_name.is_empty() && !path.is_empty())
         .ok_or_else(|| anyhow!("export_clip_fbx expects export_clip_fbx=<clip name>:<path.fbx>"))?;
@@ -144,6 +172,24 @@ pub(super) fn export_clip_fbx_spec_parse(spec: &str) -> Result<ExportClipFbx> {
         clip_name: clip_name.to_string(),
         path: PathBuf::from(path),
     })
+}
+
+/// A clip name may hold ':', so the path starts after the last one that is not a Windows drive's.
+fn split_clip_name_and_path(spec: &str) -> Option<(&str, &str)> {
+    let (clip_name, path) = spec.rsplit_once(':')?;
+
+    match clip_name.rsplit_once(':') {
+        Some((name_before_drive, drive)) if is_windows_drive_path(drive, path) => {
+            Some((name_before_drive, &spec[name_before_drive.len() + 1..]))
+        }
+        _ => Some((clip_name, path)),
+    }
+}
+
+fn is_windows_drive_path(drive: &str, path_after_drive: &str) -> bool {
+    let is_drive_letter = drive.len() == 1 && drive.chars().all(|c| c.is_ascii_alphabetic());
+
+    cfg!(windows) && is_drive_letter && path_after_drive.starts_with(['\\', '/'])
 }
 
 crate::batch_action!("apply_model_scale", apply_model_scale_parse);

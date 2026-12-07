@@ -176,6 +176,10 @@ pub fn clip_schedule_effective_weight(schedule: &ClipSchedule, instance_id: Clip
 
 /// The entity that plays a clip; the lowest id when several schedule it, so the answer does not depend on order.
 pub fn find_clip_scheduler(world: &World, clip_id: SourceClipId) -> Option<Entity> {
+    find_clip_schedulers(world, clip_id).into_iter().min()
+}
+
+pub fn find_clip_schedulers(world: &World, clip_id: SourceClipId) -> Vec<Entity> {
     world
         .iter_components::<ClipSchedule>()
         .filter(|(_, schedule)| {
@@ -185,7 +189,7 @@ pub fn find_clip_scheduler(world: &World, clip_id: SourceClipId) -> Option<Entit
                 .any(|instance| instance.source_id == clip_id)
         })
         .map(|(entity, _)| entity)
-        .min()
+        .collect()
 }
 
 /// The model a solo preview of the clip poses: the clip's own model, otherwise the one the selection names.

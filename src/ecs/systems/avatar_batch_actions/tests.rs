@@ -10,8 +10,12 @@ use super::model::*;
 use super::morph::*;
 use super::spring::*;
 
+use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommandQueue;
-use crate::ecs::resource::{ClipLibrary, OutputQueue};
+use crate::ecs::resource::{ClipLibrary, HierarchyState, OutputCommand, OutputQueue};
+use crate::ecs::systems::clip_library_register_and_activate;
+use crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test;
+use thyllore_anim_core::editable::EditableAnimationClip;
 
 #[test]
 fn test_morph_weight_parses_channel_names_with_dots_and_colons() {
@@ -335,6 +339,56 @@ fn test_export_clip_fbx_parses_clip_name_and_path() {
 
     assert_eq!(action.clip_name, "heave");
     assert_eq!(action.path, std::path::PathBuf::from("out/heave.fbx"));
+}
+
+#[test]
+fn test_export_clip_fbx_keeps_colons_in_the_clip_name() {
+    let action = export_clip_fbx_spec_parse("Armature:Take 001:out.fbx").expect("valid spec");
+
+    assert_eq!(action.clip_name, "Armature:Take 001");
+    assert_eq!(action.path, std::path::PathBuf::from("out.fbx"));
+}
+
+#[test]
+fn test_export_clip_fbx_exports_the_edited_models_clip_when_models_share_a_clip_name() {
+    let mut world = World::new();
+    let mut assets = AssetStorage::new();
+    world.insert_resource(ClipLibrary::new());
+    world.insert_resource(HierarchyState::default());
+    world.insert_resource(OutputQueue::default());
+    let mut spawn_model_with_take = |world: &mut World| {
+        let model = spawn_loaded_model_for_test(world, "model.fbx");
+        let take = clip_library_register_and_activate(
+            &mut world.resource_mut::<ClipLibrary>(),
+            &mut assets,
+            EditableAnimationClip::new(0, "take".to_string()),
+        );
+        world
+            .resource_mut::<ClipLibrary>()
+            .adopt_clip_of_model(take, model);
+        (model, take)
+    };
+    spawn_model_with_take(&mut world);
+    let (edited_model, edited_models_take) = spawn_model_with_take(&mut world);
+    let exported_clips = |world: &mut World| {
+        export_clip_fbx_spec_parse("take:out.fbx")
+            .expect("valid spec")
+            .apply(world);
+        world
+            .resource_mut::<OutputQueue>()
+            .take()
+            .into_iter()
+            .map(|command| match command {
+                OutputCommand::ExportClipFbx { source_id, .. } => source_id,
+                other => panic!("unexpected output command {:?}", other),
+            })
+            .collect::<Vec<_>>()
+    };
+
+    assert!(exported_clips(&mut world).is_empty());
+
+    world.resource_mut::<HierarchyState>().selected_entity = Some(edited_model);
+    assert_eq!(exported_clips(&mut world), vec![edited_models_take]);
 }
 
 #[test]

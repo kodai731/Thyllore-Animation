@@ -21,7 +21,7 @@ use crate::ecs::systems::request_bake_scan;
 use crate::ecs::systems::scale_pending_bone_edit_translations;
 use crate::ecs::systems::spring_bone_bake_systems::find_clip_model;
 use crate::ecs::world::{Entity, Transform, World};
-use thyllore_anim_core::editable::{EditableAnimationClip, SourceClipId};
+use thyllore_anim_core::editable::SourceClipId;
 use thyllore_anim_core::{BoneId, SkeletonId};
 use thyllore_vulkan_core::resource::GraphicsResources;
 
@@ -74,30 +74,34 @@ pub fn model_scale_edit(world: &World, model: Entity, factor: f32) -> ModelScale
     }
 }
 
-/// The entity scale an export of `model` has to bake first, or None when the model is already at scale 1.
-pub fn pending_entity_scale(world: &World, model: Entity) -> anyhow::Result<Option<f32>> {
+/// The uniform factor `model`'s entity scale stands for; exactly 1 for a model at scale 1.
+pub fn entity_scale_factor(world: &World, model: Entity) -> anyhow::Result<f32> {
     let Some(entity_scale) = world
         .get_component::<Transform>(model)
         .map(|transform| transform.scale)
     else {
-        return Ok(None);
+        return Ok(1.0);
     };
 
     let factor = uniform_scale_factor(entity_scale)?;
-    Ok(Some(factor).filter(|factor| !is_same_scale(*factor, 1.0)))
+    Ok(if is_same_scale(factor, 1.0) {
+        1.0
+    } else {
+        factor
+    })
 }
 
 fn is_same_scale(a: f32, b: f32) -> bool {
     (a - b).abs() <= UNIFORM_SCALE_TOLERANCE * a.abs().max(b.abs()).max(1.0)
 }
 
-/// The bake an FBX export of the edited model needs first.
-pub fn pending_export_scale(world: &World) -> anyhow::Result<Option<ModelScaleEdit>> {
+/// The factor an FBX export multiplies the edited model's lengths by, since an FBX carries no entity transform.
+pub fn exported_length_factor(world: &World) -> anyhow::Result<f32> {
     let Some(model) = find_active_model_entity(world) else {
         anyhow::bail!("select the model to export");
     };
 
-    Ok(pending_entity_scale(world, model)?.map(|factor| model_scale_edit(world, model, factor)))
+    entity_scale_factor(world, model)
 }
 
 /// A clip of another model holds that model's bones and lengths, so the edited model never exports it.
@@ -105,26 +109,6 @@ pub fn is_clip_exportable_with_edited_model(world: &World, clip_id: SourceClipId
     let clip_model = find_clip_model(world, clip_id);
 
     clip_model.is_none() || clip_model == find_active_model_entity(world)
-}
-
-/// The copy of a clip an export writes once `baked_factor` is in the edited model: a user clip takes it here.
-pub fn copy_clip_in_exported_lengths(
-    world: &World,
-    clip_id: SourceClipId,
-    baked_factor: f32,
-) -> Option<EditableAnimationClip> {
-    let mut clip = world.get_resource::<ClipLibrary>()?.get(clip_id).cloned()?;
-    if find_clip_model(world, clip_id).is_some() {
-        return Some(clip);
-    }
-
-    let humanoid_bones = find_active_model_entity(world)
-        .map(|model| humanoid_bones_of(world, model))
-        .unwrap_or_default();
-    scale_editable_clip_translations(&mut clip, baked_factor, |bone| {
-        !humanoid_bones.contains(&bone)
-    });
-    Some(clip)
 }
 
 /// Bakes the edit's factor into the lengths of its model and clips; returns the entity scale it reset to 1.
@@ -275,8 +259,10 @@ mod tests {
         clip_library_register_and_activate, clip_schedule_add_instance, find_bone_entity,
     };
     use glam::Mat4;
-    use thyllore_anim_core::editable::{curve_add_keyframe, PropertyType};
-    use thyllore_model_core::{Skeleton, Vertex};
+    use thyllore_anim_core::editable::{curve_add_keyframe, EditableAnimationClip, PropertyType};
+    use thyllore_anim_core::Skeleton;
+    use thyllore_exporter_core::fbx::{scale_fbx_export_copy, FbxExportCopy};
+    use thyllore_model_core::Vertex;
     use thyllore_vulkan_core::resource::MeshBuffer;
 
     const ROOT_BONE: BoneId = 0;
@@ -417,9 +403,8 @@ mod tests {
         }
 
         fn bake_entity_scale(&mut self, model: &TestModel) -> Vec3 {
-            let factor = pending_entity_scale(&self.world, model.entity)
-                .expect("the scale is uniform")
-                .expect("the model is not at scale 1");
+            let factor =
+                entity_scale_factor(&self.world, model.entity).expect("the scale is uniform");
             let edit = model_scale_edit(&self.world, model.entity, factor);
 
             apply_model_scale(&mut self.world, &mut self.assets, &mut self.graphics, &edit)
@@ -519,11 +504,11 @@ mod tests {
     }
 
     #[test]
-    fn pending_entity_scale_reads_the_model_entity_and_ignores_scale_one() {
+    fn entity_scale_factor_reads_the_model_entity_and_is_exactly_one_at_scale_one() {
         let mut scene = TestScene::new();
         let model = scene.spawn_model(0, 1.0).entity;
 
-        assert_eq!(pending_entity_scale(&scene.world, model).unwrap(), None);
+        assert_eq!(entity_scale_factor(&scene.world, model).unwrap(), 1.0);
 
         let mut set_entity_scale = |scale: Vec3| {
             scene
@@ -531,23 +516,24 @@ mod tests {
                 .get_component_mut::<Transform>(model)
                 .unwrap()
                 .scale = scale;
-            pending_entity_scale(&scene.world, model)
+            entity_scale_factor(&scene.world, model)
         };
-        assert_eq!(set_entity_scale(Vec3::splat(0.01)).unwrap(), Some(0.01));
+        assert_eq!(set_entity_scale(Vec3::splat(0.01)).unwrap(), 0.01);
+        assert_eq!(
+            set_entity_scale(Vec3::splat(1.0 + UNIFORM_SCALE_TOLERANCE / 2.0)).unwrap(),
+            1.0
+        );
         assert!(set_entity_scale(Vec3::new(1.0, 2.0, 1.0)).is_err());
     }
 
     #[test]
-    fn pending_entity_scale_of_a_model_ignores_the_scale_of_another_model() {
+    fn entity_scale_factor_of_a_model_ignores_the_scale_of_another_model() {
         let mut scene = TestScene::new();
         let unscaled = scene.spawn_model(0, 1.0).entity;
         let doubled = scene.spawn_model(1, 2.0).entity;
 
-        assert_eq!(pending_entity_scale(&scene.world, unscaled).unwrap(), None);
-        assert_eq!(
-            pending_entity_scale(&scene.world, doubled).unwrap(),
-            Some(2.0)
-        );
+        assert_eq!(entity_scale_factor(&scene.world, unscaled).unwrap(), 1.0);
+        assert_eq!(entity_scale_factor(&scene.world, doubled).unwrap(), 2.0);
     }
 
     #[test]
@@ -658,20 +644,15 @@ mod tests {
     }
 
     #[test]
-    fn export_scale_needs_a_model_to_be_the_one_being_edited() {
+    fn exported_length_factor_is_the_entity_scale_of_the_model_being_edited() {
         let mut scene = TestScene::new();
-        let baked = scene.spawn_model(0, 0.5);
+        let halved = scene.spawn_model(0, 0.5);
         scene.spawn_model(1, 3.0);
 
-        assert!(pending_export_scale(&scene.world).is_err());
+        assert!(exported_length_factor(&scene.world).is_err());
 
-        scene.select(baked.entity);
-        let edit = pending_export_scale(&scene.world)
-            .unwrap()
-            .expect("the selected model is not at scale 1");
-        assert_eq!(edit.model, baked.entity);
-        assert_eq!(edit.factor, 0.5);
-        assert_eq!(edit.clips, vec![baked.brought_clip]);
+        scene.select(halved.entity);
+        assert_eq!(exported_length_factor(&scene.world).unwrap(), 0.5);
     }
 
     #[test]
@@ -697,26 +678,27 @@ mod tests {
     }
 
     #[test]
-    fn exported_copy_of_a_user_clip_takes_the_baked_factor_and_the_library_clip_keeps_its_lengths()
-    {
+    fn scaling_an_export_copy_leaves_the_lengths_of_the_scene() {
         let mut scene = TestScene::new();
-        let baked = scene.spawn_model(0, 0.5);
+        let model = scene.spawn_model(0, 0.5);
         let user_clip = scene.register_clip();
-        scene.select(baked.entity);
+        let lengths_before = scene.lengths_of(&model);
 
-        let exported_key = |clip_id: SourceClipId| {
-            copy_clip_in_exported_lengths(&scene.world, clip_id, 0.5)
-                .expect("the clip is in the library")
-                .get_track(ROOT_BONE)
-                .expect("the clip keys the root bone")
-                .translation_x
-                .keyframes[0]
-                .value
-        };
+        for clip_id in [model.brought_clip, user_clip] {
+            let mut copy = FbxExportCopy {
+                fbx_model: None,
+                skeleton: scene
+                    .assets
+                    .get_skeleton_by_skeleton_id(model.skeleton_id)
+                    .cloned()
+                    .expect("the model has a skeleton"),
+                bone_clip: scene.world.resource::<ClipLibrary>().get(clip_id).cloned(),
+            };
+            scale_fbx_export_copy(&mut copy, 0.5);
+        }
 
-        assert_eq!(exported_key(user_clip), LENGTH_BEFORE * 0.5);
+        assert_eq!(scene.lengths_of(&model), lengths_before);
         assert_eq!(scene.clip_key(user_clip), LENGTH_BEFORE);
-        assert_eq!(exported_key(baked.brought_clip), LENGTH_BEFORE);
     }
 
     #[test]

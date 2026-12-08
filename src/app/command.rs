@@ -293,9 +293,7 @@ unsafe fn apply_output_command(app: &mut App, command: OutputCommand) {
 
         OutputCommand::ExportClipFbx { source_id, path } => {
             if can_export_clip_with_edited_model(app, source_id) {
-                if let Some(baked_factor) = bake_entity_scale_for_export(app) {
-                    export_actions::export_clip_fbx(app, source_id, &path, baked_factor)
-                }
+                export_actions::export_clip_fbx(app, source_id, &path)
             }
         }
 
@@ -312,11 +310,7 @@ unsafe fn apply_output_command(app: &mut App, command: OutputCommand) {
         }
 
         OutputCommand::ExportModelGltf { path } => export_actions::export_model_gltf(app, &path),
-        OutputCommand::ExportModelFbx { path } => {
-            if bake_entity_scale_for_export(app).is_some() {
-                export_actions::export_model_fbx(app, &path)
-            }
-        }
+        OutputCommand::ExportModelFbx { path } => export_actions::export_model_fbx(app, &path),
 
         OutputCommand::GenerateChainBones { request } => {
             if let Err(e) = generate_and_apply_chain_bones(
@@ -348,27 +342,6 @@ fn can_export_clip_with_edited_model(app: &App, source_id: u64) -> bool {
     }
 
     is_exportable
-}
-
-/// An FBX carries no entity transform, so the edited model's entity scale is baked first; None stops the export.
-unsafe fn bake_entity_scale_for_export(app: &mut App) -> Option<f32> {
-    let edit = match crate::ecs::systems::pending_export_scale(&app.data.ecs_world) {
-        Ok(Some(edit)) => edit,
-        Ok(None) => return Some(export_actions::UNBAKED_EXPORT_FACTOR),
-        Err(e) => {
-            msg_error!("FBX export failed: {}", e);
-            return None;
-        }
-    };
-
-    let baked_factor = edit.factor;
-    match apply_model_scale_command(app, edit, ScaleHistory::Record) {
-        Ok(()) => Some(baked_factor),
-        Err(e) => {
-            msg_error!("FBX export failed: could not bake entity scale: {:?}", e);
-            None
-        }
-    }
 }
 
 unsafe fn apply_model_scale_command(

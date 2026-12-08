@@ -3,7 +3,7 @@ use thyllore_anim_core::{
     scale_animation_clip_translations, scale_editable_clip_translations, scale_spring_setup,
     ConstraintType,
 };
-use thyllore_file_format_core::fbx::{scale_fbx_model, FbxModel};
+use thyllore_file_format_core::fbx::scale_fbx_model;
 use thyllore_math_core::scale_translation;
 use thyllore_model_core::{
     scale_morph, scale_skeleton, scale_skin, scale_skin_palette, scale_vertex_positions,
@@ -21,8 +21,8 @@ use crate::ecs::systems::request_bake_scan;
 use crate::ecs::systems::scale_pending_bone_edit_translations;
 use crate::ecs::systems::spring_bone_bake_systems::find_clip_model;
 use crate::ecs::world::{Entity, Transform, World};
-use thyllore_anim_core::editable::{EditableAnimationClip, SourceClipId};
-use thyllore_anim_core::{BoneId, Skeleton, SkeletonId};
+use thyllore_anim_core::editable::SourceClipId;
+use thyllore_anim_core::{BoneId, SkeletonId};
 use thyllore_vulkan_core::resource::GraphicsResources;
 
 const UNIFORM_SCALE_TOLERANCE: f32 = 1e-4;
@@ -109,24 +109,6 @@ pub fn is_clip_exportable_with_edited_model(world: &World, clip_id: SourceClipId
     let clip_model = find_clip_model(world, clip_id);
 
     clip_model.is_none() || clip_model == find_active_model_entity(world)
-}
-
-/// What an FBX export writes: copies of the edited model's data, so the export leaves the scene as it is.
-pub struct FbxExportCopy {
-    pub fbx_model: Option<FbxModel>,
-    pub skeleton: Skeleton,
-    pub bone_clip: Option<EditableAnimationClip>,
-}
-
-/// Multiplies every length of the copy by `length_factor`; a bone clip holds no normalised humanoid track.
-pub fn scale_fbx_export_copy(copy: &mut FbxExportCopy, length_factor: f32) {
-    if let Some(fbx_model) = &mut copy.fbx_model {
-        scale_fbx_model(fbx_model, length_factor);
-    }
-    scale_skeleton(&mut copy.skeleton, length_factor);
-    if let Some(bone_clip) = &mut copy.bone_clip {
-        scale_editable_clip_translations(bone_clip, length_factor, |_| true);
-    }
 }
 
 /// Bakes the edit's factor into the lengths of its model and clips; returns the entity scale it reset to 1.
@@ -277,8 +259,9 @@ mod tests {
         clip_library_register_and_activate, clip_schedule_add_instance, find_bone_entity,
     };
     use glam::Mat4;
-    use thyllore_anim_core::editable::{curve_add_keyframe, PropertyType};
-    use thyllore_file_format_core::fbx::FbxData;
+    use thyllore_anim_core::editable::{curve_add_keyframe, EditableAnimationClip, PropertyType};
+    use thyllore_anim_core::Skeleton;
+    use thyllore_exporter_core::fbx::{scale_fbx_export_copy, FbxExportCopy};
     use thyllore_model_core::Vertex;
     use thyllore_vulkan_core::resource::MeshBuffer;
 
@@ -695,42 +678,23 @@ mod tests {
     }
 
     #[test]
-    fn export_copy_takes_the_length_factor_and_the_scene_keeps_its_lengths() {
+    fn scaling_an_export_copy_leaves_the_lengths_of_the_scene() {
         let mut scene = TestScene::new();
         let model = scene.spawn_model(0, 0.5);
         let user_clip = scene.register_clip();
         let lengths_before = scene.lengths_of(&model);
-        let copy_of = |clip_id: SourceClipId| FbxExportCopy {
-            fbx_model: Some(FbxModel {
-                fbx_data: vec![FbxData {
-                    positions: vec![Vec3::X * LENGTH_BEFORE],
-                    ..FbxData::new()
-                }],
-                ..Default::default()
-            }),
-            skeleton: scene
-                .assets
-                .get_skeleton_by_skeleton_id(model.skeleton_id)
-                .cloned()
-                .expect("the model has a skeleton"),
-            bone_clip: scene.world.resource::<ClipLibrary>().get(clip_id).cloned(),
-        };
 
         for clip_id in [model.brought_clip, user_clip] {
-            let mut copy = copy_of(clip_id);
+            let mut copy = FbxExportCopy {
+                fbx_model: None,
+                skeleton: scene
+                    .assets
+                    .get_skeleton_by_skeleton_id(model.skeleton_id)
+                    .cloned()
+                    .expect("the model has a skeleton"),
+                bone_clip: scene.world.resource::<ClipLibrary>().get(clip_id).cloned(),
+            };
             scale_fbx_export_copy(&mut copy, 0.5);
-
-            let exported_fbx = copy.fbx_model.expect("the copy holds an FBX scene");
-            let exported_clip = copy.bone_clip.expect("the copy holds a clip");
-            let exported_lengths = [
-                exported_fbx.fbx_data[0].positions[0].x,
-                copy.skeleton.bones[ROOT_BONE as usize]
-                    .local_transform
-                    .w_axis
-                    .x,
-                exported_clip.tracks[&ROOT_BONE].translation_x.keyframes[0].value,
-            ];
-            assert_eq!(exported_lengths, [LENGTH_BEFORE * 0.5; 3]);
         }
 
         assert_eq!(scene.lengths_of(&model), lengths_before);

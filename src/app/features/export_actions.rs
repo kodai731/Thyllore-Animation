@@ -10,10 +10,11 @@ use crate::ecs::systems::model_load_systems::{
 };
 use crate::ecs::systems::{
     bake_to_bone_clip, exported_length_factor, find_active_model_rig, find_active_skeleton,
-    scale_fbx_export_copy, vrm_humanoid_bones, FbxExportCopy,
+    vrm_humanoid_bones,
 };
 use thyllore_anim_core::editable::EditableAnimationClip;
 use thyllore_anim_core::Skeleton;
+use thyllore_exporter_core::fbx::{scale_fbx_export_copy, write_fbx_export_copy, FbxExportCopy};
 
 pub(crate) fn export_clip_fbx(app: &App, source_id: u64, path: &Path) {
     let Some((bone_clip, skeleton)) = clip_with_skeleton(app, source_id) else {
@@ -46,23 +47,7 @@ fn write_edited_model_fbx(
     };
     scale_fbx_export_copy(&mut copy, length_factor);
 
-    match (&copy.fbx_model, &copy.bone_clip) {
-        (Some(fbx_model), bone_clip) => thyllore_exporter_core::fbx::export_full_fbx(
-            fbx_model,
-            bone_clip.as_ref(),
-            &copy.skeleton,
-            path,
-        ),
-        (None, Some(bone_clip)) => thyllore_exporter_core::fbx::export_animation_fbx(
-            bone_clip,
-            &copy.skeleton,
-            path,
-            false,
-            thyllore_file_format_core::fbx::FbxAxesInfo::default(),
-            24.0,
-        ),
-        (None, None) => anyhow::bail!("the loaded model did not come from an FBX file"),
-    }
+    write_fbx_export_copy(&copy, path)
 }
 
 fn copy_humanoid_sidecar(app: &App, output_path: &Path) {

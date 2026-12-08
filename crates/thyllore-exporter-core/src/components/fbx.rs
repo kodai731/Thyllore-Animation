@@ -1,3 +1,7 @@
+use thyllore_anim_core::editable::EditableAnimationClip;
+use thyllore_anim_core::Skeleton;
+use thyllore_file_format_core::fbx::FbxModel;
+
 use crate::fbx_animation::FbxExportData;
 
 pub(crate) struct FbxGeometryExport {
@@ -73,4 +77,11 @@ pub(crate) struct FullFbxExportData {
     pub skins: Vec<FbxSkinExport>,
     pub blend_shapes: Vec<FbxBlendShapeExport>,
     pub unit_scale: f32,
+}
+
+/// What an FBX export writes: copies of a model's data, so the export leaves its source as it is.
+pub struct FbxExportCopy {
+    pub fbx_model: Option<FbxModel>,
+    pub skeleton: Skeleton,
+    pub bone_clip: Option<EditableAnimationClip>,
 }

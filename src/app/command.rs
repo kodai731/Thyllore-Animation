@@ -1,7 +1,7 @@
 use crate::app::{features::export_actions, App};
 use crate::ecs::resource::{
-    AssetEditCommand, ClipLibrary, CommandQueue, EntityRemovalCommand, OutputCommand, ScaleHistory,
-    SceneLoadCommand,
+    AssetEditCommand, ClipLibrary, CommandQueue, EntityRemovalCommand, ModelScaleEdit,
+    OutputCommand, ScaleHistory, SceneLoadCommand,
 };
 use crate::ecs::systems::generate_and_apply_chain_bones;
 #[cfg(feature = "auto-rig")]
@@ -201,8 +201,8 @@ unsafe fn apply_asset_edit_command(app: &mut App, command: AssetEditCommand) {
                 &bones_in_snapshot,
             );
         }
-        AssetEditCommand::ApplyModelScale { factor, history } => {
-            if let Err(e) = apply_model_scale_command(app, factor, history) {
+        AssetEditCommand::ApplyModelScale { edit, history } => {
+            if let Err(e) = apply_model_scale_command(app, edit, history) {
                 msg_error!("Failed to apply model scale: {:?}", e);
             }
         }
@@ -292,22 +292,28 @@ unsafe fn apply_output_command(app: &mut App, command: OutputCommand) {
         }
 
         OutputCommand::ExportClipFbx { source_id, path } => {
-            if bake_entity_scale_for_export(app) {
-                export_actions::export_clip_fbx(app, source_id, &path)
+            if can_export_clip_with_edited_model(app, source_id) {
+                if let Some(baked_factor) = bake_entity_scale_for_export(app) {
+                    export_actions::export_clip_fbx(app, source_id, &path, baked_factor)
+                }
             }
         }
 
         OutputCommand::ExportClipGltf { source_id, path } => {
-            export_actions::export_clip_gltf(app, source_id, &path)
+            if can_export_clip_with_edited_model(app, source_id) {
+                export_actions::export_clip_gltf(app, source_id, &path)
+            }
         }
 
         OutputCommand::ExportClipGltfAnimationOnly { source_id, path } => {
-            export_actions::export_clip_gltf_animation_only(app, source_id, &path)
+            if can_export_clip_with_edited_model(app, source_id) {
+                export_actions::export_clip_gltf_animation_only(app, source_id, &path)
+            }
         }
 
         OutputCommand::ExportModelGltf { path } => export_actions::export_model_gltf(app, &path),
         OutputCommand::ExportModelFbx { path } => {
-            if bake_entity_scale_for_export(app) {
+            if bake_entity_scale_for_export(app).is_some() {
                 export_actions::export_model_fbx(app, &path)
             }
         }
@@ -331,30 +337,43 @@ unsafe fn apply_output_command(app: &mut App, command: OutputCommand) {
     }
 }
 
-/// An FBX carries no entity transform, so a scaled model root is baked into the assets before it is written.
-unsafe fn bake_entity_scale_for_export(app: &mut App) -> bool {
-    let pending = match crate::ecs::systems::pending_entity_scale(&app.data.ecs_world) {
-        Ok(pending) => pending,
+fn can_export_clip_with_edited_model(app: &App, source_id: u64) -> bool {
+    let is_exportable =
+        crate::ecs::systems::is_clip_exportable_with_edited_model(&app.data.ecs_world, source_id);
+    if !is_exportable {
+        msg_error!(
+            "Clip export failed: clip {} belongs to another model; select the model whose clip to export",
+            source_id
+        );
+    }
+
+    is_exportable
+}
+
+/// An FBX carries no entity transform, so the edited model's entity scale is baked first; None stops the export.
+unsafe fn bake_entity_scale_for_export(app: &mut App) -> Option<f32> {
+    let edit = match crate::ecs::systems::pending_export_scale(&app.data.ecs_world) {
+        Ok(Some(edit)) => edit,
+        Ok(None) => return Some(export_actions::UNBAKED_EXPORT_FACTOR),
         Err(e) => {
             msg_error!("FBX export failed: {}", e);
-            return false;
+            return None;
         }
     };
-    let Some(factor) = pending else {
-        return true;
-    };
-    match apply_model_scale_command(app, factor, ScaleHistory::Record) {
-        Ok(()) => true,
+
+    let baked_factor = edit.factor;
+    match apply_model_scale_command(app, edit, ScaleHistory::Record) {
+        Ok(()) => Some(baked_factor),
         Err(e) => {
             msg_error!("FBX export failed: could not bake entity scale: {:?}", e);
-            false
+            None
         }
     }
 }
 
 unsafe fn apply_model_scale_command(
     app: &mut App,
-    factor: f32,
+    edit: ModelScaleEdit,
     history: ScaleHistory,
 ) -> anyhow::Result<()> {
     app.rrdevice.wait_idle()?;
@@ -363,14 +382,19 @@ unsafe fn apply_model_scale_command(
         .pool
         .clone();
 
-    let previous_root_scales = crate::ecs::systems::apply_model_scale(
+    let entity_scale_before = crate::ecs::systems::apply_model_scale(
         &mut app.data.ecs_world,
         &mut app.data.ecs_assets,
         &mut app.data.graphics_resources,
-        factor,
+        &edit,
     )?;
 
-    for mesh_index in 0..app.data.graphics_resources.mesh_count() {
+    let scaled_mesh_indices = crate::ecs::systems::model_load_systems::model_mesh_indices(
+        &app.data.ecs_world,
+        &app.data.ecs_assets,
+        edit.model,
+    );
+    for mesh_index in scaled_mesh_indices {
         app.data.graphics_resources.upload_mesh_vertices(
             &app.instance,
             &app.rrdevice,
@@ -381,18 +405,20 @@ unsafe fn apply_model_scale_command(
     let (mut gpu, world, assets) = app.data.scene_parts(&app.instance, &app.rrdevice, &pool);
     crate::ecs::systems::rebuild_scene_acceleration(&mut gpu, world, assets)?;
 
+    msg_info!("Applied model scale {}", edit.factor);
     match history {
         ScaleHistory::Record => app
             .data
             .ecs_world
             .resource_mut::<crate::ecs::resource::EditHistory>()
-            .push_model_scale(factor, previous_root_scales, "Apply model scale"),
+            .push_model_scale(edit, entity_scale_before, "Apply model scale"),
         ScaleHistory::Replay => {}
-        ScaleHistory::Revert { root_scales } => {
-            crate::ecs::systems::set_model_root_scales(&mut app.data.ecs_world, root_scales)
-        }
+        ScaleHistory::Revert { entity_scale } => crate::ecs::systems::set_model_entity_scale(
+            &mut app.data.ecs_world,
+            edit.model,
+            entity_scale,
+        ),
     }
-    msg_info!("Applied model scale {}", factor);
     Ok(())
 }
 

@@ -347,7 +347,11 @@ fn scaling_the_model_rebuilds_the_rig_context_before_the_next_frame() {
     let mut graphics = GraphicsResources::default();
     let height_before = rig_hips_height(&world);
 
-    crate::ecs::systems::apply_model_scale(&mut world, &mut assets, &mut graphics, 0.01).unwrap();
+    let model = crate::ecs::systems::model_load_systems::find_active_model_entity(&world)
+        .expect("the fixture holds a model");
+    let edit = crate::ecs::systems::model_scale_edit(&world, model, 0.01);
+
+    crate::ecs::systems::apply_model_scale(&mut world, &mut assets, &mut graphics, &edit).unwrap();
 
     let height_after = rig_hips_height(&world);
     assert!(

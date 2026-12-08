@@ -11,15 +11,17 @@ use thyllore_model_core::{
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::{ConstraintSet, ImportedFbx, ImportedModel, SpringBoneSetup};
-use crate::ecs::resource::ClipLibrary;
-use crate::ecs::systems::find_clip_scheduler;
+use crate::ecs::resource::{ClipLibrary, ModelScaleEdit};
 use crate::ecs::systems::humanoid_rig_systems::find_model_rig;
-use crate::ecs::systems::model_load_systems::find_active_model_entity;
+use crate::ecs::systems::model_load_systems::{
+    find_active_model_entity, loaded_model_entities, model_mesh_indices,
+};
 use crate::ecs::systems::refresh_after_skeleton_edit;
 use crate::ecs::systems::request_bake_scan;
 use crate::ecs::systems::scale_pending_bone_edit_translations;
-use crate::ecs::world::{Entity, MeshRef, Parent, Transform, World};
-use thyllore_anim_core::editable::SourceClipId;
+use crate::ecs::systems::spring_bone_bake_systems::find_clip_model;
+use crate::ecs::world::{Entity, Transform, World};
+use thyllore_anim_core::editable::{EditableAnimationClip, SourceClipId};
 use thyllore_anim_core::{BoneId, SkeletonId};
 use thyllore_vulkan_core::resource::GraphicsResources;
 
@@ -47,184 +49,463 @@ pub fn validate_scale_factor(factor: f32) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Bake `factor` into every length of the loaded model and reset the model roots' entity scale to 1;
-/// returns the root scales as they were before the reset.
-pub fn apply_model_scale(
-    world: &mut World,
-    assets: &mut AssetStorage,
-    graphics: &mut GraphicsResources,
-    factor: f32,
-) -> anyhow::Result<Vec<(Entity, Vec3)>> {
-    validate_scale_factor(factor)?;
-    if assets.meshes.is_empty() && assets.skeletons.is_empty() {
-        anyhow::bail!("no model is loaded");
-    }
-
-    scale_assets(assets, factor);
-    scale_graphics_meshes(graphics, factor);
-    scale_world_data(world, factor);
-    let previous_root_scales = model_root_scales(world);
-    set_model_root_scales(
-        world,
-        previous_root_scales
-            .iter()
-            .map(|(root, _)| (*root, Vec3::new(1.0, 1.0, 1.0))),
-    );
-
-    request_bake_scan(world);
-    let mut scaled_skeleton_ids: Vec<SkeletonId> = assets
-        .skeletons
-        .values()
-        .map(|skeleton_asset| skeleton_asset.skeleton_id)
+/// The clips a model's file brought and the one its spring bake wrote; a user clip keeps its own lengths.
+pub fn collect_model_clip_ids(world: &World, model: Entity) -> Vec<SourceClipId> {
+    let mut clip_ids: Vec<SourceClipId> = all_clip_ids(world)
+        .into_iter()
+        .filter(|clip_id| find_clip_model(world, *clip_id) == Some(model))
         .collect();
-    scaled_skeleton_ids.sort_unstable();
-    for skeleton_id in scaled_skeleton_ids {
-        refresh_after_skeleton_edit(world, assets, graphics, skeleton_id);
-    }
-    Ok(previous_root_scales)
+    clip_ids.sort_unstable();
+    clip_ids
 }
 
-fn scale_assets(assets: &mut AssetStorage, factor: f32) {
-    for skeleton_asset in assets.skeletons.values_mut() {
-        scale_skeleton(&mut skeleton_asset.skeleton, factor);
-    }
-    for clip_asset in assets.animation_clips.values_mut() {
-        scale_animation_clip_translations(&mut clip_asset.clip, factor);
-    }
-}
-
-fn scale_graphics_meshes(graphics: &mut GraphicsResources, factor: f32) {
-    for mesh in &mut graphics.meshes {
-        scale_vertex_positions(&mut mesh.vertex_data.vertices, factor);
-        scale_vertex_positions(&mut mesh.base_vertices, factor);
-        if let Some(skin) = mesh.edit_skin_data() {
-            scale_skin(skin, factor);
-        }
-        scale_skin_palette(mesh.edit_skin_palette(), factor);
-        scale_morph(&mut mesh.morph, factor);
-    }
-}
-
-fn scale_world_data(world: &mut World, factor: f32) {
-    for (_, imported_fbx) in world.iter_components_mut::<ImportedFbx>() {
-        scale_fbx_model(&mut imported_fbx.fbx_model, factor);
-    }
-    for (_, imported) in world.iter_components_mut::<ImportedModel>() {
-        for node in &mut imported.nodes {
-            node.local_transform = scale_translation(&node.local_transform, factor);
-        }
-    }
-    scale_library_clips(world, factor);
-
-    for (_, setup) in world.iter_components_mut::<SpringBoneSetup>() {
-        scale_spring_setup(setup, factor);
-    }
-    for (_, constraint_set) in world.iter_components_mut::<ConstraintSet>() {
-        for entry in &mut constraint_set.constraints {
-            if let ConstraintType::Position(position) = &mut entry.constraint {
-                position.offset *= factor;
-            }
-        }
-    }
-
-    scale_pending_bone_edit_translations(world, factor);
-}
-
-/// Humanoid tracks hold normalised values that do not depend on the model's size; every other bone is model space.
-fn scale_library_clips(world: &World, factor: f32) {
-    let Some(mut clip_library) = world.get_resource_mut::<ClipLibrary>() else {
-        return;
-    };
-
-    let clip_ids: Vec<SourceClipId> = clip_library.all_clip_ids().copied().collect();
-    for clip_id in clip_ids {
-        let humanoid_bones = find_humanoid_bones_of_clip(world, &clip_library, clip_id);
-        let Some(source) = clip_library.source_clips.get_mut(&clip_id) else {
-            continue;
-        };
-
-        scale_editable_clip_translations(&mut source.editable_clip, factor, |bone| {
-            !humanoid_bones.contains(&bone)
-        });
-    }
-}
-
-/// A clip's bone ids are those of the model that brought it, otherwise of the model that plays it.
-fn find_humanoid_bones_of_clip(
-    world: &World,
-    clip_library: &ClipLibrary,
-    clip_id: SourceClipId,
-) -> Vec<BoneId> {
-    let clip_model = clip_library
-        .model_clip_owner(clip_id)
-        .or_else(|| find_clip_scheduler(world, clip_id))
-        .or_else(|| find_active_model_entity(world));
-
-    clip_model
-        .and_then(|model_entity| find_model_rig(world, model_entity))
-        .map(|rig| rig.mapping.by_role.values().map(|&b| b as BoneId).collect())
+fn all_clip_ids(world: &World) -> Vec<SourceClipId> {
+    world
+        .get_resource::<ClipLibrary>()
+        .map(|clip_library| clip_library.all_clip_ids().copied().collect())
         .unwrap_or_default()
 }
 
-/// Entities whose `Transform` scales the loaded meshes: the parents of the mesh entities.
-pub fn model_root_entities(world: &World) -> Vec<Entity> {
-    let mut roots: Vec<Entity> = world
-        .iter_components::<MeshRef>()
-        .filter_map(|(entity, _)| world.get_component::<Parent>(entity).map(|parent| parent.0))
-        .collect();
-    roots.sort_unstable();
-    roots.dedup();
-    roots
+pub fn model_scale_edit(world: &World, model: Entity, factor: f32) -> ModelScaleEdit {
+    ModelScaleEdit {
+        model,
+        factor,
+        clips: collect_model_clip_ids(world, model),
+    }
 }
 
-/// The entity scale an export has to bake first, or None when the model is already at scale 1.
-/// Baking scales every loaded asset by one factor, so model roots of different scales are an error.
-pub fn pending_entity_scale(world: &World) -> anyhow::Result<Option<f32>> {
-    let mut shared: Option<f32> = None;
-    for root in model_root_entities(world) {
-        let Some(scale) = world
-            .get_component::<Transform>(root)
-            .map(|transform| transform.scale)
-        else {
-            continue;
-        };
-        let factor = uniform_scale_factor(scale)?;
-        match shared {
-            None => shared = Some(factor),
-            Some(first) if is_same_scale(first, factor) => {}
-            Some(first) => anyhow::bail!(
-                "model roots have different scales ({first} and {factor}); set them to one scale before baking"
-            ),
-        }
-    }
-    Ok(shared.filter(|factor| !is_same_scale(*factor, 1.0)))
+/// The entity scale an export of `model` has to bake first, or None when the model is already at scale 1.
+pub fn pending_entity_scale(world: &World, model: Entity) -> anyhow::Result<Option<f32>> {
+    let Some(entity_scale) = world
+        .get_component::<Transform>(model)
+        .map(|transform| transform.scale)
+    else {
+        return Ok(None);
+    };
+
+    let factor = uniform_scale_factor(entity_scale)?;
+    Ok(Some(factor).filter(|factor| !is_same_scale(*factor, 1.0)))
 }
 
 fn is_same_scale(a: f32, b: f32) -> bool {
     (a - b).abs() <= UNIFORM_SCALE_TOLERANCE * a.abs().max(b.abs()).max(1.0)
 }
 
-fn model_root_scales(world: &World) -> Vec<(Entity, Vec3)> {
-    model_root_entities(world)
-        .into_iter()
-        .filter_map(|root| {
-            let scale = world.get_component::<Transform>(root)?.scale;
-            Some((root, scale))
-        })
-        .collect()
+/// The bake an FBX export of the edited model needs first.
+pub fn pending_export_scale(world: &World) -> anyhow::Result<Option<ModelScaleEdit>> {
+    let Some(model) = find_active_model_entity(world) else {
+        anyhow::bail!("select the model to export");
+    };
+
+    Ok(pending_entity_scale(world, model)?.map(|factor| model_scale_edit(world, model, factor)))
 }
 
-pub fn set_model_root_scales(world: &mut World, scales: impl IntoIterator<Item = (Entity, Vec3)>) {
-    for (root, scale) in scales {
-        if let Some(transform) = world.get_component_mut::<Transform>(root) {
-            transform.scale = scale;
+/// A clip of another model holds that model's bones and lengths, so the edited model never exports it.
+pub fn is_clip_exportable_with_edited_model(world: &World, clip_id: SourceClipId) -> bool {
+    let clip_model = find_clip_model(world, clip_id);
+
+    clip_model.is_none() || clip_model == find_active_model_entity(world)
+}
+
+/// The copy of a clip an export writes once `baked_factor` is in the edited model: a user clip takes it here.
+pub fn copy_clip_in_exported_lengths(
+    world: &World,
+    clip_id: SourceClipId,
+    baked_factor: f32,
+) -> Option<EditableAnimationClip> {
+    let mut clip = world.get_resource::<ClipLibrary>()?.get(clip_id).cloned()?;
+    if find_clip_model(world, clip_id).is_some() {
+        return Some(clip);
+    }
+
+    let humanoid_bones = find_active_model_entity(world)
+        .map(|model| humanoid_bones_of(world, model))
+        .unwrap_or_default();
+    scale_editable_clip_translations(&mut clip, baked_factor, |bone| {
+        !humanoid_bones.contains(&bone)
+    });
+    Some(clip)
+}
+
+/// Bakes the edit's factor into the lengths of its model and clips; returns the entity scale it reset to 1.
+pub fn apply_model_scale(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    graphics: &mut GraphicsResources,
+    edit: &ModelScaleEdit,
+) -> anyhow::Result<Vec3> {
+    validate_scale_factor(edit.factor)?;
+    if !loaded_model_entities(world).contains(&edit.model) {
+        anyhow::bail!("model entity {} is not loaded", edit.model);
+    }
+    let skeleton_ids = model_skeleton_ids(world, edit.model);
+
+    scale_skeletons(assets, &skeleton_ids, edit.factor);
+    scale_model_meshes(world, assets, graphics, edit);
+    scale_model_components(world, edit);
+    scale_clips(world, assets, edit);
+    scale_pending_bone_edit_translations(world, &skeleton_ids, edit.factor);
+    let entity_scale_before = replace_model_entity_scale(world, edit.model, Vec3::ONE);
+
+    request_bake_scan(world);
+    for skeleton_id in skeleton_ids {
+        refresh_after_skeleton_edit(world, assets, graphics, skeleton_id);
+    }
+    Ok(entity_scale_before)
+}
+
+fn model_skeleton_ids(world: &World, model: Entity) -> Vec<SkeletonId> {
+    let mut skeleton_ids = world
+        .get_component::<ImportedModel>(model)
+        .map(|imported| imported.skeleton_ids.clone())
+        .unwrap_or_default();
+    skeleton_ids.sort_unstable();
+    skeleton_ids
+}
+
+fn scale_skeletons(assets: &mut AssetStorage, skeleton_ids: &[SkeletonId], factor: f32) {
+    let model_skeletons = assets
+        .skeletons
+        .values_mut()
+        .filter(|skeleton_asset| skeleton_ids.contains(&skeleton_asset.skeleton_id));
+
+    for skeleton_asset in model_skeletons {
+        scale_skeleton(&mut skeleton_asset.skeleton, factor);
+    }
+}
+
+fn scale_model_meshes(
+    world: &World,
+    assets: &AssetStorage,
+    graphics: &mut GraphicsResources,
+    edit: &ModelScaleEdit,
+) {
+    for mesh_index in model_mesh_indices(world, assets, edit.model) {
+        let Some(mesh) = graphics.meshes.get_mut(mesh_index) else {
+            continue;
+        };
+
+        scale_vertex_positions(&mut mesh.vertex_data.vertices, edit.factor);
+        scale_vertex_positions(&mut mesh.base_vertices, edit.factor);
+        if let Some(skin) = mesh.edit_skin_data() {
+            scale_skin(skin, edit.factor);
+        }
+        scale_skin_palette(mesh.edit_skin_palette(), edit.factor);
+        scale_morph(&mut mesh.morph, edit.factor);
+    }
+}
+
+fn scale_model_components(world: &mut World, edit: &ModelScaleEdit) {
+    if let Some(imported_fbx) = world.get_component_mut::<ImportedFbx>(edit.model) {
+        scale_fbx_model(&mut imported_fbx.fbx_model, edit.factor);
+    }
+    if let Some(imported) = world.get_component_mut::<ImportedModel>(edit.model) {
+        for node in &mut imported.nodes {
+            node.local_transform = scale_translation(&node.local_transform, edit.factor);
         }
     }
+    if let Some(setup) = world.get_component_mut::<SpringBoneSetup>(edit.model) {
+        scale_spring_setup(setup, edit.factor);
+    }
+    if let Some(constraint_set) = world.get_component_mut::<ConstraintSet>(edit.model) {
+        scale_position_constraint_offsets(constraint_set, edit.factor);
+    }
+}
+
+fn scale_position_constraint_offsets(constraint_set: &mut ConstraintSet, factor: f32) {
+    for entry in &mut constraint_set.constraints {
+        if let ConstraintType::Position(position) = &mut entry.constraint {
+            position.offset *= factor;
+        }
+    }
+}
+
+/// Humanoid tracks hold normalised values that do not depend on the model's size; every other bone is model space.
+fn scale_clips(world: &World, assets: &mut AssetStorage, edit: &ModelScaleEdit) {
+    let Some(mut clip_library) = world.get_resource_mut::<ClipLibrary>() else {
+        return;
+    };
+    let humanoid_bones = humanoid_bones_of(world, edit.model);
+
+    for clip_id in &edit.clips {
+        let playable_clip = clip_library
+            .get_asset_id_for_source(*clip_id)
+            .and_then(|asset_id| assets.animation_clips.get_mut(&asset_id));
+        if let Some(clip_asset) = playable_clip {
+            scale_animation_clip_translations(&mut clip_asset.clip, edit.factor);
+        }
+
+        if let Some(source) = clip_library.source_clips.get_mut(clip_id) {
+            scale_editable_clip_translations(&mut source.editable_clip, edit.factor, |bone| {
+                !humanoid_bones.contains(&bone)
+            });
+        }
+    }
+}
+
+fn humanoid_bones_of(world: &World, model: Entity) -> Vec<BoneId> {
+    find_model_rig(world, model)
+        .map(|rig| rig.mapping.by_role.values().map(|&b| b as BoneId).collect())
+        .unwrap_or_default()
+}
+
+pub fn set_model_entity_scale(world: &mut World, model: Entity, entity_scale: Vec3) {
+    replace_model_entity_scale(world, model, entity_scale);
+}
+
+fn replace_model_entity_scale(world: &mut World, model: Entity, entity_scale: Vec3) -> Vec3 {
+    world
+        .get_component_mut::<Transform>(model)
+        .map_or(Vec3::ONE, |transform| {
+            std::mem::replace(&mut transform.scale, entity_scale)
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::asset::{MeshAsset, SkeletonAsset};
+    use crate::ecs::component::{
+        ClipSchedule, PendingTransformEdit, SpringBake, SpringBakeEdit, SpringBakeSource,
+    };
+    use crate::ecs::resource::HierarchyState;
+    use crate::ecs::systems::bone_entity_systems::spawn_skeleton_bones_for_test;
+    use crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test;
+    use crate::ecs::systems::{
+        clip_library_register_and_activate, clip_schedule_add_instance, find_bone_entity,
+    };
+    use glam::Mat4;
+    use thyllore_anim_core::editable::{curve_add_keyframe, PropertyType};
+    use thyllore_model_core::{Skeleton, Vertex};
+    use thyllore_vulkan_core::resource::MeshBuffer;
+
+    const ROOT_BONE: BoneId = 0;
+    const LENGTH_BEFORE: f32 = 2.0;
+
+    struct TestModel {
+        entity: Entity,
+        skeleton_id: SkeletonId,
+        mesh_index: usize,
+        brought_clip: SourceClipId,
+    }
+
+    struct TestScene {
+        world: World,
+        assets: AssetStorage,
+        graphics: GraphicsResources,
+    }
+
+    impl TestScene {
+        fn new() -> Self {
+            let mut world = World::new();
+            world.insert_resource(ClipLibrary::new());
+            world.insert_resource(HierarchyState::default());
+
+            Self {
+                world,
+                assets: AssetStorage::new(),
+                graphics: GraphicsResources::default(),
+            }
+        }
+
+        fn spawn_model(&mut self, skeleton_id: SkeletonId, entity_scale: f32) -> TestModel {
+            let entity = spawn_loaded_model_for_test(&mut self.world, "model.fbx");
+            self.world.insert_component(
+                entity,
+                Transform {
+                    scale: Vec3::splat(entity_scale),
+                    ..Default::default()
+                },
+            );
+
+            self.add_skeleton(entity, skeleton_id);
+            let mesh_index = self.add_mesh(entity);
+            let brought_clip = self.register_clip();
+            self.world
+                .resource_mut::<ClipLibrary>()
+                .adopt_clip_of_model(brought_clip, entity);
+
+            TestModel {
+                entity,
+                skeleton_id,
+                mesh_index,
+                brought_clip,
+            }
+        }
+
+        fn add_skeleton(&mut self, model: Entity, skeleton_id: SkeletonId) {
+            let mut skeleton = Skeleton::new("skeleton");
+            skeleton.id = skeleton_id;
+            let root_bone = skeleton.add_bone("root", None);
+            skeleton
+                .get_bone_mut(root_bone)
+                .expect("the bone was just added")
+                .local_transform = Mat4::from_translation(Vec3::X * LENGTH_BEFORE);
+            self.assets.add_skeleton(SkeletonAsset {
+                id: 0,
+                skeleton_id,
+                skeleton,
+            });
+
+            self.world.insert_component(
+                model,
+                ImportedModel {
+                    skeleton_ids: vec![skeleton_id],
+                    ..Default::default()
+                },
+            );
+            spawn_skeleton_bones_for_test(&mut self.world, &self.assets, model, &[skeleton_id]);
+            let bone_entity = find_bone_entity(&self.world, skeleton_id, ROOT_BONE)
+                .expect("the bone entity was spawned");
+            self.world.insert_component(
+                bone_entity,
+                PendingTransformEdit(Transform {
+                    translation: Vec3::X * LENGTH_BEFORE,
+                    ..Default::default()
+                }),
+            );
+        }
+
+        fn add_mesh(&mut self, model: Entity) -> usize {
+            let mut mesh = MeshBuffer::default();
+            mesh.vertex_data.vertices = vec![Vertex {
+                pos: Vec3::X * LENGTH_BEFORE,
+                ..Default::default()
+            }];
+            let mesh_index = self.graphics.meshes.len();
+            self.graphics.meshes.push(mesh);
+
+            let mesh_asset_id = self.assets.add_mesh(MeshAsset {
+                graphics_mesh_index: mesh_index,
+                ..Default::default()
+            });
+            self.world
+                .entity()
+                .with_name("mesh")
+                .with_parent(model)
+                .with_mesh(mesh_asset_id, 0)
+                .build();
+            mesh_index
+        }
+
+        fn register_clip(&mut self) -> SourceClipId {
+            let mut clip = EditableAnimationClip::new(0, "clip".to_string());
+            let track = clip.add_track(ROOT_BONE, "root".to_string());
+            curve_add_keyframe(
+                track.get_curve_mut(PropertyType::TranslationX),
+                0.0,
+                LENGTH_BEFORE,
+            );
+
+            clip_library_register_and_activate(
+                &mut self.world.resource_mut::<ClipLibrary>(),
+                &mut self.assets,
+                clip,
+            )
+        }
+
+        fn schedule_clips(&mut self, model: Entity, clip_ids: &[SourceClipId]) {
+            let mut schedule = ClipSchedule::new();
+            for clip_id in clip_ids {
+                clip_schedule_add_instance(&mut schedule, *clip_id, 1.0);
+            }
+            self.world.insert_component(model, schedule);
+        }
+
+        fn select(&mut self, entity: Entity) {
+            self.world.resource_mut::<HierarchyState>().selected_entity = Some(entity);
+        }
+
+        fn bake_entity_scale(&mut self, model: &TestModel) -> Vec3 {
+            let factor = pending_entity_scale(&self.world, model.entity)
+                .expect("the scale is uniform")
+                .expect("the model is not at scale 1");
+            let edit = model_scale_edit(&self.world, model.entity, factor);
+
+            apply_model_scale(&mut self.world, &mut self.assets, &mut self.graphics, &edit)
+                .expect("the model is loaded")
+        }
+
+        fn lengths_of(&self, model: &TestModel) -> ModelLengths {
+            let bone_entity = find_bone_entity(&self.world, model.skeleton_id, ROOT_BONE)
+                .expect("the bone keeps an entity");
+
+            ModelLengths {
+                entity_scale: self
+                    .world
+                    .get_component::<Transform>(model.entity)
+                    .expect("the model has a transform")
+                    .scale
+                    .x,
+                bone: self
+                    .assets
+                    .get_skeleton_by_skeleton_id(model.skeleton_id)
+                    .and_then(|skeleton| skeleton.get_bone(ROOT_BONE))
+                    .expect("the skeleton keeps its bone")
+                    .local_transform
+                    .w_axis
+                    .x,
+                vertex: self.graphics.meshes[model.mesh_index].vertex_data.vertices[0]
+                    .pos
+                    .x,
+                pending_edit: self
+                    .world
+                    .get_component::<PendingTransformEdit>(bone_entity)
+                    .expect("the bone keeps its pending edit")
+                    .0
+                    .translation
+                    .x,
+                clip_key: self.clip_key(model.brought_clip),
+                playable_clip_key: self.playable_clip_key(model.brought_clip),
+            }
+        }
+
+        fn clip_key(&self, clip_id: SourceClipId) -> f32 {
+            self.world
+                .resource::<ClipLibrary>()
+                .get(clip_id)
+                .and_then(|clip| clip.get_track(ROOT_BONE))
+                .expect("the clip keeps its track")
+                .translation_x
+                .keyframes[0]
+                .value
+        }
+
+        fn playable_clip_key(&self, clip_id: SourceClipId) -> f32 {
+            let asset_id = self
+                .world
+                .resource::<ClipLibrary>()
+                .get_asset_id_for_source(clip_id)
+                .expect("the clip has a playable asset");
+
+            self.assets.animation_clips[&asset_id].clip.channels[&ROOT_BONE].translation[0]
+                .value
+                .x
+        }
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct ModelLengths {
+        entity_scale: f32,
+        bone: f32,
+        vertex: f32,
+        pending_edit: f32,
+        clip_key: f32,
+        playable_clip_key: f32,
+    }
+
+    impl ModelLengths {
+        fn uniform(entity_scale: f32, length: f32) -> Self {
+            Self {
+                entity_scale,
+                bone: length,
+                vertex: length,
+                pending_edit: length,
+                clip_key: length,
+                playable_clip_key: length,
+            }
+        }
+    }
 
     #[test]
     fn uniform_scale_accepts_equal_components_and_rejects_the_rest() {
@@ -238,74 +519,219 @@ mod tests {
     }
 
     #[test]
-    fn pending_entity_scale_reads_the_mesh_parent_and_ignores_scale_one() {
-        let mut world = World::new();
-        let root = world
-            .entity()
-            .with_name("model")
-            .with_transform(Transform::default())
-            .build();
-        world
-            .entity()
-            .with_name("mesh")
-            .with_parent(root)
-            .with_mesh(0, 0)
-            .build();
+    fn pending_entity_scale_reads_the_model_entity_and_ignores_scale_one() {
+        let mut scene = TestScene::new();
+        let model = scene.spawn_model(0, 1.0).entity;
 
-        assert_eq!(pending_entity_scale(&world).unwrap(), None);
+        assert_eq!(pending_entity_scale(&scene.world, model).unwrap(), None);
 
-        world.get_component_mut::<Transform>(root).unwrap().scale = Vec3::new(0.01, 0.01, 0.01);
-        assert_eq!(pending_entity_scale(&world).unwrap(), Some(0.01));
-
-        world.get_component_mut::<Transform>(root).unwrap().scale = Vec3::new(1.0, 2.0, 1.0);
-        assert!(pending_entity_scale(&world).is_err());
+        let mut set_entity_scale = |scale: Vec3| {
+            scene
+                .world
+                .get_component_mut::<Transform>(model)
+                .unwrap()
+                .scale = scale;
+            pending_entity_scale(&scene.world, model)
+        };
+        assert_eq!(set_entity_scale(Vec3::splat(0.01)).unwrap(), Some(0.01));
+        assert!(set_entity_scale(Vec3::new(1.0, 2.0, 1.0)).is_err());
     }
 
     #[test]
-    fn pending_entity_scale_rejects_model_roots_of_different_scales() {
-        let mut world = World::new();
-        for (name, scale) in [("a", 1.0), ("b", 2.0)] {
-            let root = world
-                .entity()
-                .with_name(name)
-                .with_transform(Transform {
-                    scale: Vec3::new(scale, scale, scale),
-                    ..Default::default()
-                })
-                .build();
-            world
-                .entity()
-                .with_name("mesh")
-                .with_parent(root)
-                .with_mesh(0, 0)
-                .build();
-        }
+    fn pending_entity_scale_of_a_model_ignores_the_scale_of_another_model() {
+        let mut scene = TestScene::new();
+        let unscaled = scene.spawn_model(0, 1.0).entity;
+        let doubled = scene.spawn_model(1, 2.0).entity;
 
-        assert!(pending_entity_scale(&world).is_err());
+        assert_eq!(pending_entity_scale(&scene.world, unscaled).unwrap(), None);
+        assert_eq!(
+            pending_entity_scale(&scene.world, doubled).unwrap(),
+            Some(2.0)
+        );
     }
 
     #[test]
-    fn humanoid_tracks_keep_their_values_while_no_model_is_the_one_being_edited() {
+    fn baking_one_model_leaves_the_other_model_as_it_was() {
+        let mut scene = TestScene::new();
+        let baked = scene.spawn_model(0, 0.5);
+        let other = scene.spawn_model(1, 3.0);
+
+        let entity_scale_before = scene.bake_entity_scale(&baked);
+
+        assert_eq!(entity_scale_before, Vec3::splat(0.5));
+        assert_eq!(
+            scene.lengths_of(&baked),
+            ModelLengths::uniform(1.0, LENGTH_BEFORE * 0.5)
+        );
+        assert_eq!(
+            scene.lengths_of(&other),
+            ModelLengths::uniform(3.0, LENGTH_BEFORE)
+        );
+    }
+
+    #[test]
+    fn inverse_edit_and_the_recorded_entity_scale_take_a_bake_back() {
+        let mut scene = TestScene::new();
+        let baked = scene.spawn_model(0, 0.5);
+        let other = scene.spawn_model(1, 3.0);
+        let edit = model_scale_edit(&scene.world, baked.entity, 0.5);
+        let entity_scale_before = apply_model_scale(
+            &mut scene.world,
+            &mut scene.assets,
+            &mut scene.graphics,
+            &edit,
+        )
+        .unwrap();
+
+        apply_model_scale(
+            &mut scene.world,
+            &mut scene.assets,
+            &mut scene.graphics,
+            &edit.inverse(),
+        )
+        .unwrap();
+        set_model_entity_scale(&mut scene.world, baked.entity, entity_scale_before);
+
+        assert_eq!(
+            scene.lengths_of(&baked),
+            ModelLengths::uniform(0.5, LENGTH_BEFORE)
+        );
+        assert_eq!(
+            scene.lengths_of(&other),
+            ModelLengths::uniform(3.0, LENGTH_BEFORE)
+        );
+    }
+
+    #[test]
+    fn user_clip_a_model_plays_is_not_one_of_its_clips() {
+        let mut scene = TestScene::new();
+        let model = scene.spawn_model(0, 1.0);
+        let other = scene.spawn_model(1, 1.0);
+        let user_clip = scene.register_clip();
+        scene.schedule_clips(model.entity, &[user_clip, other.brought_clip]);
+
+        assert_eq!(
+            collect_model_clip_ids(&scene.world, model.entity),
+            vec![model.brought_clip]
+        );
+    }
+
+    #[test]
+    fn bake_leaves_a_user_clip_the_model_plays_in_its_own_lengths() {
+        let mut scene = TestScene::new();
+        let baked = scene.spawn_model(0, 0.5);
+        let user_clip = scene.register_clip();
+        scene.schedule_clips(baked.entity, &[baked.brought_clip, user_clip]);
+
+        scene.bake_entity_scale(&baked);
+
+        assert_eq!(scene.clip_key(baked.brought_clip), LENGTH_BEFORE * 0.5);
+        assert_eq!(scene.clip_key(user_clip), LENGTH_BEFORE);
+    }
+
+    #[test]
+    fn spring_baked_clip_is_a_clip_of_its_model_whichever_model_plays_it() {
+        let mut scene = TestScene::new();
+        let baked_model = scene.spawn_model(0, 1.0);
+        let other = scene.spawn_model(1, 1.0);
+        let baked_clip = scene.register_clip();
+        scene.world.insert_component(
+            baked_model.entity,
+            SpringBake {
+                baked_clip_id: baked_clip,
+                source: SpringBakeSource::Clip(baked_model.brought_clip),
+                baked_bone_ids: vec![ROOT_BONE],
+                edit: SpringBakeEdit::Edited,
+            },
+        );
+
+        assert_eq!(
+            collect_model_clip_ids(&scene.world, baked_model.entity),
+            vec![baked_model.brought_clip, baked_clip]
+        );
+
+        scene.schedule_clips(other.entity, &[baked_clip]);
+        assert_eq!(
+            collect_model_clip_ids(&scene.world, other.entity),
+            vec![other.brought_clip]
+        );
+    }
+
+    #[test]
+    fn export_scale_needs_a_model_to_be_the_one_being_edited() {
+        let mut scene = TestScene::new();
+        let baked = scene.spawn_model(0, 0.5);
+        scene.spawn_model(1, 3.0);
+
+        assert!(pending_export_scale(&scene.world).is_err());
+
+        scene.select(baked.entity);
+        let edit = pending_export_scale(&scene.world)
+            .unwrap()
+            .expect("the selected model is not at scale 1");
+        assert_eq!(edit.model, baked.entity);
+        assert_eq!(edit.factor, 0.5);
+        assert_eq!(edit.clips, vec![baked.brought_clip]);
+    }
+
+    #[test]
+    fn edited_model_exports_its_own_clips_and_user_clips_and_never_a_clip_of_another_model() {
+        let mut scene = TestScene::new();
+        let edited = scene.spawn_model(0, 0.5);
+        let other = scene.spawn_model(1, 3.0);
+        let user_clip = scene.register_clip();
+        scene.select(edited.entity);
+
+        assert!(is_clip_exportable_with_edited_model(
+            &scene.world,
+            edited.brought_clip
+        ));
+        assert!(is_clip_exportable_with_edited_model(
+            &scene.world,
+            user_clip
+        ));
+        assert!(!is_clip_exportable_with_edited_model(
+            &scene.world,
+            other.brought_clip
+        ));
+    }
+
+    #[test]
+    fn exported_copy_of_a_user_clip_takes_the_baked_factor_and_the_library_clip_keeps_its_lengths()
+    {
+        let mut scene = TestScene::new();
+        let baked = scene.spawn_model(0, 0.5);
+        let user_clip = scene.register_clip();
+        scene.select(baked.entity);
+
+        let exported_key = |clip_id: SourceClipId| {
+            copy_clip_in_exported_lengths(&scene.world, clip_id, 0.5)
+                .expect("the clip is in the library")
+                .get_track(ROOT_BONE)
+                .expect("the clip keys the root bone")
+                .translation_x
+                .keyframes[0]
+                .value
+        };
+
+        assert_eq!(exported_key(user_clip), LENGTH_BEFORE * 0.5);
+        assert_eq!(scene.clip_key(user_clip), LENGTH_BEFORE);
+        assert_eq!(exported_key(baked.brought_clip), LENGTH_BEFORE);
+    }
+
+    #[test]
+    fn humanoid_tracks_keep_their_values_while_other_bones_follow_the_scale() {
         use crate::ecs::systems::humanoid_rig_systems::{
             copy_test_humanoid_fixture, sync_humanoid_rig, test_humanoid_world,
         };
-        use crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test;
-        use thyllore_anim_core::editable::{
-            curve_add_keyframe, EditableAnimationClip, PropertyType, SourceClip,
-        };
+        use thyllore_anim_core::editable::SourceClip;
 
         let temp_dir = tempfile::tempdir().expect("failed to create temp dir");
         let (fbx_path, _) = copy_test_humanoid_fixture(temp_dir.path());
-        let (mut world, assets) = test_humanoid_world(&fbx_path);
+        let (mut world, mut assets) = test_humanoid_world(&fbx_path);
         sync_humanoid_rig(&mut world, &assets);
         let humanoid_model = find_active_model_entity(&world).expect("the fixture holds a model");
-        let role_bones: Vec<BoneId> = find_model_rig(&world, humanoid_model)
-            .expect("the fixture is a humanoid")
-            .mapping
-            .by_role
-            .values()
-            .map(|&bone| bone as BoneId)
-            .collect();
+        let role_bones = humanoid_bones_of(&world, humanoid_model);
         let humanoid_bone = role_bones[0];
         let model_space_bone = role_bones.iter().max().expect("a role bone") + 1;
 
@@ -319,13 +745,14 @@ mod tests {
         library
             .source_clips
             .insert(clip_id, SourceClip::new(clip_id, clip));
-        library.adopt_clip_of_model(clip_id, humanoid_model);
         world.insert_resource(library);
 
-        spawn_loaded_model_for_test(&mut world, "prop.fbx");
-        assert!(find_active_model_entity(&world).is_none());
-
-        scale_library_clips(&world, 0.01);
+        let edit = ModelScaleEdit {
+            model: humanoid_model,
+            factor: 0.01,
+            clips: vec![clip_id],
+        };
+        scale_clips(&world, &mut assets, &edit);
 
         let library = world.resource::<ClipLibrary>();
         let clip = library.get(clip_id).expect("the clip stays in the library");
@@ -341,10 +768,21 @@ mod tests {
     }
 
     #[test]
-    fn apply_without_a_model_is_an_error() {
-        let mut world = World::new();
-        let mut assets = AssetStorage::new();
-        let mut graphics = GraphicsResources::default();
-        assert!(apply_model_scale(&mut world, &mut assets, &mut graphics, 2.0).is_err());
+    fn apply_to_an_entity_that_is_not_a_loaded_model_is_an_error() {
+        let mut scene = TestScene::new();
+        let edit = ModelScaleEdit {
+            model: scene.world.spawn(),
+            factor: 2.0,
+            clips: Vec::new(),
+        };
+
+        let applied = apply_model_scale(
+            &mut scene.world,
+            &mut scene.assets,
+            &mut scene.graphics,
+            &edit,
+        );
+
+        assert!(applied.is_err());
     }
 }

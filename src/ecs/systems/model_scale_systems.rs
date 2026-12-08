@@ -100,6 +100,13 @@ pub fn pending_export_scale(world: &World) -> anyhow::Result<Option<ModelScaleEd
     Ok(pending_entity_scale(world, model)?.map(|factor| model_scale_edit(world, model, factor)))
 }
 
+/// A clip of another model holds that model's bones and lengths, so the edited model never exports it.
+pub fn is_clip_exportable_with_edited_model(world: &World, clip_id: SourceClipId) -> bool {
+    let clip_model = find_clip_model(world, clip_id);
+
+    clip_model.is_none() || clip_model == find_active_model_entity(world)
+}
+
 /// The copy of a clip an export writes once `baked_factor` is in the edited model: a user clip takes it here.
 pub fn copy_clip_in_exported_lengths(
     world: &World,
@@ -665,6 +672,28 @@ mod tests {
         assert_eq!(edit.model, baked.entity);
         assert_eq!(edit.factor, 0.5);
         assert_eq!(edit.clips, vec![baked.brought_clip]);
+    }
+
+    #[test]
+    fn edited_model_exports_its_own_clips_and_user_clips_and_never_a_clip_of_another_model() {
+        let mut scene = TestScene::new();
+        let edited = scene.spawn_model(0, 0.5);
+        let other = scene.spawn_model(1, 3.0);
+        let user_clip = scene.register_clip();
+        scene.select(edited.entity);
+
+        assert!(is_clip_exportable_with_edited_model(
+            &scene.world,
+            edited.brought_clip
+        ));
+        assert!(is_clip_exportable_with_edited_model(
+            &scene.world,
+            user_clip
+        ));
+        assert!(!is_clip_exportable_with_edited_model(
+            &scene.world,
+            other.brought_clip
+        ));
     }
 
     #[test]

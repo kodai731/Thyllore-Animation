@@ -5,8 +5,9 @@ use crate::ecs::systems::avatar_export_systems::dump_morph_track_samples;
 use crate::ecs::systems::batch_run_systems::{unit_action_parse, BatchAction};
 use crate::ecs::systems::model_load_systems::find_active_model_entity;
 use crate::ecs::systems::phases::event_dispatch::avatar_setup::AvatarSetupEvent;
-use crate::ecs::systems::spring_bone_bake_systems::find_clip_model;
-use crate::ecs::systems::{model_scale_edit, validate_scale_factor};
+use crate::ecs::systems::{
+    is_clip_exportable_with_edited_model, model_scale_edit, validate_scale_factor,
+};
 use crate::ecs::world::World;
 use anyhow::{anyhow, Result};
 use std::path::PathBuf;
@@ -136,7 +137,6 @@ pub(super) fn export_clip_fbx_parse(text: &str) -> Option<Result<Box<dyn BatchAc
     Some(export_clip_fbx_spec_parse(spec).map(|action| Box::new(action) as Box<dyn BatchAction>))
 }
 
-/// The edited model exports its own clips and user clips, never a clip of another model.
 fn find_exported_clip(world: &World, clip_name: &str) -> Result<SourceClipId> {
     let named_clips = world
         .resource::<ClipLibrary>()
@@ -145,14 +145,10 @@ fn find_exported_clip(world: &World, clip_name: &str) -> Result<SourceClipId> {
         return Err(anyhow!("no clip named '{}'", clip_name));
     }
 
-    let edited_model = find_active_model_entity(world);
     let exportable_clips: Vec<SourceClipId> = named_clips
         .iter()
         .copied()
-        .filter(|clip_id| {
-            let clip_model = find_clip_model(world, *clip_id);
-            clip_model.is_none() || clip_model == edited_model
-        })
+        .filter(|clip_id| is_clip_exportable_with_edited_model(world, *clip_id))
         .collect();
     match exportable_clips[..] {
         [only_clip] => Ok(only_clip),

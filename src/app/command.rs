@@ -292,9 +292,7 @@ unsafe fn apply_output_command(app: &mut App, command: OutputCommand) {
         }
 
         OutputCommand::ExportClipFbx { source_id, path } => {
-            if let Some(baked_factor) = bake_entity_scale_for_export(app) {
-                export_actions::export_clip_fbx(app, source_id, &path, baked_factor)
-            }
+            export_clip_fbx_with_edited_model(app, source_id, &path)
         }
 
         OutputCommand::ExportClipGltf { source_id, path } => {
@@ -328,6 +326,20 @@ unsafe fn apply_output_command(app: &mut App, command: OutputCommand) {
                 msg_error!("Failed to apply hidden triangles: {:?}", e);
             }
         }
+    }
+}
+
+unsafe fn export_clip_fbx_with_edited_model(app: &mut App, source_id: u64, path: &std::path::Path) {
+    if !crate::ecs::systems::is_clip_exportable_with_edited_model(&app.data.ecs_world, source_id) {
+        msg_error!(
+            "FBX export failed: clip {} belongs to another model; select the model whose clip to export",
+            source_id
+        );
+        return;
+    }
+
+    if let Some(baked_factor) = bake_entity_scale_for_export(app) {
+        export_actions::export_clip_fbx(app, source_id, path, baked_factor)
     }
 }
 

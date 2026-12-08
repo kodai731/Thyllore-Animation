@@ -292,15 +292,23 @@ unsafe fn apply_output_command(app: &mut App, command: OutputCommand) {
         }
 
         OutputCommand::ExportClipFbx { source_id, path } => {
-            export_clip_fbx_with_edited_model(app, source_id, &path)
+            if can_export_clip_with_edited_model(app, source_id) {
+                if let Some(baked_factor) = bake_entity_scale_for_export(app) {
+                    export_actions::export_clip_fbx(app, source_id, &path, baked_factor)
+                }
+            }
         }
 
         OutputCommand::ExportClipGltf { source_id, path } => {
-            export_actions::export_clip_gltf(app, source_id, &path)
+            if can_export_clip_with_edited_model(app, source_id) {
+                export_actions::export_clip_gltf(app, source_id, &path)
+            }
         }
 
         OutputCommand::ExportClipGltfAnimationOnly { source_id, path } => {
-            export_actions::export_clip_gltf_animation_only(app, source_id, &path)
+            if can_export_clip_with_edited_model(app, source_id) {
+                export_actions::export_clip_gltf_animation_only(app, source_id, &path)
+            }
         }
 
         OutputCommand::ExportModelGltf { path } => export_actions::export_model_gltf(app, &path),
@@ -329,18 +337,17 @@ unsafe fn apply_output_command(app: &mut App, command: OutputCommand) {
     }
 }
 
-unsafe fn export_clip_fbx_with_edited_model(app: &mut App, source_id: u64, path: &std::path::Path) {
-    if !crate::ecs::systems::is_clip_exportable_with_edited_model(&app.data.ecs_world, source_id) {
+fn can_export_clip_with_edited_model(app: &App, source_id: u64) -> bool {
+    let is_exportable =
+        crate::ecs::systems::is_clip_exportable_with_edited_model(&app.data.ecs_world, source_id);
+    if !is_exportable {
         msg_error!(
-            "FBX export failed: clip {} belongs to another model; select the model whose clip to export",
+            "Clip export failed: clip {} belongs to another model; select the model whose clip to export",
             source_id
         );
-        return;
     }
 
-    if let Some(baked_factor) = bake_entity_scale_for_export(app) {
-        export_actions::export_clip_fbx(app, source_id, path, baked_factor)
-    }
+    is_exportable
 }
 
 /// An FBX carries no entity transform, so the edited model's entity scale is baked first; None stops the export.

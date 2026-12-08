@@ -9,44 +9,59 @@ use crate::ecs::systems::model_load_systems::{
     find_active_model_component, read_active_gltf_model,
 };
 use crate::ecs::systems::{
-    bake_to_bone_clip, copy_clip_in_exported_lengths, find_active_model_rig, find_active_skeleton,
-    vrm_humanoid_bones,
+    bake_to_bone_clip, exported_length_factor, find_active_model_rig, find_active_skeleton,
+    scale_fbx_export_copy, vrm_humanoid_bones, FbxExportCopy,
 };
 use thyllore_anim_core::editable::EditableAnimationClip;
 use thyllore_anim_core::Skeleton;
 
-pub(crate) const UNBAKED_EXPORT_FACTOR: f32 = 1.0;
-
-pub(crate) fn export_clip_fbx(app: &App, source_id: u64, path: &Path, baked_factor: f32) {
-    let exported_clip = copy_clip_in_exported_lengths(&app.data.ecs_world, source_id, baked_factor);
-    let Some((clip, skeleton)) = exported_clip.and_then(|clip| bone_clip_with_skeleton(app, clip))
-    else {
+pub(crate) fn export_clip_fbx(app: &App, source_id: u64, path: &Path) {
+    let Some((bone_clip, skeleton)) = clip_with_skeleton(app, source_id) else {
         return;
     };
 
-    let result = match find_active_model_component::<ImportedFbx>(&app.data.ecs_world) {
-        Some(imported_fbx) => thyllore_exporter_core::fbx::export_full_fbx(
-            &imported_fbx.fbx_model,
-            Some(&clip),
-            &skeleton,
+    match write_edited_model_fbx(app, skeleton, Some(bone_clip), path) {
+        Ok(()) => {
+            msg_info!("FBX exported: {:?}", path);
+            copy_humanoid_sidecar(app, path);
+        }
+        Err(e) => msg_error!("FBX export failed: {:#}", e),
+    }
+}
+
+/// An FBX carries no entity transform, so the file takes the entity scale in its lengths; the scene is only read.
+fn write_edited_model_fbx(
+    app: &App,
+    skeleton: Skeleton,
+    bone_clip: Option<EditableAnimationClip>,
+    path: &Path,
+) -> anyhow::Result<()> {
+    let world = &app.data.ecs_world;
+    let length_factor = exported_length_factor(world)?;
+    let mut copy = FbxExportCopy {
+        fbx_model: find_active_model_component::<ImportedFbx>(world)
+            .map(|imported_fbx| imported_fbx.fbx_model.clone()),
+        skeleton,
+        bone_clip,
+    };
+    scale_fbx_export_copy(&mut copy, length_factor);
+
+    match (&copy.fbx_model, &copy.bone_clip) {
+        (Some(fbx_model), bone_clip) => thyllore_exporter_core::fbx::export_full_fbx(
+            fbx_model,
+            bone_clip.as_ref(),
+            &copy.skeleton,
             path,
         ),
-        None => thyllore_exporter_core::fbx::export_animation_fbx(
-            &clip,
-            &skeleton,
+        (None, Some(bone_clip)) => thyllore_exporter_core::fbx::export_animation_fbx(
+            bone_clip,
+            &copy.skeleton,
             path,
             false,
             thyllore_file_format_core::fbx::FbxAxesInfo::default(),
             24.0,
         ),
-    };
-
-    match result {
-        Ok(()) => {
-            msg_info!("FBX exported: {:?}", path);
-            copy_humanoid_sidecar(app, path);
-        }
-        Err(e) => msg_error!("FBX export failed: {:?}", e),
+        (None, None) => anyhow::bail!("the loaded model did not come from an FBX file"),
     }
 }
 
@@ -83,7 +98,7 @@ pub(crate) fn export_current_clip_fbx(app: &App, path: &Path) {
     let clip_id = timeline_state.current_clip_id;
     drop(timeline_state);
     if let Some(source_id) = clip_id {
-        export_clip_fbx(app, source_id, path, UNBAKED_EXPORT_FACTOR);
+        export_clip_fbx(app, source_id, path);
     }
 }
 
@@ -127,22 +142,13 @@ pub(crate) fn export_clip_gltf_animation_only(app: &App, source_id: u64, path: &
 
 /// The loaded FBX model with its current skeleton and skin weights, without any clip.
 pub(crate) fn export_model_fbx(app: &App, path: &Path) {
-    let Some(imported_fbx) = find_active_model_component::<ImportedFbx>(&app.data.ecs_world) else {
-        msg_error!("FBX export failed: the loaded model did not come from an FBX file");
-        return;
-    };
     let Some(skeleton) = find_active_skeleton(&app.data.ecs_world, &app.data.ecs_assets).cloned()
     else {
         msg_error!("FBX export failed: no skeleton is loaded");
         return;
     };
 
-    match thyllore_exporter_core::fbx::export_full_fbx(
-        &imported_fbx.fbx_model,
-        None,
-        &skeleton,
-        path,
-    ) {
+    match write_edited_model_fbx(app, skeleton, None, path) {
         Ok(()) => {
             msg_info!("FBX exported: {:?}", path);
             copy_humanoid_sidecar(app, path);
@@ -153,7 +159,7 @@ pub(crate) fn export_model_fbx(app: &App, path: &Path) {
                 path,
             );
         }
-        Err(e) => msg_error!("FBX export failed: {:?}", e),
+        Err(e) => msg_error!("FBX export failed: {:#}", e),
     }
 }
 

@@ -5,7 +5,7 @@ use crate::ecs::resource::{
 };
 use crate::ecs::systems::compute_local_time;
 use crate::ecs::world::{Animator, Entity, MeshRef, World};
-use thyllore_anim_core::editable::{BlendMode, EaseType, SourceClipId};
+use thyllore_anim_core::editable::{BlendMode, ClipInstance, EaseType, SourceClipId};
 use thyllore_anim_core::SkeletonId;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
@@ -186,11 +186,15 @@ pub(crate) fn build_active_instances(
 
             (instance, local_time)
         });
-    let held = crate::ecs::systems::clip_schedule_held_instance(schedule, animator.time)
-        .map(|held| (held.instance, held.clip_time));
+    let is_playable = |instance: &ClipInstance| {
+        resolve_playable_asset(instance.source_id, entity, clip_library, baked).is_some()
+    };
+    let held =
+        crate::ecs::systems::clip_schedule_held_instances(schedule, animator.time, is_playable)
+            .into_iter()
+            .map(|held| (held.instance, held.clip_time));
 
     let mut instances: Vec<ActiveInstanceInfo> = held
-        .into_iter()
         .chain(playing)
         .filter_map(|(instance, local_time)| {
             let asset_id = resolve_playable_asset(instance.source_id, entity, clip_library, baked)?;
@@ -394,6 +398,51 @@ mod tests {
             [
                 (101, BlendMode::Override, 1.0),
                 (102, BlendMode::Additive, 3.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn an_instance_without_an_asset_leaves_the_hold_to_a_playable_one() {
+        let mut clip_library = ClipLibrary::new();
+        register_clip(&mut clip_library, 1, 1.0);
+        let mut schedule = ClipSchedule::new();
+        clip_schedule_add_instance(&mut schedule, 1, 1.0);
+        clip_schedule_add_instance(&mut schedule, 2, 1.0);
+        schedule.instances[1].start_time = 2.0;
+        let baked = BakedHumanoidClips::default();
+
+        let instances =
+            build_active_instances(&schedule, 0, &clip_library, &baked, &animator_at(5.0));
+
+        assert_eq!(instances.len(), 1);
+        assert_eq!(instances[0].asset_id, 101);
+        assert_eq!(instances[0].local_time, 1.0);
+    }
+
+    #[test]
+    fn an_additive_instance_that_ends_with_the_override_stays_in_the_held_pose() {
+        let mut clip_library = ClipLibrary::new();
+        register_clip(&mut clip_library, 1, 2.0);
+        register_clip(&mut clip_library, 2, 2.0);
+        let mut schedule = ClipSchedule::new();
+        clip_schedule_add_instance(&mut schedule, 1, 2.0);
+        clip_schedule_add_instance(&mut schedule, 2, 2.0);
+        schedule.instances[1].blend_mode = BlendMode::Additive;
+        let baked = BakedHumanoidClips::default();
+
+        let instances =
+            build_active_instances(&schedule, 0, &clip_library, &baked, &animator_at(2.0));
+
+        let played: Vec<(crate::asset::AssetId, BlendMode, f32)> = instances
+            .iter()
+            .map(|instance| (instance.asset_id, instance.blend_mode, instance.local_time))
+            .collect();
+        assert_eq!(
+            played,
+            [
+                (101, BlendMode::Override, 2.0),
+                (102, BlendMode::Additive, 2.0)
             ]
         );
     }

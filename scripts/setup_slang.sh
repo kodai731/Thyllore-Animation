@@ -23,6 +23,21 @@ esac
 
 source "$REPO_ROOT/scripts/lib/github_release.sh"
 
+# unzip keeps the executable bits and symlinks of the macOS archive; python's zipfile drops both,
+# so it only serves runners without unzip (the Windows image).
+extract_zip() {
+    local archive="$1" destination="$2"
+
+    if command -v unzip > /dev/null; then
+        unzip -q "$archive" -d "$destination"
+        return
+    fi
+
+    local python
+    python="$(command -v python || command -v python3)"
+    "$python" -m zipfile -e "$archive" "$destination"
+}
+
 if [[ -x "$SLANG_ROOT/bin/slangc" ]] && "$SLANG_ROOT/bin/slangc" -v 2>&1 | grep -q "$SLANG_VERSION"; then
     echo "slangc $SLANG_VERSION already at $SLANG_ROOT"
 else
@@ -32,7 +47,7 @@ else
     mkdir -p "$SLANG_ROOT"
     case "$ASSET" in
         *.tar.gz) tar -xzf "$TMP/$ASSET" -C "$SLANG_ROOT" ;;
-        *.zip)    unzip -q "$TMP/$ASSET" -d "$SLANG_ROOT" ;;
+        *.zip)    extract_zip "$TMP/$ASSET" "$SLANG_ROOT" ;;
     esac
     rm -rf "$TMP"
     echo "installed slangc $SLANG_VERSION to $SLANG_ROOT"

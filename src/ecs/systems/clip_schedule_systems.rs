@@ -4,7 +4,7 @@ use crate::ecs::systems::find_clip_schedule_owner;
 use crate::ecs::systems::spring_bone_bake_systems::find_clip_model;
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::{
-    ClipGroup, ClipGroupId, ClipInstance, ClipInstanceId, SourceClipId,
+    BlendMode, ClipGroup, ClipGroupId, ClipInstance, ClipInstanceId, SourceClipId,
 };
 
 pub fn clip_schedule_add_instance(
@@ -57,16 +57,85 @@ pub fn clip_schedule_active_instances(schedule: &ClipSchedule, time: f32) -> Vec
     schedule
         .instances
         .iter()
-        .filter(|i| {
-            if !i.is_active_at(time) {
-                return false;
-            }
-            if let Some(group) = clip_schedule_find_group(schedule, i.instance_id) {
-                return !group.muted;
-            }
-            true
-        })
+        .filter(|instance| instance.is_active_at(time) && !is_in_muted_group(schedule, instance))
         .collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HeldClipInstance<'a> {
+    pub instance: &'a ClipInstance,
+    pub clip_time: f32,
+}
+
+/// Hold extrapolation: the instances that pose the model while no Override instance plays.
+pub fn clip_schedule_held_instances<'a>(
+    schedule: &'a ClipSchedule,
+    time: f32,
+    is_playable: impl Fn(&ClipInstance) -> bool,
+) -> Vec<HeldClipInstance<'a>> {
+    let (overrides, additives): (Vec<&ClipInstance>, Vec<&ClipInstance>) = schedule
+        .instances
+        .iter()
+        .filter(|instance| !instance.muted && !is_in_muted_group(schedule, instance))
+        .filter(|instance| is_playable(instance))
+        .partition(|instance| instance.blend_mode == BlendMode::Override);
+    if overrides.iter().any(|instance| instance.is_active_at(time)) {
+        return Vec::new();
+    }
+    let Some(override_hold) = find_override_hold(&overrides, time) else {
+        return Vec::new();
+    };
+
+    let held_additives = additives
+        .into_iter()
+        .filter(|instance| {
+            let end_time = instance.end_time();
+            override_hold.began_at <= end_time && end_time <= time
+        })
+        .map(|instance| HeldClipInstance {
+            instance,
+            clip_time: instance.clip_time_at_end(),
+        });
+
+    std::iter::once(override_hold.held)
+        .chain(held_additives)
+        .collect()
+}
+
+struct OverrideHold<'a> {
+    held: HeldClipInstance<'a>,
+    began_at: f32,
+}
+
+fn find_override_hold<'a>(overrides: &[&'a ClipInstance], time: f32) -> Option<OverrideHold<'a>> {
+    let last_ended = overrides
+        .iter()
+        .filter(|instance| instance.end_time() <= time)
+        .max_by(|a, b| a.end_time().total_cmp(&b.end_time()));
+    if let Some(&instance) = last_ended {
+        return Some(OverrideHold {
+            held: HeldClipInstance {
+                instance,
+                clip_time: instance.clip_time_at_end(),
+            },
+            began_at: instance.end_time(),
+        });
+    }
+
+    let first_upcoming = overrides
+        .iter()
+        .min_by(|a, b| a.start_time.total_cmp(&b.start_time))?;
+    Some(OverrideHold {
+        held: HeldClipInstance {
+            instance: first_upcoming,
+            clip_time: first_upcoming.clip_in,
+        },
+        began_at: f32::NEG_INFINITY,
+    })
+}
+
+fn is_in_muted_group(schedule: &ClipSchedule, instance: &ClipInstance) -> bool {
+    clip_schedule_find_group(schedule, instance.instance_id).is_some_and(|group| group.muted)
 }
 
 pub fn clip_schedule_assign_lanes(instances: &[ClipInstance]) -> Vec<usize> {
@@ -265,6 +334,149 @@ mod switch_source_tests {
             instance_spanning(4, 0.0, 2.0),
         ];
         assert_eq!(clip_schedule_assign_lanes(&disjoint), vec![0, 0]);
+    }
+
+    fn schedule_of(instances: Vec<ClipInstance>) -> ClipSchedule {
+        let mut schedule = ClipSchedule::new();
+        schedule.instances = instances;
+        schedule
+    }
+
+    fn held_among(
+        schedule: &ClipSchedule,
+        time: f32,
+        is_playable: impl Fn(&ClipInstance) -> bool,
+    ) -> Vec<(ClipInstanceId, f32)> {
+        clip_schedule_held_instances(schedule, time, is_playable)
+            .into_iter()
+            .map(|held| (held.instance.instance_id, held.clip_time))
+            .collect()
+    }
+
+    fn held_at(schedule: &ClipSchedule, time: f32) -> Vec<(ClipInstanceId, f32)> {
+        held_among(schedule, time, |_| true)
+    }
+
+    fn additive_spanning(id: ClipInstanceId, start_time: f32, end_time: f32) -> ClipInstance {
+        let mut instance = instance_spanning(id, start_time, end_time);
+        instance.blend_mode = BlendMode::Additive;
+        instance
+    }
+
+    #[test]
+    fn nothing_is_held_while_an_override_instance_plays() {
+        let schedule = schedule_of(vec![instance_spanning(0, 1.0, 3.0)]);
+
+        assert_eq!(held_at(&schedule, 1.0), []);
+        assert_eq!(held_at(&schedule, 2.9), []);
+    }
+
+    #[test]
+    fn the_last_ended_instance_holds_its_end() {
+        let schedule = schedule_of(vec![
+            instance_spanning(0, 0.0, 1.0),
+            instance_spanning(1, 2.0, 5.0),
+        ]);
+
+        assert_eq!(held_at(&schedule, 1.0), [(0, 1.0)]);
+        assert_eq!(held_at(&schedule, 1.5), [(0, 1.0)]);
+        assert_eq!(held_at(&schedule, 9.0), [(1, 3.0)]);
+    }
+
+    #[test]
+    fn the_first_instance_holds_its_start_before_any_has_begun() {
+        let mut trimmed = instance_spanning(1, 2.0, 5.0);
+        trimmed.clip_in = 0.5;
+        trimmed.clip_out = 3.5;
+        let schedule = schedule_of(vec![instance_spanning(0, 6.0, 7.0), trimmed]);
+
+        assert_eq!(held_at(&schedule, 0.0), [(1, 0.5)]);
+    }
+
+    #[test]
+    fn an_unfinished_cycle_holds_the_clip_time_it_stopped_at() {
+        let mut cycled = instance_spanning(0, 0.0, 2.0);
+        cycled.cycle_count = 1.25;
+        let schedule = schedule_of(vec![cycled]);
+
+        assert_eq!(held_at(&schedule, 3.0), [(0, 0.5)]);
+    }
+
+    #[test]
+    fn muted_instances_are_never_held() {
+        let mut muted = instance_spanning(0, 0.0, 1.0);
+        muted.muted = true;
+        let mut muted_additive = additive_spanning(1, 0.0, 1.0);
+        muted_additive.muted = true;
+        let grouped = instance_spanning(2, 0.0, 1.0);
+        let mut schedule = schedule_of(vec![muted, muted_additive, grouped]);
+        let group_id = clip_schedule_create_group(&mut schedule, "muted".to_string());
+        clip_schedule_add_to_group(&mut schedule, group_id, 2);
+        schedule.groups[0].muted = true;
+
+        assert_eq!(held_at(&schedule, 4.0), []);
+    }
+
+    #[test]
+    fn an_additive_instance_alone_is_never_held() {
+        let schedule = schedule_of(vec![additive_spanning(0, 0.0, 1.0)]);
+
+        assert_eq!(held_at(&schedule, 4.0), []);
+    }
+
+    #[test]
+    fn an_unplayable_instance_leaves_the_hold_to_a_playable_one() {
+        let schedule = schedule_of(vec![
+            instance_spanning(0, 0.0, 1.0),
+            instance_spanning(1, 2.0, 3.0),
+        ]);
+        let is_playable = |instance: &ClipInstance| instance.instance_id == 0;
+
+        assert_eq!(held_among(&schedule, 2.5, is_playable), [(0, 1.0)]);
+        assert_eq!(held_among(&schedule, 5.0, is_playable), [(0, 1.0)]);
+    }
+
+    #[test]
+    fn an_additive_instance_that_ends_with_the_held_override_is_held_with_it() {
+        let schedule = schedule_of(vec![
+            instance_spanning(0, 0.0, 2.0),
+            additive_spanning(1, 0.0, 2.0),
+        ]);
+
+        assert_eq!(held_at(&schedule, 2.0), [(0, 2.0), (1, 2.0)]);
+        assert_eq!(held_at(&schedule, 9.0), [(0, 2.0), (1, 2.0)]);
+    }
+
+    #[test]
+    fn an_additive_instance_that_ends_during_the_hold_is_held_from_its_end() {
+        let schedule = schedule_of(vec![
+            instance_spanning(0, 0.0, 2.0),
+            additive_spanning(1, 1.0, 4.0),
+        ]);
+
+        assert_eq!(held_at(&schedule, 3.0), [(0, 2.0)]);
+        assert_eq!(held_at(&schedule, 4.0), [(0, 2.0), (1, 3.0)]);
+    }
+
+    #[test]
+    fn an_additive_instance_that_ended_before_the_held_override_is_not_held() {
+        let schedule = schedule_of(vec![
+            instance_spanning(0, 0.0, 3.0),
+            additive_spanning(1, 0.0, 2.0),
+        ]);
+
+        assert_eq!(held_at(&schedule, 3.0), [(0, 3.0)]);
+    }
+
+    #[test]
+    fn an_additive_instance_that_ended_before_the_first_override_is_held() {
+        let schedule = schedule_of(vec![
+            instance_spanning(0, 2.0, 3.0),
+            additive_spanning(1, 0.0, 1.0),
+        ]);
+
+        assert_eq!(held_at(&schedule, 0.5), [(0, 0.0)]);
+        assert_eq!(held_at(&schedule, 1.5), [(0, 0.0), (1, 1.0)]);
     }
 
     fn instance_spanning(id: ClipInstanceId, start_time: f32, end_time: f32) -> ClipInstance {

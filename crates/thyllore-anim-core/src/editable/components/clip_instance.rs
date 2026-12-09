@@ -46,4 +46,13 @@ impl ClipInstance {
     pub fn is_active_at(&self, time: f32) -> bool {
         !self.muted && time >= self.start_time && time < self.end_time()
     }
+
+    pub fn clip_time_at_end(&self) -> f32 {
+        let unfinished_cycle = self.cycle_count.fract();
+        if unfinished_cycle > 0.0 {
+            self.clip_in + (self.clip_out - self.clip_in) * unfinished_cycle
+        } else {
+            self.clip_out
+        }
+    }
 }

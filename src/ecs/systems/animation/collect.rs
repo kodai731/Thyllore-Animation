@@ -171,34 +171,40 @@ pub(crate) fn build_active_instances(
     baked: &BakedHumanoidClips,
     animator: &Animator,
 ) -> Vec<ActiveInstanceInfo> {
-    let active = crate::ecs::systems::clip_schedule_active_instances(schedule, animator.time);
-
-    let mut instances: Vec<ActiveInstanceInfo> = active
+    let playing = crate::ecs::systems::clip_schedule_active_instances(schedule, animator.time)
         .into_iter()
-        .filter_map(|inst| {
-            let asset_id = resolve_playable_asset(inst.source_id, entity, clip_library, baked)?;
-
+        .map(|instance| {
             let local_time = compute_local_time(
                 animator.time,
-                inst.start_time,
-                inst.clip_in,
-                inst.clip_out,
-                inst.speed,
-                inst.cycle_count,
+                instance.start_time,
+                instance.clip_in,
+                instance.clip_out,
+                instance.speed,
+                instance.cycle_count,
                 animator.looping,
             );
 
+            (instance, local_time)
+        });
+    let held = crate::ecs::systems::clip_schedule_held_instance(schedule, animator.time)
+        .map(|held| (held.instance, held.clip_time));
+
+    let mut instances: Vec<ActiveInstanceInfo> = held
+        .into_iter()
+        .chain(playing)
+        .filter_map(|(instance, local_time)| {
+            let asset_id = resolve_playable_asset(instance.source_id, entity, clip_library, baked)?;
             let weight =
-                crate::ecs::systems::clip_schedule_effective_weight(schedule, inst.instance_id);
+                crate::ecs::systems::clip_schedule_effective_weight(schedule, instance.instance_id);
 
             Some(ActiveInstanceInfo {
                 asset_id,
                 local_time,
                 weight,
-                blend_mode: inst.blend_mode,
-                ease_out: inst.ease_out,
-                start_time: inst.start_time,
-                end_time: inst.end_time(),
+                blend_mode: instance.blend_mode,
+                ease_out: instance.ease_out,
+                start_time: instance.start_time,
+                end_time: instance.end_time(),
             })
         })
         .collect();
@@ -347,6 +353,49 @@ mod tests {
         assert_eq!(instances.len(), 1);
         assert_eq!(instances[0].asset_id, 101);
         assert!((instances[0].weight - 0.4).abs() < 1e-6);
+    }
+
+    #[test]
+    fn an_instance_that_ended_keeps_posing_the_model_with_its_end() {
+        let mut clip_library = ClipLibrary::new();
+        register_clip(&mut clip_library, 1, 2.0);
+        let mut schedule = ClipSchedule::new();
+        clip_schedule_add_instance(&mut schedule, 1, 2.0);
+        let baked = BakedHumanoidClips::default();
+
+        let instances =
+            build_active_instances(&schedule, 0, &clip_library, &baked, &animator_at(5.0));
+
+        assert_eq!(instances.len(), 1);
+        assert_eq!(instances[0].asset_id, 101);
+        assert_eq!(instances[0].local_time, 2.0);
+    }
+
+    #[test]
+    fn an_additive_instance_layers_on_the_held_override() {
+        let mut clip_library = ClipLibrary::new();
+        register_clip(&mut clip_library, 1, 1.0);
+        register_clip(&mut clip_library, 2, 4.0);
+        let mut schedule = ClipSchedule::new();
+        clip_schedule_add_instance(&mut schedule, 1, 1.0);
+        clip_schedule_add_instance(&mut schedule, 2, 4.0);
+        schedule.instances[1].blend_mode = BlendMode::Additive;
+        let baked = BakedHumanoidClips::default();
+
+        let instances =
+            build_active_instances(&schedule, 0, &clip_library, &baked, &animator_at(3.0));
+
+        let played: Vec<(crate::asset::AssetId, BlendMode, f32)> = instances
+            .iter()
+            .map(|instance| (instance.asset_id, instance.blend_mode, instance.local_time))
+            .collect();
+        assert_eq!(
+            played,
+            [
+                (101, BlendMode::Override, 1.0),
+                (102, BlendMode::Additive, 3.0)
+            ]
+        );
     }
 
     #[test]

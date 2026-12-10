@@ -68,6 +68,13 @@ paths:
   clip of that name among the clips its file brought, and a reload asks for the clip the model was playing
   (`request_played_model_clip`). A model whose file brings no clip takes over a user clip no other entity
   plays, never a clip another model brought. There is no scene-wide clip request.
+- The clip schedule of an entity is saved with it: `ClipScheduleRecord` (`src/ecs/component/animation/clip_schedule_record.rs`,
+  type key `clip_schedule`, `src/ecs/systems/scheduled_clip_systems.rs`) holds every instance (track, times,
+  blend mode, extrapolation) and the groups. An instance names its clip by file or name, or as a clip the
+  entity's own model file brings (`brought_by_model`). A record that names model clips stays on the entity
+  until the load registered them (`resolve_requested_clip_schedule`), and a reload keeps the layout the same
+  way (`request_played_clip_schedule`). An instance whose clip is missing is left out. The older key `clip`
+  (one clip from the start) is still read and never written.
 - Selecting a clip (`TimelineEvent::SelectClip`) schedules it on one model: the model whose file brought the
   clip (`ClipLibrary::model_clip_owner`), otherwise the active model. Without either, no schedule changes.
 - A spring bake names the clip it was made from as `SpringBakeSource`. A reload gives the model's clips new

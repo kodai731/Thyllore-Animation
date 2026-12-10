@@ -22,6 +22,21 @@ impl Extrapolation {
         }
     }
 
+    /// Stable name persisted in scene files.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Extrapolation::Nothing => "Nothing",
+            Extrapolation::Hold => "Hold",
+            Extrapolation::HoldForward => "HoldForward",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Extrapolation::ALL
+            .into_iter()
+            .find(|extrapolation| extrapolation.name() == name)
+    }
+
     pub fn label(&self) -> &'static str {
         match self {
             Extrapolation::Nothing => "Nothing",

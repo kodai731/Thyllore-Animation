@@ -1,0 +1,47 @@
+use serde::{Deserialize, Serialize};
+
+/// A clip schedule as a scene file holds it; on an entity it is the schedule that waits for its clips.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ClipScheduleRecord {
+    pub instances: Vec<ClipInstanceRecord>,
+    #[serde(default)]
+    pub groups: Vec<ClipGroupRecord>,
+}
+
+/// Enum fields are held by name: a scene value cannot carry a unit variant.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClipInstanceRecord {
+    pub clip: ScheduledClipRef,
+    pub track: usize,
+    pub start_time: f32,
+    pub clip_in: f32,
+    pub clip_out: f32,
+    pub speed: f32,
+    pub cycle_count: f32,
+    pub weight: f32,
+    pub blend_mode: String,
+    pub extrapolation: String,
+    pub ease_in: String,
+    pub ease_out: String,
+    pub muted: bool,
+}
+
+/// A clip named as the scene finds it again: by its file, by name when it was never saved, or by
+/// name among the clips the entity's own model file brings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduledClipRef {
+    pub clip: String,
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub brought_by_model: bool,
+}
+
+/// A group names its instances by their position in `ClipScheduleRecord::instances`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClipGroupRecord {
+    pub name: String,
+    pub instances: Vec<usize>,
+    pub muted: bool,
+    pub weight: f32,
+}

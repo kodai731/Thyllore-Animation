@@ -166,7 +166,7 @@ mod tests {
         use crate::asset::AnimationClipAsset;
         use crate::ecs::component::{SpringBoneSetup, WithSpringBone};
         use crate::ecs::systems::animation::ActiveInstanceInfo;
-        use thyllore_anim_core::editable::{BlendMode, EaseType};
+        use thyllore_anim_core::editable::BlendMode;
         use thyllore_anim_core::AnimationClip;
 
         add_one_bone_skeleton(assets, skeleton_id);
@@ -184,11 +184,8 @@ mod tests {
             active_instances: vec![ActiveInstanceInfo {
                 asset_id,
                 local_time: 0.0,
-                weight: 1.0,
+                influence: 1.0,
                 blend_mode: BlendMode::Override,
-                ease_out: EaseType::Linear,
-                start_time: 0.0,
-                end_time: 1.0,
             }],
             skeleton_id,
             mesh_idx: 0,

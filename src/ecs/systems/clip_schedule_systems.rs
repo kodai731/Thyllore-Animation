@@ -1,10 +1,11 @@
 use crate::ecs::component::{AnimationMeta, ClipSchedule};
 use crate::ecs::resource::{AnimationType, ClipLibrary, HierarchyState};
+use crate::ecs::systems::compute_crossfade_factor;
 use crate::ecs::systems::find_clip_schedule_owner;
 use crate::ecs::systems::spring_bone_bake_systems::find_clip_model;
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::{
-    BlendMode, ClipGroup, ClipGroupId, ClipInstance, ClipInstanceId, SourceClipId,
+    BlendMode, ClipGroup, ClipGroupId, ClipInstance, ClipInstanceId, ClipTrackIndex, SourceClipId,
 };
 
 pub fn clip_schedule_add_instance(
@@ -12,9 +13,23 @@ pub fn clip_schedule_add_instance(
     source_id: SourceClipId,
     duration: f32,
 ) -> ClipInstanceId {
+    clip_schedule_place_instance(schedule, source_id, 0.0, duration)
+}
+
+/// Adds an instance at `start_time` on the lowest track that is free for its length.
+pub fn clip_schedule_place_instance(
+    schedule: &mut ClipSchedule,
+    source_id: SourceClipId,
+    start_time: f32,
+    duration: f32,
+) -> ClipInstanceId {
     let id = schedule.next_instance_id;
     schedule.next_instance_id += 1;
-    let instance = ClipInstance::new(id, source_id, duration);
+
+    let mut instance = ClipInstance::new(id, source_id, duration);
+    instance.start_time = start_time;
+    instance.track =
+        clip_schedule_lowest_free_track(schedule, start_time, instance.end_time(), None);
     schedule.instances.push(instance);
     id
 }
@@ -53,84 +68,263 @@ pub fn clip_schedule_remove_instance(
     schedule.instances.len() < before
 }
 
-pub fn clip_schedule_active_instances(schedule: &ClipSchedule, time: f32) -> Vec<&ClipInstance> {
-    schedule
-        .instances
-        .iter()
-        .filter(|instance| instance.is_active_at(time) && !is_in_muted_group(schedule, instance))
-        .collect()
+/// How the instance that occupies a track relates to the time it is evaluated at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackPhase {
+    Playing,
+    HeldAtStart,
+    HeldAtEnd,
 }
 
+/// One track's contribution to the pose; `influence` is the weight an Override replaces the layers
+/// below with and the weight an Additive is added with.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct HeldClipInstance<'a> {
+pub struct ScheduleLayer<'a> {
     pub instance: &'a ClipInstance,
-    pub clip_time: f32,
+    pub phase: TrackPhase,
+    pub influence: f32,
 }
 
-/// Hold extrapolation: the instances that pose the model while no Override instance plays.
-pub fn clip_schedule_held_instances<'a>(
+/// The instances that pose the model at `time`: at most one per track, bottom track first.
+pub fn clip_schedule_layers<'a>(
     schedule: &'a ClipSchedule,
     time: f32,
     is_playable: impl Fn(&ClipInstance) -> bool,
-) -> Vec<HeldClipInstance<'a>> {
-    let (overrides, additives): (Vec<&ClipInstance>, Vec<&ClipInstance>) = schedule
+) -> Vec<ScheduleLayer<'a>> {
+    let candidates = find_layer_candidates(schedule, is_playable);
+    let mut layers = Vec::new();
+    let mut override_below: Option<&ClipInstance> = None;
+
+    for track in occupied_tracks(&candidates) {
+        let Some((instance, phase)) = find_track_occupant(&candidates, track, time) else {
+            continue;
+        };
+        let weight = clip_schedule_effective_weight(schedule, instance.instance_id);
+        let crossfade = compute_crossfade_over(override_below, instance, time);
+
+        layers.push(ScheduleLayer {
+            instance,
+            phase,
+            influence: weight * crossfade,
+        });
+        if instance.blend_mode == BlendMode::Override {
+            override_below = Some(instance);
+        }
+    }
+
+    layers
+}
+
+fn find_layer_candidates<'a>(
+    schedule: &'a ClipSchedule,
+    is_playable: impl Fn(&ClipInstance) -> bool,
+) -> Vec<&'a ClipInstance> {
+    schedule
         .instances
         .iter()
         .filter(|instance| !instance.muted && !is_in_muted_group(schedule, instance))
         .filter(|instance| is_playable(instance))
-        .partition(|instance| instance.blend_mode == BlendMode::Override);
-    if overrides.iter().any(|instance| instance.is_active_at(time)) {
-        return Vec::new();
-    }
-    let Some(override_hold) = find_override_hold(&overrides, time) else {
-        return Vec::new();
-    };
-
-    let held_additives = additives
-        .into_iter()
-        .filter(|instance| {
-            let end_time = instance.end_time();
-            override_hold.began_at <= end_time && end_time <= time
-        })
-        .map(|instance| HeldClipInstance {
-            instance,
-            clip_time: instance.clip_time_at_end(),
-        });
-
-    std::iter::once(override_hold.held)
-        .chain(held_additives)
         .collect()
 }
 
-struct OverrideHold<'a> {
-    held: HeldClipInstance<'a>,
-    began_at: f32,
+fn occupied_tracks(candidates: &[&ClipInstance]) -> Vec<ClipTrackIndex> {
+    let mut tracks: Vec<ClipTrackIndex> =
+        candidates.iter().map(|instance| instance.track).collect();
+    tracks.sort_unstable();
+    tracks.dedup();
+    tracks
 }
 
-fn find_override_hold<'a>(overrides: &[&'a ClipInstance], time: f32) -> Option<OverrideHold<'a>> {
-    let last_ended = overrides
-        .iter()
-        .filter(|instance| instance.end_time() <= time)
-        .max_by(|a, b| a.end_time().total_cmp(&b.end_time()));
-    if let Some(&instance) = last_ended {
-        return Some(OverrideHold {
-            held: HeldClipInstance {
-                instance,
-                clip_time: instance.clip_time_at_end(),
-            },
-            began_at: instance.end_time(),
-        });
+/// A track shows the instance that plays; otherwise the last ended one holds its end, and when that
+/// one holds nothing the next one holds its start.
+fn find_track_occupant<'a>(
+    candidates: &[&'a ClipInstance],
+    track: ClipTrackIndex,
+    time: f32,
+) -> Option<(&'a ClipInstance, TrackPhase)> {
+    let on_track = || {
+        candidates
+            .iter()
+            .copied()
+            .filter(move |instance| instance.track == track)
+    };
+
+    let playing = on_track()
+        .filter(|instance| instance.is_active_at(time))
+        .max_by(|a, b| a.start_time.total_cmp(&b.start_time));
+    if let Some(instance) = playing {
+        return Some((instance, TrackPhase::Playing));
     }
 
-    let first_upcoming = overrides
-        .iter()
+    let last_ended = on_track()
+        .filter(|instance| instance.end_time() <= time)
+        .max_by(|a, b| a.end_time().total_cmp(&b.end_time()));
+    if let Some(instance) = last_ended.filter(|instance| instance.extrapolation.holds_end()) {
+        return Some((instance, TrackPhase::HeldAtEnd));
+    }
+
+    let next = on_track()
+        .filter(|instance| instance.start_time > time)
         .min_by(|a, b| a.start_time.total_cmp(&b.start_time))?;
-    Some(OverrideHold {
-        held: HeldClipInstance {
-            instance: first_upcoming,
-            clip_time: first_upcoming.clip_in,
-        },
-        began_at: f32::NEG_INFINITY,
+    next.extrapolation
+        .holds_start()
+        .then_some((next, TrackPhase::HeldAtStart))
+}
+
+/// An Override fades in over the stretch it shares with the Override below it.
+fn compute_crossfade_over(
+    override_below: Option<&ClipInstance>,
+    instance: &ClipInstance,
+    time: f32,
+) -> f32 {
+    let Some(below) = override_below.filter(|below| fades_in_over(below, instance)) else {
+        return 1.0;
+    };
+
+    compute_crossfade_factor(
+        time,
+        below.end_time(),
+        instance.start_time,
+        below.ease_out,
+        instance.blend_mode.default_ease_in(),
+    )
+}
+
+/// A stretch of time one instance occupies its track for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrackSpan {
+    pub instance_id: ClipInstanceId,
+    pub track: ClipTrackIndex,
+    pub phase: TrackPhase,
+    pub start_time: f32,
+    pub end_time: f32,
+}
+
+/// A stretch of a track that a fully weighted Override on a track above replaces.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MaskedSpan {
+    pub track: ClipTrackIndex,
+    pub start_time: f32,
+    pub end_time: f32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScheduleSpans {
+    pub occupied: Vec<TrackSpan>,
+    pub masked: Vec<MaskedSpan>,
+}
+
+/// What every track shows between `window_start` and `window_end`, and where a track above hides it.
+pub fn clip_schedule_spans(
+    schedule: &ClipSchedule,
+    window_start: f32,
+    window_end: f32,
+    is_playable: impl Fn(&ClipInstance) -> bool,
+) -> ScheduleSpans {
+    let candidates = find_layer_candidates(schedule, is_playable);
+    let occupied: Vec<TrackSpan> = occupied_tracks(&candidates)
+        .into_iter()
+        .flat_map(|track| collect_track_spans(&candidates, track, window_start, window_end))
+        .collect();
+
+    let find_instance = |span: &TrackSpan| {
+        candidates
+            .iter()
+            .copied()
+            .find(|instance| instance.instance_id == span.instance_id)
+    };
+    let replaces_tracks_below = |instance: &ClipInstance| {
+        instance.blend_mode == BlendMode::Override
+            && clip_schedule_effective_weight(schedule, instance.instance_id) >= 1.0
+    };
+    let masked = occupied
+        .iter()
+        .filter_map(|above| Some((above, find_instance(above)?)))
+        .filter(|(_, above_instance)| replaces_tracks_below(above_instance))
+        .flat_map(|(above, above_instance)| {
+            occupied
+                .iter()
+                .filter(move |below| below.track < above.track)
+                .filter_map(move |below| {
+                    let fade_end = find_instance(below)
+                        .and_then(|below_instance| find_fade_end(below_instance, above_instance));
+                    find_masked_span(below, above, fade_end)
+                })
+        })
+        .collect();
+
+    ScheduleSpans { occupied, masked }
+}
+
+fn find_fade_end(below: &ClipInstance, above: &ClipInstance) -> Option<f32> {
+    fades_in_over(below, above).then(|| below.end_time())
+}
+
+fn fades_in_over(below: &ClipInstance, above: &ClipInstance) -> bool {
+    below.blend_mode == BlendMode::Override
+        && above.blend_mode == BlendMode::Override
+        && below.start_time <= above.start_time
+        && above.start_time < below.end_time()
+}
+
+fn collect_track_spans(
+    candidates: &[&ClipInstance],
+    track: ClipTrackIndex,
+    window_start: f32,
+    window_end: f32,
+) -> Vec<TrackSpan> {
+    let mut boundaries: Vec<f32> = candidates
+        .iter()
+        .filter(|instance| instance.track == track)
+        .flat_map(|instance| [instance.start_time, instance.end_time()])
+        .filter(|time| window_start < *time && *time < window_end)
+        .chain([window_start, window_end])
+        .collect();
+    boundaries.sort_by(f32::total_cmp);
+    boundaries.dedup();
+
+    let mut spans: Vec<TrackSpan> = Vec::new();
+    for interval in boundaries.windows(2) {
+        let (start_time, end_time) = (interval[0], interval[1]);
+        let midpoint = (start_time + end_time) * 0.5;
+        let Some((instance, phase)) = find_track_occupant(candidates, track, midpoint) else {
+            continue;
+        };
+
+        match spans.last_mut() {
+            Some(previous)
+                if previous.instance_id == instance.instance_id
+                    && previous.phase == phase
+                    && previous.end_time == start_time =>
+            {
+                previous.end_time = end_time;
+            }
+            Some(_) | None => spans.push(TrackSpan {
+                instance_id: instance.instance_id,
+                track,
+                phase,
+                start_time,
+                end_time,
+            }),
+        }
+    }
+
+    spans
+}
+
+fn find_masked_span(
+    below: &TrackSpan,
+    above: &TrackSpan,
+    fade_end: Option<f32>,
+) -> Option<MaskedSpan> {
+    let shared_start = below.start_time.max(above.start_time);
+    let start_time = fade_end.map_or(shared_start, |fade_end| shared_start.max(fade_end));
+    let end_time = below.end_time.min(above.end_time);
+
+    (start_time < end_time).then_some(MaskedSpan {
+        track: below.track,
+        start_time,
+        end_time,
     })
 }
 
@@ -138,31 +332,56 @@ fn is_in_muted_group(schedule: &ClipSchedule, instance: &ClipInstance) -> bool {
     clip_schedule_find_group(schedule, instance.instance_id).is_some_and(|group| group.muted)
 }
 
-pub fn clip_schedule_assign_lanes(instances: &[ClipInstance]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..instances.len()).collect();
-    order.sort_by(|&a, &b| instances[a].start_time.total_cmp(&instances[b].start_time));
-
-    let mut lane_end_times: Vec<f32> = Vec::new();
-    let mut lanes = vec![0; instances.len()];
-
-    for index in order {
-        let instance = &instances[index];
-        let free_lane = lane_end_times
+/// The lowest track on which nothing but `moved_instance` overlaps the given time range.
+pub fn clip_schedule_lowest_free_track(
+    schedule: &ClipSchedule,
+    start_time: f32,
+    end_time: f32,
+    moved_instance: Option<ClipInstanceId>,
+) -> ClipTrackIndex {
+    let is_taken = |track: ClipTrackIndex| {
+        schedule
+            .instances
             .iter()
-            .position(|&lane_end| lane_end <= instance.start_time);
+            .filter(|instance| Some(instance.instance_id) != moved_instance)
+            .any(|instance| instance.track == track && instance.overlaps(start_time, end_time))
+    };
 
-        let lane = match free_lane {
-            Some(lane) => lane,
-            None => {
-                lane_end_times.push(0.0);
-                lane_end_times.len() - 1
-            }
-        };
-        lane_end_times[lane] = instance.end_time();
-        lanes[index] = lane;
+    (0..=schedule.instances.len())
+        .find(|track| !is_taken(*track))
+        .unwrap_or(schedule.instances.len())
+}
+
+/// Copies an instance to the end of the original, on its track when that stretch is free.
+pub fn clip_schedule_duplicate_instance(
+    schedule: &mut ClipSchedule,
+    instance_id: ClipInstanceId,
+) -> Option<ClipInstanceId> {
+    let original = schedule
+        .instances
+        .iter()
+        .find(|instance| instance.instance_id == instance_id)?;
+
+    let mut duplicate = original.clone();
+    duplicate.instance_id = schedule.next_instance_id;
+    duplicate.start_time = original.end_time();
+    let is_track_free = !schedule.instances.iter().any(|instance| {
+        instance.track == duplicate.track
+            && instance.overlaps(duplicate.start_time, duplicate.end_time())
+    });
+    if !is_track_free {
+        duplicate.track = clip_schedule_lowest_free_track(
+            schedule,
+            duplicate.start_time,
+            duplicate.end_time(),
+            None,
+        );
     }
 
-    lanes
+    let duplicate_id = duplicate.instance_id;
+    schedule.next_instance_id += 1;
+    schedule.instances.push(duplicate);
+    Some(duplicate_id)
 }
 
 pub fn clip_schedule_create_group(schedule: &mut ClipSchedule, name: String) -> ClipGroupId {
@@ -286,6 +505,7 @@ pub fn find_selected_schedule_owner(world: &World) -> Option<Entity> {
 #[cfg(test)]
 mod switch_source_tests {
     use super::*;
+    use thyllore_anim_core::editable::Extrapolation;
 
     fn schedule_with_instance(
         source_id: SourceClipId,
@@ -319,170 +539,339 @@ mod switch_source_tests {
         assert!((inst.clip_out - 2.0).abs() < 1e-6);
     }
 
-    #[test]
-    fn lane_assignment_stacks_overlapping_instances() {
-        let overlapping = [
-            instance_spanning(0, 0.0, 3.0),
-            instance_spanning(1, 1.0, 4.0),
-            instance_spanning(2, 2.0, 5.0),
-        ];
-        let lanes = clip_schedule_assign_lanes(&overlapping);
-        assert_eq!(lanes, vec![0, 1, 2]);
-
-        let disjoint = [
-            instance_spanning(3, 2.0, 3.0),
-            instance_spanning(4, 0.0, 2.0),
-        ];
-        assert_eq!(clip_schedule_assign_lanes(&disjoint), vec![0, 0]);
-    }
-
     fn schedule_of(instances: Vec<ClipInstance>) -> ClipSchedule {
         let mut schedule = ClipSchedule::new();
+        schedule.next_instance_id = instances.len() as ClipInstanceId;
         schedule.instances = instances;
         schedule
-    }
-
-    fn held_among(
-        schedule: &ClipSchedule,
-        time: f32,
-        is_playable: impl Fn(&ClipInstance) -> bool,
-    ) -> Vec<(ClipInstanceId, f32)> {
-        clip_schedule_held_instances(schedule, time, is_playable)
-            .into_iter()
-            .map(|held| (held.instance.instance_id, held.clip_time))
-            .collect()
-    }
-
-    fn held_at(schedule: &ClipSchedule, time: f32) -> Vec<(ClipInstanceId, f32)> {
-        held_among(schedule, time, |_| true)
-    }
-
-    fn additive_spanning(id: ClipInstanceId, start_time: f32, end_time: f32) -> ClipInstance {
-        let mut instance = instance_spanning(id, start_time, end_time);
-        instance.blend_mode = BlendMode::Additive;
-        instance
-    }
-
-    #[test]
-    fn nothing_is_held_while_an_override_instance_plays() {
-        let schedule = schedule_of(vec![instance_spanning(0, 1.0, 3.0)]);
-
-        assert_eq!(held_at(&schedule, 1.0), []);
-        assert_eq!(held_at(&schedule, 2.9), []);
-    }
-
-    #[test]
-    fn the_last_ended_instance_holds_its_end() {
-        let schedule = schedule_of(vec![
-            instance_spanning(0, 0.0, 1.0),
-            instance_spanning(1, 2.0, 5.0),
-        ]);
-
-        assert_eq!(held_at(&schedule, 1.0), [(0, 1.0)]);
-        assert_eq!(held_at(&schedule, 1.5), [(0, 1.0)]);
-        assert_eq!(held_at(&schedule, 9.0), [(1, 3.0)]);
-    }
-
-    #[test]
-    fn the_first_instance_holds_its_start_before_any_has_begun() {
-        let mut trimmed = instance_spanning(1, 2.0, 5.0);
-        trimmed.clip_in = 0.5;
-        trimmed.clip_out = 3.5;
-        let schedule = schedule_of(vec![instance_spanning(0, 6.0, 7.0), trimmed]);
-
-        assert_eq!(held_at(&schedule, 0.0), [(1, 0.5)]);
-    }
-
-    #[test]
-    fn an_unfinished_cycle_holds_the_clip_time_it_stopped_at() {
-        let mut cycled = instance_spanning(0, 0.0, 2.0);
-        cycled.cycle_count = 1.25;
-        let schedule = schedule_of(vec![cycled]);
-
-        assert_eq!(held_at(&schedule, 3.0), [(0, 0.5)]);
-    }
-
-    #[test]
-    fn muted_instances_are_never_held() {
-        let mut muted = instance_spanning(0, 0.0, 1.0);
-        muted.muted = true;
-        let mut muted_additive = additive_spanning(1, 0.0, 1.0);
-        muted_additive.muted = true;
-        let grouped = instance_spanning(2, 0.0, 1.0);
-        let mut schedule = schedule_of(vec![muted, muted_additive, grouped]);
-        let group_id = clip_schedule_create_group(&mut schedule, "muted".to_string());
-        clip_schedule_add_to_group(&mut schedule, group_id, 2);
-        schedule.groups[0].muted = true;
-
-        assert_eq!(held_at(&schedule, 4.0), []);
-    }
-
-    #[test]
-    fn an_additive_instance_alone_is_never_held() {
-        let schedule = schedule_of(vec![additive_spanning(0, 0.0, 1.0)]);
-
-        assert_eq!(held_at(&schedule, 4.0), []);
-    }
-
-    #[test]
-    fn an_unplayable_instance_leaves_the_hold_to_a_playable_one() {
-        let schedule = schedule_of(vec![
-            instance_spanning(0, 0.0, 1.0),
-            instance_spanning(1, 2.0, 3.0),
-        ]);
-        let is_playable = |instance: &ClipInstance| instance.instance_id == 0;
-
-        assert_eq!(held_among(&schedule, 2.5, is_playable), [(0, 1.0)]);
-        assert_eq!(held_among(&schedule, 5.0, is_playable), [(0, 1.0)]);
-    }
-
-    #[test]
-    fn an_additive_instance_that_ends_with_the_held_override_is_held_with_it() {
-        let schedule = schedule_of(vec![
-            instance_spanning(0, 0.0, 2.0),
-            additive_spanning(1, 0.0, 2.0),
-        ]);
-
-        assert_eq!(held_at(&schedule, 2.0), [(0, 2.0), (1, 2.0)]);
-        assert_eq!(held_at(&schedule, 9.0), [(0, 2.0), (1, 2.0)]);
-    }
-
-    #[test]
-    fn an_additive_instance_that_ends_during_the_hold_is_held_from_its_end() {
-        let schedule = schedule_of(vec![
-            instance_spanning(0, 0.0, 2.0),
-            additive_spanning(1, 1.0, 4.0),
-        ]);
-
-        assert_eq!(held_at(&schedule, 3.0), [(0, 2.0)]);
-        assert_eq!(held_at(&schedule, 4.0), [(0, 2.0), (1, 3.0)]);
-    }
-
-    #[test]
-    fn an_additive_instance_that_ended_before_the_held_override_is_not_held() {
-        let schedule = schedule_of(vec![
-            instance_spanning(0, 0.0, 3.0),
-            additive_spanning(1, 0.0, 2.0),
-        ]);
-
-        assert_eq!(held_at(&schedule, 3.0), [(0, 3.0)]);
-    }
-
-    #[test]
-    fn an_additive_instance_that_ended_before_the_first_override_is_held() {
-        let schedule = schedule_of(vec![
-            instance_spanning(0, 2.0, 3.0),
-            additive_spanning(1, 0.0, 1.0),
-        ]);
-
-        assert_eq!(held_at(&schedule, 0.5), [(0, 0.0)]);
-        assert_eq!(held_at(&schedule, 1.5), [(0, 0.0), (1, 1.0)]);
     }
 
     fn instance_spanning(id: ClipInstanceId, start_time: f32, end_time: f32) -> ClipInstance {
         let mut instance = ClipInstance::new(id, 0, end_time - start_time);
         instance.start_time = start_time;
         instance
+    }
+
+    fn on_track(mut instance: ClipInstance, track: ClipTrackIndex) -> ClipInstance {
+        instance.track = track;
+        instance
+    }
+
+    fn extrapolating(mut instance: ClipInstance, extrapolation: Extrapolation) -> ClipInstance {
+        instance.extrapolation = extrapolation;
+        instance
+    }
+
+    fn additive(mut instance: ClipInstance) -> ClipInstance {
+        instance.blend_mode = BlendMode::Additive;
+        instance.extrapolation = Extrapolation::default_for(BlendMode::Additive);
+        instance
+    }
+
+    fn layers_among(
+        schedule: &ClipSchedule,
+        time: f32,
+        is_playable: impl Fn(&ClipInstance) -> bool,
+    ) -> Vec<(ClipInstanceId, TrackPhase)> {
+        clip_schedule_layers(schedule, time, is_playable)
+            .into_iter()
+            .map(|layer| (layer.instance.instance_id, layer.phase))
+            .collect()
+    }
+
+    fn layers_at(schedule: &ClipSchedule, time: f32) -> Vec<(ClipInstanceId, TrackPhase)> {
+        layers_among(schedule, time, |_| true)
+    }
+
+    #[test]
+    fn hold_keeps_both_ends_of_an_instance() {
+        let schedule = schedule_of(vec![instance_spanning(0, 1.0, 2.0)]);
+
+        assert_eq!(layers_at(&schedule, 0.5), [(0, TrackPhase::HeldAtStart)]);
+        assert_eq!(layers_at(&schedule, 1.5), [(0, TrackPhase::Playing)]);
+        assert_eq!(layers_at(&schedule, 2.5), [(0, TrackPhase::HeldAtEnd)]);
+    }
+
+    #[test]
+    fn hold_forward_keeps_only_the_end() {
+        let schedule = schedule_of(vec![extrapolating(
+            instance_spanning(0, 1.0, 2.0),
+            Extrapolation::HoldForward,
+        )]);
+
+        assert_eq!(layers_at(&schedule, 0.5), []);
+        assert_eq!(layers_at(&schedule, 2.5), [(0, TrackPhase::HeldAtEnd)]);
+    }
+
+    #[test]
+    fn nothing_contributes_only_while_the_instance_plays() {
+        let schedule = schedule_of(vec![extrapolating(
+            instance_spanning(0, 1.0, 2.0),
+            Extrapolation::Nothing,
+        )]);
+
+        assert_eq!(layers_at(&schedule, 0.5), []);
+        assert_eq!(layers_at(&schedule, 1.5), [(0, TrackPhase::Playing)]);
+        assert_eq!(layers_at(&schedule, 2.5), []);
+    }
+
+    #[test]
+    fn the_next_instance_of_a_track_ends_the_hold_of_the_previous_one() {
+        let schedule = schedule_of(vec![
+            instance_spanning(0, 0.0, 1.0),
+            instance_spanning(1, 2.0, 3.0),
+        ]);
+
+        assert_eq!(layers_at(&schedule, 1.5), [(0, TrackPhase::HeldAtEnd)]);
+        assert_eq!(layers_at(&schedule, 2.5), [(1, TrackPhase::Playing)]);
+        assert_eq!(layers_at(&schedule, 3.5), [(1, TrackPhase::HeldAtEnd)]);
+    }
+
+    #[test]
+    fn an_instance_that_holds_nothing_leaves_the_gap_to_the_start_of_the_next_one() {
+        let schedule = schedule_of(vec![
+            extrapolating(instance_spanning(0, 0.0, 1.0), Extrapolation::Nothing),
+            instance_spanning(1, 2.0, 3.0),
+        ]);
+
+        assert_eq!(layers_at(&schedule, 1.5), [(1, TrackPhase::HeldAtStart)]);
+    }
+
+    #[test]
+    fn a_held_additive_keeps_adding_while_an_override_plays() {
+        let schedule = schedule_of(vec![
+            instance_spanning(0, 0.0, 2.0),
+            on_track(additive(instance_spanning(1, 0.0, 1.0)), 1),
+        ]);
+
+        assert_eq!(
+            layers_at(&schedule, 1.5),
+            [(0, TrackPhase::Playing), (1, TrackPhase::HeldAtEnd)]
+        );
+    }
+
+    #[test]
+    fn additives_on_separate_tracks_stack_their_held_ends() {
+        let schedule = schedule_of(vec![
+            instance_spanning(0, 0.0, 2.0),
+            on_track(additive(instance_spanning(1, 2.0, 3.0)), 1),
+            on_track(additive(instance_spanning(2, 3.0, 4.0)), 2),
+        ]);
+
+        assert_eq!(
+            layers_at(&schedule, 3.5),
+            [
+                (0, TrackPhase::HeldAtEnd),
+                (1, TrackPhase::HeldAtEnd),
+                (2, TrackPhase::Playing)
+            ]
+        );
+    }
+
+    #[test]
+    fn additives_on_one_track_replace_each_other() {
+        let schedule = schedule_of(vec![
+            instance_spanning(0, 0.0, 2.0),
+            on_track(additive(instance_spanning(1, 2.0, 3.0)), 1),
+            on_track(additive(instance_spanning(2, 3.0, 4.0)), 1),
+        ]);
+
+        assert_eq!(
+            layers_at(&schedule, 3.5),
+            [(0, TrackPhase::HeldAtEnd), (2, TrackPhase::Playing)]
+        );
+    }
+
+    #[test]
+    fn an_override_that_holds_nothing_shows_the_hold_of_the_track_below() {
+        let schedule = schedule_of(vec![
+            instance_spanning(0, 0.0, 1.0),
+            on_track(
+                extrapolating(instance_spanning(1, 1.0, 2.0), Extrapolation::Nothing),
+                1,
+            ),
+        ]);
+
+        assert_eq!(layers_at(&schedule, 2.5), [(0, TrackPhase::HeldAtEnd)]);
+    }
+
+    #[test]
+    fn muted_and_unplayable_instances_are_not_layers() {
+        let mut muted = instance_spanning(0, 0.0, 1.0);
+        muted.muted = true;
+        let schedule = schedule_of(vec![
+            muted,
+            on_track(instance_spanning(1, 0.0, 1.0), 1),
+            on_track(instance_spanning(2, 0.0, 1.0), 2),
+        ]);
+
+        assert_eq!(
+            layers_among(&schedule, 1.5, |instance| instance.instance_id != 1),
+            [(2, TrackPhase::HeldAtEnd)]
+        );
+    }
+
+    #[test]
+    fn an_instance_of_a_muted_group_is_not_a_layer() {
+        let mut schedule = schedule_of(vec![instance_spanning(0, 0.0, 1.0)]);
+        let group_id = clip_schedule_create_group(&mut schedule, "muted".to_string());
+        clip_schedule_add_to_group(&mut schedule, group_id, 0);
+        schedule.groups[0].muted = true;
+
+        assert_eq!(layers_at(&schedule, 0.5), []);
+    }
+
+    #[test]
+    fn an_override_fades_in_over_the_override_it_overlaps() {
+        let schedule = schedule_of(vec![
+            instance_spanning(0, 0.0, 2.0),
+            on_track(instance_spanning(1, 1.0, 3.0), 1),
+        ]);
+
+        let influence_at = |time: f32| clip_schedule_layers(&schedule, time, |_| true)[1].influence;
+
+        assert!(influence_at(1.25) < influence_at(1.75));
+        assert_eq!(influence_at(2.5), 1.0);
+    }
+
+    #[test]
+    fn a_held_override_replaces_an_override_that_plays_below_it() {
+        let schedule = schedule_of(vec![
+            instance_spanning(0, 3.0, 5.0),
+            on_track(instance_spanning(1, 1.0, 2.0), 1),
+        ]);
+
+        let layers = clip_schedule_layers(&schedule, 4.0, |_| true);
+
+        assert_eq!(layers[1].phase, TrackPhase::HeldAtEnd);
+        assert_eq!(layers[1].influence, 1.0);
+    }
+
+    #[test]
+    fn spans_follow_the_instance_each_track_shows() {
+        let schedule = schedule_of(vec![
+            extrapolating(instance_spanning(0, 1.0, 2.0), Extrapolation::HoldForward),
+            instance_spanning(1, 3.0, 4.0),
+        ]);
+
+        let spans = clip_schedule_spans(&schedule, 0.0, 5.0, |_| true);
+
+        let shown: Vec<(ClipInstanceId, TrackPhase, f32, f32)> = spans
+            .occupied
+            .iter()
+            .map(|span| (span.instance_id, span.phase, span.start_time, span.end_time))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (0, TrackPhase::Playing, 1.0, 2.0),
+                (0, TrackPhase::HeldAtEnd, 2.0, 3.0),
+                (1, TrackPhase::Playing, 3.0, 4.0),
+                (1, TrackPhase::HeldAtEnd, 4.0, 5.0),
+            ]
+        );
+        assert!(spans.masked.is_empty());
+    }
+
+    #[test]
+    fn a_full_weight_override_masks_the_tracks_below_it() {
+        let schedule = schedule_of(vec![
+            instance_spanning(0, 0.0, 4.0),
+            on_track(
+                extrapolating(instance_spanning(1, 1.0, 2.0), Extrapolation::HoldForward),
+                1,
+            ),
+        ]);
+
+        let spans = clip_schedule_spans(&schedule, 0.0, 5.0, |_| true);
+
+        let masked: Vec<(ClipTrackIndex, f32, f32)> = spans
+            .masked
+            .iter()
+            .map(|span| (span.track, span.start_time, span.end_time))
+            .collect();
+        assert_eq!(masked, [(0, 4.0, 5.0)]);
+    }
+
+    #[test]
+    fn a_held_override_masks_the_instance_that_plays_below_it() {
+        let schedule = schedule_of(vec![
+            extrapolating(instance_spanning(0, 3.0, 4.0), Extrapolation::Nothing),
+            on_track(
+                extrapolating(instance_spanning(1, 1.0, 2.0), Extrapolation::HoldForward),
+                1,
+            ),
+        ]);
+
+        let spans = clip_schedule_spans(&schedule, 0.0, 5.0, |_| true);
+
+        let masked: Vec<(ClipTrackIndex, f32, f32)> = spans
+            .masked
+            .iter()
+            .map(|span| (span.track, span.start_time, span.end_time))
+            .collect();
+        assert_eq!(masked, [(0, 3.0, 4.0)]);
+    }
+
+    #[test]
+    fn additives_and_partial_overrides_mask_nothing() {
+        let mut partial = on_track(instance_spanning(1, 0.0, 4.0), 1);
+        partial.weight = 0.5;
+        let schedule = schedule_of(vec![
+            instance_spanning(0, 0.0, 4.0),
+            partial,
+            on_track(additive(instance_spanning(2, 0.0, 4.0)), 2),
+        ]);
+
+        assert!(clip_schedule_spans(&schedule, 0.0, 5.0, |_| true)
+            .masked
+            .is_empty());
+    }
+
+    #[test]
+    fn a_placed_instance_takes_the_lowest_track_free_for_its_length() {
+        let mut schedule = ClipSchedule::new();
+        let first = clip_schedule_place_instance(&mut schedule, 0, 0.0, 2.0);
+        let overlapping = clip_schedule_place_instance(&mut schedule, 0, 1.0, 2.0);
+        let following = clip_schedule_place_instance(&mut schedule, 0, 2.0, 1.0);
+
+        let track_of = |instance_id: ClipInstanceId| {
+            schedule
+                .instances
+                .iter()
+                .find(|instance| instance.instance_id == instance_id)
+                .map(|instance| instance.track)
+        };
+        assert_eq!(track_of(first), Some(0));
+        assert_eq!(track_of(overlapping), Some(1));
+        assert_eq!(track_of(following), Some(0));
+    }
+
+    #[test]
+    fn a_duplicate_follows_the_original_and_keeps_its_settings() {
+        let mut schedule = schedule_of(vec![on_track(additive(instance_spanning(0, 1.0, 2.0)), 3)]);
+        schedule.next_instance_id = 1;
+
+        let duplicate_id = clip_schedule_duplicate_instance(&mut schedule, 0).unwrap();
+
+        let duplicate = &schedule.instances[1];
+        assert_eq!(duplicate.instance_id, duplicate_id);
+        assert_eq!(duplicate.start_time, 2.0);
+        assert_eq!(duplicate.track, 3);
+        assert_eq!(duplicate.blend_mode, BlendMode::Additive);
+        assert_eq!(duplicate.extrapolation, Extrapolation::HoldForward);
+    }
+
+    #[test]
+    fn a_duplicate_moves_to_a_free_track_when_the_original_is_followed() {
+        let mut schedule = schedule_of(vec![
+            instance_spanning(0, 0.0, 1.0),
+            instance_spanning(1, 1.0, 2.0),
+        ]);
+
+        clip_schedule_duplicate_instance(&mut schedule, 0);
+
+        assert_eq!(schedule.instances[2].track, 1);
     }
 }
 

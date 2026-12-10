@@ -4,7 +4,7 @@ use crate::ecs::systems::phases::event_dispatch::clip_instance::ClipInstanceEven
 use crate::ecs::systems::phases::event_dispatch::scalar_curve::ScalarCurveEvent;
 use crate::ecs::world::World;
 use crate::platform::ui::numeric_format::numeric_format;
-use thyllore_anim_core::editable::{BlendMode, SourceClipId};
+use thyllore_anim_core::editable::{BlendMode, Extrapolation, SourceClipId};
 
 pub(super) fn build_clip_instance_properties(
     ui: &imgui::Ui,
@@ -70,6 +70,39 @@ pub(super) fn build_clip_instance_properties(
                 });
             }
         }
+    }
+
+    ui.same_line();
+    ui.set_next_item_width(110.0);
+    if let Some(_token) = ui.begin_combo("##extrapolation", inst.extrapolation.label()) {
+        for extrapolation in Extrapolation::ALL {
+            let is_selected = extrapolation == inst.extrapolation;
+            if ui
+                .selectable_config(extrapolation.label())
+                .selected(is_selected)
+                .build()
+            {
+                world.send_command(ClipInstanceEvent::SetExtrapolation {
+                    entity: entry.entity,
+                    instance_id: inst.instance_id,
+                    extrapolation,
+                });
+            }
+        }
+    }
+    if ui.is_item_hovered() {
+        ui.tooltip_text(
+            "What the clip poses outside its range: nothing, both ends, or only its end. \
+             The next clip on the same track ends the hold",
+        );
+    }
+
+    ui.same_line();
+    if ui.small_button("Duplicate##clip_instance") {
+        world.send_command(ClipInstanceEvent::Duplicate {
+            entity: entry.entity,
+            instance_id: inst.instance_id,
+        });
     }
 
     if !entry.groups.is_empty() {

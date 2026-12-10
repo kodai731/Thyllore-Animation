@@ -82,6 +82,7 @@ crates/thyllore-anim-core/src/editable/
 │   ├── clip.rs          # EditableAnimationClip (data + accessors only)
 │   ├── clip_file.rs     # Clip file record
 │   ├── blend.rs         # BlendMode, EaseType
+│   ├── extrapolation.rs # Extrapolation (what a clip instance poses outside its range)
 │   ├── clip_instance.rs # ClipInstance
 │   ├── clip_group.rs    # ClipGroup, ClipGroupId
 │   ├── source_clip.rs   # SourceClip

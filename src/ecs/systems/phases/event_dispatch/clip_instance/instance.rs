@@ -1,7 +1,8 @@
 use crate::ecs::resource::TimelineState;
 use crate::ecs::systems::request_bake_scan;
 use crate::ecs::systems::timeline::clip_instance::{
-    add_clip_instance, modify_clip_instance, remove_clip_instance, select_clip_instance,
+    add_clip_instance, duplicate_clip_instance, modify_clip_instance, move_clip_instance,
+    remove_clip_instance, select_clip_instance,
 };
 use crate::ecs::world::World;
 
@@ -39,9 +40,8 @@ fn apply_clip_instance_event(event: &ClipInstanceEvent, world: &mut World) {
             entity,
             instance_id,
             new_start_time,
-        } => modify_clip_instance(world, *entity, *instance_id, |inst| {
-            inst.start_time = *new_start_time;
-        }),
+            new_track,
+        } => move_clip_instance(world, *entity, *instance_id, *new_start_time, *new_track),
 
         ClipInstanceEvent::TrimStart {
             entity,
@@ -87,6 +87,19 @@ fn apply_clip_instance_event(event: &ClipInstanceEvent, world: &mut World) {
             inst.blend_mode = *blend_mode;
         }),
 
+        ClipInstanceEvent::SetExtrapolation {
+            entity,
+            instance_id,
+            extrapolation,
+        } => modify_clip_instance(world, *entity, *instance_id, |inst| {
+            inst.extrapolation = *extrapolation;
+        }),
+
+        ClipInstanceEvent::Duplicate {
+            entity,
+            instance_id,
+        } => duplicate_clip_instance(world, *entity, *instance_id),
+
         ClipInstanceEvent::GroupCreate { .. }
         | ClipInstanceEvent::GroupDelete { .. }
         | ClipInstanceEvent::GroupAddInstance { .. }
@@ -109,7 +122,7 @@ mod tests {
     use crate::ecs::world::Entity;
     use thyllore_anim_core::editable::curve_add_keyframe;
     use thyllore_anim_core::editable::{
-        ClipInstance, EditableAnimationClip, SourceClip, SourceClipId,
+        BlendMode, ClipInstance, EditableAnimationClip, Extrapolation, SourceClip, SourceClipId,
     };
     use thyllore_avatar_core::humanoid::HumanoidRole;
 
@@ -126,6 +139,78 @@ mod tests {
         let schedule = world.get_component::<ClipSchedule>(entity).unwrap();
         let inst = &schedule.instances[0];
         (inst.clip_in, inst.clip_out)
+    }
+
+    fn spawn_instances_spanning(world: &mut World, spans: &[(f32, f32)]) -> Entity {
+        let entity = world.spawn();
+        let mut schedule = ClipSchedule::new();
+        for (start_time, end_time) in spans {
+            crate::ecs::systems::clip_schedule_place_instance(
+                &mut schedule,
+                1,
+                *start_time,
+                end_time - start_time,
+            );
+        }
+        world.insert_component(entity, schedule);
+        entity
+    }
+
+    fn find_instance(world: &World, entity: Entity, instance_id: u64) -> ClipInstance {
+        world
+            .get_component::<ClipSchedule>(entity)
+            .unwrap()
+            .instances
+            .iter()
+            .find(|instance| instance.instance_id == instance_id)
+            .cloned()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_blend_mode_change_keeps_the_chosen_extrapolation() {
+        let mut world = World::new();
+        let entity = spawn_instances_spanning(&mut world, &[(0.0, 1.0)]);
+
+        apply_clip_instance_events(
+            &[
+                ClipInstanceEvent::SetExtrapolation {
+                    entity,
+                    instance_id: 1,
+                    extrapolation: Extrapolation::Nothing,
+                },
+                ClipInstanceEvent::SetBlendMode {
+                    entity,
+                    instance_id: 1,
+                    blend_mode: BlendMode::Additive,
+                },
+            ],
+            &mut world,
+        );
+
+        let instance = find_instance(&world, entity, 1);
+        assert_eq!(instance.blend_mode, BlendMode::Additive);
+        assert_eq!(instance.extrapolation, Extrapolation::Nothing);
+    }
+
+    #[test]
+    fn a_move_changes_the_track_up_to_the_first_empty_one() {
+        let mut world = World::new();
+        let entity = spawn_instances_spanning(&mut world, &[(0.0, 1.0), (1.0, 2.0)]);
+
+        apply_clip_instance_events(
+            &[ClipInstanceEvent::Move {
+                entity,
+                instance_id: 2,
+                new_start_time: 0.5,
+                new_track: 5,
+            }],
+            &mut world,
+        );
+
+        let moved = find_instance(&world, entity, 2);
+        assert_eq!(moved.start_time, 0.5);
+        assert_eq!(moved.track, 1);
     }
 
     #[test]

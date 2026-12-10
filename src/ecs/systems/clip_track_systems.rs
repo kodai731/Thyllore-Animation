@@ -2,8 +2,10 @@ use crate::asset::AssetStorage;
 use crate::ecs::component::{
     ClipGroupSnapshot, ClipInstanceSnapshot, ClipSchedule, ClipTrackEntry, ClipTrackSnapshot,
 };
-use crate::ecs::resource::ClipLibrary;
+use crate::ecs::resource::{BakedHumanoidClips, ClipLibrary};
+use crate::ecs::systems::animation::collect::resolve_playable_asset;
 use crate::ecs::systems::model_load_systems::find_active_model_nodes;
+use crate::ecs::systems::{clip_schedule_spans, ScheduleSpans};
 use crate::ecs::world::{Entity, MeshRef, Name, World};
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_anim_core::{BoneId, Skeleton};
@@ -47,6 +49,7 @@ pub fn query_clip_tracks(
                     instance_id: inst.instance_id,
                     source_id: inst.source_id,
                     clip_name,
+                    track: inst.track,
                     start_time: inst.start_time,
                     end_time: inst.end_time(),
                     clip_in: inst.clip_in,
@@ -54,6 +57,7 @@ pub fn query_clip_tracks(
                     muted: inst.muted,
                     weight: inst.weight,
                     blend_mode: inst.blend_mode,
+                    extrapolation: inst.extrapolation,
                     group_id,
                 }
             })
@@ -83,6 +87,30 @@ pub fn query_clip_tracks(
     }
 
     ClipTrackSnapshot { entries }
+}
+
+/// What each track of the entity's schedule shows up to `window_end`, as the animation evaluates it.
+pub fn query_clip_schedule_spans(
+    world: &World,
+    clip_library: &ClipLibrary,
+    entity: Entity,
+    window_end: f32,
+) -> ScheduleSpans {
+    let Some(schedule) = world.get_component::<ClipSchedule>(entity) else {
+        return ScheduleSpans::default();
+    };
+    let baked = world.get_resource::<BakedHumanoidClips>();
+
+    clip_schedule_spans(schedule, 0.0, window_end, |instance| {
+        match baked.as_deref() {
+            Some(baked) => {
+                resolve_playable_asset(instance.source_id, entity, clip_library, baked).is_some()
+            }
+            None => clip_library
+                .get_asset_id_for_source(instance.source_id)
+                .is_some(),
+        }
+    })
 }
 
 pub fn resolve_mesh_bone_id(

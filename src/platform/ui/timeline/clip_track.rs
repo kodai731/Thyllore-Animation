@@ -2,14 +2,16 @@ use super::clip_block::{
     compute_block_color, compute_border_color, draw_clip_block, handle_clip_mute_button,
     is_point_in_rect, truncate_label,
 };
-use super::clip_drag::{begin_clip_drag, clip_block_display_times, handle_clip_drag_release};
+use super::clip_drag::{
+    begin_clip_drag, clip_block_display_times, clip_block_display_track, handle_clip_drag_release,
+};
 use super::clip_properties::build_clip_instance_properties;
 use super::layout::{
-    CLIP_BLOCK_COLORS, CLIP_BLOCK_MIN_WIDTH, CLIP_TRACK_HEIGHT, PIXELS_PER_SECOND,
-    TRACK_LABEL_WIDTH,
+    CLIP_BLOCK_COLORS, CLIP_BLOCK_MIN_WIDTH, CLIP_HOLD_SPAN_ALPHA, CLIP_HOLD_SPAN_INSET,
+    CLIP_MASKED_SPAN_COLOR, CLIP_TRACK_HEIGHT, PIXELS_PER_SECOND, TRACK_LABEL_WIDTH,
 };
 use crate::ecs::component::{
-    ClipGroupSnapshot, ClipInstanceSnapshot, ClipSchedule, ClipTrackEntry, ClipTrackSnapshot,
+    ClipGroupSnapshot, ClipInstanceSnapshot, ClipTrackEntry, ClipTrackSnapshot,
 };
 use crate::ecs::resource::{
     ClipLibrary, ClipPreview, CurveEditorState, TimelineInteractionState, TimelineState,
@@ -18,12 +20,14 @@ use crate::ecs::resource::{
 use crate::ecs::systems::phases::event_dispatch::clip_instance::ClipInstanceEvent;
 use crate::ecs::systems::phases::event_dispatch::hierarchy::HierarchyEvent;
 use crate::ecs::systems::phases::event_dispatch::timeline::TimelineEvent;
-use crate::ecs::systems::{clip_schedule_assign_lanes, find_preview_owner};
+use crate::ecs::systems::{
+    find_preview_owner, query_clip_schedule_spans, ScheduleSpans, TrackPhase,
+};
 use crate::ecs::world::{Entity, World};
 use crate::platform::ui::numeric_format::numeric_format;
 use crate::platform::ui::pointer::{read_ui_pointer, ui_pointer_begin, PointerRegion};
 use imgui::MouseButton;
-use thyllore_anim_core::editable::SourceClipId;
+use thyllore_anim_core::editable::{ClipTrackIndex, SourceClipId};
 use thyllore_anim_core::BoneId;
 
 struct ClipTrackPointer {
@@ -54,13 +58,36 @@ struct ClipTrackRow<'a> {
     entry_idx: usize,
     entry: &'a ClipTrackEntry,
     track_origin: [f32; 2],
+    track_row_count: usize,
     solo_clip: Option<SourceClipId>,
+}
+
+impl ClipTrackRow<'_> {
+    /// Tracks stack upward: the track that replaces the others is drawn on top.
+    fn row_of_track(&self, track: ClipTrackIndex) -> usize {
+        self.track_row_count - 1 - track.min(self.track_row_count - 1)
+    }
+
+    fn row_rect(&self, row: usize, start_time: f32, end_time: f32) -> ([f32; 2], [f32; 2]) {
+        let pixels_per_second = self.frame.pixels_per_second;
+        let row_top = self.track_origin[1] + (row as f32) * CLIP_TRACK_HEIGHT;
+
+        (
+            [
+                self.track_origin[0] + start_time * pixels_per_second,
+                row_top + 2.0,
+            ],
+            [
+                self.track_origin[0] + end_time * pixels_per_second,
+                row_top + CLIP_TRACK_HEIGHT - 2.0,
+            ],
+        )
+    }
 }
 
 struct ClipInstanceSlot<'a> {
     index: usize,
     instance: &'a ClipInstanceSnapshot,
-    lane: usize,
 }
 
 pub(super) fn build_clip_tracks_section(
@@ -134,25 +161,27 @@ fn build_clip_track_row(
     let track_origin = [cursor_pos[0] + TRACK_LABEL_WIDTH, cursor_pos[1]];
     let draw_list = ui.get_window_draw_list();
 
+    let track_count = entry
+        .instances
+        .iter()
+        .map(|instance| instance.track + 1)
+        .max()
+        .unwrap_or(1);
+    let has_spare_track_row = entry.instances.len() > 1;
     let row = ClipTrackRow {
         frame,
         entry_idx,
         entry,
         track_origin,
+        track_row_count: track_count + usize::from(has_spare_track_row),
         solo_clip: frame
             .solo_preview
             .filter(|(owner, _)| *owner == entry.entity)
             .map(|(_, clip_id)| clip_id),
     };
+    let row_count = row.track_row_count + usize::from(row.solo_clip.is_some());
 
-    let lanes = world
-        .get_component::<ClipSchedule>(entry.entity)
-        .map(|schedule| clip_schedule_assign_lanes(&schedule.instances))
-        .unwrap_or_else(|| vec![0; entry.instances.len()]);
-    let instance_lane_count = lanes.iter().max().map_or(1, |max_lane| max_lane + 1);
-    let lane_count = instance_lane_count + usize::from(row.solo_clip.is_some());
-
-    let track_height = (lane_count as f32) * CLIP_TRACK_HEIGHT;
+    let track_height = (row_count as f32) * CLIP_TRACK_HEIGHT;
 
     draw_list
         .add_rect(
@@ -166,18 +195,20 @@ fn build_clip_track_row(
         .filled(true)
         .build();
 
+    let visible_seconds = frame.timeline_width / frame.pixels_per_second;
+    let spans =
+        query_clip_schedule_spans(world, context.clip_library, entry.entity, visible_seconds);
+    draw_hold_spans(&draw_list, &row, &spans);
+
     let mut clicked_any_block = false;
 
     for (index, instance) in entry.instances.iter().enumerate() {
-        let slot = ClipInstanceSlot {
-            index,
-            instance,
-            lane: lanes[index],
-        };
+        let slot = ClipInstanceSlot { index, instance };
         clicked_any_block |= build_clip_instance_block(context, &draw_list, &row, &slot);
     }
 
-    draw_solo_preview_block(&draw_list, context.clip_library, &row, instance_lane_count);
+    draw_masked_spans(&draw_list, &row, &spans);
+    draw_solo_preview_block(&draw_list, context.clip_library, &row);
 
     ui.dummy([frame.timeline_width, track_height]);
 
@@ -188,17 +219,45 @@ fn build_clip_track_row(
     clicked_any_block
 }
 
-fn compute_lane_block_rect(
-    track_origin: [f32; 2],
-    lane: usize,
-    start_offset_x: f32,
-    width: f32,
-) -> ([f32; 2], [f32; 2]) {
-    let lane_y = track_origin[1] + (lane as f32) * CLIP_TRACK_HEIGHT;
-    let block_x = track_origin[0] + start_offset_x;
-    let block_min = [block_x, lane_y + 2.0];
-    let block_max = [block_x + width, lane_y + CLIP_TRACK_HEIGHT - 2.0];
-    (block_min, block_max)
+/// The stretch an instance keeps posing its track for outside its own range.
+fn draw_hold_spans(draw_list: &imgui::DrawListMut, row: &ClipTrackRow, spans: &ScheduleSpans) {
+    let base_color = CLIP_BLOCK_COLORS[row.entry_idx % CLIP_BLOCK_COLORS.len()];
+    let hold_color = [
+        base_color[0],
+        base_color[1],
+        base_color[2],
+        CLIP_HOLD_SPAN_ALPHA,
+    ];
+
+    for span in &spans.occupied {
+        match span.phase {
+            TrackPhase::Playing => continue,
+            TrackPhase::HeldAtStart | TrackPhase::HeldAtEnd => {}
+        }
+
+        let (row_min, row_max) =
+            row.row_rect(row.row_of_track(span.track), span.start_time, span.end_time);
+        draw_list
+            .add_rect(
+                [row_min[0], row_min[1] + CLIP_HOLD_SPAN_INSET],
+                [row_max[0], row_max[1] - CLIP_HOLD_SPAN_INSET],
+                hold_color,
+            )
+            .filled(true)
+            .build();
+    }
+}
+
+/// Greys out what an Override on a track above replaces.
+fn draw_masked_spans(draw_list: &imgui::DrawListMut, row: &ClipTrackRow, spans: &ScheduleSpans) {
+    for span in &spans.masked {
+        let (row_min, row_max) =
+            row.row_rect(row.row_of_track(span.track), span.start_time, span.end_time);
+        draw_list
+            .add_rect(row_min, row_max, CLIP_MASKED_SPAN_COLOR)
+            .filled(true)
+            .build();
+    }
 }
 
 fn build_clip_instance_block(
@@ -221,12 +280,18 @@ fn build_clip_instance_block(
         frame.pointer.down,
         pixels_per_second,
     );
-    let block_w = ((draw_end - draw_start) * pixels_per_second).max(CLIP_BLOCK_MIN_WIDTH);
-    let (block_min, block_max) = compute_lane_block_rect(
-        row.track_origin,
-        slot.lane,
-        draw_start * pixels_per_second,
-        block_w,
+    let draw_track = clip_block_display_track(
+        context.interaction,
+        entity,
+        inst,
+        frame.pointer.pos,
+        frame.pointer.down,
+    );
+    let min_block_seconds = CLIP_BLOCK_MIN_WIDTH / pixels_per_second;
+    let (block_min, block_max) = row.row_rect(
+        row.row_of_track(draw_track),
+        draw_start,
+        draw_end.max(draw_start + min_block_seconds),
     );
 
     let base_color = CLIP_BLOCK_COLORS[row.entry_idx % CLIP_BLOCK_COLORS.len()];
@@ -278,14 +343,17 @@ fn draw_solo_preview_block(
     draw_list: &imgui::DrawListMut,
     clip_library: &ClipLibrary,
     row: &ClipTrackRow,
-    solo_lane: usize,
 ) {
     let Some(clip) = row.solo_clip.and_then(|clip_id| clip_library.get(clip_id)) else {
         return;
     };
 
-    let block_w = (clip.duration * row.frame.pixels_per_second).max(CLIP_BLOCK_MIN_WIDTH);
-    let (block_min, block_max) = compute_lane_block_rect(row.track_origin, solo_lane, 0.0, block_w);
+    let min_block_seconds = CLIP_BLOCK_MIN_WIDTH / row.frame.pixels_per_second;
+    let (block_min, block_max) = row.row_rect(
+        row.track_row_count,
+        0.0,
+        clip.duration.max(min_block_seconds),
+    );
 
     draw_list
         .add_rect(block_min, block_max, [1.0, 1.0, 1.0, 1.0])

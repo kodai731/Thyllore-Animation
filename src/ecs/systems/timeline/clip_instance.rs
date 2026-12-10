@@ -3,10 +3,13 @@ use crate::ecs::resource::{ClipLibrary, TimelineState};
 use crate::ecs::systems::humanoid_rig_systems::find_model_rig;
 use crate::ecs::systems::timeline::timeline_select_clip;
 use crate::ecs::systems::unresolved_clip_roles;
-use crate::ecs::systems::{clip_schedule_add_instance, clip_schedule_remove_instance};
+use crate::ecs::systems::{
+    clip_schedule_duplicate_instance, clip_schedule_place_instance, clip_schedule_remove_instance,
+};
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::{
-    ClipGroup, ClipGroupId, ClipInstance, ClipInstanceId, EditableAnimationClip, SourceClipId,
+    ClipGroup, ClipGroupId, ClipInstance, ClipInstanceId, ClipTrackIndex, EditableAnimationClip,
+    SourceClipId,
 };
 
 pub fn add_clip_instance(
@@ -27,9 +30,45 @@ pub fn add_clip_instance(
     let Some(schedule) = world.get_component_mut::<ClipSchedule>(entity) else {
         return;
     };
-    clip_schedule_add_instance(schedule, source_id, duration);
-    if let Some(last) = schedule.instances.last_mut() {
-        last.start_time = start_time;
+    clip_schedule_place_instance(schedule, source_id, start_time, duration);
+}
+
+/// Moves an instance in time and to a track no higher than the first empty one.
+pub fn move_clip_instance(
+    world: &mut World,
+    entity: Entity,
+    instance_id: ClipInstanceId,
+    new_start_time: f32,
+    new_track: ClipTrackIndex,
+) {
+    let Some(schedule) = world.get_component_mut::<ClipSchedule>(entity) else {
+        return;
+    };
+    let first_empty_track = schedule
+        .instances
+        .iter()
+        .filter(|instance| instance.instance_id != instance_id)
+        .map(|instance| instance.track + 1)
+        .max()
+        .unwrap_or(0);
+
+    if let Some(instance) = schedule
+        .instances
+        .iter_mut()
+        .find(|instance| instance.instance_id == instance_id)
+    {
+        instance.start_time = new_start_time;
+        instance.track = new_track.min(first_empty_track);
+    }
+}
+
+pub fn duplicate_clip_instance(world: &mut World, entity: Entity, instance_id: ClipInstanceId) {
+    let duplicate_id = world
+        .get_component_mut::<ClipSchedule>(entity)
+        .and_then(|schedule| clip_schedule_duplicate_instance(schedule, instance_id));
+
+    if let Some(duplicate_id) = duplicate_id {
+        select_clip_instance(world, entity, duplicate_id);
     }
 }
 

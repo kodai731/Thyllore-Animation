@@ -1,0 +1,46 @@
+use super::blend::BlendMode;
+
+/// What a clip instance contributes outside its time range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Extrapolation {
+    Nothing,
+    Hold,
+    HoldForward,
+}
+
+impl Extrapolation {
+    pub const ALL: [Extrapolation; 3] = [
+        Extrapolation::Nothing,
+        Extrapolation::Hold,
+        Extrapolation::HoldForward,
+    ];
+
+    pub fn default_for(blend_mode: BlendMode) -> Self {
+        match blend_mode {
+            BlendMode::Override => Extrapolation::Hold,
+            BlendMode::Additive => Extrapolation::HoldForward,
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Extrapolation::Nothing => "Nothing",
+            Extrapolation::Hold => "Hold",
+            Extrapolation::HoldForward => "Hold Forward",
+        }
+    }
+
+    pub fn holds_start(&self) -> bool {
+        match self {
+            Extrapolation::Hold => true,
+            Extrapolation::Nothing | Extrapolation::HoldForward => false,
+        }
+    }
+
+    pub fn holds_end(&self) -> bool {
+        match self {
+            Extrapolation::Hold | Extrapolation::HoldForward => true,
+            Extrapolation::Nothing => false,
+        }
+    }
+}

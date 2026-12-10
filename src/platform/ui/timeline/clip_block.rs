@@ -1,3 +1,4 @@
+use super::layout::{CLIP_ADDITIVE_STRIPE_COLOR, CLIP_ADDITIVE_STRIPE_SPACING};
 use crate::ecs::component::ClipInstanceSnapshot;
 use crate::ecs::resource::{TimelineInteractionState, TimelineState};
 use crate::ecs::systems::phases::event_dispatch::clip_instance::ClipInstanceEvent;
@@ -45,6 +46,11 @@ pub(super) fn draw_clip_block(
         .filled(true)
         .build();
 
+    match inst.blend_mode {
+        BlendMode::Override => {}
+        BlendMode::Additive => draw_additive_stripes(draw_list, block_min, block_max),
+    }
+
     draw_list
         .add_rect(block_min, block_max, border_color)
         .build();
@@ -54,13 +60,31 @@ pub(super) fn draw_clip_block(
     let available_width = block_max[0] - block_min[0] - 8.0;
 
     if available_width > 10.0 {
-        let mode_char = match inst.blend_mode {
-            BlendMode::Override => "O",
-            BlendMode::Additive => "A",
+        let label = match inst.blend_mode {
+            BlendMode::Override => format!("{} [{:.2}]", inst.clip_name, inst.weight),
+            BlendMode::Additive => format!("+ {} [Additive {:.2}]", inst.clip_name, inst.weight),
         };
-        let label = format!("{} [{} {:.2}]", inst.clip_name, mode_char, inst.weight);
         let display = truncate_label_by_width(&label, available_width);
         draw_list.add_text([text_x, text_y], [1.0, 1.0, 1.0, 1.0], &display);
+    }
+}
+
+/// Diagonal stripes mark a block that adds to the tracks below instead of replacing them.
+fn draw_additive_stripes(draw_list: &imgui::DrawListMut, block_min: [f32; 2], block_max: [f32; 2]) {
+    let block_height = block_max[1] - block_min[1];
+    let stripe_count =
+        ((block_max[0] - block_min[0] + block_height) / CLIP_ADDITIVE_STRIPE_SPACING) as usize;
+
+    let _block_clip = draw_list.push_clip_rect(block_min, block_max, true);
+    for stripe in 0..=stripe_count {
+        let bottom_x = block_min[0] - block_height + (stripe as f32) * CLIP_ADDITIVE_STRIPE_SPACING;
+        draw_list
+            .add_line(
+                [bottom_x, block_max[1]],
+                [bottom_x + block_height, block_min[1]],
+                CLIP_ADDITIVE_STRIPE_COLOR,
+            )
+            .build();
     }
 }
 

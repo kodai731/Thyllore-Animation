@@ -227,33 +227,105 @@ pub fn clip_schedule_spans(
         .flat_map(|track| collect_track_spans(&candidates, track, window_start, window_end))
         .collect();
 
-    let find_instance = |span: &TrackSpan| {
-        candidates
-            .iter()
-            .copied()
-            .find(|instance| instance.instance_id == span.instance_id)
-    };
-    let replaces_tracks_below = |instance: &ClipInstance| {
-        instance.blend_mode == BlendMode::Override
-            && clip_schedule_effective_weight(schedule, instance.instance_id) >= 1.0
-    };
-    let masked = occupied
-        .iter()
-        .filter_map(|above| Some((above, find_instance(above)?)))
-        .filter(|(_, above_instance)| replaces_tracks_below(above_instance))
-        .flat_map(|(above, above_instance)| {
-            occupied
-                .iter()
-                .filter(move |below| below.track < above.track)
-                .filter_map(move |below| {
-                    let fade_end = find_instance(below)
-                        .and_then(|below_instance| find_fade_end(below_instance, above_instance));
-                    find_masked_span(below, above, fade_end)
-                })
-        })
-        .collect();
+    let masked = collect_masked_spans(schedule, &candidates, &occupied);
 
     ScheduleSpans { occupied, masked }
+}
+
+/// A fully weighted Override masks every track below it once it has faded in over the Override
+/// directly below, the one `clip_schedule_layers` crossfades it with.
+fn collect_masked_spans(
+    schedule: &ClipSchedule,
+    candidates: &[&ClipInstance],
+    occupied: &[TrackSpan],
+) -> Vec<MaskedSpan> {
+    let mut boundaries: Vec<f32> = occupied
+        .iter()
+        .flat_map(|span| [span.start_time, span.end_time])
+        .collect();
+    boundaries.sort_by(f32::total_cmp);
+    boundaries.dedup();
+
+    let mut masked: Vec<MaskedSpan> = Vec::new();
+    for interval in boundaries.windows(2) {
+        let (interval_start, interval_end) = (interval[0], interval[1]);
+        let shown_instances: Vec<&ClipInstance> = occupied
+            .iter()
+            .filter(|span| span.start_time <= interval_start && interval_end <= span.end_time)
+            .filter_map(|span| {
+                candidates
+                    .iter()
+                    .copied()
+                    .find(|instance| instance.instance_id == span.instance_id)
+            })
+            .collect();
+
+        for (track, masked_from) in find_masked_tracks(schedule, &shown_instances, interval_start) {
+            if masked_from < interval_end {
+                extend_masked_span(&mut masked, track, masked_from, interval_end);
+            }
+        }
+    }
+
+    masked.sort_by(|a, b| {
+        a.track
+            .cmp(&b.track)
+            .then(a.start_time.total_cmp(&b.start_time))
+    });
+    masked
+}
+
+/// The tracks an interval's instances (bottom track first) hide, each with the time it is hidden from.
+fn find_masked_tracks(
+    schedule: &ClipSchedule,
+    shown_instances: &[&ClipInstance],
+    interval_start: f32,
+) -> Vec<(ClipTrackIndex, f32)> {
+    let mut override_below: Option<&ClipInstance> = None;
+    let mut replaced_from: Vec<Option<f32>> = Vec::new();
+    for instance in shown_instances {
+        let replaces_tracks_below = instance.blend_mode == BlendMode::Override
+            && clip_schedule_effective_weight(schedule, instance.instance_id) >= 1.0;
+        let fade_end = override_below.and_then(|below| find_fade_end(below, instance));
+        replaced_from.push(
+            replaces_tracks_below
+                .then(|| fade_end.map_or(interval_start, |fade_end| fade_end.max(interval_start))),
+        );
+
+        if instance.blend_mode == BlendMode::Override {
+            override_below = Some(instance);
+        }
+    }
+
+    shown_instances
+        .iter()
+        .enumerate()
+        .filter_map(|(layer, instance)| {
+            let masked_from = replaced_from[layer + 1..]
+                .iter()
+                .flatten()
+                .copied()
+                .min_by(f32::total_cmp)?;
+            Some((instance.track, masked_from))
+        })
+        .collect()
+}
+
+fn extend_masked_span(
+    masked: &mut Vec<MaskedSpan>,
+    track: ClipTrackIndex,
+    start_time: f32,
+    end_time: f32,
+) {
+    let previous = masked.iter_mut().rev().find(|span| span.track == track);
+    match previous {
+        Some(previous) if previous.end_time == start_time => previous.end_time = end_time,
+        Some(_) | None => masked.push(MaskedSpan {
+            track,
+            start_time,
+            end_time,
+        }),
+    }
 }
 
 fn find_fade_end(below: &ClipInstance, above: &ClipInstance) -> Option<f32> {
@@ -310,22 +382,6 @@ fn collect_track_spans(
     }
 
     spans
-}
-
-fn find_masked_span(
-    below: &TrackSpan,
-    above: &TrackSpan,
-    fade_end: Option<f32>,
-) -> Option<MaskedSpan> {
-    let shared_start = below.start_time.max(above.start_time);
-    let start_time = fade_end.map_or(shared_start, |fade_end| shared_start.max(fade_end));
-    let end_time = below.end_time.min(above.end_time);
-
-    (start_time < end_time).then_some(MaskedSpan {
-        track: below.track,
-        start_time,
-        end_time,
-    })
 }
 
 fn is_in_muted_group(schedule: &ClipSchedule, instance: &ClipInstance) -> bool {
@@ -811,6 +867,28 @@ mod switch_source_tests {
             .map(|span| (span.track, span.start_time, span.end_time))
             .collect();
         assert_eq!(masked, [(0, 3.0, 4.0)]);
+    }
+
+    #[test]
+    fn an_override_masks_every_track_below_once_it_replaced_the_override_under_it() {
+        let schedule = schedule_of(vec![
+            instance_spanning(0, 0.0, 10.0),
+            on_track(instance_spanning(1, 0.0, 2.0), 1),
+            on_track(instance_spanning(2, 1.0, 4.0), 2),
+        ]);
+        assert_eq!(
+            clip_schedule_layers(&schedule, 3.0, |_| true)[2].influence,
+            1.0
+        );
+
+        let spans = clip_schedule_spans(&schedule, 0.0, 12.0, |_| true);
+
+        let masked: Vec<(ClipTrackIndex, f32, f32)> = spans
+            .masked
+            .iter()
+            .map(|span| (span.track, span.start_time, span.end_time))
+            .collect();
+        assert_eq!(masked, [(0, 2.0, 12.0), (1, 2.0, 12.0)]);
     }
 
     #[test]

@@ -8,7 +8,7 @@ use crate::asset::AssetStorage;
 use crate::ecs::component::{
     ClipGroupRecord, ClipInstanceRecord, ClipSchedule, ClipScheduleRecord, ScheduledClipRef,
 };
-use crate::ecs::resource::ClipLibrary;
+use crate::ecs::resource::{ClipLibrary, TimelineState};
 use crate::ecs::world::{Entity, World};
 use crate::hooks::scene::{
     decode_component, encode_scene_value, SceneComponentHook, SceneComponentRole, SceneValue,
@@ -108,6 +108,21 @@ pub fn resolve_requested_clip_schedule(world: &mut World, entity: Entity) {
         remove_orphaned_user_clips(world, &replaced_schedule, &schedule);
     }
     world.insert_component(entity, schedule);
+    deselect_clip_instances(world, entity);
+}
+
+/// The rebuilt schedule numbers its instances anew, so a selection in the replaced one names none.
+fn deselect_clip_instances(world: &World, entity: Entity) {
+    let Some(mut timeline) = world.get_resource_mut::<TimelineState>() else {
+        return;
+    };
+
+    let selects_entity = timeline
+        .selected_clip_instance
+        .is_some_and(|(selected_entity, _)| selected_entity == entity);
+    if selects_entity {
+        timeline.selected_clip_instance = None;
+    }
 }
 
 fn record_clip_schedule(
@@ -282,7 +297,12 @@ fn find_recorded_clip(
     clip_ref: &ScheduledClipRef,
 ) -> Option<SourceClipId> {
     if !clip_ref.brought_by_model {
-        return find_unscheduled_clip(world, &clip_ref.clip, clip_ref.file.as_deref());
+        return find_saved_clip(
+            world,
+            &clip_ref.clip,
+            clip_ref.file.as_deref(),
+            SavedClipChoice::PreferUnscheduled,
+        );
     }
 
     let library = world.get_resource::<ClipLibrary>()?;
@@ -353,7 +373,13 @@ fn apply_scheduled_clip(
     value: &SceneValue,
 ) -> anyhow::Result<()> {
     let scheduled: ScheduledClip = decode_component(value)?;
-    match find_unscheduled_clip(world, &scheduled.clip, scheduled.file.as_deref()) {
+    let unscheduled_clip = find_saved_clip(
+        world,
+        &scheduled.clip,
+        scheduled.file.as_deref(),
+        SavedClipChoice::Unscheduled,
+    );
+    match unscheduled_clip {
         Some(clip_id) => schedule_entity_clip(world, entity, clip_id),
         None => log_warn!(
             "Scene references clip {} which is not loaded; an empty clip is scheduled instead",
@@ -363,31 +389,51 @@ fn apply_scheduled_clip(
     Ok(())
 }
 
-/// Lowest-id library clip no entity schedules yet: the one from the saved file, otherwise by name.
-fn find_unscheduled_clip(
+/// Which of the library clips a saved reference names may be taken.
+#[derive(Clone, Copy)]
+enum SavedClipChoice {
+    /// Only a clip no entity schedules: the reference says nothing about who played it.
+    Unscheduled,
+    /// A clip no entity schedules when there is one, otherwise one another entity plays too.
+    PreferUnscheduled,
+}
+
+/// Lowest-id library clip a saved reference names: the one from the saved file, otherwise by name.
+fn find_saved_clip(
     world: &World,
     clip_name: &str,
     scene_file: Option<&str>,
+    choice: SavedClipChoice,
 ) -> Option<SourceClipId> {
-    let taken_clip_ids: BTreeSet<SourceClipId> = world
+    let scheduled_clip_ids: BTreeSet<SourceClipId> = world
         .iter_components::<ClipSchedule>()
         .flat_map(|(_, schedule)| schedule.instances.iter().map(|i| i.source_id))
         .collect();
     let library = world.get_resource::<ClipLibrary>()?;
-    let find_free_clip = |is_scheduled_clip: &dyn Fn(&EditableAnimationClip) -> bool| {
-        library
-            .source_clips
-            .iter()
-            .filter(|(id, _)| !taken_clip_ids.contains(id))
-            .filter(|(_, source)| is_scheduled_clip(&source.editable_clip))
-            .map(|(id, _)| *id)
-            .min()
+    let find_clip = |is_saved_clip: &dyn Fn(&EditableAnimationClip) -> bool| {
+        let named_clip_ids = || {
+            library
+                .source_clips
+                .iter()
+                .filter(|(_, source)| is_saved_clip(&source.editable_clip))
+                .map(|(id, _)| *id)
+        };
+        let unscheduled_clip = named_clip_ids()
+            .filter(|id| !scheduled_clip_ids.contains(id))
+            .min();
+
+        match choice {
+            SavedClipChoice::Unscheduled => unscheduled_clip,
+            SavedClipChoice::PreferUnscheduled => {
+                unscheduled_clip.or_else(|| named_clip_ids().min())
+            }
+        }
     };
 
     let clip_from_file = scene_file.and_then(|scene_file| {
-        find_free_clip(&|clip| find_scene_clip_file(world, clip).as_deref() == Some(scene_file))
+        find_clip(&|clip| find_scene_clip_file(world, clip).as_deref() == Some(scene_file))
     });
-    clip_from_file.or_else(|| find_free_clip(&|clip| clip.name == clip_name))
+    clip_from_file.or_else(|| find_clip(&|clip| clip.name == clip_name))
 }
 
 #[cfg(test)]
@@ -478,7 +524,7 @@ mod tests {
         let unsaved_clip_id = register_clip(&world, &mut assets, "unsaved");
 
         assert_eq!(
-            find_unscheduled_clip(&world, "unsaved", None),
+            find_saved_clip(&world, "unsaved", None, SavedClipChoice::Unscheduled),
             Some(unsaved_clip_id)
         );
     }
@@ -579,5 +625,65 @@ mod tests {
             .map(|instance| instance.source_id)
             .collect();
         assert_eq!(restored_clips, [walk]);
+    }
+
+    #[test]
+    fn a_saved_schedule_keeps_a_clip_another_entity_plays_too() {
+        let (mut world, mut assets, _) = world_with_clips_named_take(&[]);
+        let walk = register_clip(&world, &mut assets, "walk");
+        let other_entity = world.spawn();
+        schedule_entity_clip(&mut world, other_entity, walk);
+        let entity = world.spawn();
+        schedule_entity_clip(&mut world, entity, walk);
+
+        request_played_clip_schedule(&mut world, entity);
+        resolve_requested_clip_schedule(&mut world, entity);
+
+        assert_eq!(find_entity_clip_id(&world, entity), Some(walk));
+    }
+
+    #[test]
+    fn clips_of_one_name_without_a_file_go_to_one_entity_each() {
+        let (mut world, mut assets, _) = world_with_clips_named_take(&[]);
+        let first_clip = register_clip(&world, &mut assets, "walk");
+        let second_clip = register_clip(&world, &mut assets, "walk");
+        let first_entity = world.spawn();
+        schedule_entity_clip(&mut world, first_entity, first_clip);
+        let second_entity = world.spawn();
+        schedule_entity_clip(&mut world, second_entity, second_clip);
+
+        request_played_clip_schedule(&mut world, second_entity);
+        resolve_requested_clip_schedule(&mut world, second_entity);
+
+        assert_eq!(
+            find_entity_clip_id(&world, second_entity),
+            Some(second_clip)
+        );
+    }
+
+    #[test]
+    fn a_rebuilt_schedule_drops_the_selection_of_its_entity() {
+        let (mut world, mut assets, _) = world_with_clips_named_take(&[]);
+        let walk = register_clip(&world, &mut assets, "walk");
+        let entity = world.spawn();
+        let other_entity = world.spawn();
+        schedule_entity_clip(&mut world, entity, walk);
+        world.insert_resource(TimelineState::default());
+
+        world.resource_mut::<TimelineState>().selected_clip_instance = Some((other_entity, 1));
+        request_played_clip_schedule(&mut world, entity);
+        resolve_requested_clip_schedule(&mut world, entity);
+        assert_eq!(
+            world.resource::<TimelineState>().selected_clip_instance,
+            Some((other_entity, 1))
+        );
+
+        world.resource_mut::<TimelineState>().selected_clip_instance = Some((entity, 1));
+        request_played_clip_schedule(&mut world, entity);
+        resolve_requested_clip_schedule(&mut world, entity);
+        assert_eq!(
+            world.resource::<TimelineState>().selected_clip_instance,
+            None
+        );
     }
 }

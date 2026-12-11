@@ -6,6 +6,8 @@ pub enum BlendMode {
 }
 
 impl BlendMode {
+    pub const ALL: [BlendMode; 2] = [BlendMode::Override, BlendMode::Additive];
+
     /// Stable name persisted in scene files.
     pub fn name(&self) -> &'static str {
         match self {
@@ -15,9 +17,16 @@ impl BlendMode {
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
-        [BlendMode::Override, BlendMode::Additive]
+        BlendMode::ALL
             .into_iter()
             .find(|blend_mode| blend_mode.name() == name)
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            BlendMode::Override => "Override",
+            BlendMode::Additive => "Additive",
+        }
     }
 
     pub fn default_ease_in(&self) -> EaseType {

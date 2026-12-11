@@ -5,7 +5,6 @@ use super::clip_block::{
 use super::clip_drag::{
     begin_clip_drag, clip_block_display_times, clip_block_display_track, handle_clip_drag_release,
 };
-use super::clip_properties::build_clip_instance_properties;
 use super::layout::{
     CLIP_BLOCK_COLORS, CLIP_BLOCK_MIN_WIDTH, CLIP_HOLD_SPAN_ALPHA, CLIP_HOLD_SPAN_INSET,
     CLIP_MASKED_SPAN_COLOR, CLIP_TRACK_HEIGHT, PIXELS_PER_SECOND, TRACK_LABEL_WIDTH,
@@ -213,8 +212,6 @@ fn build_clip_track_row(
     ui.dummy([frame.timeline_width, track_height]);
 
     accept_clip_source_drop(ui, world, &row);
-
-    build_clip_instance_properties(ui, world, context.state, context.clip_library, entry);
 
     clicked_any_block
 }

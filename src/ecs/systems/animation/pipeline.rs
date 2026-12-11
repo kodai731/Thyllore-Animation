@@ -228,7 +228,7 @@ mod tests {
     }
 
     #[test]
-    fn a_mesh_without_an_active_clip_is_still_posed_from_its_bones() {
+    fn a_model_no_layer_poses_returns_to_its_rest_pose() {
         let mut world = World::new();
         let owner = world.spawn();
         let mut assets = AssetStorage::new();
@@ -246,7 +246,13 @@ mod tests {
         let result =
             evaluate_blended_animations(&[idle_mesh], &world, &assets, 0.0, &mut HashMap::new());
 
-        assert!(result.skeleton_poses.is_empty());
+        let rest_pose = thyllore_anim_core::create_pose_from_rest(
+            assets.get_skeleton_by_skeleton_id(SKELETON).unwrap(),
+        );
+        let posed_bone = &result.skeleton_poses[0].pose.bone_poses[0];
+        assert_eq!(result.skeleton_poses.len(), 1);
+        assert_eq!(posed_bone.translation, rest_pose.bone_poses[0].translation);
+        assert_eq!(posed_bone.rotation, rest_pose.bone_poses[0].rotation);
         assert_eq!(
             result.posed_skinned_meshes,
             [PosedSkinnedMesh {

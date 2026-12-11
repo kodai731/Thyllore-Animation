@@ -16,7 +16,8 @@ pub fn clip_schedule_add_instance(
     clip_schedule_place_instance(schedule, source_id, 0.0, duration)
 }
 
-/// Adds an instance at `start_time` on the lowest track that is free for its length.
+/// Adds an instance at `start_time` on the lowest track that is free for its length; only a
+/// schedule's first instance holds before its start.
 pub fn clip_schedule_place_instance(
     schedule: &mut ClipSchedule,
     source_id: SourceClipId,
@@ -27,6 +28,9 @@ pub fn clip_schedule_place_instance(
     schedule.next_instance_id += 1;
 
     let mut instance = ClipInstance::new(id, source_id, duration);
+    if !schedule.instances.is_empty() {
+        instance.extrapolation = instance.extrapolation.without_start_hold();
+    }
     instance.start_time = start_time;
     instance.track =
         clip_schedule_lowest_free_track(schedule, start_time, instance.end_time(), None);
@@ -421,6 +425,7 @@ pub fn clip_schedule_duplicate_instance(
     let mut duplicate = original.clone();
     duplicate.instance_id = schedule.next_instance_id;
     duplicate.start_time = original.end_time();
+    duplicate.extrapolation = original.extrapolation.without_start_hold();
     let is_track_free = !schedule.instances.iter().any(|instance| {
         instance.track == duplicate.track
             && instance.overlaps(duplicate.start_time, duplicate.end_time())
@@ -923,6 +928,35 @@ mod switch_source_tests {
         assert_eq!(track_of(first), Some(0));
         assert_eq!(track_of(overlapping), Some(1));
         assert_eq!(track_of(following), Some(0));
+    }
+
+    #[test]
+    fn only_the_first_placed_instance_holds_before_its_start() {
+        let mut schedule = ClipSchedule::new();
+
+        clip_schedule_place_instance(&mut schedule, 0, 1.0, 2.0);
+        clip_schedule_place_instance(&mut schedule, 0, 3.0, 1.0);
+
+        assert_eq!(schedule.instances[0].extrapolation, Extrapolation::Hold);
+        assert_eq!(
+            schedule.instances[1].extrapolation,
+            Extrapolation::HoldForward
+        );
+    }
+
+    #[test]
+    fn a_duplicate_leaves_the_original_playing_before_it_starts() {
+        let mut schedule = schedule_of(vec![
+            instance_spanning(0, 0.0, 1.0),
+            instance_spanning(1, 1.0, 2.0),
+        ]);
+
+        clip_schedule_duplicate_instance(&mut schedule, 0);
+
+        assert_eq!(
+            layers_among(&schedule, 0.5, |_| true),
+            [(0, TrackPhase::Playing)]
+        );
     }
 
     #[test]

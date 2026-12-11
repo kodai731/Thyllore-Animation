@@ -22,6 +22,14 @@ impl Extrapolation {
         }
     }
 
+    /// What an instance placed after the first one starts with: it never poses the time before it.
+    pub fn without_start_hold(self) -> Self {
+        match self {
+            Extrapolation::Hold => Extrapolation::HoldForward,
+            Extrapolation::Nothing | Extrapolation::HoldForward => self,
+        }
+    }
+
     /// Stable name persisted in scene files.
     pub fn name(&self) -> &'static str {
         match self {

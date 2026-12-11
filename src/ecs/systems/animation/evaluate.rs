@@ -7,21 +7,13 @@ use thyllore_anim_core::SkeletonPose;
 use super::AnimatedEntityInfo;
 use crate::ecs::systems::pose_blend_systems::blend_poses_additive;
 
-/// Composes the layers bottom track first; a model without an Override layer is not posed.
+/// Composes the layers bottom track first over the rest pose.
 pub(crate) fn evaluate_entity_blend(
     info: &AnimatedEntityInfo,
     assets: &AssetStorage,
 ) -> Option<SkeletonPose> {
     let skeleton = assets.get_skeleton_by_skeleton_id(info.skeleton_id)?;
     let rest_pose = create_pose_from_rest(skeleton);
-
-    let has_override_layer = info.active_instances.iter().any(|layer| {
-        layer.blend_mode == BlendMode::Override
-            && assets.animation_clips.contains_key(&layer.asset_id)
-    });
-    if !has_override_layer {
-        return None;
-    }
 
     let mut pose = rest_pose.clone();
     for layer in &info.active_instances {

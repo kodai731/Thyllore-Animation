@@ -349,8 +349,9 @@ sends commands. When to use a hook and when a command is decided in `hierarchy.m
   `Transform` write: the gizmo and the Inspector go through `write_edited_transform`, evaluation uses the
   pending value in place of the curve sample, setting a key removes the edits of the keyed skeleton and
   starting playback removes all of them. A bone that loses its edit takes its rest transform until a pose is
-  evaluated for it (`rest_bone_transform`). In a frame that evaluates no pose for a skeleton (no active clip
-  instance), the animation phase writes its pending edits to the bones' `Transform`
+  evaluated for it (`rest_bone_transform`). A model with a `ClipSchedule` is posed every frame, from its rest
+  pose when no layer poses that time. In a frame that evaluates no pose for a skeleton (no `ClipSchedule`),
+  the animation phase writes its pending edits to the bones' `Transform`
   (`write_pending_edits_of_unposed_bones`). The meshes of a model are posed from its bone entities every
   frame, whether or not a pose was evaluated for them.
   A pending bone edit is in the lengths of its skeleton: baking a model scale scales its translation

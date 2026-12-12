@@ -2,8 +2,8 @@ use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
 use crate::ecs::resource::{ClipLibrary, CurveEditorState, EditHistory, TimelineState};
 use crate::ecs::systems::{
-    ensure_entity_clip, resolve_selected_scalar_entity, scalar_clip_clear_keys,
-    scalar_clip_insert_debug_keys, scalar_clip_insert_key,
+    clip_schedule_settle_instance_track, ensure_entity_clip, resolve_selected_scalar_entity,
+    scalar_clip_clear_keys, scalar_clip_insert_debug_keys, scalar_clip_insert_key,
 };
 use crate::ecs::world::World;
 use crate::hooks::effect_spawn::spawn_effect_instance;
@@ -173,6 +173,7 @@ fn extend_instance_to_clip_duration(
         {
             inst.clip_out = inst.clip_out.max(duration);
         }
+        settle_instance_tracks_of_clip(schedule, clip_id);
     }
 }
 
@@ -202,10 +203,27 @@ fn sync_instances_to_clip_duration(world: &mut World, clip_id: SourceClipId) {
             inst.clip_out = duration;
             inst.clip_in = inst.clip_in.min(duration);
         }
+        settle_instance_tracks_of_clip(&mut after, clip_id);
         world.insert_component(entity, after.clone());
         if let Some(mut history) = world.get_resource_mut::<EditHistory>() {
             history.push_schedule_edit(entity, before, after, "Clip length edit");
         }
+    }
+}
+
+fn settle_instance_tracks_of_clip(
+    schedule: &mut crate::ecs::component::ClipSchedule,
+    clip_id: SourceClipId,
+) {
+    let resized_instances: Vec<_> = schedule
+        .instances
+        .iter()
+        .filter(|instance| instance.source_id == clip_id)
+        .map(|instance| instance.instance_id)
+        .collect();
+
+    for instance_id in resized_instances {
+        clip_schedule_settle_instance_track(schedule, instance_id);
     }
 }
 

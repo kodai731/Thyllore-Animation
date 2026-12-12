@@ -5,6 +5,7 @@ use crate::ecs::systems::timeline::timeline_select_clip;
 use crate::ecs::systems::unresolved_clip_roles;
 use crate::ecs::systems::{
     clip_schedule_duplicate_instance, clip_schedule_place_instance, clip_schedule_remove_instance,
+    clip_schedule_settle_instance_track,
 };
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::{
@@ -33,7 +34,7 @@ pub fn add_clip_instance(
     clip_schedule_place_instance(schedule, source_id, start_time, duration);
 }
 
-/// Moves an instance in time and to a track no higher than the first empty one.
+/// Moves an instance in time, to the wanted track or the first free one above it.
 pub fn move_clip_instance(
     world: &mut World,
     entity: Entity,
@@ -60,6 +61,7 @@ pub fn move_clip_instance(
         instance.start_time = new_start_time;
         instance.track = new_track.min(first_empty_track);
     }
+    clip_schedule_settle_instance_track(schedule, instance_id);
 }
 
 pub fn duplicate_clip_instance(world: &mut World, entity: Entity, instance_id: ClipInstanceId) {
@@ -132,6 +134,7 @@ pub fn modify_clip_instance(
     {
         edit(instance);
     }
+    clip_schedule_settle_instance_track(schedule, instance_id);
 }
 
 pub fn modify_clip_group(

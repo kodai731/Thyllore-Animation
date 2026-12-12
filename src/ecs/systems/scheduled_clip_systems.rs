@@ -175,6 +175,7 @@ fn record_clip_ref(
             clip: clip.name.clone(),
             file: None,
             brought_by_model: true,
+            library_clip: None,
         });
     }
     if library.is_model_clip(clip_id) {
@@ -184,6 +185,7 @@ fn record_clip_ref(
         clip: clip.name.clone(),
         file: find_scene_clip_file(world, clip),
         brought_by_model: false,
+        library_clip: Some(clip_id),
     })
 }
 
@@ -296,6 +298,15 @@ fn find_recorded_clip(
     entity: Entity,
     clip_ref: &ScheduledClipRef,
 ) -> Option<SourceClipId> {
+    let recorded_user_clip = clip_ref.library_clip.filter(|clip_id| {
+        world
+            .get_resource::<ClipLibrary>()
+            .is_some_and(|library| library.get(*clip_id).is_some())
+    });
+    if recorded_user_clip.is_some() {
+        return recorded_user_clip;
+    }
+
     if !clip_ref.brought_by_model {
         return find_saved_clip(
             world,
@@ -659,6 +670,42 @@ mod tests {
             find_entity_clip_id(&world, second_entity),
             Some(second_clip)
         );
+    }
+
+    #[test]
+    fn unsaved_clips_of_one_name_on_one_entity_survive_a_reload() {
+        let (mut world, mut assets, _) = world_with_clips_named_take(&[]);
+        let first_clip = register_clip(&world, &mut assets, "walk");
+        let second_clip = register_clip(&world, &mut assets, "walk");
+        let entity = world.spawn();
+        let mut schedule = ClipSchedule::new();
+        clip_schedule_place_instance(&mut schedule, first_clip, 0.0, 1.0);
+        clip_schedule_place_instance(&mut schedule, second_clip, 1.0, 1.0);
+        world.insert_component(entity, schedule.clone());
+
+        request_played_clip_schedule(&mut world, entity);
+        resolve_requested_clip_schedule(&mut world, entity);
+
+        assert_eq!(world.get_component::<ClipSchedule>(entity), Some(&schedule));
+        let library = world.resource::<ClipLibrary>();
+        assert!(library.get(first_clip).is_some());
+        assert!(library.get(second_clip).is_some());
+    }
+
+    #[test]
+    fn a_record_whose_clip_left_the_library_finds_it_again_by_name() {
+        let (mut world, mut assets, _) = world_with_clips_named_take(&[]);
+        let removed_clip = register_clip(&world, &mut assets, "walk");
+        let entity = world.spawn();
+        schedule_entity_clip(&mut world, entity, removed_clip);
+        request_played_clip_schedule(&mut world, entity);
+        world.remove_component::<ClipSchedule>(entity);
+        world.resource_mut::<ClipLibrary>().remove(removed_clip);
+        let same_name_clip = register_clip(&world, &mut assets, "walk");
+
+        resolve_requested_clip_schedule(&mut world, entity);
+
+        assert_eq!(find_entity_clip_id(&world, entity), Some(same_name_clip));
     }
 
     #[test]

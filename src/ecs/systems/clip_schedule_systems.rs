@@ -32,8 +32,7 @@ pub fn clip_schedule_place_instance(
         instance.extrapolation = instance.extrapolation.without_start_hold();
     }
     instance.start_time = start_time;
-    instance.track =
-        clip_schedule_lowest_free_track(schedule, start_time, instance.end_time(), None);
+    instance.track = clip_schedule_lowest_free_track(schedule, &instance);
     schedule.instances.push(instance);
     id
 }
@@ -424,27 +423,66 @@ fn is_in_muted_group(schedule: &ClipSchedule, instance: &ClipInstance) -> bool {
     clip_schedule_find_group(schedule, instance.instance_id).is_some_and(|group| group.muted)
 }
 
-/// The lowest track on which nothing but `moved_instance` overlaps the given time range.
-pub fn clip_schedule_lowest_free_track(
+/// A track is free for an instance when nothing on it overlaps it or blends another way.
+fn is_track_free_for(
     schedule: &ClipSchedule,
-    start_time: f32,
-    end_time: f32,
-    moved_instance: Option<ClipInstanceId>,
-) -> ClipTrackIndex {
-    let is_taken = |track: ClipTrackIndex| {
-        schedule
-            .instances
-            .iter()
-            .filter(|instance| Some(instance.instance_id) != moved_instance)
-            .any(|instance| instance.track == track && instance.overlaps(start_time, end_time))
-    };
-
-    (0..=schedule.instances.len())
-        .find(|track| !is_taken(*track))
-        .unwrap_or(schedule.instances.len())
+    track: ClipTrackIndex,
+    instance: &ClipInstance,
+) -> bool {
+    schedule
+        .instances
+        .iter()
+        .filter(|other| other.track == track && other.instance_id != instance.instance_id)
+        .all(|other| {
+            other.blend_mode == instance.blend_mode
+                && !other.overlaps(instance.start_time, instance.end_time())
+        })
 }
 
-/// Copies an instance to the end of the original, on its track when that stretch is free.
+/// The lowest track that is free for the instance.
+pub fn clip_schedule_lowest_free_track(
+    schedule: &ClipSchedule,
+    instance: &ClipInstance,
+) -> ClipTrackIndex {
+    find_free_track_from(schedule, 0, instance)
+}
+
+fn find_free_track_from(
+    schedule: &ClipSchedule,
+    lowest_track: ClipTrackIndex,
+    instance: &ClipInstance,
+) -> ClipTrackIndex {
+    let above_every_track = lowest_track + schedule.instances.len();
+
+    (lowest_track..above_every_track)
+        .find(|track| is_track_free_for(schedule, *track, instance))
+        .unwrap_or(above_every_track)
+}
+
+/// Moves an edited instance to the first track at or above its own that is free for it.
+pub fn clip_schedule_settle_instance_track(
+    schedule: &mut ClipSchedule,
+    instance_id: ClipInstanceId,
+) {
+    let Some(settled_track) = schedule
+        .instances
+        .iter()
+        .find(|instance| instance.instance_id == instance_id)
+        .map(|instance| find_free_track_from(schedule, instance.track, instance))
+    else {
+        return;
+    };
+
+    if let Some(instance) = schedule
+        .instances
+        .iter_mut()
+        .find(|instance| instance.instance_id == instance_id)
+    {
+        instance.track = settled_track;
+    }
+}
+
+/// Copies an instance to the end of the original, on its track when that track is free for the copy.
 pub fn clip_schedule_duplicate_instance(
     schedule: &mut ClipSchedule,
     instance_id: ClipInstanceId,
@@ -458,17 +496,8 @@ pub fn clip_schedule_duplicate_instance(
     duplicate.instance_id = schedule.next_instance_id;
     duplicate.start_time = original.end_time();
     duplicate.extrapolation = original.extrapolation.without_start_hold();
-    let is_track_free = !schedule.instances.iter().any(|instance| {
-        instance.track == duplicate.track
-            && instance.overlaps(duplicate.start_time, duplicate.end_time())
-    });
-    if !is_track_free {
-        duplicate.track = clip_schedule_lowest_free_track(
-            schedule,
-            duplicate.start_time,
-            duplicate.end_time(),
-            None,
-        );
+    if !is_track_free_for(schedule, duplicate.track, &duplicate) {
+        duplicate.track = clip_schedule_lowest_free_track(schedule, &duplicate);
     }
 
     let duplicate_id = duplicate.instance_id;
@@ -1004,6 +1033,60 @@ mod switch_source_tests {
         assert_eq!(track_of(first), Some(0));
         assert_eq!(track_of(overlapping), Some(1));
         assert_eq!(track_of(following), Some(0));
+    }
+
+    #[test]
+    fn an_instance_that_grew_into_its_neighbour_settles_on_the_track_above() {
+        let mut schedule = schedule_of(vec![
+            instance_spanning(0, 0.0, 4.0),
+            instance_spanning(1, 3.0, 5.0),
+            on_track(instance_spanning(2, 0.0, 5.0), 1),
+        ]);
+
+        clip_schedule_settle_instance_track(&mut schedule, 0);
+
+        assert_eq!(schedule.instances[0].track, 2);
+        assert_eq!(schedule.instances[1].track, 0);
+    }
+
+    #[test]
+    fn an_instance_on_a_free_track_stays_where_it_is() {
+        let mut schedule = schedule_of(vec![
+            instance_spanning(0, 0.0, 1.0),
+            on_track(instance_spanning(1, 2.0, 3.0), 3),
+        ]);
+
+        clip_schedule_settle_instance_track(&mut schedule, 1);
+
+        assert_eq!(schedule.instances[1].track, 3);
+    }
+
+    #[test]
+    fn an_additive_leaves_the_track_of_the_override_it_adds_to() {
+        let mut schedule = schedule_of(vec![
+            instance_spanning(0, 0.0, 2.0),
+            additive(instance_spanning(1, 5.0, 6.0)),
+        ]);
+
+        clip_schedule_settle_instance_track(&mut schedule, 1);
+
+        assert_eq!(
+            layers_at(&schedule, 5.5),
+            [(0, TrackPhase::HeldAtEnd), (1, TrackPhase::Playing)]
+        );
+    }
+
+    #[test]
+    fn a_duplicated_additive_does_not_take_the_track_of_an_override() {
+        let mut schedule = schedule_of(vec![
+            instance_spanning(0, 0.0, 2.0),
+            on_track(additive(instance_spanning(1, 2.0, 3.0)), 1),
+            on_track(additive(instance_spanning(2, 3.0, 4.0)), 1),
+        ]);
+
+        clip_schedule_duplicate_instance(&mut schedule, 1);
+
+        assert_eq!(schedule.instances[3].track, 2);
     }
 
     #[test]

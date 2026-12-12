@@ -214,6 +214,62 @@ mod tests {
     }
 
     #[test]
+    fn a_move_onto_another_instance_of_the_track_lands_on_the_track_above() {
+        let mut world = World::new();
+        let entity = spawn_instances_spanning(&mut world, &[(0.0, 2.0), (3.0, 5.0)]);
+
+        apply_clip_instance_events(
+            &[ClipInstanceEvent::Move {
+                entity,
+                instance_id: 2,
+                new_start_time: 1.0,
+                new_track: 0,
+            }],
+            &mut world,
+        );
+
+        assert_eq!(find_instance(&world, entity, 1).track, 0);
+        assert_eq!(find_instance(&world, entity, 2).track, 1);
+    }
+
+    #[test]
+    fn a_trim_into_the_next_instance_of_the_track_lifts_the_trimmed_one() {
+        let mut world = World::new();
+        let entity = spawn_instances_spanning(&mut world, &[(0.0, 2.0), (3.0, 5.0)]);
+
+        apply_clip_instance_events(
+            &[ClipInstanceEvent::TrimEnd {
+                entity,
+                instance_id: 1,
+                new_clip_out: 4.0,
+            }],
+            &mut world,
+        );
+
+        assert_eq!(find_instance(&world, entity, 1).track, 1);
+        assert_eq!(find_instance(&world, entity, 2).track, 0);
+    }
+
+    #[test]
+    fn an_instance_made_additive_leaves_the_track_it_shares_with_an_override() {
+        let mut world = World::new();
+        let entity = spawn_instances_spanning(&mut world, &[(0.0, 2.0), (5.0, 6.0)]);
+        assert_eq!(find_instance(&world, entity, 2).track, 0);
+
+        apply_clip_instance_events(
+            &[ClipInstanceEvent::SetBlendMode {
+                entity,
+                instance_id: 2,
+                blend_mode: BlendMode::Additive,
+            }],
+            &mut world,
+        );
+
+        assert_eq!(find_instance(&world, entity, 1).track, 0);
+        assert_eq!(find_instance(&world, entity, 2).track, 1);
+    }
+
+    #[test]
     fn trim_end_extends_a_zero_length_clip_freely() {
         let mut world = World::new();
         let entity = spawn_zero_length_clip_instance(&mut world);

@@ -204,6 +204,8 @@ pub(super) fn build_timeline_content(
                 };
                 build_clip_tracks_section(&mut context, clip_track_snapshot, timeline_width);
             }
+
+            state.scroll_offset = ui.scroll_x();
         });
 }
 

@@ -88,6 +88,12 @@ paths:
 - A solo preview poses the clip's own model (`find_clip_model`: the model whose file brought the clip or that
   baked it), otherwise the model the selection names (`find_preview_owner`); it never poses the selected model
   with a clip of another model.
+- A clip's playable asset is `clip_to_animation` of its editable clip and nothing else writes it: an edit
+  marks the clip dirty (`ClipLibrary::get_mut`, or `rebind_mut` when the origin must stay) and
+  `clip_library_sync_playable_assets` rewrites the asset in the timeline phase. On a humanoid model that
+  asset holds role tracks in the standard space, so it is never sampled as a bone pose: whoever needs the
+  pose of a model at a time asks `evaluate_clip_pose_at` (the layers of the playback, baked onto the model's
+  bones), as the onion skin ghosts do.
 - Where a model stands is saved with its entity: the `Transform` of the model entity, type key `transform`
   (`placement.rs`).
 - Save scene writes the open scene's own file (`SceneState::current_scene_path`, the default scene without one):

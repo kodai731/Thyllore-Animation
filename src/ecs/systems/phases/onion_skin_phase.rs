@@ -1,7 +1,7 @@
 use anyhow::Result;
 
 use crate::ecs::component::BoneEntity;
-use crate::ecs::resource::{ClipLibrary, HierarchyState, OnionSkinningConfig, TimelineState};
+use crate::ecs::resource::{HierarchyState, OnionSkinningConfig, TimelineState};
 use crate::ecs::systems::find_skeleton_owner;
 use crate::ecs::systems::onion_skinning_systems::{
     compute_onion_skin_ghosts, OnionSkinMeshContext,
@@ -37,17 +37,7 @@ pub unsafe fn run_onion_skin_phase(ctx: &mut FrameContext, updated_meshes: &[usi
         skin_data: &skin_data,
     };
 
-    let result = {
-        let clip_library = ctx.world.resource::<ClipLibrary>();
-        compute_onion_skin_ghosts(
-            &config,
-            current_time,
-            ctx.world,
-            ctx.assets,
-            &clip_library,
-            &mesh_ctx,
-        )
-    };
+    let result = compute_onion_skin_ghosts(&config, current_time, ctx.world, ctx.assets, &mesh_ctx);
 
     if result.ghost_meshes.is_empty() {
         return Ok(());

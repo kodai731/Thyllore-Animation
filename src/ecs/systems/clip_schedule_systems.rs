@@ -96,27 +96,54 @@ pub fn clip_schedule_layers<'a>(
     is_playable: impl Fn(&ClipInstance) -> bool,
 ) -> Vec<ScheduleLayer<'a>> {
     let candidates = find_layer_candidates(schedule, is_playable);
-    let mut layers = Vec::new();
-    let mut override_below: Option<&ClipInstance> = None;
+    let occupants: Vec<(&ClipInstance, TrackPhase)> = occupied_tracks(&candidates)
+        .into_iter()
+        .filter_map(|track| find_track_occupant(&candidates, track, time))
+        .collect();
+    let shown_instances: Vec<&ClipInstance> =
+        occupants.iter().map(|(instance, _)| *instance).collect();
 
-    for track in occupied_tracks(&candidates) {
-        let Some((instance, phase)) = find_track_occupant(&candidates, track, time) else {
-            continue;
-        };
-        let weight = clip_schedule_effective_weight(schedule, instance.instance_id);
-        let crossfade = compute_crossfade_over(override_below, instance, time);
-
-        layers.push(ScheduleLayer {
+    stack_instances(schedule, &shown_instances, time)
+        .into_iter()
+        .zip(occupants)
+        .map(|(stacked, (instance, phase))| ScheduleLayer {
             instance,
             phase,
-            influence: weight * crossfade,
+            influence: stacked.influence,
+        })
+        .collect()
+}
+
+struct StackedInstance<'a> {
+    override_below: Option<&'a ClipInstance>,
+    influence: f32,
+}
+
+/// Stacks the instances the tracks show at `time`, bottom track first; an instance fades in over
+/// the nearest Override below it that has influence.
+fn stack_instances<'a>(
+    schedule: &ClipSchedule,
+    shown_instances: &[&'a ClipInstance],
+    time: f32,
+) -> Vec<StackedInstance<'a>> {
+    let mut stacked = Vec::with_capacity(shown_instances.len());
+    let mut override_below: Option<&ClipInstance> = None;
+
+    for instance in shown_instances.iter().copied() {
+        let weight = clip_schedule_effective_weight(schedule, instance.instance_id);
+        let crossfade = compute_crossfade_over(override_below, instance, time);
+        let influence = weight * crossfade;
+
+        stacked.push(StackedInstance {
+            override_below,
+            influence,
         });
-        if instance.blend_mode == BlendMode::Override {
+        if instance.blend_mode == BlendMode::Override && influence > 0.0 {
             override_below = Some(instance);
         }
     }
 
-    layers
+    stacked
 }
 
 fn find_layer_candidates<'a>(
@@ -237,7 +264,7 @@ pub fn clip_schedule_spans(
 }
 
 /// A fully weighted Override masks every track below it once it has faded in over the Override
-/// directly below, the one `clip_schedule_layers` crossfades it with.
+/// `stack_instances` crossfades it with.
 fn collect_masked_spans(
     schedule: &ClipSchedule,
     candidates: &[&ClipInstance],
@@ -264,7 +291,9 @@ fn collect_masked_spans(
             })
             .collect();
 
-        for (track, masked_from) in find_masked_tracks(schedule, &shown_instances, interval_start) {
+        let masked_tracks =
+            find_masked_tracks(schedule, &shown_instances, interval_start, interval_end);
+        for (track, masked_from) in masked_tracks {
             if masked_from < interval_end {
                 extend_masked_span(&mut masked, track, masked_from, interval_end);
             }
@@ -284,22 +313,25 @@ fn find_masked_tracks(
     schedule: &ClipSchedule,
     shown_instances: &[&ClipInstance],
     interval_start: f32,
+    interval_end: f32,
 ) -> Vec<(ClipTrackIndex, f32)> {
-    let mut override_below: Option<&ClipInstance> = None;
-    let mut replaced_from: Vec<Option<f32>> = Vec::new();
-    for instance in shown_instances {
-        let replaces_tracks_below = instance.blend_mode == BlendMode::Override
-            && clip_schedule_effective_weight(schedule, instance.instance_id) >= 1.0;
-        let fade_end = override_below.and_then(|below| find_fade_end(below, instance));
-        replaced_from.push(
-            replaces_tracks_below
-                .then(|| fade_end.map_or(interval_start, |fade_end| fade_end.max(interval_start))),
-        );
+    let time_inside_interval = (interval_start + interval_end) * 0.5;
+    let stacked = stack_instances(schedule, shown_instances, time_inside_interval);
 
-        if instance.blend_mode == BlendMode::Override {
-            override_below = Some(instance);
-        }
-    }
+    let replaced_from: Vec<Option<f32>> = shown_instances
+        .iter()
+        .zip(&stacked)
+        .map(|(instance, stacked)| {
+            let replaces_tracks_below = instance.blend_mode == BlendMode::Override
+                && clip_schedule_effective_weight(schedule, instance.instance_id) >= 1.0;
+            let fade_end = stacked
+                .override_below
+                .and_then(|below| find_fade_end(below, instance));
+
+            replaces_tracks_below
+                .then(|| fade_end.map_or(interval_start, |fade_end| fade_end.max(interval_start)))
+        })
+        .collect();
 
     shown_instances
         .iter()
@@ -806,6 +838,50 @@ mod switch_source_tests {
 
         assert_eq!(layers[1].phase, TrackPhase::HeldAtEnd);
         assert_eq!(layers[1].influence, 1.0);
+    }
+
+    fn schedule_with_a_held_start_between_two_overrides() -> ClipSchedule {
+        schedule_of(vec![
+            instance_spanning(0, 0.0, 10.0),
+            on_track(instance_spanning(1, 2.0, 4.0), 1),
+            on_track(
+                extrapolating(instance_spanning(2, 1.0, 3.0), Extrapolation::HoldForward),
+                2,
+            ),
+        ])
+    }
+
+    #[test]
+    fn an_override_without_influence_is_not_what_the_override_above_fades_in_over() {
+        let schedule = schedule_with_a_held_start_between_two_overrides();
+        let top_influence = |playable: fn(&ClipInstance) -> bool| {
+            clip_schedule_layers(&schedule, 1.5, playable)
+                .into_iter()
+                .find(|layer| layer.instance.instance_id == 2)
+                .map(|layer| layer.influence)
+        };
+
+        let layers = clip_schedule_layers(&schedule, 1.5, |_| true);
+        assert_eq!(layers[1].phase, TrackPhase::HeldAtStart);
+        assert_eq!(layers[1].influence, 0.0);
+
+        let without_the_held_start = top_influence(|instance| instance.instance_id != 1);
+        assert!(without_the_held_start < Some(1.0));
+        assert_eq!(top_influence(|_| true), without_the_held_start);
+    }
+
+    #[test]
+    fn an_override_without_influence_does_not_start_the_mask_of_the_override_above() {
+        let schedule = schedule_with_a_held_start_between_two_overrides();
+
+        let spans = clip_schedule_spans(&schedule, 0.0, 12.0, |_| true);
+
+        let masked: Vec<(ClipTrackIndex, f32, f32)> = spans
+            .masked
+            .iter()
+            .map(|span| (span.track, span.start_time, span.end_time))
+            .collect();
+        assert_eq!(masked, [(0, 2.0, 12.0), (1, 2.0, 12.0)]);
     }
 
     #[test]

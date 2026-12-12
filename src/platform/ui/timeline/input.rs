@@ -80,7 +80,7 @@ pub(super) fn handle_mouse_wheel_zoom(
         UiPointerOwnerId::Timeline,
         PointerRegion::WindowWithChildren,
     );
-    if !available {
+    if !available || !ui.io().key_ctrl() {
         return;
     }
 

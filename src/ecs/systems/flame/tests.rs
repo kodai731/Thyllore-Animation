@@ -138,7 +138,7 @@ fn scene_entities_restore_the_flame_style_and_its_keyed_clip() {
     let entities = crate::scene::capture_scene_entities(&source);
     let clips = crate::scene::capture_scheduled_clips(&source);
     assert_eq!(clips.len(), 1);
-    assert!(entities[0].components.contains_key("clip"));
+    assert!(entities[0].components.contains_key("clip_schedule"));
     assert!(entities[0].components.contains_key("flame_style"));
 
     let mut world = crate::scene::world_with_scene_hooks();

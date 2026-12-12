@@ -3,9 +3,9 @@ use crate::ecs::component::{AnimationMeta, ClipSchedule, SpringBake, SpringBakeE
 use crate::ecs::resource::{
     BakedHumanoidClips, ClipLibrary, ClipPreview, SpringBoneState, TimelineState,
 };
-use crate::ecs::systems::compute_local_time;
+use crate::ecs::systems::{clip_schedule_layers, compute_local_time, TrackPhase};
 use crate::ecs::world::{Animator, Entity, MeshRef, World};
-use thyllore_anim_core::editable::{BlendMode, ClipInstance, EaseType, SourceClipId};
+use thyllore_anim_core::editable::{BlendMode, ClipInstance, SourceClipId};
 use thyllore_anim_core::SkeletonId;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
@@ -171,55 +171,37 @@ pub(crate) fn build_active_instances(
     baked: &BakedHumanoidClips,
     animator: &Animator,
 ) -> Vec<ActiveInstanceInfo> {
-    let playing = crate::ecs::systems::clip_schedule_active_instances(schedule, animator.time)
-        .into_iter()
-        .map(|instance| {
-            let local_time = compute_local_time(
-                animator.time,
-                instance.start_time,
-                instance.clip_in,
-                instance.clip_out,
-                instance.speed,
-                instance.cycle_count,
-                animator.looping,
-            );
-
-            (instance, local_time)
-        });
     let is_playable = |instance: &ClipInstance| {
         resolve_playable_asset(instance.source_id, entity, clip_library, baked).is_some()
     };
-    let held =
-        crate::ecs::systems::clip_schedule_held_instances(schedule, animator.time, is_playable)
-            .into_iter()
-            .map(|held| (held.instance, held.clip_time));
 
-    let mut instances: Vec<ActiveInstanceInfo> = held
-        .chain(playing)
-        .filter_map(|(instance, local_time)| {
+    clip_schedule_layers(schedule, animator.time, is_playable)
+        .into_iter()
+        .filter_map(|layer| {
+            let instance = layer.instance;
             let asset_id = resolve_playable_asset(instance.source_id, entity, clip_library, baked)?;
-            let weight =
-                crate::ecs::systems::clip_schedule_effective_weight(schedule, instance.instance_id);
+            let local_time = match layer.phase {
+                TrackPhase::Playing => compute_local_time(
+                    animator.time,
+                    instance.start_time,
+                    instance.clip_in,
+                    instance.clip_out,
+                    instance.speed,
+                    instance.cycle_count,
+                    animator.looping,
+                ),
+                TrackPhase::HeldAtStart => instance.clip_in,
+                TrackPhase::HeldAtEnd => instance.clip_time_at_end(),
+            };
 
             Some(ActiveInstanceInfo {
                 asset_id,
                 local_time,
-                weight,
+                influence: layer.influence,
                 blend_mode: instance.blend_mode,
-                ease_out: instance.ease_out,
-                start_time: instance.start_time,
-                end_time: instance.end_time(),
             })
         })
-        .collect();
-
-    instances.sort_by(|a, b| {
-        a.start_time
-            .partial_cmp(&b.start_time)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-
-    instances
+        .collect()
 }
 
 pub(crate) fn build_solo_instance(
@@ -245,11 +227,8 @@ pub(crate) fn build_solo_instance(
     Some(ActiveInstanceInfo {
         asset_id,
         local_time,
-        weight: 1.0,
+        influence: 1.0,
         blend_mode: BlendMode::Override,
-        ease_out: EaseType::Linear,
-        start_time: 0.0,
-        end_time: duration,
     })
 }
 
@@ -307,10 +286,8 @@ mod tests {
         assert_eq!(instances.len(), 1);
         let solo = &instances[0];
         assert_eq!(solo.asset_id, 101);
-        assert_eq!(solo.weight, 1.0);
+        assert_eq!(solo.influence, 1.0);
         assert_eq!(solo.blend_mode, BlendMode::Override);
-        assert_eq!(solo.start_time, 0.0);
-        assert_eq!(solo.end_time, 2.0);
         assert!((solo.local_time - 0.5).abs() < 1e-6);
     }
 
@@ -333,7 +310,7 @@ mod tests {
 
         assert_eq!(instances.len(), 1);
         assert_eq!(instances[0].asset_id, 103);
-        assert_eq!(instances[0].weight, 1.0);
+        assert_eq!(instances[0].influence, 1.0);
         let muted_after: Vec<bool> = schedule.instances.iter().map(|i| i.muted).collect();
         assert_eq!(muted_after, muted_before);
     }
@@ -356,7 +333,7 @@ mod tests {
 
         assert_eq!(instances.len(), 1);
         assert_eq!(instances[0].asset_id, 101);
-        assert!((instances[0].weight - 0.4).abs() < 1e-6);
+        assert!((instances[0].influence - 0.4).abs() < 1e-6);
     }
 
     #[test]

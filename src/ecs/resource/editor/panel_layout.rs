@@ -1,6 +1,6 @@
 const HIERARCHY_WIDTH_DEFAULT: f32 = 250.0;
 const INSPECTOR_WIDTH_DEFAULT: f32 = 300.0;
-const TIMELINE_HEIGHT_DEFAULT: f32 = 300.0;
+const TIMELINE_HEIGHT_DEFAULT: f32 = 360.0;
 const DEBUG_HEIGHT_DEFAULT: f32 = 250.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,7 +114,7 @@ mod tests {
         let layout = PanelLayout::default();
         assert_eq!(layout.hierarchy_width, 250.0);
         assert_eq!(layout.inspector_width, 300.0);
-        assert_eq!(layout.timeline_height, 300.0);
+        assert_eq!(layout.timeline_height, 360.0);
         assert_eq!(layout.debug_height, 250.0);
     }
 
@@ -122,7 +122,7 @@ mod tests {
     fn test_main_height_calculation() {
         let layout = PanelLayout::default();
         let result = layout.main_height(1080.0);
-        assert!((result - 530.0).abs() < f32::EPSILON);
+        assert!((result - 470.0).abs() < f32::EPSILON);
     }
 
     #[test]

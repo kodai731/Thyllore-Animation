@@ -6,6 +6,7 @@ use super::{clips, entities, gpu};
 use crate::asset::AssetStorage;
 use crate::ecs::component::{ImportedFbx, ImportedModel};
 use crate::ecs::systems::rebuild_scene_acceleration;
+use crate::ecs::systems::resolve_requested_clip_schedule;
 use crate::ecs::systems::vrm_humanoid_to_mapping;
 use crate::ecs::world::{Entity, World};
 use crate::ecs::GpuSceneContext;
@@ -107,6 +108,7 @@ pub(super) unsafe fn attach_loaded_model(
         Path::new(model_file),
         load_result,
     );
+    resolve_requested_clip_schedule(world, model_entity);
 
     attach_imported_data(model_entity, imported_file, &mesh_indices, world);
     entities::attach_model_entities(

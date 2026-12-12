@@ -23,6 +23,8 @@ use crate::ecs::world::{Entity, World};
 struct ScheduleInstanceJson {
     instance_id: u64,
     source_id: u64,
+    track: usize,
+    extrapolation: &'static str,
     start_time: f32,
     clip_in: f32,
     clip_out: f32,
@@ -214,6 +216,8 @@ fn schedule_instances_json(world: &World, entity: Entity) -> Vec<ScheduleInstanc
                 .map(|i| ScheduleInstanceJson {
                     instance_id: i.instance_id,
                     source_id: i.source_id,
+                    track: i.track,
+                    extrapolation: i.extrapolation.label(),
                     start_time: i.start_time,
                     clip_in: i.clip_in,
                     clip_out: i.clip_out,

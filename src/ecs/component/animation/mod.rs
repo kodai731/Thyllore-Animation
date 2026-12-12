@@ -1,5 +1,6 @@
 mod bone_entity;
 mod clip_schedule;
+mod clip_schedule_record;
 mod clip_track_snapshot;
 mod constraint_set;
 mod effect_scalar_domain;
@@ -12,6 +13,7 @@ mod spring_bone;
 
 pub use bone_entity::*;
 pub use clip_schedule::*;
+pub use clip_schedule_record::*;
 pub use clip_track_snapshot::*;
 pub use constraint_set::*;
 pub use effect_scalar_domain::*;

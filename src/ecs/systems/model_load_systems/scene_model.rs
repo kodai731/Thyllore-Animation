@@ -7,6 +7,7 @@ use super::replace::{attach_loaded_model, read_model_file, ImportedFile};
 use super::source::{begin_model_load, fail_model_load, resolve_model_file};
 use crate::asset::AssetStorage;
 use crate::ecs::systems::rebuild_scene_acceleration;
+use crate::ecs::systems::request_played_clip_schedule;
 use crate::ecs::world::{Entity, World};
 use crate::ecs::GpuSceneContext;
 use thyllore_file_format_core::fbx::FbxModel;
@@ -39,6 +40,7 @@ pub unsafe fn load_scene_model(
     load_result.assign_skeleton_ids(|| assets.allocate_skeleton_id());
 
     request_played_model_clip(world, model_entity);
+    request_played_clip_schedule(world, model_entity);
     release_model_contents(model_entity, gpu, world, assets)?;
     restart_batch_playback(world);
 

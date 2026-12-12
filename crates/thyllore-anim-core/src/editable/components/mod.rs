@@ -4,6 +4,7 @@ pub(super) mod clip_file;
 pub(super) mod clip_group;
 pub(super) mod clip_instance;
 pub(super) mod curve;
+pub(super) mod extrapolation;
 pub(super) mod keyframe;
 pub(super) mod keyframe_copy;
 pub(super) mod mirror;

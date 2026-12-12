@@ -25,7 +25,7 @@ pub(crate) fn evaluate_entity_blend(
     ))
 }
 
-/// The pose the clips give `entity` at `time`, without spring bones, constraints and pending edits.
+/// The clips' pose of `entity` at `time`, without spring bones, constraints and pending edits; `None` when no clip poses it.
 pub fn evaluate_clip_pose_at(
     world: &World,
     assets: &AssetStorage,
@@ -43,6 +43,10 @@ pub fn evaluate_clip_pose_at(
     };
 
     let layers = collect_active_instances(world, &clip_library, entity, &animator_at_time);
+    if layers.is_empty() {
+        return None;
+    }
+
     Some(blend_layers(skeleton, &layers, animator.looping, assets))
 }
 
@@ -152,6 +156,15 @@ mod tests {
         let mut assets = AssetStorage::new();
         let model = one_bone_model(&mut world, &mut assets);
         world.remove_component::<ClipSchedule>(model);
+
+        assert!(evaluate_clip_pose_at(&world, &assets, model, SKELETON, 0.0).is_none());
+    }
+
+    #[test]
+    fn model_with_an_empty_schedule_has_no_clip_pose() {
+        let mut world = World::new();
+        let mut assets = AssetStorage::new();
+        let model = one_bone_model(&mut world, &mut assets);
 
         assert!(evaluate_clip_pose_at(&world, &assets, model, SKELETON, 0.0).is_none());
     }

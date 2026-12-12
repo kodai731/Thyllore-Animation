@@ -128,8 +128,8 @@ fn clip_instance_rows(view: &ClipInstanceView) -> Vec<UiRow<ClipInstanceView>> {
 fn clip_length_rows() -> [UiRow<ClipInstanceView>; 2] {
     [
         UiRow::FloatInput {
-            label: "Length",
-            format: "%.2f s",
+            label: "Length (s)",
+            format: "%.2f",
             get: |view: &ClipInstanceView| view.length_seconds.unwrap_or(0.0),
             set: |view: &mut ClipInstanceView, seconds| {
                 view.length_seconds = Some(seconds.clamp(0.0, MAX_CLIP_LENGTH_SECONDS));
@@ -251,7 +251,13 @@ mod tests {
 
         assert!(find_duplicate_labels(&rows).is_empty());
         let labels = visible_labels(&rows);
-        for label in ["Length", "Weight", "Blend Mode", "Extrapolation", "Group"] {
+        for label in [
+            "Length (s)",
+            "Weight",
+            "Blend Mode",
+            "Extrapolation",
+            "Group",
+        ] {
             assert!(labels.contains(&label), "{label}");
         }
     }

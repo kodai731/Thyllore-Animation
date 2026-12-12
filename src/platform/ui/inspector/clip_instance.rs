@@ -1,8 +1,9 @@
 use crate::ecs::component::ClipSchedule;
-use crate::ecs::resource::{ClipLibrary, TimelineState};
+use crate::ecs::resource::ClipLibrary;
 use crate::ecs::systems::clip_schedule_find_group;
 use crate::ecs::systems::phases::event_dispatch::clip_instance::ClipInstanceEvent;
 use crate::ecs::systems::phases::event_dispatch::scalar_curve::ScalarCurveEvent;
+use crate::ecs::systems::timeline::clip_instance::find_inspected_clip_instance;
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::{
     BlendMode, ClipGroupId, ClipInstanceId, Extrapolation, SourceClipId,
@@ -29,7 +30,7 @@ struct ClipInstanceView {
 }
 
 pub(super) fn clip_instance_section(world: &World) -> Option<Box<dyn FormSection>> {
-    let view = read_selected_clip_instance(world)?;
+    let view = read_inspected_clip_instance(world)?;
 
     Some(rows_section(
         vec![UiRow::Group {
@@ -42,10 +43,8 @@ pub(super) fn clip_instance_section(world: &World) -> Option<Box<dyn FormSection
     ))
 }
 
-fn read_selected_clip_instance(world: &World) -> Option<ClipInstanceView> {
-    let (entity, instance_id) = world
-        .get_resource::<TimelineState>()?
-        .selected_clip_instance?;
+fn read_inspected_clip_instance(world: &World) -> Option<ClipInstanceView> {
+    let (entity, instance_id) = find_inspected_clip_instance(world)?;
     let schedule = world.get_component::<ClipSchedule>(entity)?;
     let instance = schedule
         .instances

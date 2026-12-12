@@ -73,7 +73,7 @@ paths:
   blend mode, extrapolation) and the groups. An instance names its clip by file or name, or as a clip the
   entity's own model file brings (`brought_by_model`). A record that names model clips stays on the entity
   until the load registered them (`resolve_requested_clip_schedule`), and a reload keeps the layout the same
-  way (`request_played_clip_schedule`); the record of a reload also holds the id of each user clip
+  way (`request_played_clip_schedule`, which leaves a record that still waits as it is); the record of a reload also holds the id of each user clip
   (`ScheduledClipRef::library_clip`, never saved), so user clips of one name stay apart. An instance whose clip is missing is left out. The older key `clip`
   (one clip from the start) is still read and never written.
 - Selecting a clip (`TimelineEvent::SelectClip`) schedules it on one model: the model whose file brought the

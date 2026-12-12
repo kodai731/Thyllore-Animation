@@ -77,7 +77,11 @@ fn apply_clip_schedule(
 }
 
 /// Keeps the entity's schedule as a record, so a reload of its model file restores the layout.
+/// A record the entity still waits for stays as it is.
 pub fn request_played_clip_schedule(world: &mut World, entity: Entity) {
+    if world.has_component::<ClipScheduleRecord>(entity) {
+        return;
+    }
     let Some(schedule) = world.get_component::<ClipSchedule>(entity) else {
         return;
     };
@@ -326,13 +330,15 @@ fn find_recorded_clip(
         .min()
 }
 
-/// A user clip only the replaced schedule played leaves the library with it.
+/// A user clip only the replaced schedule played leaves the library with it; a clip the record of
+/// another entity waits for stays.
 fn remove_orphaned_user_clips(world: &World, replaced: &ClipSchedule, schedule: &ClipSchedule) {
     let still_scheduled: BTreeSet<SourceClipId> = world
         .iter_components::<ClipSchedule>()
         .map(|(_, other)| other)
         .chain([schedule])
         .flat_map(|other| other.instances.iter().map(|instance| instance.source_id))
+        .chain(find_awaited_clips(world))
         .collect();
     let Some(mut library) = world.get_resource_mut::<ClipLibrary>() else {
         return;
@@ -344,6 +350,17 @@ fn remove_orphaned_user_clips(world: &World, replaced: &ClipSchedule, schedule: 
             library.remove(clip_id);
         }
     }
+}
+
+fn find_awaited_clips(world: &World) -> Vec<SourceClipId> {
+    world
+        .iter_components::<ClipScheduleRecord>()
+        .flat_map(|(waiting_entity, record)| {
+            record.instances.iter().filter_map(move |instance| {
+                find_recorded_clip(world, waiting_entity, &instance.clip)
+            })
+        })
+        .collect()
 }
 
 /// What scene files held before `clip_schedule`: one clip, played from the start.
@@ -690,6 +707,61 @@ mod tests {
         let library = world.resource::<ClipLibrary>();
         assert!(library.get(first_clip).is_some());
         assert!(library.get(second_clip).is_some());
+    }
+
+    fn wait_for_model_clip_and(
+        world: &mut World,
+        assets: &mut AssetStorage,
+        user_clip: SourceClipId,
+    ) -> Entity {
+        let entity = world.spawn();
+        let model_clip = register_clip(world, assets, "Take 001");
+        world
+            .resource_mut::<ClipLibrary>()
+            .adopt_clip_of_model(model_clip, entity);
+        let mut schedule = ClipSchedule::new();
+        clip_schedule_place_instance(&mut schedule, model_clip, 0.0, 2.0);
+        clip_schedule_place_instance(&mut schedule, user_clip, 0.5, 1.0);
+        world.insert_component(entity, schedule);
+        let saved = capture_clip_schedule(world, entity).expect("clip schedule");
+        world.remove_component::<ClipSchedule>(entity);
+
+        apply_clip_schedule(world, assets, entity, &saved).unwrap();
+        entity
+    }
+
+    #[test]
+    fn a_record_the_entity_waits_for_is_not_replaced_by_the_schedule_left_on_it() {
+        let (mut world, mut assets, _) = world_with_clips_named_take(&[]);
+        let lean = register_clip(&world, &mut assets, "lean");
+        let entity = wait_for_model_clip_and(&mut world, &mut assets, lean);
+        let waiting_record = world.get_component::<ClipScheduleRecord>(entity).cloned();
+        schedule_entity_clip(&mut world, entity, lean);
+
+        request_played_clip_schedule(&mut world, entity);
+
+        assert_eq!(
+            world.get_component::<ClipScheduleRecord>(entity).cloned(),
+            waiting_record
+        );
+    }
+
+    #[test]
+    fn a_clip_the_record_of_another_entity_waits_for_stays_in_the_library() {
+        let (mut world, mut assets, _) = world_with_clips_named_take(&[]);
+        let lean = register_clip(&world, &mut assets, "lean");
+        let walk = register_clip(&world, &mut assets, "walk");
+        wait_for_model_clip_and(&mut world, &mut assets, lean);
+        let entity = world.spawn();
+        schedule_entity_clip(&mut world, entity, walk);
+        request_played_clip_schedule(&mut world, entity);
+        let mut replaced_schedule = ClipSchedule::new();
+        clip_schedule_place_instance(&mut replaced_schedule, lean, 0.0, 1.0);
+        world.insert_component(entity, replaced_schedule);
+
+        resolve_requested_clip_schedule(&mut world, entity);
+
+        assert!(world.resource::<ClipLibrary>().get(lean).is_some());
     }
 
     #[test]

@@ -207,13 +207,15 @@ fn compute_crossfade_over(
     instance: &ClipInstance,
     time: f32,
 ) -> f32 {
-    let Some(below) = override_below.filter(|below| fades_in_over(below, instance)) else {
+    let faded_in_over =
+        override_below.and_then(|below| Some((below, find_fade_end(below, instance)?)));
+    let Some((below, fade_end)) = faded_in_over else {
         return 1.0;
     };
 
     compute_crossfade_factor(
         time,
-        below.end_time(),
+        fade_end,
         instance.start_time,
         below.ease_out,
         instance.blend_mode.default_ease_in(),
@@ -364,7 +366,7 @@ fn extend_masked_span(
 }
 
 fn find_fade_end(below: &ClipInstance, above: &ClipInstance) -> Option<f32> {
-    fades_in_over(below, above).then(|| below.end_time())
+    fades_in_over(below, above).then(|| below.end_time().min(above.end_time()))
 }
 
 fn fades_in_over(below: &ClipInstance, above: &ClipInstance) -> bool {
@@ -482,7 +484,8 @@ pub fn clip_schedule_settle_instance_track(
     }
 }
 
-/// Copies an instance to the end of the original, on its track when that track is free for the copy.
+/// Copies an instance to the end of the original, into its group and onto the first track at or
+/// above its own that is free for the copy.
 pub fn clip_schedule_duplicate_instance(
     schedule: &mut ClipSchedule,
     instance_id: ClipInstanceId,
@@ -496,13 +499,15 @@ pub fn clip_schedule_duplicate_instance(
     duplicate.instance_id = schedule.next_instance_id;
     duplicate.start_time = original.end_time();
     duplicate.extrapolation = original.extrapolation.without_start_hold();
-    if !is_track_free_for(schedule, duplicate.track, &duplicate) {
-        duplicate.track = clip_schedule_lowest_free_track(schedule, &duplicate);
-    }
+    duplicate.track = find_free_track_from(schedule, original.track, &duplicate);
 
     let duplicate_id = duplicate.instance_id;
+    let group_id = clip_schedule_find_group(schedule, instance_id).map(|group| group.id);
     schedule.next_instance_id += 1;
     schedule.instances.push(duplicate);
+    if let Some(group_id) = group_id {
+        clip_schedule_add_to_group(schedule, group_id, duplicate_id);
+    }
     Some(duplicate_id)
 }
 
@@ -551,22 +556,26 @@ pub fn clip_schedule_find_group(
         .find(|g| g.contains_instance(instance_id))
 }
 
-/// Repoint the schedule's first instance at a newly selected clip. Reselecting
-/// the clip the schedule already plays is a no-op, so user-trimmed `clip_out`
+/// Repoint the schedule's first instance at a newly selected clip and settle it on a free track.
+/// Reselecting the clip the schedule already plays is a no-op, so user-trimmed `clip_out`
 /// (e.g. a drag-extended effect clip) survives double-click / combo reselection.
 pub fn clip_schedule_switch_source(
     schedule: &mut ClipSchedule,
     source_id: SourceClipId,
     duration: f32,
 ) {
-    if let Some(first) = schedule.instances.first_mut() {
-        if first.source_id == source_id {
-            return;
-        }
-        first.source_id = source_id;
-        first.clip_in = 0.0;
-        first.clip_out = duration;
+    let Some(first) = schedule.instances.first_mut() else {
+        return;
+    };
+    if first.source_id == source_id {
+        return;
     }
+    first.source_id = source_id;
+    first.clip_in = 0.0;
+    first.clip_out = duration;
+
+    let first_id = first.instance_id;
+    clip_schedule_settle_instance_track(schedule, first_id);
 }
 
 pub fn clip_schedule_effective_weight(schedule: &ClipSchedule, instance_id: ClipInstanceId) -> f32 {
@@ -659,6 +668,19 @@ mod switch_source_tests {
         assert_eq!(inst.source_id, 7);
         assert!((inst.clip_in - 0.0).abs() < 1e-6);
         assert!((inst.clip_out - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn an_instance_that_grew_with_its_new_source_leaves_the_track_of_its_neighbour() {
+        let mut schedule = schedule_of(vec![
+            instance_spanning(0, 0.0, 1.0),
+            instance_spanning(1, 1.0, 2.0),
+        ]);
+
+        clip_schedule_switch_source(&mut schedule, 7, 1.5);
+
+        assert_eq!(schedule.instances[0].track, 1);
+        assert_eq!(schedule.instances[1].track, 0);
     }
 
     fn schedule_of(instances: Vec<ClipInstance>) -> ClipSchedule {
@@ -857,6 +879,28 @@ mod switch_source_tests {
     }
 
     #[test]
+    fn an_override_that_ends_first_has_faded_in_by_its_own_end() {
+        let schedule = schedule_of(vec![
+            instance_spanning(0, 0.0, 10.0),
+            on_track(instance_spanning(1, 2.0, 4.0), 1),
+        ]);
+
+        let influence_at = |time: f32| clip_schedule_layers(&schedule, time, |_| true)[1].influence;
+        let spans = clip_schedule_spans(&schedule, 0.0, 12.0, |_| true);
+
+        assert!(influence_at(2.5) < influence_at(3.5));
+        assert_eq!(influence_at(5.0), 1.0);
+        assert_eq!(
+            spans.masked,
+            [MaskedSpan {
+                track: 0,
+                start_time: 4.0,
+                end_time: 12.0
+            }]
+        );
+    }
+
+    #[test]
     fn a_held_override_replaces_an_override_that_plays_below_it() {
         let schedule = schedule_of(vec![
             instance_spanning(0, 3.0, 5.0),
@@ -956,7 +1000,7 @@ mod switch_source_tests {
             .iter()
             .map(|span| (span.track, span.start_time, span.end_time))
             .collect();
-        assert_eq!(masked, [(0, 4.0, 5.0)]);
+        assert_eq!(masked, [(0, 2.0, 5.0)]);
     }
 
     #[test]
@@ -1087,6 +1131,35 @@ mod switch_source_tests {
         clip_schedule_duplicate_instance(&mut schedule, 1);
 
         assert_eq!(schedule.instances[3].track, 2);
+    }
+
+    #[test]
+    fn a_duplicate_never_lands_below_the_original() {
+        let mut schedule = schedule_of(vec![
+            instance_spanning(0, 1.0, 2.0),
+            on_track(instance_spanning(1, 0.0, 1.0), 2),
+            on_track(instance_spanning(2, 1.0, 2.0), 2),
+        ]);
+
+        clip_schedule_duplicate_instance(&mut schedule, 1);
+
+        assert_eq!(schedule.instances[3].track, 3);
+    }
+
+    #[test]
+    fn a_duplicate_joins_the_group_of_the_original() {
+        let mut schedule = schedule_of(vec![instance_spanning(0, 0.0, 1.0)]);
+        let group_id = clip_schedule_create_group(&mut schedule, "upper body".to_string());
+        clip_schedule_add_to_group(&mut schedule, group_id, 0);
+        schedule.groups[0].muted = true;
+
+        let duplicate_id = clip_schedule_duplicate_instance(&mut schedule, 0).unwrap();
+
+        assert_eq!(
+            clip_schedule_find_group(&schedule, duplicate_id).map(|group| group.id),
+            Some(group_id)
+        );
+        assert_eq!(clip_schedule_effective_weight(&schedule, duplicate_id), 0.0);
     }
 
     #[test]

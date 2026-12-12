@@ -1,4 +1,3 @@
-use crate::clip::AnimationClip;
 use crate::editable::{BoneTrack, EditableAnimationClip, PropertyCurve};
 use crate::spring_bone::{ColliderShape, SpringBoneSetup};
 use crate::BoneId;
@@ -15,16 +14,6 @@ pub fn scale_spring_setup(setup: &mut SpringBoneSetup, factor: f32) {
                 tail: tail * factor,
             },
         };
-    }
-}
-
-pub fn scale_animation_clip_translations(clip: &mut AnimationClip, factor: f32) {
-    for channel in clip.channels.values_mut() {
-        for key in &mut channel.translation {
-            key.value *= factor;
-            key.in_tangent = key.in_tangent.map(|tangent| tangent * factor);
-            key.out_tangent = key.out_tangent.map(|tangent| tangent * factor);
-        }
     }
 }
 
@@ -64,7 +53,6 @@ mod tests {
     use glam::Vec3;
 
     use super::*;
-    use crate::clip::{Keyframe, TransformChannel};
     use crate::editable::EditableKeyframe;
     use crate::spring_bone::{SpringChain, SpringColliderDef, SpringJointParam};
 
@@ -101,27 +89,6 @@ mod tests {
             }
             ColliderShape::Sphere { .. } => panic!("shape kind changed"),
         }
-    }
-
-    #[test]
-    fn animation_clip_scale_touches_translation_keys_only() {
-        let mut clip = AnimationClip::default();
-        clip.channels.insert(
-            0,
-            TransformChannel {
-                translation: vec![Keyframe::new(0.0, Vec3::new(1.0, 2.0, 3.0))],
-                rotation: Vec::new(),
-                scale: vec![Keyframe::new(0.0, Vec3::new(1.0, 1.0, 1.0))],
-            },
-        );
-
-        scale_animation_clip_translations(&mut clip, 0.5);
-
-        assert_eq!(
-            clip.channels[&0].translation[0].value,
-            Vec3::new(0.5, 1.0, 1.5)
-        );
-        assert_eq!(clip.channels[&0].scale[0].value, Vec3::new(1.0, 1.0, 1.0));
     }
 
     #[test]

@@ -41,18 +41,6 @@ pub(crate) fn collect_animated_entities(
                 .all(|simulation| simulation.frame_count < 3)
         });
 
-    let solo_clip_id = world
-        .get_resource::<TimelineState>()
-        .filter(|timeline| timeline.preview == ClipPreview::Solo)
-        .and_then(|timeline| timeline.current_clip_id);
-    let solo_preview = solo_clip_id.and_then(|clip_id| {
-        crate::ecs::systems::find_preview_owner(world, clip_id).map(|owner| (owner, clip_id))
-    });
-
-    let empty_baked = BakedHumanoidClips::default();
-    let baked_ref = world.get_resource::<BakedHumanoidClips>();
-    let baked: &BakedHumanoidClips = baked_ref.as_deref().unwrap_or(&empty_baked);
-
     for (parent_entity, animator) in world.iter_components::<Animator>() {
         let Some(schedule) = world.get_component::<ClipSchedule>(parent_entity) else {
             if should_log {
@@ -78,14 +66,8 @@ pub(crate) fn collect_animated_entities(
             );
         }
 
-        let active_instances = match solo_preview {
-            Some((owner, clip_id)) if owner == parent_entity => {
-                build_solo_instance(clip_id, parent_entity, clip_library, baked, animator)
-                    .into_iter()
-                    .collect()
-            }
-            _ => build_active_instances(schedule, parent_entity, clip_library, baked, animator),
-        };
+        let active_instances =
+            collect_active_instances(world, clip_library, parent_entity, animator);
 
         if should_log && active_instances.is_empty() {
             log!(
@@ -111,6 +93,39 @@ pub(crate) fn collect_animated_entities(
     }
 
     infos
+}
+
+/// The layers that pose `entity` at the animator's time: the solo previewed clip, otherwise its schedule.
+pub(crate) fn collect_active_instances(
+    world: &World,
+    clip_library: &ClipLibrary,
+    entity: Entity,
+    animator: &Animator,
+) -> Vec<ActiveInstanceInfo> {
+    let empty_baked = BakedHumanoidClips::default();
+    let baked_ref = world.get_resource::<BakedHumanoidClips>();
+    let baked: &BakedHumanoidClips = baked_ref.as_deref().unwrap_or(&empty_baked);
+
+    if let Some(solo_clip_id) = find_solo_clip_of(world, entity) {
+        return build_solo_instance(solo_clip_id, entity, clip_library, baked, animator)
+            .into_iter()
+            .collect();
+    }
+
+    world
+        .get_component::<ClipSchedule>(entity)
+        .map(|schedule| build_active_instances(schedule, entity, clip_library, baked, animator))
+        .unwrap_or_default()
+}
+
+fn find_solo_clip_of(world: &World, entity: Entity) -> Option<SourceClipId> {
+    let solo_clip_id = world
+        .get_resource::<TimelineState>()
+        .filter(|timeline| timeline.preview == ClipPreview::Solo)
+        .and_then(|timeline| timeline.current_clip_id)?;
+    let preview_owner = crate::ecs::systems::find_preview_owner(world, solo_clip_id)?;
+
+    (preview_owner == entity).then_some(solo_clip_id)
 }
 
 fn collect_mesh_entities(

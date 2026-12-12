@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 pub type SourceClipId = u64;
 pub type ClipInstanceId = u64;
+pub type ClipTrackIndex = usize;
 pub type KeyframeId = u64;
 pub type CurveId = u64;
 

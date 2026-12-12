@@ -20,6 +20,7 @@
 | Shortcut | Action |
 |----------|--------|
 | Ctrl + Mouse Wheel | Zoom in/out |
+| Mouse Wheel | Scroll the tracks vertically |
 | Ctrl+C | Copy keyframes |
 | Ctrl+V | Paste keyframes |
 | Ctrl+Shift+V | Paste keyframes (mirrored) |

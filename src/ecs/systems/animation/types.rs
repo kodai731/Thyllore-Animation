@@ -34,11 +34,8 @@ pub struct AnimationEvalResult {
 pub(crate) struct ActiveInstanceInfo {
     pub(crate) asset_id: crate::asset::AssetId,
     pub(crate) local_time: f32,
-    pub(crate) weight: f32,
+    pub(crate) influence: f32,
     pub(crate) blend_mode: thyllore_anim_core::editable::BlendMode,
-    pub(crate) ease_out: thyllore_anim_core::editable::EaseType,
-    pub(crate) start_time: f32,
-    pub(crate) end_time: f32,
 }
 
 pub(crate) struct AnimatedEntityInfo {

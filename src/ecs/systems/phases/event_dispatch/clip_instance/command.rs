@@ -5,7 +5,9 @@ use crate::ecs::component::ClipSchedule;
 use crate::ecs::events::UiCommand;
 use crate::ecs::resource::EditHistory;
 use crate::ecs::world::{Entity, World};
-use thyllore_anim_core::editable::{BlendMode, ClipGroupId, ClipInstanceId, SourceClipId};
+use thyllore_anim_core::editable::{
+    BlendMode, ClipGroupId, ClipInstanceId, ClipTrackIndex, Extrapolation, SourceClipId,
+};
 use thyllore_vulkan_core::resource::GraphicsResources;
 
 use super::apply_clip_instance_events;
@@ -21,6 +23,7 @@ pub enum ClipInstanceEvent {
         entity: Entity,
         instance_id: ClipInstanceId,
         new_start_time: f32,
+        new_track: ClipTrackIndex,
     },
     TrimStart {
         entity: Entity,
@@ -49,6 +52,15 @@ pub enum ClipInstanceEvent {
         entity: Entity,
         instance_id: ClipInstanceId,
         blend_mode: BlendMode,
+    },
+    SetExtrapolation {
+        entity: Entity,
+        instance_id: ClipInstanceId,
+        extrapolation: Extrapolation,
+    },
+    Duplicate {
+        entity: Entity,
+        instance_id: ClipInstanceId,
     },
     GroupCreate {
         entity: Entity,
@@ -95,6 +107,8 @@ impl ClipInstanceEvent {
             | ClipInstanceEvent::Delete { entity, .. }
             | ClipInstanceEvent::SetWeight { entity, .. }
             | ClipInstanceEvent::SetBlendMode { entity, .. }
+            | ClipInstanceEvent::SetExtrapolation { entity, .. }
+            | ClipInstanceEvent::Duplicate { entity, .. }
             | ClipInstanceEvent::GroupCreate { entity, .. }
             | ClipInstanceEvent::GroupDelete { entity, .. }
             | ClipInstanceEvent::GroupAddInstance { entity, .. }

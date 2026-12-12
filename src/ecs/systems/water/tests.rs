@@ -556,7 +556,7 @@ fn water_scene_roundtrip_keeps_parameters_and_preset() {
     let components = &loaded.scene.entities[0].components;
     assert!(components.contains_key("water_torus"));
     assert!(components.contains_key("water_preset"));
-    assert!(components.contains_key("clip"));
+    assert!(components.contains_key("clip_schedule"));
     assert_eq!(loaded.clips[0].name, "Water");
 
     let mut restored = crate::scene::world_with_scene_hooks();

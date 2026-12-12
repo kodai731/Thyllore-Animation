@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 
 use crate::ecs::world::Entity;
-use thyllore_anim_core::editable::{ClipInstanceId, KeyframeId, PropertyType, SourceClipId};
+use thyllore_anim_core::editable::{
+    ClipInstanceId, ClipTrackIndex, KeyframeId, PropertyType, SourceClipId,
+};
 use thyllore_anim_core::BoneId;
 
 pub use thyllore_anim_core::editable::SnapSettings;
@@ -65,7 +67,8 @@ pub struct ClipDragState {
     pub instance_id: ClipInstanceId,
     pub drag_type: ClipDragType,
     pub original_value: f32,
-    pub drag_start_x: f32,
+    pub original_track: ClipTrackIndex,
+    pub drag_start: [f32; 2],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,6 +1,5 @@
 mod clip_block;
 mod clip_drag;
-mod clip_properties;
 mod clip_track;
 mod input;
 mod layout;

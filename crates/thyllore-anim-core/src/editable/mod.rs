@@ -9,6 +9,7 @@ pub use components::clip_file::{
 pub use components::clip_group::*;
 pub use components::clip_instance::*;
 pub use components::curve::*;
+pub use components::extrapolation::*;
 pub use components::keyframe::*;
 pub use components::keyframe_copy::*;
 pub use components::mirror::*;

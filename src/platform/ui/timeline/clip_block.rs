@@ -1,3 +1,4 @@
+use super::layout::{CLIP_ADDITIVE_STRIPE_COLOR, CLIP_ADDITIVE_STRIPE_SPACING};
 use crate::ecs::component::ClipInstanceSnapshot;
 use crate::ecs::resource::{TimelineInteractionState, TimelineState};
 use crate::ecs::systems::phases::event_dispatch::clip_instance::ClipInstanceEvent;
@@ -45,6 +46,11 @@ pub(super) fn draw_clip_block(
         .filled(true)
         .build();
 
+    match inst.blend_mode {
+        BlendMode::Override => {}
+        BlendMode::Additive => draw_additive_stripes(draw_list, block_min, block_max),
+    }
+
     draw_list
         .add_rect(block_min, block_max, border_color)
         .build();
@@ -54,14 +60,61 @@ pub(super) fn draw_clip_block(
     let available_width = block_max[0] - block_min[0] - 8.0;
 
     if available_width > 10.0 {
-        let mode_char = match inst.blend_mode {
-            BlendMode::Override => "O",
-            BlendMode::Additive => "A",
+        let label = match inst.blend_mode {
+            BlendMode::Override => format!("{} [{:.2}]", inst.clip_name, inst.weight),
+            BlendMode::Additive => format!("+ {} [Additive {:.2}]", inst.clip_name, inst.weight),
         };
-        let label = format!("{} [{} {:.2}]", inst.clip_name, mode_char, inst.weight);
         let display = truncate_label_by_width(&label, available_width);
         draw_list.add_text([text_x, text_y], [1.0, 1.0, 1.0, 1.0], &display);
     }
+}
+
+/// Diagonal stripes mark a block that adds to the tracks below instead of replacing them.
+fn draw_additive_stripes(draw_list: &imgui::DrawListMut, block_min: [f32; 2], block_max: [f32; 2]) {
+    let visible_min = draw_list.clip_rect_min();
+    let visible_max = draw_list.clip_rect_max();
+    let is_row_visible = block_min[1] < visible_max[1] && visible_min[1] < block_max[1];
+    if !is_row_visible {
+        return;
+    }
+
+    let block_height = block_max[1] - block_min[1];
+    let visible_stripes = find_visible_stripes(
+        block_min[0],
+        block_height,
+        visible_min[0].max(block_min[0]),
+        visible_max[0].min(block_max[0]),
+    );
+
+    let _block_clip = draw_list.push_clip_rect(block_min, block_max, true);
+    for stripe in visible_stripes {
+        let bottom_x = block_min[0] - block_height + (stripe as f32) * CLIP_ADDITIVE_STRIPE_SPACING;
+        draw_list
+            .add_line(
+                [bottom_x, block_max[1]],
+                [bottom_x + block_height, block_min[1]],
+                CLIP_ADDITIVE_STRIPE_COLOR,
+            )
+            .build();
+    }
+}
+
+/// The stripes that cross the visible stretch of a block; stripe 0 ends at the block's left edge.
+fn find_visible_stripes(
+    block_left: f32,
+    block_height: f32,
+    visible_left: f32,
+    visible_right: f32,
+) -> std::ops::Range<usize> {
+    if visible_right <= visible_left {
+        return 0..0;
+    }
+
+    let first_stripe = ((visible_left - block_left) / CLIP_ADDITIVE_STRIPE_SPACING).floor();
+    let last_stripe =
+        ((visible_right - block_left + block_height) / CLIP_ADDITIVE_STRIPE_SPACING).floor();
+
+    first_stripe.max(0.0) as usize..last_stripe.max(0.0) as usize + 1
 }
 
 pub(super) fn compute_block_color(
@@ -124,4 +177,32 @@ pub(super) fn is_point_in_rect(point: [f32; 2], rect_min: [f32; 2], rect_max: [f
         && point[0] <= rect_max[0]
         && point[1] >= rect_min[1]
         && point[1] <= rect_max[1]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_block_inside_the_view_gets_every_stripe() {
+        let stripes = find_visible_stripes(100.0, 16.0, 100.0, 180.0);
+
+        assert_eq!(stripes, 0..13);
+    }
+
+    #[test]
+    fn a_long_block_gets_only_the_stripes_of_the_visible_stretch() {
+        let block_left = -400_000.0;
+        let stripes = find_visible_stripes(block_left, 16.0, 0.0, 800.0);
+
+        assert_eq!(stripes.len(), 103);
+        let first_bottom_x =
+            block_left - 16.0 + stripes.start as f32 * CLIP_ADDITIVE_STRIPE_SPACING;
+        assert!(first_bottom_x + 16.0 >= 0.0 && first_bottom_x <= 0.0);
+    }
+
+    #[test]
+    fn a_block_outside_the_view_gets_no_stripe() {
+        assert!(find_visible_stripes(2000.0, 16.0, 2000.0, 800.0).is_empty());
+    }
 }

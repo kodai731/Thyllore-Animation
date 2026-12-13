@@ -7,9 +7,11 @@ use thyllore_model_core::{
 };
 
 use crate::asset::AssetStorage;
-use crate::ecs::component::{ConstraintSet, ImportedFbx, ImportedModel, SpringBoneSetup};
+use crate::ecs::component::{
+    ConstraintSet, ImportedFbx, ImportedModel, ModelLengthScale, SpringBoneSetup,
+};
 use crate::ecs::resource::{ClipLibrary, ModelScaleEdit};
-use crate::ecs::systems::humanoid_rig_systems::find_model_rig;
+use crate::ecs::systems::humanoid_rig_systems::{find_model_rig, sync_model_humanoid_rig};
 use crate::ecs::systems::model_load_systems::{
     find_active_model_entity, loaded_model_entities, model_mesh_indices,
 };
@@ -119,20 +121,92 @@ pub fn apply_model_scale(
     if !loaded_model_entities(world).contains(&edit.model) {
         anyhow::bail!("model entity {} is not loaded", edit.model);
     }
+
+    scale_pending_bone_edit_translations(
+        world,
+        &model_skeleton_ids(world, edit.model),
+        edit.factor,
+    );
+    scale_model_lengths(world, assets, graphics, edit);
+    accumulate_length_scale(world, edit.model, edit.factor);
+
+    Ok(replace_model_entity_scale(world, edit.model, Vec3::ONE))
+}
+
+/// Bakes the length scale a model entity holds into what its load just brought; returns whether it scaled.
+/// A clip that stayed across the load already holds the scale, so only the clips of this load take it.
+pub fn scale_loaded_model_lengths(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    graphics: &mut GraphicsResources,
+    model: Entity,
+) -> bool {
+    let Some(factor) = world
+        .get_component::<ModelLengthScale>(model)
+        .map(|length_scale| length_scale.factor)
+    else {
+        return false;
+    };
+
+    sync_model_humanoid_rig(world, assets, model);
+    let edit = ModelScaleEdit {
+        model,
+        factor,
+        clips: collect_brought_clip_ids(world, model),
+    };
+    scale_model_lengths(world, assets, graphics, &edit);
+    true
+}
+
+fn collect_brought_clip_ids(world: &World, model: Entity) -> Vec<SourceClipId> {
+    let Some(clip_library) = world.get_resource::<ClipLibrary>() else {
+        return Vec::new();
+    };
+
+    let mut clip_ids: Vec<SourceClipId> = clip_library
+        .all_clip_ids()
+        .copied()
+        .filter(|clip_id| clip_library.model_clip_owner(*clip_id) == Some(model))
+        .collect();
+    clip_ids.sort_unstable();
+    clip_ids
+}
+
+fn scale_model_lengths(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    graphics: &mut GraphicsResources,
+    edit: &ModelScaleEdit,
+) {
     let skeleton_ids = model_skeleton_ids(world, edit.model);
 
     scale_skeletons(assets, &skeleton_ids, edit.factor);
     scale_model_meshes(world, assets, graphics, edit);
     scale_model_components(world, edit);
     scale_clips(world, edit);
-    scale_pending_bone_edit_translations(world, &skeleton_ids, edit.factor);
-    let entity_scale_before = replace_model_entity_scale(world, edit.model, Vec3::ONE);
 
     request_bake_scan(world);
     for skeleton_id in skeleton_ids {
         refresh_after_skeleton_edit(world, assets, graphics, skeleton_id);
     }
-    Ok(entity_scale_before)
+}
+
+fn accumulate_length_scale(world: &mut World, model: Entity, factor: f32) {
+    let baked_factor = factor
+        * world
+            .get_component::<ModelLengthScale>(model)
+            .map_or(1.0, |length_scale| length_scale.factor);
+
+    if is_same_scale(baked_factor, 1.0) {
+        world.remove_component::<ModelLengthScale>(model);
+    } else {
+        world.insert_component(
+            model,
+            ModelLengthScale {
+                factor: baked_factor,
+            },
+        );
+    }
 }
 
 fn model_skeleton_ids(world: &World, model: Entity) -> Vec<SkeletonId> {
@@ -242,7 +316,7 @@ mod tests {
     use crate::ecs::component::{
         ClipSchedule, PendingTransformEdit, SpringBake, SpringBakeEdit, SpringBakeSource,
     };
-    use crate::ecs::resource::HierarchyState;
+    use crate::ecs::resource::{HierarchyState, SpringBoneState};
     use crate::ecs::systems::bone_entity_systems::spawn_skeleton_bones_for_test;
     use crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test;
     use crate::ecs::systems::{
@@ -251,6 +325,7 @@ mod tests {
     };
     use glam::Mat4;
     use thyllore_anim_core::editable::{curve_add_keyframe, EditableAnimationClip, PropertyType};
+    use thyllore_anim_core::spring_bone::SpringSimulation;
     use thyllore_anim_core::Skeleton;
     use thyllore_exporter_core::fbx::{scale_fbx_export_copy, FbxExportCopy};
     use thyllore_model_core::Vertex;
@@ -643,6 +718,125 @@ mod tests {
             collect_model_clip_ids(&scene.world, other.entity),
             vec![other.brought_clip]
         );
+    }
+
+    fn held_length_scale(scene: &TestScene, model: &TestModel) -> Option<f32> {
+        scene
+            .world
+            .get_component::<ModelLengthScale>(model.entity)
+            .map(|length_scale| length_scale.factor)
+    }
+
+    #[test]
+    fn model_entity_holds_the_factor_its_bakes_add_up_to_and_none_once_they_are_taken_back() {
+        let mut scene = TestScene::new();
+        let baked = scene.spawn_model(0, 0.5);
+        let edit = model_scale_edit(&scene.world, baked.entity, 0.5);
+        let mut apply = |edit: &ModelScaleEdit| {
+            apply_model_scale(
+                &mut scene.world,
+                &mut scene.assets,
+                &mut scene.graphics,
+                edit,
+            )
+            .expect("the model is loaded");
+            held_length_scale(&scene, &baked)
+        };
+
+        assert_eq!(apply(&edit), Some(0.5));
+        assert_eq!(apply(&edit), Some(0.25));
+        assert_eq!(apply(&edit.inverse()), Some(0.5));
+        assert_eq!(apply(&edit.inverse()), None);
+    }
+
+    #[test]
+    fn loaded_model_takes_the_scale_its_entity_holds_and_a_clip_that_stayed_keeps_its_lengths() {
+        let mut scene = TestScene::new();
+        let reloaded = scene.spawn_model(0, 1.0);
+        let other = scene.spawn_model(1, 1.0);
+        let stayed_baked_clip = scene.register_clip();
+        scene.world.insert_component(
+            reloaded.entity,
+            SpringBake {
+                baked_clip_id: stayed_baked_clip,
+                source: SpringBakeSource::Clip(reloaded.brought_clip),
+                baked_bone_ids: vec![ROOT_BONE],
+                edit: SpringBakeEdit::Edited,
+            },
+        );
+        scene
+            .world
+            .insert_component(reloaded.entity, ModelLengthScale { factor: 0.5 });
+
+        let has_scaled_reloaded = scale_loaded_model_lengths(
+            &mut scene.world,
+            &mut scene.assets,
+            &mut scene.graphics,
+            reloaded.entity,
+        );
+        let has_scaled_other = scale_loaded_model_lengths(
+            &mut scene.world,
+            &mut scene.assets,
+            &mut scene.graphics,
+            other.entity,
+        );
+        scene.sync_playable_assets();
+
+        assert!(has_scaled_reloaded);
+        assert!(!has_scaled_other);
+        assert_eq!(
+            scene.lengths_of(&reloaded),
+            ModelLengths {
+                pending_edit: LENGTH_BEFORE,
+                ..ModelLengths::uniform(1.0, LENGTH_BEFORE * 0.5)
+            }
+        );
+        assert_eq!(scene.clip_key(stayed_baked_clip), LENGTH_BEFORE);
+        assert_eq!(held_length_scale(&scene, &reloaded), Some(0.5));
+        assert_eq!(
+            scene.lengths_of(&other),
+            ModelLengths::uniform(1.0, LENGTH_BEFORE)
+        );
+    }
+
+    #[test]
+    fn loaded_model_taking_its_scale_leaves_the_running_springs_and_bones_of_another_model() {
+        let mut scene = TestScene::new();
+        let reloaded = scene.spawn_model(0, 1.0);
+        let other = scene.spawn_model(1, 1.0);
+        let running_simulation = SpringSimulation {
+            chain_states: Vec::new(),
+            collider_shrinks: Vec::new(),
+            max_delta_time: 0.0,
+            frame_count: 3,
+        };
+        let mut spring_state = SpringBoneState::default();
+        for model in [&reloaded, &other] {
+            spring_state
+                .simulations
+                .insert(model.entity, running_simulation.clone());
+        }
+        scene.world.insert_resource(spring_state);
+        scene
+            .world
+            .insert_component(reloaded.entity, ModelLengthScale { factor: 0.5 });
+        let bone_of = |scene: &TestScene, model: &TestModel| {
+            find_bone_entity(&scene.world, model.skeleton_id, ROOT_BONE)
+        };
+        let other_bone_before = bone_of(&scene, &other);
+
+        scale_loaded_model_lengths(
+            &mut scene.world,
+            &mut scene.assets,
+            &mut scene.graphics,
+            reloaded.entity,
+        );
+
+        let simulations = &scene.world.resource::<SpringBoneState>().simulations;
+        assert!(!simulations.contains_key(&reloaded.entity));
+        assert!(simulations.contains_key(&other.entity));
+        assert!(other_bone_before.is_some());
+        assert_eq!(bone_of(&scene, &other), other_bone_before);
     }
 
     #[test]

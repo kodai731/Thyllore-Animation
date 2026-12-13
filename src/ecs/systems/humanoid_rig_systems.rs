@@ -117,7 +117,11 @@ pub fn sync_humanoid_rig(world: &mut World, assets: &AssetStorage) {
     }
 }
 
-fn sync_model_humanoid_rig(world: &mut World, assets: &AssetStorage, model_entity: Entity) {
+pub(crate) fn sync_model_humanoid_rig(
+    world: &mut World,
+    assets: &AssetStorage,
+    model_entity: Entity,
+) {
     let model_path = model_sidecar_base(world, model_entity)
         .to_string_lossy()
         .into_owned();

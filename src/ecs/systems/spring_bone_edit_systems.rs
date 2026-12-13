@@ -184,6 +184,12 @@ pub(crate) fn reset_spring_bone_state(world: &mut World) {
     }
 }
 
+pub(crate) fn reset_model_spring_simulation(world: &mut World, model_entity: Entity) {
+    if let Some(mut state) = world.get_resource_mut::<SpringBoneState>() {
+        state.simulations.remove(&model_entity);
+    }
+}
+
 pub fn handle_spring_chain_ramp_apply(
     world: &mut World,
     entity: Entity,

@@ -1,4 +1,4 @@
-use glam::Vec3;
+use glam::{Mat4, Vec3};
 use serde_json::json;
 use thyllore_anim_core::spring_bone::{
     ChainOrigin, ColliderGroupOrigin, ColliderShape, JointForce, RestRelativeJointForce,
@@ -564,6 +564,50 @@ fn colliders_are_written_in_model_space_and_read_back_through_the_bone_frame() {
             assert!((tail - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-5);
         }
         ColliderShape::Sphere { .. } => panic!("capsule expected"),
+    }
+}
+
+#[test]
+fn colliders_written_at_an_entity_scale_restore_as_the_bake_of_that_scale() {
+    const ENTITY_SCALE: f32 = 0.5;
+    let bones = make_bones(&["Hips"]);
+    let rest_globals =
+        [Mat4::from_rotation_z(f32::to_radians(90.0)) * Mat4::from_scale(Vec3::splat(100.0))];
+    let mut setup = SpringBoneSetup::default();
+    setup.colliders.push(SpringColliderDef {
+        id: 0,
+        bone_id: 0,
+        offset: Vec3::new(1.0, 0.0, 0.0),
+        shape: ColliderShape::Capsule {
+            radius: 0.5,
+            tail: Vec3::new(0.0, 2.0, 0.0),
+        },
+    });
+
+    let frames_at_entity_scale =
+        rest_frames_from_globals(&rest_globals, &bones, ENTITY_SCALE).expect("regular frame");
+    let sidecar = build_sidecar_spring(&setup, &bones, &frames_at_entity_scale);
+
+    // A bake multiplies translations only, so the rest frames of the baked skeleton keep their axes.
+    let frames_after_bake =
+        rest_frames_from_globals(&rest_globals, &bones, 1.0).expect("regular frame");
+    let restored = spring_setup_from_sidecar(&sidecar, &bones, &frames_after_bake);
+
+    thyllore_anim_core::scale_spring_setup(&mut setup, ENTITY_SCALE);
+    let (baked, restored_collider) = (&setup.colliders[0], &restored.colliders[0]);
+    assert!((restored_collider.offset - baked.offset).length() < 1e-5);
+    match (&restored_collider.shape, &baked.shape) {
+        (
+            ColliderShape::Capsule { radius, tail },
+            ColliderShape::Capsule {
+                radius: baked_radius,
+                tail: baked_tail,
+            },
+        ) => {
+            assert!((radius - baked_radius).abs() < 1e-5);
+            assert!((*tail - *baked_tail).length() < 1e-5);
+        }
+        _ => panic!("capsules expected"),
     }
 }
 

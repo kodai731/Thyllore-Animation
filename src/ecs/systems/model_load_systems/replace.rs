@@ -2,6 +2,7 @@ use std::path::Path;
 
 use anyhow::{anyhow, Result};
 
+use super::length_scale::bake_held_length_scale;
 use super::{clips, entities, gpu};
 use crate::asset::AssetStorage;
 use crate::ecs::component::{ImportedFbx, ImportedModel};
@@ -129,7 +130,7 @@ pub(super) unsafe fn attach_loaded_model(
         },
     );
 
-    Ok(())
+    bake_held_length_scale(model_entity, gpu, world, assets)
 }
 
 fn attach_imported_data(

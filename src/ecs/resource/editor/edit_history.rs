@@ -222,19 +222,11 @@ impl EditHistory {
         });
     }
 
-    /// A model whose contents left the scene has nothing a bake can be taken back from.
+    /// A model whose contents left the scene has nothing a bake can be taken back from. A clip that stays
+    /// keeps the lengths of that bake, so its edits beneath the bake, reached only through it, leave too.
     pub fn forget_model_scales(&mut self, released_model: Entity) {
-        let scales_released_model = |entry: &EditEntry| match &entry.command {
-            EditCommand::ModelScaled { edit, .. } => edit.model == released_model,
-            EditCommand::ClipModified { .. }
-            | EditCommand::ScheduleModified { .. }
-            | EditCommand::ClipAdded { .. }
-            | EditCommand::ClipRemoved { .. }
-            | EditCommand::SkeletonModified { .. } => false,
-        };
-
         for stack in [&mut self.undo_stack, &mut self.redo_stack] {
-            stack.retain(|entry| !scales_released_model(entry));
+            forget_model_scales_in(stack, released_model);
         }
     }
 
@@ -278,6 +270,32 @@ impl EditHistory {
     pub fn redo_description(&self) -> Option<&str> {
         self.redo_stack.last().map(|e| e.command.description())
     }
+}
+
+fn forget_model_scales_in(stack: &mut Vec<EditEntry>, released_model: Entity) {
+    let mut clips_of_forgotten_scales: Vec<SourceClipId> = Vec::new();
+    let mut kept_from_top: Vec<EditEntry> = Vec::with_capacity(stack.len());
+
+    while let Some(entry) = stack.pop() {
+        match &entry.command {
+            EditCommand::ModelScaled { edit, .. } if edit.model == released_model => {
+                clips_of_forgotten_scales.extend(&edit.clips);
+            }
+            EditCommand::ClipModified { clip_id, .. }
+            | EditCommand::ClipAdded { clip_id, .. }
+            | EditCommand::ClipRemoved { clip_id, .. }
+                if clips_of_forgotten_scales.contains(clip_id) => {}
+            EditCommand::ModelScaled { .. }
+            | EditCommand::ClipModified { .. }
+            | EditCommand::ScheduleModified { .. }
+            | EditCommand::ClipAdded { .. }
+            | EditCommand::ClipRemoved { .. }
+            | EditCommand::SkeletonModified { .. } => kept_from_top.push(entry),
+        }
+    }
+
+    kept_from_top.reverse();
+    *stack = kept_from_top;
 }
 
 impl EditCommand {
@@ -504,17 +522,118 @@ mod tests {
     }
 
     fn push_scale_of(history: &mut EditHistory, model: Entity) {
+        push_scale_with_clips(history, model, &[]);
+    }
+
+    fn push_scale_with_clips(history: &mut EditHistory, model: Entity, clips: &[SourceClipId]) {
         let edit = ModelScaleEdit {
             model,
             factor: 0.01,
-            clips: Vec::new(),
+            clips: clips.to_vec(),
         };
         history.push_model_scale(edit, Vec3::new(0.01, 0.01, 0.01), "Apply model scale");
     }
 
+    fn push_edit_of_clip(
+        history: &mut EditHistory,
+        clip_id: SourceClipId,
+        description: &'static str,
+    ) {
+        history.push_clip_edit(
+            clip_id,
+            make_dummy_revision("before"),
+            make_dummy_clip("after"),
+            description,
+        );
+    }
+
+    fn undo_once(history: &mut EditHistory) {
+        let undone = history.pop_undo().expect("an entry to undo");
+        history.push_to_redo(undone);
+    }
+
+    fn drain_undo_descriptions(history: &mut EditHistory) -> Vec<&'static str> {
+        std::iter::from_fn(|| history.pop_undo())
+            .map(|entry| entry.command.description())
+            .collect()
+    }
+
+    fn drain_redo_descriptions(history: &mut EditHistory) -> Vec<&'static str> {
+        std::iter::from_fn(|| history.pop_redo())
+            .map(|entry| entry.command.description())
+            .collect()
+    }
+
+    const RELEASED_MODEL: Entity = 1;
+    const SCALED_CLIP: SourceClipId = 7;
+    const OTHER_CLIP: SourceClipId = 8;
+
+    #[test]
+    fn released_model_takes_the_edits_of_its_scaled_clips_from_before_the_scale() {
+        let mut history = EditHistory::default();
+        push_edit_of_clip(&mut history, SCALED_CLIP, "scaled clip before the scale");
+        push_edit_of_clip(&mut history, OTHER_CLIP, "other clip before the scale");
+        push_scale_with_clips(&mut history, RELEASED_MODEL, &[SCALED_CLIP]);
+        push_edit_of_clip(&mut history, SCALED_CLIP, "scaled clip after the scale");
+
+        history.forget_model_scales(RELEASED_MODEL);
+
+        assert_eq!(
+            drain_undo_descriptions(&mut history),
+            ["scaled clip after the scale", "other clip before the scale"]
+        );
+    }
+
+    #[test]
+    fn released_model_takes_the_undone_edits_of_its_scaled_clips_from_after_the_undone_scale() {
+        let mut history = EditHistory::default();
+        push_edit_of_clip(&mut history, SCALED_CLIP, "scaled clip before the scale");
+        push_scale_with_clips(&mut history, RELEASED_MODEL, &[SCALED_CLIP]);
+        push_edit_of_clip(&mut history, SCALED_CLIP, "scaled clip after the scale");
+        push_edit_of_clip(&mut history, OTHER_CLIP, "other clip after the scale");
+        undo_once(&mut history);
+        undo_once(&mut history);
+        undo_once(&mut history);
+        undo_once(&mut history);
+
+        history.forget_model_scales(RELEASED_MODEL);
+
+        assert_eq!(
+            drain_redo_descriptions(&mut history),
+            ["scaled clip before the scale", "other clip after the scale"]
+        );
+    }
+
+    #[test]
+    fn released_model_takes_the_added_and_removed_entries_of_its_scaled_clips() {
+        let mut history = EditHistory::default();
+        let added = |clip_id| SourceClip::new(clip_id, make_dummy_clip("added"));
+        history.push_clip_added(SCALED_CLIP, added(SCALED_CLIP), "scaled clip added");
+        history.push_clip_added(OTHER_CLIP, added(OTHER_CLIP), "other clip added");
+        push_scale_with_clips(&mut history, RELEASED_MODEL, &[SCALED_CLIP]);
+
+        history.forget_model_scales(RELEASED_MODEL);
+
+        assert_eq!(drain_undo_descriptions(&mut history), ["other clip added"]);
+    }
+
+    #[test]
+    fn scale_of_a_staying_model_keeps_the_edits_of_its_clips() {
+        const STAYING_MODEL: Entity = 2;
+        let mut history = EditHistory::default();
+        push_edit_of_clip(&mut history, SCALED_CLIP, "scaled clip before the scale");
+        push_scale_with_clips(&mut history, STAYING_MODEL, &[SCALED_CLIP]);
+
+        history.forget_model_scales(RELEASED_MODEL);
+
+        assert_eq!(
+            drain_undo_descriptions(&mut history),
+            ["Apply model scale", "scaled clip before the scale"]
+        );
+    }
+
     #[test]
     fn released_model_takes_its_scale_entries_out_of_both_stacks() {
-        const RELEASED_MODEL: Entity = 1;
         const STAYING_MODEL: Entity = 2;
         let mut history = EditHistory::default();
         push_scale_of(&mut history, RELEASED_MODEL);

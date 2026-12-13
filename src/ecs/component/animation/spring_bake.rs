@@ -1,12 +1,6 @@
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_anim_core::BoneId;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SpringBakeEdit {
-    Untouched,
-    Edited,
-}
-
 /// The clip a spring bake was made from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SpringBakeSource {
@@ -23,5 +17,4 @@ pub struct SpringBake {
     pub baked_clip_id: SourceClipId,
     pub source: SpringBakeSource,
     pub baked_bone_ids: Vec<BoneId>,
-    pub edit: SpringBakeEdit,
 }

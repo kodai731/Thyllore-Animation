@@ -1,5 +1,5 @@
 use crate::asset::AssetStorage;
-use crate::ecs::component::{AnimationMeta, ClipSchedule, SpringBake, SpringBakeEdit};
+use crate::ecs::component::{AnimationMeta, ClipSchedule, SpringBake};
 use crate::ecs::resource::{
     BakedHumanoidClips, ClipLibrary, ClipPreview, SpringBoneState, TimelineState,
 };
@@ -33,7 +33,7 @@ pub(crate) fn collect_animated_entities(
 
     let is_baked = world
         .iter_components::<SpringBake>()
-        .any(|(_, bake)| bake.edit == SpringBakeEdit::Untouched);
+        .any(|(_, bake)| clip_library.is_unedited_bake_clip(bake.baked_clip_id));
     let should_log = is_baked
         && world.get_resource::<SpringBoneState>().map_or(false, |s| {
             s.simulations

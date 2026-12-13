@@ -313,9 +313,7 @@ fn replace_model_entity_scale(world: &mut World, model: Entity, entity_scale: Ve
 mod tests {
     use super::*;
     use crate::asset::{MeshAsset, SkeletonAsset};
-    use crate::ecs::component::{
-        ClipSchedule, PendingTransformEdit, SpringBake, SpringBakeEdit, SpringBakeSource,
-    };
+    use crate::ecs::component::{ClipSchedule, PendingTransformEdit, SpringBake, SpringBakeSource};
     use crate::ecs::resource::{HierarchyState, SpringBoneState};
     use crate::ecs::systems::bone_entity_systems::spawn_skeleton_bones_for_test;
     use crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test;
@@ -704,7 +702,6 @@ mod tests {
                 baked_clip_id: baked_clip,
                 source: SpringBakeSource::Clip(baked_model.brought_clip),
                 baked_bone_ids: vec![ROOT_BONE],
-                edit: SpringBakeEdit::Edited,
             },
         );
 
@@ -761,7 +758,6 @@ mod tests {
                 baked_clip_id: stayed_baked_clip,
                 source: SpringBakeSource::Clip(reloaded.brought_clip),
                 baked_bone_ids: vec![ROOT_BONE],
-                edit: SpringBakeEdit::Edited,
             },
         );
         scene

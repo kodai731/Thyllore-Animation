@@ -2,7 +2,7 @@ use glam::{Mat4, Vec3};
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::{
-    ClipSchedule, ConstraintSet, SpringBake, SpringBakeEdit, SpringBakeSource, SpringBoneSetup,
+    ClipSchedule, ConstraintSet, SpringBake, SpringBakeSource, SpringBoneSetup,
 };
 use crate::ecs::resource::{ClipLibrary, SpringBoneState, TimelineState};
 use crate::ecs::world::{Entity, World};
@@ -404,8 +404,13 @@ pub fn release_untouched_spring_bake(
 ) -> Option<SourceClipId> {
     let baked_clip_id = world
         .get_component::<SpringBake>(model_entity)
-        .filter(|bake| bake.edit == SpringBakeEdit::Untouched)
         .map(|bake| bake.baked_clip_id)?;
+    if !world
+        .resource::<ClipLibrary>()
+        .is_unedited_bake_clip(baked_clip_id)
+    {
+        return None;
+    }
 
     world.remove_component::<SpringBake>(model_entity);
     world.resource_mut::<ClipLibrary>().remove(baked_clip_id);
@@ -902,16 +907,17 @@ mod tests {
             let original_clip_id = register_clip(world, assets, "take");
             let baked_clip_id = register_clip(world, assets, "take_spring_baked");
             let baked_model = spawn_model_playing(world, baked_clip_id);
-            world
-                .resource_mut::<ClipLibrary>()
-                .adopt_clip_of_model(original_clip_id, baked_model);
+            {
+                let mut library = world.resource_mut::<ClipLibrary>();
+                library.adopt_clip_of_model(original_clip_id, baked_model);
+                library.adopt_bake_clip(baked_clip_id);
+            }
             world.insert_component(
                 baked_model,
                 SpringBake {
                     baked_clip_id,
                     source: SpringBakeSource::Clip(original_clip_id),
                     baked_bone_ids: Vec::new(),
-                    edit: SpringBakeEdit::Untouched,
                 },
             );
             world.resource_mut::<TimelineState>().current_clip_id = Some(baked_clip_id);
@@ -982,7 +988,6 @@ mod tests {
                         baked_clip_id,
                         source: SpringBakeSource::Clip(original_clip_id),
                         baked_bone_ids: Vec::new(),
-                        edit: SpringBakeEdit::Untouched,
                     },
                 );
             }
@@ -1059,7 +1064,6 @@ mod tests {
                     baked_clip_id,
                     source: SpringBakeSource::Clip(user_clip_id),
                     baked_bone_ids: Vec::new(),
-                    edit: SpringBakeEdit::Untouched,
                 },
             );
 
@@ -1079,9 +1083,11 @@ mod tests {
                 spawn_model_with_baked_model_clip(&mut world, &mut assets);
             let (edited_model, edited_clip_id) =
                 spawn_model_with_baked_model_clip(&mut world, &mut assets);
-            if let Some(bake) = world.get_component_mut::<SpringBake>(edited_model) {
-                bake.edit = SpringBakeEdit::Edited;
-            }
+            world
+                .resource_mut::<ClipLibrary>()
+                .get_mut(edited_clip_id)
+                .expect("baked clip")
+                .duration = 2.0;
 
             let released_of_untouched = release_untouched_spring_bake(&mut world, untouched_model);
             let released_of_edited = release_untouched_spring_bake(&mut world, edited_model);

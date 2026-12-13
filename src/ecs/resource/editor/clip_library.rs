@@ -14,6 +14,8 @@ pub struct ModelLoad {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipOrigin {
     Model(ModelLoad),
+    /// A bake produced the clip and it is still as baked.
+    Bake,
     User,
 }
 
@@ -37,6 +39,7 @@ pub struct ClipLibrary {
     pub next_source_id: SourceClipId,
     pub source_to_asset_id: HashMap<SourceClipId, AssetId>,
     model_clip_loads: HashMap<SourceClipId, ModelLoad>,
+    unedited_bake_clips: HashSet<SourceClipId>,
     live_model_loads: HashMap<Entity, ModelLoad>,
     last_model_load_serial: u64,
     released_asset_ids: Vec<AssetId>,
@@ -50,6 +53,7 @@ impl ClipLibrary {
             next_source_id: 1,
             source_to_asset_id: HashMap::new(),
             model_clip_loads: HashMap::new(),
+            unedited_bake_clips: HashSet::new(),
             live_model_loads: HashMap::new(),
             last_model_load_serial: 0,
             released_asset_ids: Vec::new(),
@@ -64,6 +68,7 @@ impl ClipLibrary {
         self.source_clips.clear();
         self.dirty_sources.clear();
         self.source_to_asset_id.clear();
+        self.unedited_bake_clips.clear();
     }
 
     /// Starts the one live load of `owner`; the clips it brings are adopted with the returned load.
@@ -98,6 +103,17 @@ impl ClipLibrary {
         };
 
         self.model_clip_loads.insert(id, load);
+    }
+
+    /// Registers the clip as what a bake produced, until an edit makes it the user's clip.
+    pub fn adopt_bake_clip(&mut self, id: SourceClipId) {
+        if self.source_clips.contains_key(&id) {
+            self.unedited_bake_clips.insert(id);
+        }
+    }
+
+    pub fn is_unedited_bake_clip(&self, id: SourceClipId) -> bool {
+        self.unedited_bake_clips.contains(&id)
     }
 
     /// Removes the clips `owner`'s file brought and ends its load; a clip the user edited stays.
@@ -158,9 +174,10 @@ impl ClipLibrary {
         self.source_clips.get(&id).map(|s| &s.editable_clip)
     }
 
-    /// Editing a model clip makes it the user's clip.
+    /// Editing a model clip or a bake clip makes it the user's clip.
     pub fn get_mut(&mut self, id: SourceClipId) -> Option<&mut EditableAnimationClip> {
         self.model_clip_loads.remove(&id);
+        self.unedited_bake_clips.remove(&id);
         self.dirty_sources.insert(id);
         self.source_clips.get_mut(&id).map(|s| &mut s.editable_clip)
     }
@@ -186,6 +203,7 @@ impl ClipLibrary {
     pub fn origin(&self, id: SourceClipId) -> ClipOrigin {
         match self.model_clip_loads.get(&id) {
             Some(load) => ClipOrigin::Model(*load),
+            None if self.is_unedited_bake_clip(id) => ClipOrigin::Bake,
             None => ClipOrigin::User,
         }
     }
@@ -197,7 +215,7 @@ impl ClipLibrary {
         Some(ClipRevision { clip, origin })
     }
 
-    /// Undoing the edit that made a model clip the user's gives the clip back to the model that brought it.
+    /// Undoing the edit that made a model clip or a bake clip the user's gives the clip its origin back.
     pub fn restore_revision(&mut self, id: SourceClipId, revision: ClipRevision) {
         let Some(source) = self.source_clips.get_mut(&id) else {
             return;
@@ -214,13 +232,17 @@ impl ClipLibrary {
             return;
         }
 
+        self.model_clip_loads.remove(&id);
+        self.unedited_bake_clips.remove(&id);
+
         match origin {
             ClipOrigin::Model(load) if self.is_live_load(load) => {
                 self.model_clip_loads.insert(id, load);
             }
-            ClipOrigin::Model(_) | ClipOrigin::User => {
-                self.model_clip_loads.remove(&id);
+            ClipOrigin::Bake => {
+                self.unedited_bake_clips.insert(id);
             }
+            ClipOrigin::Model(_) | ClipOrigin::User => {}
         }
     }
 
@@ -230,6 +252,7 @@ impl ClipLibrary {
 
         self.dirty_sources.remove(&id);
         self.model_clip_loads.remove(&id);
+        self.unedited_bake_clips.remove(&id);
         self.released_asset_ids
             .extend(self.source_to_asset_id.remove(&id));
 
@@ -393,6 +416,64 @@ mod tests {
         library.adopt_clip_of_model(adopted_clip_id, MODEL);
 
         assert_eq!(library.origin(adopted_clip_id), library.origin(CLIP_ID));
+    }
+
+    fn library_with_bake_clip() -> ClipLibrary {
+        let mut library = ClipLibrary::new();
+        let clip = EditableAnimationClip::new(CLIP_ID, "clip_spring_baked".to_string());
+        library
+            .source_clips
+            .insert(CLIP_ID, SourceClip::new(CLIP_ID, clip));
+        library.adopt_bake_clip(CLIP_ID);
+        library
+    }
+
+    #[test]
+    fn editing_a_bake_clip_makes_it_a_user_clip() {
+        let mut library = library_with_bake_clip();
+
+        library.get_mut(CLIP_ID).expect("clip").duration = 2.0;
+
+        assert_eq!(library.origin(CLIP_ID), ClipOrigin::User);
+    }
+
+    #[test]
+    fn restoring_the_revision_before_an_edit_makes_a_bake_clip_unedited_again() {
+        let mut library = library_with_bake_clip();
+        let before = library.revision(CLIP_ID).expect("revision");
+        library.get_mut(CLIP_ID).expect("clip").duration = 2.0;
+
+        library.restore_revision(CLIP_ID, before);
+
+        assert!(library.is_unedited_bake_clip(CLIP_ID));
+    }
+
+    #[test]
+    fn rebinding_a_bake_clip_keeps_it_unedited() {
+        let mut library = library_with_bake_clip();
+
+        library.rebind_mut(CLIP_ID).expect("clip").tracks.clear();
+
+        assert!(library.is_unedited_bake_clip(CLIP_ID));
+    }
+
+    #[test]
+    fn a_bake_clip_is_not_a_model_clip() {
+        let library = library_with_bake_clip();
+
+        assert!(!library.is_model_clip(CLIP_ID));
+    }
+
+    #[test]
+    fn a_removed_bake_clip_comes_back_unedited() {
+        let mut library = library_with_bake_clip();
+        let removed = library.remove(CLIP_ID).expect("removed clip");
+        let is_unedited_while_removed = library.is_unedited_bake_clip(CLIP_ID);
+
+        library.restore(CLIP_ID, removed);
+
+        assert!(!is_unedited_while_removed);
+        assert!(library.is_unedited_bake_clip(CLIP_ID));
     }
 
     #[test]

@@ -158,6 +158,7 @@ pub fn clip_library_clip_names(lib: &ClipLibrary) -> Vec<(SourceClipId, String)>
     clip_names
 }
 
+/// A clip saved to a file of its own is the user's clip, whether a model brought it or a bake produced it.
 pub fn clip_library_update_save_metadata(
     lib: &mut ClipLibrary,
     id: SourceClipId,
@@ -354,6 +355,27 @@ pub fn select_first_animated_clip(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_a_bake_clip_to_a_file_makes_it_the_users() {
+        let mut lib = ClipLibrary::default();
+        let mut assets = AssetStorage::default();
+        let baked_clip_id = clip_library_register_and_activate(
+            &mut lib,
+            &mut assets,
+            crate::ecs::systems::new_empty_clip("take_spring_baked"),
+        );
+        lib.adopt_bake_clip(baked_clip_id);
+
+        clip_library_update_save_metadata(
+            &mut lib,
+            baked_clip_id,
+            "saved".to_string(),
+            Path::new("saved.anim.ron"),
+        );
+
+        assert!(!lib.is_unedited_bake_clip(baked_clip_id));
+    }
 
     #[test]
     fn loading_a_clip_moves_role_tracks_to_model_bones() {

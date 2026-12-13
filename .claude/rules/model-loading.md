@@ -96,6 +96,15 @@ paths:
   bones), as the onion skin ghosts do.
 - Where a model stands is saved with its entity: the `Transform` of the model entity, type key `transform`
   (`placement.rs`).
+- A scale bake is state of the model entity, not only an edit of what is loaded: `ModelLengthScale { factor }`
+  (`src/ecs/component/model/length_scale.rs`, type key `model_length_scale`, `length_scale.rs`) holds the
+  factor the model's lengths differ by from its file, `apply_model_scale` and its undo / redo multiply it, and
+  every load bakes it into what the file brought (`bake_held_length_scale` → `scale_loaded_model_lengths`,
+  after the model load hooks). A clip that stays across a reload (a spring bake, a model clip the user edited)
+  already holds the factor, so the load scales only the clips it brought.
+- A release is a boundary of the undo history for a scale bake (`EditHistory::forget_model_scales`): the
+  `ModelScaled` entries of the model leave, and with each of them the `ClipModified` entries beneath it in the
+  same stack for the clips it scaled, since those hold the lengths of the other side of the bake.
 - Save scene writes the open scene's own file (`SceneState::current_scene_path`, the default scene without one):
   a `ModelSource` path is relative to that scene's assets directory.
 - The model the editor works on is derived, not stored (`find_active_model_entity`, `source.rs`): the model the

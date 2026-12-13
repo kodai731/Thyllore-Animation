@@ -2,6 +2,7 @@ mod clip_request;
 mod clips;
 mod entities;
 mod gpu;
+mod length_scale;
 mod placement;
 mod release;
 mod replace;

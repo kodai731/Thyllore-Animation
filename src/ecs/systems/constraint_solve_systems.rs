@@ -1,16 +1,15 @@
-use cgmath::{InnerSpace, Matrix4, Quaternion, SquareMatrix, Vector3};
+use glam::{Mat4, Quat, Vec3, Vec4};
 
-use crate::animation::{
-    decompose_transform, normalize_quat, slerp, AimConstraintData, BoneId, ConstraintType,
+use crate::ecs::component::ConstraintSet;
+use crate::ecs::systems::aim_solver::{
+    rotation_between_vectors, solve_aim_world_rotation, AimSolveInput,
+};
+use thyllore_anim_core::compute_pose_global_transforms;
+use thyllore_anim_core::{
+    decompose_transform, normalize_quat, AimConstraintData, BoneId, ConstraintType,
     IkConstraintData, ParentConstraintData, PositionConstraintData, RotationConstraintData,
     ScaleConstraintData, Skeleton, SkeletonPose,
 };
-use crate::ecs::component::ConstraintSet;
-use crate::ecs::systems::aim_solver::{
-    conjugate_quat, quat_mul, quaternion_from_axis_angle, rotation_between_vectors,
-    solve_aim_world_rotation, AimSolveInput,
-};
-use crate::ecs::systems::compute_pose_global_transforms;
 
 pub fn apply_constraints(
     constraint_set: &ConstraintSet,
@@ -54,15 +53,11 @@ pub fn apply_constraints(
     }
 }
 
-fn extract_translation(m: &Matrix4<f32>) -> Vector3<f32> {
-    Vector3::new(m[3][0], m[3][1], m[3][2])
+fn extract_translation(m: &Mat4) -> Vec3 {
+    Vec3::new(m.col(3)[0], m.col(3)[1], m.col(3)[2])
 }
 
-fn get_parent_global_transform(
-    bone_id: BoneId,
-    skeleton: &Skeleton,
-    globals: &[Matrix4<f32>],
-) -> Matrix4<f32> {
+fn get_parent_global_transform(bone_id: BoneId, skeleton: &Skeleton, globals: &[Mat4]) -> Mat4 {
     skeleton
         .get_bone(bone_id)
         .and_then(|bone| bone.parent_id)
@@ -70,7 +65,7 @@ fn get_parent_global_transform(
         .unwrap_or(skeleton.root_transform)
 }
 
-fn lerp_vec3(a: Vector3<f32>, b: Vector3<f32>, t: f32) -> Vector3<f32> {
+fn lerp_vec3(a: Vec3, b: Vec3, t: f32) -> Vec3 {
     a + (b - a) * t
 }
 
@@ -78,7 +73,7 @@ fn solve_position_constraint(
     data: &PositionConstraintData,
     skeleton: &Skeleton,
     pose: &mut SkeletonPose,
-    globals: &[Matrix4<f32>],
+    globals: &[Mat4],
 ) {
     if data.weight <= 0.0 {
         return;
@@ -93,17 +88,16 @@ fn solve_position_constraint(
     let target_pos = extract_translation(&globals[target_idx]) + data.offset;
 
     let parent_global = get_parent_global_transform(data.constrained_bone, skeleton, globals);
-    let Some(parent_inv) = parent_global.invert() else {
+    let Some(parent_inv) = parent_global.try_inverse() else {
         return;
     };
 
-    let local_target_h =
-        parent_inv * cgmath::Vector4::new(target_pos.x, target_pos.y, target_pos.z, 1.0);
-    let local_target = Vector3::new(local_target_h.x, local_target_h.y, local_target_h.z);
+    let local_target_h = parent_inv * Vec4::new(target_pos.x, target_pos.y, target_pos.z, 1.0);
+    let local_target = Vec3::new(local_target_h.x, local_target_h.y, local_target_h.z);
 
     let current = pose.bone_poses[bone_idx].translation;
 
-    let masked = Vector3::new(
+    let masked = Vec3::new(
         if data.affect_axes[0] {
             local_target.x
         } else {
@@ -128,7 +122,7 @@ fn solve_rotation_constraint(
     data: &RotationConstraintData,
     skeleton: &Skeleton,
     pose: &mut SkeletonPose,
-    globals: &[Matrix4<f32>],
+    globals: &[Mat4],
 ) {
     if data.weight <= 0.0 {
         return;
@@ -141,13 +135,13 @@ fn solve_rotation_constraint(
     }
 
     let (_, target_rot, _) = decompose_transform(&globals[target_idx]);
-    let target_rot = quat_mul(target_rot, data.offset);
+    let target_rot = target_rot * data.offset;
 
     let parent_global = get_parent_global_transform(data.constrained_bone, skeleton, globals);
     let (_, parent_rot, _) = decompose_transform(&parent_global);
-    let parent_rot_inv = conjugate_quat(parent_rot);
+    let parent_rot_inv = parent_rot.conjugate();
 
-    let local_rot = normalize_quat(quat_mul(parent_rot_inv, target_rot));
+    let local_rot = normalize_quat(parent_rot_inv * target_rot);
 
     let effective_weight = if data.affect_axes.iter().all(|&a| a) {
         data.weight
@@ -157,14 +151,14 @@ fn solve_rotation_constraint(
     };
 
     let current = pose.bone_poses[bone_idx].rotation;
-    pose.bone_poses[bone_idx].rotation = slerp(current, local_rot, effective_weight);
+    pose.bone_poses[bone_idx].rotation = current.slerp(local_rot, effective_weight);
 }
 
 fn solve_scale_constraint(
     data: &ScaleConstraintData,
     skeleton: &Skeleton,
     pose: &mut SkeletonPose,
-    globals: &[Matrix4<f32>],
+    globals: &[Mat4],
 ) {
     if data.weight <= 0.0 {
         return;
@@ -177,7 +171,7 @@ fn solve_scale_constraint(
     }
 
     let (_, _, target_scale) = decompose_transform(&globals[target_idx]);
-    let target_scale = Vector3::new(
+    let target_scale = Vec3::new(
         target_scale.x * data.offset.x,
         target_scale.y * data.offset.y,
         target_scale.z * data.offset.z,
@@ -186,7 +180,7 @@ fn solve_scale_constraint(
     let parent_global = get_parent_global_transform(data.constrained_bone, skeleton, globals);
     let (_, _, parent_scale) = decompose_transform(&parent_global);
 
-    let local_scale = Vector3::new(
+    let local_scale = Vec3::new(
         target_scale.x / parent_scale.x.max(0.0001),
         target_scale.y / parent_scale.y.max(0.0001),
         target_scale.z / parent_scale.z.max(0.0001),
@@ -194,7 +188,7 @@ fn solve_scale_constraint(
 
     let current = pose.bone_poses[bone_idx].scale;
 
-    let masked = Vector3::new(
+    let masked = Vec3::new(
         if data.affect_axes[0] {
             local_scale.x
         } else {
@@ -219,7 +213,7 @@ fn solve_parent_constraint(
     data: &ParentConstraintData,
     skeleton: &Skeleton,
     pose: &mut SkeletonPose,
-    globals: &[Matrix4<f32>],
+    globals: &[Mat4],
 ) {
     if data.weight <= 0.0 || data.sources.is_empty() {
         return;
@@ -231,8 +225,8 @@ fn solve_parent_constraint(
     }
 
     let mut total_weight = 0.0f32;
-    let mut blended_translation = Vector3::new(0.0, 0.0, 0.0);
-    let mut blended_rotation = Quaternion::new(1.0, 0.0, 0.0, 0.0);
+    let mut blended_translation = Vec3::new(0.0, 0.0, 0.0);
+    let mut blended_rotation = Quat::from_xyzw(0.0, 0.0, 0.0, 1.0);
     let mut first_rotation = true;
 
     for &(source_bone, source_weight) in &data.sources {
@@ -249,7 +243,7 @@ fn solve_parent_constraint(
             first_rotation = false;
         } else {
             let normalized_t = source_weight / (total_weight + source_weight);
-            blended_rotation = slerp(blended_rotation, r, normalized_t);
+            blended_rotation = blended_rotation.slerp(r, normalized_t);
         }
 
         total_weight += source_weight;
@@ -262,7 +256,7 @@ fn solve_parent_constraint(
     blended_translation /= total_weight;
 
     let parent_global = get_parent_global_transform(data.constrained_bone, skeleton, globals);
-    let Some(parent_inv) = parent_global.invert() else {
+    let Some(parent_inv) = parent_global.try_inverse() else {
         return;
     };
 
@@ -272,21 +266,21 @@ fn solve_parent_constraint(
 
     if data.affect_translation {
         let local_h = parent_inv
-            * cgmath::Vector4::new(
+            * Vec4::new(
                 blended_translation.x,
                 blended_translation.y,
                 blended_translation.z,
                 1.0,
             );
-        let local_t = Vector3::new(local_h.x, local_h.y, local_h.z);
+        let local_t = Vec3::new(local_h.x, local_h.y, local_h.z);
         pose.bone_poses[bone_idx].translation = lerp_vec3(current_t, local_t, data.weight);
     }
 
     if data.affect_rotation {
         let (_, parent_rot, _) = decompose_transform(&parent_global);
-        let parent_rot_inv = conjugate_quat(parent_rot);
-        let local_r = normalize_quat(quat_mul(parent_rot_inv, blended_rotation));
-        pose.bone_poses[bone_idx].rotation = slerp(current_r, local_r, data.weight);
+        let parent_rot_inv = parent_rot.conjugate();
+        let local_r = normalize_quat(parent_rot_inv * blended_rotation);
+        pose.bone_poses[bone_idx].rotation = current_r.slerp(local_r, data.weight);
     }
 }
 
@@ -294,7 +288,7 @@ fn solve_aim_constraint(
     data: &AimConstraintData,
     skeleton: &Skeleton,
     pose: &mut SkeletonPose,
-    globals: &[Matrix4<f32>],
+    globals: &[Mat4],
 ) {
     if data.weight <= 0.0 {
         return;
@@ -341,18 +335,18 @@ fn solve_aim_constraint(
 
     let parent_global = get_parent_global_transform(data.source_bone, skeleton, globals);
     let (_, parent_rot, _) = decompose_transform(&parent_global);
-    let parent_rot_inv = conjugate_quat(parent_rot);
-    let local_rot = normalize_quat(quat_mul(parent_rot_inv, final_rot));
+    let parent_rot_inv = parent_rot.conjugate();
+    let local_rot = normalize_quat(parent_rot_inv * final_rot);
 
     let current = pose.bone_poses[source_idx].rotation;
-    pose.bone_poses[source_idx].rotation = slerp(current, local_rot, data.weight);
+    pose.bone_poses[source_idx].rotation = current.slerp(local_rot, data.weight);
 }
 
 fn solve_ik_constraint(
     data: &IkConstraintData,
     skeleton: &Skeleton,
     pose: &mut SkeletonPose,
-    globals: &mut Vec<Matrix4<f32>>,
+    globals: &mut Vec<Mat4>,
 ) {
     if data.weight <= 0.0 {
         return;
@@ -408,7 +402,7 @@ fn solve_ik_root_bone_rotation(
     data: &IkConstraintData,
     skeleton: &Skeleton,
     pose: &mut SkeletonPose,
-    globals: &[Matrix4<f32>],
+    globals: &[Mat4],
     root_bone_id: BoneId,
     mid_bone_id: BoneId,
 ) {
@@ -422,25 +416,25 @@ fn solve_ik_root_bone_rotation(
     let effector_pos = extract_translation(&globals[effector_idx]);
     let target_pos = extract_translation(&globals[target_idx]);
 
-    let upper_len = (mid_pos - root_pos).magnitude();
-    let lower_len = (effector_pos - mid_pos).magnitude();
+    let upper_len = (mid_pos - root_pos).length();
+    let lower_len = (effector_pos - mid_pos).length();
     if upper_len < 1e-6 || lower_len < 1e-6 {
         return;
     }
 
     let max_reach = upper_len + lower_len - 0.001;
     let target_vec = target_pos - root_pos;
-    let target_dist = target_vec.magnitude().clamp(0.001, max_reach);
+    let target_dist = target_vec.length().clamp(0.001, max_reach);
 
     let cos_root = ((upper_len * upper_len + target_dist * target_dist - lower_len * lower_len)
         / (2.0 * upper_len * target_dist))
         .clamp(-1.0, 1.0);
     let root_angle = cos_root.acos();
 
-    let target_dir = if target_vec.magnitude2() > 1e-8 {
+    let target_dir = if target_vec.length_squared() > 1e-8 {
         target_vec.normalize()
     } else {
-        Vector3::new(0.0, 1.0, 0.0)
+        Vec3::new(0.0, 1.0, 0.0)
     };
 
     let current_upper_dir = (mid_pos - root_pos).normalize();
@@ -449,28 +443,28 @@ fn solve_ik_root_bone_rotation(
         compute_bend_plane_normal(data, root_pos, mid_pos, effector_pos, target_dir, globals);
 
     let base_rotation = rotation_between_vectors(current_upper_dir, target_dir);
-    let angle_offset = quaternion_from_axis_angle(pole_normal, -root_angle);
-    let root_world_rot = normalize_quat(quat_mul(angle_offset, base_rotation));
+    let angle_offset = Quat::from_axis_angle(pole_normal.normalize(), -root_angle);
+    let root_world_rot = normalize_quat(angle_offset * base_rotation);
 
     let (_, old_root_rot, _) = decompose_transform(&globals[root_idx]);
-    let root_correction = normalize_quat(quat_mul(root_world_rot, conjugate_quat(old_root_rot)));
+    let root_correction = normalize_quat(root_world_rot * old_root_rot.conjugate());
 
     let root_parent_global = get_parent_global_transform(root_bone_id, skeleton, globals);
     let (_, root_parent_rot, _) = decompose_transform(&root_parent_global);
-    let root_parent_inv = conjugate_quat(root_parent_rot);
+    let root_parent_inv = root_parent_rot.conjugate();
 
-    let new_root_global_rot = normalize_quat(quat_mul(root_correction, old_root_rot));
-    let new_root_local_rot = normalize_quat(quat_mul(root_parent_inv, new_root_global_rot));
+    let new_root_global_rot = normalize_quat(root_correction * old_root_rot);
+    let new_root_local_rot = normalize_quat(root_parent_inv * new_root_global_rot);
 
     let current_root_local = pose.bone_poses[root_idx].rotation;
-    pose.bone_poses[root_idx].rotation = slerp(current_root_local, new_root_local_rot, data.weight);
+    pose.bone_poses[root_idx].rotation = current_root_local.slerp(new_root_local_rot, data.weight);
 }
 
 fn solve_ik_mid_bone_rotation(
     data: &IkConstraintData,
     skeleton: &Skeleton,
     pose: &mut SkeletonPose,
-    globals: &[Matrix4<f32>],
+    globals: &[Mat4],
     mid_bone_id: BoneId,
     effector_idx: usize,
     target_idx: usize,
@@ -483,28 +477,28 @@ fn solve_ik_mid_bone_rotation(
     let current_lower_dir = (effector_pos - mid_pos).normalize();
 
     let desired_pos = extract_translation(&globals[target_idx]);
-    let desired_lower_dir = if (desired_pos - mid_pos).magnitude2() > 1e-8 {
+    let desired_lower_dir = if (desired_pos - mid_pos).length_squared() > 1e-8 {
         (desired_pos - mid_pos).normalize()
     } else {
         current_lower_dir
     };
 
     let mid_correction = rotation_between_vectors(current_lower_dir, desired_lower_dir);
-    let new_mid_global_rot = normalize_quat(quat_mul(mid_correction, mid_global_rot));
+    let new_mid_global_rot = normalize_quat(mid_correction * mid_global_rot);
 
     let mid_parent_global = get_parent_global_transform(mid_bone_id, skeleton, globals);
     let (_, mid_parent_rot, _) = decompose_transform(&mid_parent_global);
-    let mid_parent_inv = conjugate_quat(mid_parent_rot);
+    let mid_parent_inv = mid_parent_rot.conjugate();
 
-    let new_mid_local_rot = normalize_quat(quat_mul(mid_parent_inv, new_mid_global_rot));
+    let new_mid_local_rot = normalize_quat(mid_parent_inv * new_mid_global_rot);
     let current_mid_local = pose.bone_poses[mid_idx].rotation;
-    pose.bone_poses[mid_idx].rotation = slerp(current_mid_local, new_mid_local_rot, data.weight);
+    pose.bone_poses[mid_idx].rotation = current_mid_local.slerp(new_mid_local_rot, data.weight);
 }
 
 fn apply_ik_twist(
     data: &IkConstraintData,
     pose: &mut SkeletonPose,
-    globals: &[Matrix4<f32>],
+    globals: &[Mat4],
     root_idx: usize,
     target_idx: usize,
 ) {
@@ -515,14 +509,14 @@ fn apply_ik_twist(
     let target_pos = extract_translation(&globals[target_idx]);
     let root_pos = extract_translation(&globals[root_idx]);
     let target_vec = target_pos - root_pos;
-    let target_dir = if target_vec.magnitude2() > 1e-8 {
+    let target_dir = if target_vec.length_squared() > 1e-8 {
         target_vec.normalize()
     } else {
-        Vector3::new(0.0, 1.0, 0.0)
+        Vec3::new(0.0, 1.0, 0.0)
     };
 
-    let twist_rot = quaternion_from_axis_angle(target_dir, data.twist);
-    let twisted = normalize_quat(quat_mul(twist_rot, pose.bone_poses[root_idx].rotation));
+    let twist_rot = Quat::from_axis_angle(target_dir.normalize(), data.twist);
+    let twisted = normalize_quat(twist_rot * pose.bone_poses[root_idx].rotation);
     pose.bone_poses[root_idx].rotation = twisted;
 }
 
@@ -530,7 +524,7 @@ fn solve_ik_single_bone(
     data: &IkConstraintData,
     skeleton: &Skeleton,
     pose: &mut SkeletonPose,
-    globals: &[Matrix4<f32>],
+    globals: &[Mat4],
 ) {
     let effector_idx = data.effector_bone as usize;
     let target_idx = data.target_bone as usize;
@@ -557,39 +551,39 @@ fn solve_ik_single_bone(
     let current_dir = effector_pos - parent_pos;
     let desired_dir = target_pos - parent_pos;
 
-    if current_dir.magnitude2() < 1e-8 || desired_dir.magnitude2() < 1e-8 {
+    if current_dir.length_squared() < 1e-8 || desired_dir.length_squared() < 1e-8 {
         return;
     }
 
     let correction = rotation_between_vectors(current_dir.normalize(), desired_dir.normalize());
 
     let (_, parent_global_rot, _) = decompose_transform(&globals[parent_idx]);
-    let new_global_rot = normalize_quat(quat_mul(correction, parent_global_rot));
+    let new_global_rot = normalize_quat(correction * parent_global_rot);
 
     let grandparent_global = get_parent_global_transform(parent_id, skeleton, globals);
     let (_, grandparent_rot, _) = decompose_transform(&grandparent_global);
-    let grandparent_inv = conjugate_quat(grandparent_rot);
+    let grandparent_inv = grandparent_rot.conjugate();
 
-    let new_local_rot = normalize_quat(quat_mul(grandparent_inv, new_global_rot));
+    let new_local_rot = normalize_quat(grandparent_inv * new_global_rot);
     let current_local = pose.bone_poses[parent_idx].rotation;
-    pose.bone_poses[parent_idx].rotation = slerp(current_local, new_local_rot, data.weight);
+    pose.bone_poses[parent_idx].rotation = current_local.slerp(new_local_rot, data.weight);
 }
 
 fn compute_bend_plane_normal(
     data: &IkConstraintData,
-    root_pos: Vector3<f32>,
-    mid_pos: Vector3<f32>,
-    _effector_pos: Vector3<f32>,
-    target_dir: Vector3<f32>,
-    globals: &[Matrix4<f32>],
-) -> Vector3<f32> {
+    root_pos: Vec3,
+    mid_pos: Vec3,
+    _effector_pos: Vec3,
+    target_dir: Vec3,
+    globals: &[Mat4],
+) -> Vec3 {
     if let Some(pole_bone) = data.pole_target {
         let pole_idx = pole_bone as usize;
         if pole_idx < globals.len() {
             let pole_pos = extract_translation(&globals[pole_idx]);
             let to_pole = (pole_pos - root_pos).normalize();
             let normal = target_dir.cross(to_pole);
-            if normal.magnitude2() > 1e-8 {
+            if normal.length_squared() > 1e-8 {
                 return normal.normalize();
             }
         }
@@ -597,21 +591,21 @@ fn compute_bend_plane_normal(
 
     if let Some(pole_vec) = data.pole_vector {
         let normal = target_dir.cross(pole_vec);
-        if normal.magnitude2() > 1e-8 {
+        if normal.length_squared() > 1e-8 {
             return normal.normalize();
         }
     }
 
     let mid_dir = (mid_pos - root_pos).normalize();
     let normal = target_dir.cross(mid_dir);
-    if normal.magnitude2() > 1e-8 {
+    if normal.length_squared() > 1e-8 {
         return normal.normalize();
     }
 
     let fallback = if target_dir.x.abs() < 0.9 {
-        Vector3::new(1.0, 0.0, 0.0)
+        Vec3::new(1.0, 0.0, 0.0)
     } else {
-        Vector3::new(0.0, 1.0, 0.0)
+        Vec3::new(0.0, 1.0, 0.0)
     };
     target_dir.cross(fallback).normalize()
 }

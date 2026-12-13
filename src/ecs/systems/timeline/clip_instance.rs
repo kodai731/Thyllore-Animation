@@ -1,14 +1,17 @@
-use crate::animation::editable::{
-    ClipGroup, ClipGroupId, ClipInstance, ClipInstanceId, EditableAnimationClip, SourceClipId,
-};
 use crate::ecs::component::ClipSchedule;
-use crate::ecs::resource::{ClipLibrary, HumanoidRigState, TimelineState};
-use crate::ecs::systems::clip_schedule_systems::{
-    clip_schedule_add_instance, clip_schedule_remove_instance,
-};
-use crate::ecs::systems::humanoid_bake_systems::unresolved_clip_roles;
+use crate::ecs::resource::{ClipLibrary, HierarchyState, TimelineState};
+use crate::ecs::systems::humanoid_rig_systems::find_model_rig;
 use crate::ecs::systems::timeline::timeline_select_clip;
+use crate::ecs::systems::unresolved_clip_roles;
+use crate::ecs::systems::{
+    clip_schedule_duplicate_instance, clip_schedule_place_instance, clip_schedule_remove_instance,
+    clip_schedule_settle_instance_track, find_clip_schedule_owner, hierarchy_select,
+};
 use crate::ecs::world::{Entity, World};
+use thyllore_anim_core::editable::{
+    ClipGroup, ClipGroupId, ClipInstance, ClipInstanceId, ClipTrackIndex, EditableAnimationClip,
+    SourceClipId,
+};
 
 pub fn add_clip_instance(
     world: &mut World,
@@ -21,7 +24,7 @@ pub fn add_clip_instance(
         let library = world.resource::<ClipLibrary>();
         let clip = library.get(source_id);
         if let Some(clip) = clip {
-            warn_unresolved_roles(world, clip);
+            warn_unresolved_roles(world, entity, clip);
         }
         clip.map(|c| c.duration).unwrap_or(1.0)
     };
@@ -29,16 +32,59 @@ pub fn add_clip_instance(
     let Some(schedule) = world.get_component_mut::<ClipSchedule>(entity) else {
         return;
     };
-    clip_schedule_add_instance(schedule, source_id, duration);
-    if let Some(last) = schedule.instances.last_mut() {
-        last.start_time = start_time;
-        last.speed = speed;
+    let instance_id = clip_schedule_place_instance(schedule, source_id, start_time, duration);
+    if let Some(instance) = schedule
+        .instances
+        .iter_mut()
+        .find(|instance| instance.instance_id == instance_id)
+    {
+        instance.speed = speed;
+    }
+    clip_schedule_settle_instance_track(schedule, instance_id);
+}
+
+/// Moves an instance in time, to the wanted track or the first free one above it.
+pub fn move_clip_instance(
+    world: &mut World,
+    entity: Entity,
+    instance_id: ClipInstanceId,
+    new_start_time: f32,
+    new_track: ClipTrackIndex,
+) {
+    let Some(schedule) = world.get_component_mut::<ClipSchedule>(entity) else {
+        return;
+    };
+    let first_empty_track = schedule
+        .instances
+        .iter()
+        .filter(|instance| instance.instance_id != instance_id)
+        .map(|instance| instance.track + 1)
+        .max()
+        .unwrap_or(0);
+
+    if let Some(instance) = schedule
+        .instances
+        .iter_mut()
+        .find(|instance| instance.instance_id == instance_id)
+    {
+        instance.start_time = new_start_time;
+        instance.track = new_track.min(first_empty_track);
+    }
+    clip_schedule_settle_instance_track(schedule, instance_id);
+}
+
+pub fn duplicate_clip_instance(world: &mut World, entity: Entity, instance_id: ClipInstanceId) {
+    let duplicate_id = world
+        .get_component_mut::<ClipSchedule>(entity)
+        .and_then(|schedule| clip_schedule_duplicate_instance(schedule, instance_id));
+
+    if let Some(duplicate_id) = duplicate_id {
+        select_clip_instance(world, entity, duplicate_id);
     }
 }
 
-fn warn_unresolved_roles(world: &World, clip: &EditableAnimationClip) {
-    let rig_state = world.get_resource::<HumanoidRigState>();
-    let Some(rig) = rig_state.as_ref().and_then(|state| state.rig.as_ref()) else {
+fn warn_unresolved_roles(world: &World, entity: Entity, clip: &EditableAnimationClip) {
+    let Some(rig) = find_model_rig(world, entity) else {
         return;
     };
     let unresolved = unresolved_clip_roles(clip, Some(&rig.mapping));
@@ -62,12 +108,39 @@ pub fn select_clip_instance(world: &mut World, entity: Entity, instance_id: Clip
         })
         .map(|instance| instance.source_id);
 
+    select_schedule_owner(world, entity);
     let mut timeline_state = world.resource_mut::<TimelineState>();
     timeline_state.selected_clip_instance = Some((entity, instance_id));
     if let Some(source_id) = source_id {
         let clip_library = world.resource::<ClipLibrary>();
         timeline_select_clip(&mut timeline_state, &clip_library, source_id);
     }
+}
+
+/// Keeps a selection that already names the schedule (a bone of the model); any other gives way to its entity.
+fn select_schedule_owner(world: &World, schedule_entity: Entity) {
+    let Some(mut hierarchy) = world.get_resource_mut::<HierarchyState>() else {
+        return;
+    };
+
+    let names_schedule = hierarchy
+        .selected_entity
+        .and_then(|selected| find_clip_schedule_owner(world, selected))
+        == Some(schedule_entity);
+    if !names_schedule {
+        hierarchy_select(&mut hierarchy, schedule_entity);
+    }
+}
+
+/// The selected clip instance while the hierarchy selection names its schedule.
+pub fn find_inspected_clip_instance(world: &World) -> Option<(Entity, ClipInstanceId)> {
+    let (schedule_entity, instance_id) = world
+        .get_resource::<TimelineState>()?
+        .selected_clip_instance?;
+    let selected_entity = world.get_resource::<HierarchyState>()?.selected_entity?;
+
+    (find_clip_schedule_owner(world, selected_entity) == Some(schedule_entity))
+        .then_some((schedule_entity, instance_id))
 }
 
 pub fn remove_clip_instance(world: &mut World, entity: Entity, instance_id: ClipInstanceId) {
@@ -97,6 +170,7 @@ pub fn modify_clip_instance(
     {
         edit(instance);
     }
+    clip_schedule_settle_instance_track(schedule, instance_id);
 }
 
 pub fn modify_clip_group(
@@ -110,5 +184,64 @@ pub fn modify_clip_group(
     };
     if let Some(group) = schedule.groups.iter_mut().find(|g| g.id == group_id) {
         edit(group);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ecs::world::Parent;
+
+    fn world_with_two_schedules() -> (World, Entity, Entity) {
+        let mut world = World::new();
+        world.insert_resource(TimelineState::default());
+        world.insert_resource(ClipLibrary::new());
+        world.insert_resource(HierarchyState::default());
+        let scheduled_entities = [world.spawn(), world.spawn()];
+        for entity in scheduled_entities {
+            let mut schedule = ClipSchedule::new();
+            clip_schedule_place_instance(&mut schedule, 1, 0.0, 1.0);
+            world.insert_component(entity, schedule);
+        }
+
+        (world, scheduled_entities[0], scheduled_entities[1])
+    }
+
+    fn selected_entity(world: &World) -> Option<Entity> {
+        world.resource::<HierarchyState>().selected_entity
+    }
+
+    #[test]
+    fn selecting_an_instance_selects_the_entity_that_schedules_it() {
+        let (mut world, first, second) = world_with_two_schedules();
+        hierarchy_select(&mut world.resource_mut::<HierarchyState>(), second);
+
+        select_clip_instance(&mut world, first, 0);
+
+        assert_eq!(selected_entity(&world), Some(first));
+        assert_eq!(find_inspected_clip_instance(&world), Some((first, 0)));
+    }
+
+    #[test]
+    fn selecting_an_instance_keeps_a_selected_descendant_of_its_entity() {
+        let (mut world, first, _) = world_with_two_schedules();
+        let bone = world.spawn();
+        world.insert_component(bone, Parent(first));
+        hierarchy_select(&mut world.resource_mut::<HierarchyState>(), bone);
+
+        select_clip_instance(&mut world, first, 0);
+
+        assert_eq!(selected_entity(&world), Some(bone));
+        assert_eq!(find_inspected_clip_instance(&world), Some((first, 0)));
+    }
+
+    #[test]
+    fn an_instance_is_not_inspected_once_another_entity_is_selected() {
+        let (mut world, first, second) = world_with_two_schedules();
+        select_clip_instance(&mut world, first, 0);
+
+        hierarchy_select(&mut world.resource_mut::<HierarchyState>(), second);
+
+        assert_eq!(find_inspected_clip_instance(&world), None);
     }
 }

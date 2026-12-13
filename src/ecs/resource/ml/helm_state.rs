@@ -8,7 +8,7 @@ use thyllore_ml_core::sentence_encoder::{
     model_fingerprint, read_encoder_config, EncoderThresholds, SentenceEncoder,
 };
 
-use thyllore_avatar_core::motion::seed::components::pose_table::PoseTable;
+use thyllore_avatar_core::motion::seed::PoseTable;
 
 use crate::helm::components::route::{HelmMode, Route};
 use crate::helm::systems::compose_decision::ComposeThresholds;

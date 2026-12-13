@@ -1,6 +1,7 @@
 #![cfg(debug_assertions)]
 
 use crate::asset::AssetStorage;
+use crate::ecs::component::Icon;
 use crate::ecs::events::{send_dialog_request, DialogRequest};
 #[cfg(feature = "ml")]
 use crate::ecs::resource::CurveSuggestionState;
@@ -11,13 +12,13 @@ use crate::ecs::systems::phases::event_dispatch::clip_browser::ClipBrowserEvent;
 use crate::ecs::systems::phases::event_dispatch::constraint::ConstraintEvent;
 use crate::ecs::systems::phases::event_dispatch::overlay::OverlayEvent;
 use crate::ecs::systems::phases::event_dispatch::spring_bone::SpringBoneEvent;
-use crate::ecs::World;
-use crate::platform::ui::theme::colors::{srgb_to_linear_rgba, TEXT_SECONDARY};
-use crate::platform::ui::theme::icons::Icon;
-use crate::platform::ui::theme::widgets::{icon_button, toolbar_divider, ButtonState};
-use crate::vulkanr::resource::graphics_resource::GraphicsResources;
+use crate::ecs::world::World;
+use crate::platform::ui::theme::colors::TEXT_SECONDARY;
+use crate::platform::ui::theme::{icon_button, toolbar_divider, ButtonState};
+use thyllore_color_core::srgb_to_linear_rgba;
+use thyllore_vulkan_core::resource::GraphicsResources;
 
-pub fn build_debug_panel_content(ui: &imgui::Ui, ecs_world: &World) {
+pub(super) fn build_debug_panel_content(ui: &imgui::Ui, ecs_world: &World) {
     build_camera_debug_panel(ui, ecs_world);
     ui.separator();
 
@@ -161,27 +162,31 @@ fn build_debug_panel(ui: &imgui::Ui, ecs_world: &World) {
 }
 
 fn build_spring_bone_bake_panel(ui: &imgui::Ui, ecs_world: &World) {
-    use crate::ecs::resource::{SpringBoneMode, SpringBoneState};
+    use crate::ecs::component::SpringBake;
+    use crate::ecs::resource::{ClipLibrary, ClipOrigin};
+    use crate::ecs::systems::model_load_systems::find_active_model_component;
 
-    let Some(state) = ecs_world.get_resource::<SpringBoneState>() else {
-        return;
-    };
+    let bake = find_active_model_component::<SpringBake>(ecs_world).map(|bake| {
+        let origin = ecs_world
+            .resource::<ClipLibrary>()
+            .origin(bake.baked_clip_id);
+        (origin, bake.baked_clip_id)
+    });
 
     ui.separator();
-    match state.mode {
-        SpringBoneMode::Realtime => {
+    match bake {
+        None => {
             ui.text("Spring Bone: Realtime");
             ui.text_colored([0.5, 0.8, 0.5, 1.0], "  Simulating...");
             if ui.button("Bake Spring Bones") {
                 ecs_world.send_command(SpringBoneEvent::Bake);
             }
         }
-        SpringBoneMode::Baked => {
-            let clip_id = state.baked_clip_source_id.unwrap_or(0);
+        Some((ClipOrigin::Bake, clip_id)) => {
             ui.text(format!("Spring Bone: Baked (clip_id={})", clip_id));
             ui.text_colored(
                 [0.7, 0.7, 0.5, 1.0],
-                "  Editing will switch to BakedOverride",
+                "  Leaves with the model; an edit or a save makes it your clip",
             );
             if ui.button("Discard Bake") {
                 ecs_world.send_command(SpringBoneEvent::DiscardBake);
@@ -191,10 +196,15 @@ fn build_spring_bone_bake_panel(ui: &imgui::Ui, ecs_world: &World) {
                 send_dialog_request(ecs_world, DialogRequest::SaveSpringBoneBake);
             }
         }
-        SpringBoneMode::BakedOverride => {
-            let clip_id = state.baked_clip_source_id.unwrap_or(0);
-            ui.text(format!("Spring Bone: BakedOverride (clip_id={})", clip_id));
-            ui.text_colored([1.0, 0.7, 0.3, 1.0], "  Manually edited");
+        Some((ClipOrigin::User | ClipOrigin::Model(_), clip_id)) => {
+            ui.text(format!(
+                "Spring Bone: Baked, your clip (clip_id={})",
+                clip_id
+            ));
+            ui.text_colored(
+                [1.0, 0.7, 0.3, 1.0],
+                "  Edited or saved; stays when the model leaves",
+            );
             if ui.button("Re-bake") {
                 ecs_world.send_command(SpringBoneEvent::Rebake);
             }
@@ -285,6 +295,7 @@ fn build_curve_copilot_debug_panel(ui: &imgui::Ui, ecs_world: &World) {
 #[cfg(feature = "text-to-motion")]
 fn build_grpc_server_panel(ui: &imgui::Ui, ecs_world: &World) {
     use crate::ecs::resource::GrpcServerProcess;
+    use crate::ecs::systems::phases::event_dispatch::ml::grpc_server::GrpcServerEvent;
 
     ui.text("gRPC Server:");
 
@@ -293,56 +304,24 @@ fn build_grpc_server_panel(ui: &imgui::Ui, ecs_world: &World) {
     };
 
     let running = server.is_running();
+    let last_error = server.last_error.clone();
+    drop(server);
 
     if running {
         ui.text_colored([0.5, 1.0, 0.5, 1.0], "Running");
         if ui.button("Stop Server") {
-            server.stop();
+            ecs_world.send_command(GrpcServerEvent::Stop);
         }
-    } else {
-        ui.text_colored([0.7, 0.7, 0.7, 1.0], "Stopped");
-        if let Some(err) = &server.last_error {
-            ui.text_colored([1.0, 0.3, 0.3, 1.0], err);
-        }
-        if ui.button("Start Server") {
-            let working_dir = find_training_repo_path();
-            match server.start(&working_dir, "configs/server.yaml") {
-                Ok(()) => {}
-                Err(e) => {
-                    log_error!("Failed to start gRPC server: {}", e);
-                    server.last_error = Some(e);
-                }
-            }
-        }
-    }
-}
-
-#[cfg(feature = "text-to-motion")]
-fn find_training_repo_path() -> String {
-    if let Ok(path) = std::env::var("ANIMATION_TRAINING_PATH") {
-        return path;
+        return;
     }
 
-    let output = std::process::Command::new("wsl")
-        .args([
-            "--",
-            "bash",
-            "-l",
-            "-c",
-            "echo $HOME/Projects/AnimationModelTraining",
-        ])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .output();
-
-    if let Ok(out) = output {
-        let wsl_path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if !wsl_path.is_empty() {
-            return wsl_path;
-        }
+    ui.text_colored([0.7, 0.7, 0.7, 1.0], "Stopped");
+    if let Some(error) = &last_error {
+        ui.text_colored([1.0, 0.3, 0.3, 1.0], error);
     }
-
-    "../AnimationModelTraining".to_string()
+    if ui.button("Start Server") {
+        ecs_world.send_command(GrpcServerEvent::Start);
+    }
 }
 
 fn build_mouse_info(ui: &imgui::Ui, ecs_world: &World) {
@@ -355,7 +334,7 @@ fn build_mouse_info(ui: &imgui::Ui, ecs_world: &World) {
     ui.text(format!("is wheel clicked: ({:.1})", mouse.middle_pressed));
 }
 
-pub fn build_click_debug_overlay(ui: &imgui::Ui, ecs_world: &World) {
+pub(super) fn build_click_debug_overlay(ui: &imgui::Ui, ecs_world: &World) {
     let show = ecs_world
         .get_resource::<DebugViewState>()
         .map(|s| s.show_click_debug)

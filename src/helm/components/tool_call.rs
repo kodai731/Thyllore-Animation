@@ -1,4 +1,4 @@
-use thyllore_avatar_core::motion::seed::components::motion_spec::{MotionSide, MotionSpec};
+use thyllore_avatar_core::motion::seed::{MotionSide, MotionSpec};
 
 use crate::ecs::world::Visibility;
 

@@ -1,3 +1,5 @@
+use super::icon::Icon;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum EntityIcon {
     #[default]
@@ -9,14 +11,13 @@ pub enum EntityIcon {
     Grid,
     Gizmo,
     Billboard,
-    Effect(char),
+    Effect(Icon),
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct EditorDisplay {
     pub icon: EntityIcon,
     pub expanded: bool,
-    pub hidden_in_hierarchy: bool,
 }
 
 impl EditorDisplay {
@@ -24,7 +25,6 @@ impl EditorDisplay {
         Self {
             icon,
             expanded: false,
-            hidden_in_hierarchy: false,
         }
     }
 

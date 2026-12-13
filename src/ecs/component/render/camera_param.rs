@@ -1,4 +1,4 @@
-use cgmath::{Deg, Euler, Quaternion, Rad};
+use thyllore_math_core::{euler_degrees_to_quaternion, quaternion_to_euler_degrees};
 
 use super::camera_entity::CameraComponent;
 use crate::ecs::component::{ScalarChannel, ScalarChannelDomain};
@@ -157,14 +157,14 @@ fn camera_channel_value(
         CameraParam::TranslationY => transform.translation.y,
         CameraParam::TranslationZ => transform.translation.z,
         CameraParam::RotationX | CameraParam::RotationY | CameraParam::RotationZ => {
-            let euler: Euler<Rad<f32>> = Euler::from(transform.rotation);
+            let euler = quaternion_to_euler_degrees(&transform.rotation);
             match param {
-                CameraParam::RotationX => Deg::from(euler.x).0,
-                CameraParam::RotationY => Deg::from(euler.y).0,
-                _ => Deg::from(euler.z).0,
+                CameraParam::RotationX => euler.x,
+                CameraParam::RotationY => euler.y,
+                _ => euler.z,
             }
         }
-        CameraParam::FovY => camera.fov_y.0,
+        CameraParam::FovY => camera.fov_y.to_degrees(),
         CameraParam::Active => 0.0,
     }
 }
@@ -180,24 +180,15 @@ pub fn apply_camera_param_value(
         CameraParam::TranslationY => transform.translation.y = value,
         CameraParam::TranslationZ => transform.translation.z = value,
         CameraParam::RotationX | CameraParam::RotationY | CameraParam::RotationZ => {
-            let euler: Euler<Rad<f32>> = Euler::from(transform.rotation);
-            let (mut x, mut y, mut z) = (
-                Deg::from(euler.x).0,
-                Deg::from(euler.y).0,
-                Deg::from(euler.z).0,
-            );
+            let mut euler = quaternion_to_euler_degrees(&transform.rotation);
             match param {
-                CameraParam::RotationX => x = value,
-                CameraParam::RotationY => y = value,
-                _ => z = value,
+                CameraParam::RotationX => euler.x = value,
+                CameraParam::RotationY => euler.y = value,
+                _ => euler.z = value,
             }
-            transform.rotation = Quaternion::from(Euler::new(
-                Rad::from(Deg(x)),
-                Rad::from(Deg(y)),
-                Rad::from(Deg(z)),
-            ));
+            transform.rotation = euler_degrees_to_quaternion(&euler);
         }
-        CameraParam::FovY => camera.fov_y = Deg(value),
+        CameraParam::FovY => camera.fov_y = value.to_radians(),
         CameraParam::Active => {}
     }
 }
@@ -220,15 +211,12 @@ mod tests {
         let mut transform = Transform::default();
         let mut camera = CameraComponent::default();
 
-        // Apply translation (1, 2, 3)
         apply_camera_param_value(&mut transform, &mut camera, CameraParam::TranslationX, 1.0);
         apply_camera_param_value(&mut transform, &mut camera, CameraParam::TranslationY, 2.0);
         apply_camera_param_value(&mut transform, &mut camera, CameraParam::TranslationZ, 3.0);
 
-        // Apply rotation Y = 30 degrees
         apply_camera_param_value(&mut transform, &mut camera, CameraParam::RotationY, 30.0);
 
-        // Read back and verify
         assert!(
             (camera_channel_value(&transform, &camera, CameraParam::TranslationX) - 1.0).abs()
                 < 1e-4

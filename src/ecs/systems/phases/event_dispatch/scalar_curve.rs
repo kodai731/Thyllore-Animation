@@ -1,15 +1,15 @@
-use crate::animation::editable::PropertyType;
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
 use crate::ecs::resource::{ClipLibrary, CurveEditorState, EditHistory, TimelineState};
-use crate::ecs::systems::scalar_clip_systems::{
-    ensure_entity_clip, resolve_selected_scalar_entity, scalar_clip_clear_keys,
-    scalar_clip_insert_debug_keys, scalar_clip_insert_key,
+use crate::ecs::systems::{
+    clip_schedule_settle_instance_track, ensure_entity_clip, resolve_selected_scalar_entity,
+    scalar_clip_clear_keys, scalar_clip_insert_debug_keys, scalar_clip_insert_key,
 };
 use crate::ecs::world::World;
 use crate::hooks::effect_spawn::spawn_effect_instance;
-use crate::vulkanr::resource::graphics_resource::GraphicsResources;
+use thyllore_anim_core::editable::PropertyType;
 use thyllore_anim_core::editable::SourceClipId;
+use thyllore_vulkan_core::resource::GraphicsResources;
 
 #[derive(Clone, Debug)]
 pub enum ScalarCurveEvent {
@@ -107,7 +107,7 @@ pub fn dispatch_scalar_clip_events(
                 let seconds = seconds.max(0.0);
                 edit_clip(world, *source_id, "Clip length edit", |clip| {
                     clip.min_duration = seconds;
-                    crate::animation::editable::clip_recalculate_duration(clip);
+                    thyllore_anim_core::editable::clip_recalculate_duration(clip);
                 });
                 sync_instances_to_clip_duration(world, *source_id);
             }
@@ -173,6 +173,7 @@ fn extend_instance_to_clip_duration(
         {
             inst.clip_out = inst.clip_out.max(duration);
         }
+        settle_instance_tracks_of_clip(schedule, clip_id);
     }
 }
 
@@ -202,6 +203,7 @@ fn sync_instances_to_clip_duration(world: &mut World, clip_id: SourceClipId) {
             inst.clip_out = duration;
             inst.clip_in = inst.clip_in.min(duration);
         }
+        settle_instance_tracks_of_clip(&mut after, clip_id);
         world.insert_component(entity, after.clone());
         if let Some(mut history) = world.get_resource_mut::<EditHistory>() {
             history.push_schedule_edit(entity, before, after, "Clip length edit");
@@ -209,20 +211,36 @@ fn sync_instances_to_clip_duration(world: &mut World, clip_id: SourceClipId) {
     }
 }
 
+fn settle_instance_tracks_of_clip(
+    schedule: &mut crate::ecs::component::ClipSchedule,
+    clip_id: SourceClipId,
+) {
+    let resized_instances: Vec<_> = schedule
+        .instances
+        .iter()
+        .filter(|instance| instance.source_id == clip_id)
+        .map(|instance| instance.instance_id)
+        .collect();
+
+    for instance_id in resized_instances {
+        clip_schedule_settle_instance_track(schedule, instance_id);
+    }
+}
+
 fn existing_scalar_clip(world: &World) -> Option<SourceClipId> {
     let (entity, _) = resolve_selected_scalar_entity(world)?;
-    crate::ecs::systems::scalar_clip_systems::find_entity_clip_id(world, entity)
+    crate::ecs::systems::find_entity_clip_id(world, entity)
 }
 
 pub(crate) fn edit_clip(
     world: &mut World,
     clip_id: SourceClipId,
     description: &'static str,
-    apply: impl FnOnce(&mut crate::animation::editable::EditableAnimationClip),
+    apply: impl FnOnce(&mut thyllore_anim_core::editable::EditableAnimationClip),
 ) {
     let (before, after) = {
         let mut clip_library = world.resource_mut::<ClipLibrary>();
-        let Some(before) = clip_library.get(clip_id).cloned() else {
+        let Some(before) = clip_library.revision(clip_id) else {
             return;
         };
         let Some(clip) = clip_library.get_mut(clip_id) else {
@@ -246,8 +264,8 @@ pub(crate) fn edit_clip(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ecs::systems::find_entity_clip_id;
     use crate::ecs::systems::phases::event_dispatch::edit_history::EditHistoryEvent;
-    use crate::ecs::systems::scalar_clip_systems::find_entity_clip_id;
     use crate::ecs::systems::scalar_clip_systems::test_support::{
         probe_property, spawn_probe, spawn_probe_with_clip, PROBE_DOMAIN, PROBE_HEIGHT, PROBE_LEVEL,
     };

@@ -7,7 +7,9 @@ cd "$REPO_ROOT"
 if [[ -d "$HOME/.cargo/bin" && ":$PATH:" != *":$HOME/.cargo/bin:"* ]]; then
     export PATH="$HOME/.cargo/bin:$PATH"
 fi
-source "$REPO_ROOT/scripts/lib/onnxruntime.sh"
+
+ORT_VERSION="${ORT_VERSION:-1.23.2}"
+
 HF_REPO="kodai731/thyllore-curve-copilot"
 HF_REVISION="${THYLLORE_HF_REVISION:-main}"
 HF_MODEL_FILENAME="curve_copilot_dummy.onnx"
@@ -17,6 +19,10 @@ MODEL_PATH="$MODEL_DIR/${HF_MODEL_FILENAME}"
 
 write_step() { printf "\n==> %s\n" "$1"; }
 
+ensure_onnxruntime() {
+    write_step "Ensuring ONNX Runtime ${ORT_VERSION}"
+    ORT_VERSION="$ORT_VERSION" bash "$REPO_ROOT/scripts/setup_onnxruntime.sh"
+}
 
 download_model() {
     if [[ -z "${HF_TOKEN:-}" ]]; then

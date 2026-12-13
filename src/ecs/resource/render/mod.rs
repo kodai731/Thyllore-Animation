@@ -1,4 +1,4 @@
-pub mod billboard;
+mod billboard;
 
 mod active_camera;
 mod auto_exposure;

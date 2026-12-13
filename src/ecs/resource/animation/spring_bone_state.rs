@@ -1,68 +1,12 @@
-use cgmath::{Quaternion, Vector3};
+use std::collections::HashMap;
 
-use crate::animation::BoneId;
-use crate::ecs::component::SpringChainId;
-
-#[derive(Clone, Debug)]
-pub struct SpringJointState {
-    pub prev_tail: Vector3<f32>,
-    pub current_tail: Vector3<f32>,
-    pub bone_length: f32,
-    pub bone_axis: Vector3<f32>,
-    pub initial_local_rotation: Quaternion<f32>,
-}
-
-impl Default for SpringJointState {
-    fn default() -> Self {
-        Self {
-            prev_tail: Vector3::new(0.0, 0.0, 0.0),
-            current_tail: Vector3::new(0.0, 0.0, 0.0),
-            bone_length: 0.0,
-            bone_axis: Vector3::new(0.0, 1.0, 0.0),
-            initial_local_rotation: Quaternion::new(1.0, 0.0, 0.0, 0.0),
-        }
-    }
-}
+use crate::ecs::world::Entity;
+use thyllore_anim_core::spring_bone::SpringSimulation;
 
 #[derive(Clone, Debug, Default)]
-pub struct SpringChainState {
-    pub chain_id: SpringChainId,
-    pub joint_states: Vec<SpringJointState>,
-}
-
-#[derive(Clone, Debug, PartialEq, Default)]
-pub enum SpringBoneMode {
-    #[default]
-    Realtime,
-    Baked,
-    BakedOverride,
-}
-
-#[derive(Clone, Debug)]
 pub struct SpringBoneState {
-    pub chain_states: Vec<SpringChainState>,
-    pub initialized: bool,
-    pub max_delta_time: f32,
-    pub frame_count: u32,
-    pub log_frames: u32,
-    pub mode: SpringBoneMode,
-    pub baked_clip_source_id: Option<u64>,
-    pub baked_bone_ids: Vec<BoneId>,
-    pub original_clip_source_id: Option<u64>,
+    /// The running simulation of every model entity; a model without an entry starts from rest.
+    pub simulations: HashMap<Entity, SpringSimulation>,
 }
 
-impl Default for SpringBoneState {
-    fn default() -> Self {
-        Self {
-            chain_states: Vec::new(),
-            initialized: false,
-            max_delta_time: 1.0 / 30.0,
-            frame_count: 0,
-            log_frames: 10,
-            mode: SpringBoneMode::Realtime,
-            baked_clip_source_id: None,
-            baked_bone_ids: Vec::new(),
-            original_clip_source_id: None,
-        }
-    }
-}
+crate::startup_resource!(SpringBoneState, Editor);

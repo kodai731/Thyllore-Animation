@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use anyhow::Result;
-use cgmath::{Quaternion, Vector3};
+use glam::{Quat, Vec3};
 use gltf::json::{self, validation::Checked, validation::USize64, Index};
 
 use thyllore_anim_core::{Keyframe, TransformChannel};
@@ -13,13 +13,13 @@ use crate::systems::gltf::glb::write_glb;
 #[derive(Clone, Debug)]
 pub struct CameraExport {
     pub name: String,
-    pub translation: Vector3<f32>,
-    pub rotation: Quaternion<f32>,
+    pub translation: Vec3,
+    pub rotation: Quat,
     pub yfov_radians: f32,
     pub znear: f32,
     pub zfar: Option<f32>,
-    pub translation_keys: Vec<(f32, Vector3<f32>)>,
-    pub rotation_keys: Vec<(f32, Quaternion<f32>)>,
+    pub translation_keys: Vec<(f32, Vec3)>,
+    pub rotation_keys: Vec<(f32, Quat)>,
     pub animation_name: String,
 }
 
@@ -56,10 +56,10 @@ pub(crate) fn build_camera_gltf(camera: &CameraExport) -> (json::Root, Vec<u8>) 
         camera: Some(Index::new(0)),
         translation: Some(camera.translation.into()),
         rotation: Some(json::scene::UnitQuaternion([
-            camera.rotation.v.x,
-            camera.rotation.v.y,
-            camera.rotation.v.z,
-            camera.rotation.s,
+            camera.rotation.x,
+            camera.rotation.y,
+            camera.rotation.z,
+            camera.rotation.w,
         ])),
         ..Default::default()
     });
@@ -131,23 +131,22 @@ pub(crate) fn build_camera_gltf(camera: &CameraExport) -> (json::Root, Vec<u8>) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cgmath::{Deg, Rotation3};
 
     fn sample_camera() -> CameraExport {
         CameraExport {
             name: "Camera".to_string(),
-            translation: Vector3::new(7.36, 4.96, 6.93),
-            rotation: Quaternion::from_angle_y(Deg(45.0)),
+            translation: Vec3::new(7.36, 4.96, 6.93),
+            rotation: Quat::from_rotation_y(45.0_f32.to_radians()),
             yfov_radians: 0.69,
             znear: 0.1,
             zfar: Some(100.0),
             translation_keys: vec![
-                (0.0, Vector3::new(7.36, 4.96, 6.93)),
-                (1.0, Vector3::new(7.0, 4.9, 6.5)),
+                (0.0, Vec3::new(7.36, 4.96, 6.93)),
+                (1.0, Vec3::new(7.0, 4.9, 6.5)),
             ],
             rotation_keys: vec![
-                (0.0, Quaternion::from_angle_y(Deg(45.0))),
-                (1.0, Quaternion::from_angle_y(Deg(60.0))),
+                (0.0, Quat::from_rotation_y(45.0_f32.to_radians())),
+                (1.0, Quat::from_rotation_y(60.0_f32.to_radians())),
             ],
             animation_name: "CameraDirection".to_string(),
         }

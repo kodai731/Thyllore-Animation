@@ -1,29 +1,29 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use cgmath::{Quaternion, Vector3};
-use thyllore_anim_core::editable::components::clip::EditableAnimationClip;
-use thyllore_anim_core::editable::systems::clip_convert::clip_to_animation;
-use thyllore_anim_core::editable::systems::curve_ops::curve_add_keyframe;
-use thyllore_avatar_core::humanoid::components::mapping::HumanoidMapping;
-use thyllore_avatar_core::humanoid::components::role::HumanoidRole;
-use thyllore_avatar_core::motion::components::baked_motion::BakedMotion;
-use thyllore_avatar_core::motion::components::retarget_context::RetargetContext;
-use thyllore_avatar_core::motion::components::retarget_skeleton::{RetargetBone, RetargetSkeleton};
+use glam::{Quat, Vec3};
+use thyllore_anim_core::editable::clip_to_animation;
+use thyllore_anim_core::editable::curve_add_keyframe;
+use thyllore_anim_core::editable::EditableAnimationClip;
+use thyllore_avatar_core::humanoid::HumanoidMapping;
+use thyllore_avatar_core::humanoid::HumanoidRole;
+use thyllore_avatar_core::motion::BakedMotion;
+use thyllore_avatar_core::motion::RetargetContext;
+use thyllore_avatar_core::motion::{RetargetBone, RetargetSkeleton};
 use thyllore_math_core::{continuous_euler, decompose, quaternion_to_euler_degrees};
 
-use crate::animation::editable::SourceClipId;
-use crate::animation::{BoneId, Skeleton};
-use crate::asset::{AnimationClipAsset, AssetId, AssetStorage};
-use crate::ecs::component::{AnimationMeta, ClipSchedule};
+use crate::asset::{AnimationClipAsset, AssetStorage};
+use crate::ecs::component::{AnimationMeta, ClipSchedule, HumanoidRig, ModelHumanoidRig};
 use crate::ecs::resource::{
-    AnimationType, BakedHumanoidClip, BakedHumanoidClips, ClipLibrary, ClipPreview, HumanoidRig,
-    HumanoidRigState, TimelineState,
+    AnimationType, BakedHumanoidClip, BakedHumanoidClips, ClipLibrary, ClipPreview, TimelineState,
 };
 use crate::ecs::systems::avatar_setup_systems::{
-    compute_bone_global_transform, find_first_skeleton, skeleton_to_bone_inputs,
+    compute_bone_global_transform, skeleton_to_bone_inputs,
 };
-use crate::ecs::systems::clip_schedule_systems::find_preview_owner;
+use crate::ecs::systems::find_preview_owner;
+use crate::ecs::systems::humanoid_rig_systems::{find_model_rig, find_model_skeleton};
 use crate::ecs::world::{Entity, World};
+use thyllore_anim_core::editable::SourceClipId;
+use thyllore_anim_core::{BoneId, Skeleton};
 
 pub fn request_bake_scan(world: &mut World) {
     if let Some(mut baked_clips) = world.get_resource_mut::<BakedHumanoidClips>() {
@@ -40,7 +40,7 @@ pub fn skeleton_to_retarget_skeleton(skeleton: &Skeleton) -> RetargetSkeleton {
             let world_matrix = compute_bone_global_transform(skeleton, bone_index);
             RetargetBone {
                 parent: bone.parent_id.map(|id| id as usize),
-                world_position: world_matrix.w.truncate(),
+                world_position: world_matrix.w_axis.truncate(),
                 world_rotation: decompose(&world_matrix).1,
             }
         })
@@ -53,14 +53,24 @@ pub fn baked_motion_to_clip(
     skeleton: &Skeleton,
     hips_bone: usize,
     clip_name: &str,
-) -> EditableAnimationClip {
+) -> anyhow::Result<EditableAnimationClip> {
     let mut clip = EditableAnimationClip::new(0, clip_name.to_string());
 
     for (&bone_index, rotations) in &baked.bone_rotations {
-        let bone_name = skeleton.bones[bone_index].name.clone();
+        let bone_name = skeleton
+            .bones
+            .get(bone_index)
+            .map(|bone| bone.name.clone())
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "baked bone index {} is outside the skeleton ({} bones)",
+                    bone_index,
+                    skeleton.bones.len()
+                )
+            })?;
         let track = clip.add_track(bone_index as BoneId, bone_name);
 
-        let mut prev_euler: Option<Vector3<f32>> = None;
+        let mut prev_euler: Option<Vec3> = None;
         for (&time, quat) in baked.frame_times.iter().zip(rotations) {
             let continuous = continuous_euler(quaternion_to_euler_degrees(quat), prev_euler);
             curve_add_keyframe(&mut track.rotation_x, time, continuous.x);
@@ -71,14 +81,14 @@ pub fn baked_motion_to_clip(
 
         if bone_index == hips_bone {
             let hips = &skeleton.bones[hips_bone];
-            let bind_translation = hips.local_transform.w.truncate();
+            let bind_translation = hips.local_transform.w_axis.truncate();
             let parent_world_rotation_inv = match hips.parent_id {
                 Some(parent_id) => {
                     decompose(&compute_bone_global_transform(skeleton, parent_id as usize))
                         .1
                         .conjugate()
                 }
-                None => Quaternion::new(1.0, 0.0, 0.0, 0.0),
+                None => Quat::from_xyzw(0.0, 0.0, 0.0, 1.0),
             };
 
             for (&time, offset) in baked.frame_times.iter().zip(&baked.hips_offsets) {
@@ -94,7 +104,7 @@ pub fn baked_motion_to_clip(
         clip.duration = *last_time;
     }
 
-    clip
+    Ok(clip)
 }
 
 pub fn build_role_retarget_context(
@@ -102,16 +112,13 @@ pub fn build_role_retarget_context(
     mapping: &HumanoidMapping,
 ) -> anyhow::Result<RetargetContext> {
     let bones = skeleton_to_bone_inputs(skeleton);
-    let frame = thyllore_avatar_core::humanoid::systems::humanoid_frame::derive_humanoid_frame(
-        mapping, &bones,
-    )
-    .ok_or_else(|| anyhow::anyhow!("failed to derive character frame"))?;
+    let frame = thyllore_avatar_core::humanoid::derive_humanoid_frame(mapping, &bones)
+        .ok_or_else(|| anyhow::anyhow!("failed to derive character frame"))?;
 
-    let rest_pose =
-        thyllore_avatar_core::humanoid::systems::pose::detect_rest_pose(mapping, &bones);
+    let rest_pose = thyllore_avatar_core::humanoid::detect_rest_pose(mapping, &bones);
 
     let retarget_skeleton = skeleton_to_retarget_skeleton(skeleton);
-    let ctx = thyllore_avatar_core::motion::systems::retarget_pose::build_retarget_context(
+    let ctx = thyllore_avatar_core::motion::build_retarget_context(
         &retarget_skeleton,
         mapping,
         &frame,
@@ -128,14 +135,13 @@ pub fn bake_to_bone_clip(
     rig: &HumanoidRig,
     fps: u32,
 ) -> anyhow::Result<EditableAnimationClip> {
-    let baked =
-        thyllore_avatar_core::motion::systems::bake::bake_humanoid_clip(&rig.context, clip, fps);
+    let baked = thyllore_avatar_core::motion::bake_humanoid_clip(&rig.context, clip, fps);
     let hips_bone = *rig
         .mapping
         .by_role
         .get(&HumanoidRole::Hips)
         .ok_or_else(|| anyhow::anyhow!("mapping has no Hips bone"))?;
-    let mut baked_clip = baked_motion_to_clip(&baked, skeleton, hips_bone, &clip.name);
+    let mut baked_clip = baked_motion_to_clip(&baked, skeleton, hips_bone, &clip.name)?;
 
     for track in clip.tracks.values() {
         if baked_clip.tracks.contains_key(&track.bone_id) {
@@ -216,7 +222,7 @@ fn collect_needed_bake_keys(world: &World) -> HashSet<(SourceClipId, Entity)> {
             let Some(_clip) = clip_library.get(current_clip_id) else {
                 return needed;
             };
-            if let Some(preview_owner) = find_preview_owner(world) {
+            if let Some(preview_owner) = find_preview_owner(world, current_clip_id) {
                 needed.insert((current_clip_id, preview_owner));
             }
         }
@@ -226,14 +232,10 @@ fn collect_needed_bake_keys(world: &World) -> HashSet<(SourceClipId, Entity)> {
 }
 
 fn collect_keys_to_bake(world: &World, fps: u32) -> Vec<(SourceClipId, Entity)> {
-    let rig = world.resource::<HumanoidRigState>();
-    if rig.rig.is_none() {
-        return Vec::new();
-    }
-
     let baked_clips = world.resource::<BakedHumanoidClips>();
     collect_needed_bake_keys(world)
         .into_iter()
+        .filter(|(_, entity)| find_model_rig(world, *entity).is_some())
         .filter(|key| !baked_clips.failed.contains(key))
         .filter(|key| {
             baked_clips
@@ -244,44 +246,36 @@ fn collect_keys_to_bake(world: &World, fps: u32) -> Vec<(SourceClipId, Entity)> 
         .collect()
 }
 
-pub fn refresh_baked_humanoid_clips(world: &mut World, assets: &mut AssetStorage) {
+/// Drops what was baked for a model whose rig was rebuilt or removed since.
+fn drop_bakes_of_changed_rigs(world: &World, assets: &mut AssetStorage) {
+    let rig_revisions: HashMap<Entity, u64> = world
+        .iter_components::<ModelHumanoidRig>()
+        .filter(|(_, model_rig)| model_rig.rig.is_some())
+        .map(|(entity, model_rig)| (entity, model_rig.revision))
+        .collect();
+
     let mut baked_clips = world.resource_mut::<BakedHumanoidClips>();
+    let changed_entities: Vec<Entity> = baked_clips
+        .rig_revisions
+        .keys()
+        .chain(rig_revisions.keys())
+        .filter(|entity| baked_clips.rig_revisions.get(entity) != rig_revisions.get(entity))
+        .copied()
+        .collect();
 
-    let rig_state = world.resource::<HumanoidRigState>();
-    let current_revision = rig_state.revision;
-    let has_rig = rig_state.rig.is_some();
-    drop(rig_state);
-
-    if !has_rig {
-        if !baked_clips.by_key.is_empty() {
-            let to_remove: Vec<AssetId> = baked_clips
-                .by_key
-                .values()
-                .map(|entry| entry.asset_id)
-                .collect();
-            baked_clips.by_key.clear();
-            baked_clips.failed.clear();
-            for asset_id in to_remove {
-                assets.animation_clips.remove(&asset_id);
-            }
-        }
-        return;
-    }
-
-    if baked_clips.rig_revision != current_revision {
-        let to_remove: Vec<AssetId> = baked_clips
-            .by_key
-            .values()
-            .map(|entry| entry.asset_id)
-            .collect();
-        baked_clips.by_key.clear();
-        baked_clips.failed.clear();
-        baked_clips.rig_revision = current_revision;
-        for asset_id in to_remove {
+    for entity in changed_entities {
+        for asset_id in baked_clips.invalidate_entity(entity) {
             assets.animation_clips.remove(&asset_id);
         }
+        baked_clips.scan_requested = true;
     }
+    baked_clips.rig_revisions = rig_revisions;
+}
 
+pub fn refresh_baked_humanoid_clips(world: &mut World, assets: &mut AssetStorage) {
+    drop_bakes_of_changed_rigs(world, assets);
+
+    let mut baked_clips = world.resource_mut::<BakedHumanoidClips>();
     let timeline = world.resource::<TimelineState>();
     let fps = timeline.snap_settings.frame_rate.round() as u32;
     let current_view = (timeline.current_clip_id, timeline.preview, fps);
@@ -298,61 +292,79 @@ pub fn refresh_baked_humanoid_clips(world: &mut World, assets: &mut AssetStorage
     baked_clips.scan_requested = false;
     drop(baked_clips);
 
-    let keys_to_bake = collect_keys_to_bake(world, fps);
-    if keys_to_bake.is_empty() {
+    for key in collect_keys_to_bake(world, fps) {
+        warn_inferred_rig_once(world, key.1);
+        bake_humanoid_clip(world, assets, key, fps);
+    }
+}
+
+fn warn_inferred_rig_once(world: &World, model_entity: Entity) {
+    let Some(model_rig) = world.get_component::<ModelHumanoidRig>(model_entity) else {
+        return;
+    };
+    let is_inferred = model_rig.rig.as_ref().is_some_and(|rig| !rig.confirmed);
+    if !is_inferred {
         return;
     }
 
-    let skeleton = find_first_skeleton(assets).cloned();
-    let rig = world.resource::<HumanoidRigState>().rig.clone();
-    let clip_library = world.resource::<ClipLibrary>();
     let mut baked_clips = world.resource_mut::<BakedHumanoidClips>();
-
-    let is_inferred_rig = rig.as_ref().is_some_and(|rig| !rig.confirmed);
-    if is_inferred_rig && baked_clips.inferred_warned_revision != Some(current_revision) {
+    let warned_revision = baked_clips
+        .inferred_warned_revisions
+        .insert(model_entity, model_rig.revision);
+    if warned_revision != Some(model_rig.revision) {
         msg_warn!(
             "humanoid mapping of this model is inferred, not confirmed; save it in Avatar Setup"
         );
-        baked_clips.inferred_warned_revision = Some(current_revision);
     }
+}
 
-    for key in keys_to_bake {
-        let (source_id, entity) = key;
-        let Some(source_clip) = clip_library.get(source_id) else {
-            continue;
-        };
-        let baked = match (&skeleton, &rig) {
-            (Some(skeleton), Some(rig)) => bake_to_bone_clip(source_clip, skeleton, rig, fps),
-            _ => Err(anyhow::anyhow!("no model rig to bake onto")),
-        };
+fn bake_humanoid_clip(
+    world: &World,
+    assets: &mut AssetStorage,
+    key: (SourceClipId, Entity),
+    fps: u32,
+) {
+    let (source_id, entity) = key;
+    let clip_library = world.resource::<ClipLibrary>();
+    let Some(source_clip) = clip_library.get(source_id) else {
+        return;
+    };
 
-        match baked {
-            Ok(clip) => {
-                let asset_id = assets.add_animation_clip(AnimationClipAsset {
-                    id: 0,
-                    clip: clip_to_animation(&clip),
-                });
-                let replaced = baked_clips.by_key.insert(
-                    key,
-                    BakedHumanoidClip {
-                        fps,
-                        asset_id,
-                        clip,
-                    },
-                );
-                if let Some(replaced) = replaced {
-                    assets.animation_clips.remove(&replaced.asset_id);
-                }
+    let baked = match (
+        find_model_skeleton(world, assets, entity),
+        find_model_rig(world, entity),
+    ) {
+        (Some(skeleton), Some(rig)) => bake_to_bone_clip(source_clip, skeleton, rig, fps),
+        (None, _) | (_, None) => Err(anyhow::anyhow!("no model rig to bake onto")),
+    };
+
+    let mut baked_clips = world.resource_mut::<BakedHumanoidClips>();
+    match baked {
+        Ok(clip) => {
+            let asset_id = assets.add_animation_clip(AnimationClipAsset {
+                id: 0,
+                clip: clip_to_animation(&clip),
+            });
+            let replaced = baked_clips.by_key.insert(
+                key,
+                BakedHumanoidClip {
+                    fps,
+                    asset_id,
+                    clip,
+                },
+            );
+            if let Some(replaced) = replaced {
+                assets.animation_clips.remove(&replaced.asset_id);
             }
-            Err(error) => {
-                log_warn!(
-                    "bake clip {} for entity {} failed: {}",
-                    source_id,
-                    entity,
-                    error
-                );
-                baked_clips.failed.insert(key);
-            }
+        }
+        Err(error) => {
+            log_warn!(
+                "bake clip {} for entity {} failed: {}",
+                source_id,
+                entity,
+                error
+            );
+            baked_clips.failed.insert(key);
         }
     }
 }
@@ -360,10 +372,25 @@ pub fn refresh_baked_humanoid_clips(world: &mut World, assets: &mut AssetStorage
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ecs::systems::avatar_setup_systems::find_first_skeleton;
+    use crate::ecs::systems::humanoid_rig_systems::{set_test_model_rig, test_model_rig};
     use std::collections::BTreeMap;
 
-    use cgmath::{InnerSpace, Rad, Rotation3};
     use thyllore_math_core::euler_degrees_to_quaternion;
+
+    fn attach_skeletal_schedule_to_model(world: &mut World) -> Entity {
+        let model_entity = crate::ecs::systems::model_load_systems::find_active_model_entity(world)
+            .expect("the fixture holds a model");
+        world.insert_component(model_entity, ClipSchedule::new());
+        world.insert_component(
+            model_entity,
+            AnimationMeta {
+                animation_type: AnimationType::Skeletal,
+                node_animation_scale: 1.0,
+            },
+        );
+        model_entity
+    }
 
     use crate::ecs::systems::humanoid_rig_systems::{
         build_humanoid_rig, copy_test_humanoid_fixture, test_humanoid_world,
@@ -385,10 +412,10 @@ mod tests {
     #[test]
     fn test_quaternion_roundtrip() {
         let skeleton = make_chain_skeleton(3);
-        let quaternions: Vec<Quaternion<f32>> = vec![
-            Quaternion::new(1.0, 0.0, 0.0, 0.0),
-            Quaternion::from_angle_x(Rad(90.0_f32.to_radians())),
-            Quaternion::from_angle_y(Rad(45.0_f32.to_radians())),
+        let quaternions: Vec<Quat> = vec![
+            Quat::from_xyzw(0.0, 0.0, 0.0, 1.0),
+            Quat::from_rotation_x(90.0_f32.to_radians()),
+            Quat::from_rotation_y(45.0_f32.to_radians()),
         ];
         let fps = 30;
         let frame_times: Vec<f32> = (0..quaternions.len())
@@ -403,14 +430,14 @@ mod tests {
             hips_offsets: vec![],
             morph_weights: BTreeMap::new(),
         };
-        let clip = baked_motion_to_clip(&baked, &skeleton, 0, "test");
+        let clip = baked_motion_to_clip(&baked, &skeleton, 0, "test").expect("bake");
         let track = clip.get_track(0).expect("track for bone 0");
 
         for (i, quat) in quaternions.iter().enumerate() {
             let rx = track.rotation_x.keyframes[i].value;
             let ry = track.rotation_y.keyframes[i].value;
             let rz = track.rotation_z.keyframes[i].value;
-            let reconstructed = euler_degrees_to_quaternion(&Vector3::new(rx, ry, rz));
+            let reconstructed = euler_degrees_to_quaternion(&Vec3::new(rx, ry, rz));
             let dot = quat.dot(reconstructed);
             assert!(
                 dot.abs() > 0.9999,
@@ -424,8 +451,8 @@ mod tests {
     #[test]
     fn test_baked_motion_to_clip_keeps_euler_continuous() {
         let skeleton = make_chain_skeleton(1);
-        let q1 = Quaternion::from_angle_z(Rad(170.0_f32.to_radians()));
-        let q2 = Quaternion::from_angle_z(Rad(190.0_f32.to_radians()));
+        let q1 = Quat::from_rotation_z(170.0_f32.to_radians());
+        let q2 = Quat::from_rotation_z(190.0_f32.to_radians());
         let quaternions = vec![q1, q2];
         let fps = 30;
         let frame_times: Vec<f32> = (0..quaternions.len())
@@ -440,7 +467,7 @@ mod tests {
             hips_offsets: vec![],
             morph_weights: BTreeMap::new(),
         };
-        let clip = baked_motion_to_clip(&baked, &skeleton, 0, "test");
+        let clip = baked_motion_to_clip(&baked, &skeleton, 0, "test").expect("bake");
         let track = clip.get_track(0).expect("track for bone 0");
 
         let z0 = track.rotation_z.keyframes[0].value;
@@ -461,8 +488,8 @@ mod tests {
     fn test_hips_offset_translation() {
         let mut skeleton = Skeleton::new("test");
         skeleton.add_bone("Hips", None);
-        let baked_offset = Vector3::new(1.0, 2.0, 3.0);
-        let quaternions = vec![Quaternion::new(1.0, 0.0, 0.0, 0.0)];
+        let baked_offset = Vec3::new(1.0, 2.0, 3.0);
+        let quaternions = vec![Quat::from_xyzw(0.0, 0.0, 0.0, 1.0)];
         let fps = 30;
         let frame_times = vec![0.0];
         let mut bone_rotations = BTreeMap::new();
@@ -474,7 +501,7 @@ mod tests {
             hips_offsets: vec![baked_offset],
             morph_weights: BTreeMap::new(),
         };
-        let clip = baked_motion_to_clip(&baked, &skeleton, 0, "test");
+        let clip = baked_motion_to_clip(&baked, &skeleton, 0, "test").expect("bake");
         let track = clip.get_track(0).expect("track for Hips");
 
         let tx = track.translation_x.keyframes[0].value;
@@ -517,8 +544,8 @@ mod tests {
 
     #[test]
     fn refresh_bakes_a_scheduled_clip_once() {
-        use crate::ecs::systems::clip_library_systems::clip_library_register_and_activate;
-        use crate::ecs::systems::clip_schedule_systems::clip_schedule_add_instance;
+        use crate::ecs::systems::clip_library_register_and_activate;
+        use crate::ecs::systems::clip_schedule_add_instance;
 
         let temp_dir = tempfile::tempdir().expect("failed to create temp dir");
         let (fbx_path, _) = copy_test_humanoid_fixture(temp_dir.path());
@@ -526,19 +553,12 @@ mod tests {
         let skeleton = find_first_skeleton(&assets).expect("no skeleton").clone();
         let rig = build_humanoid_rig(&fbx_path, &skeleton, None).expect("test humanoid has no rig");
         let hips_bone = rig.track_bones["Hips"];
-        world.resource_mut::<HumanoidRigState>().rig = Some(rig);
+        set_test_model_rig(&mut world, Some(rig));
 
         world.insert_resource(ClipLibrary::default());
         world.insert_resource(TimelineState::default());
         world.insert_resource(BakedHumanoidClips::default());
-        let entity = world
-            .entity()
-            .with_clip_schedule(ClipSchedule::new())
-            .with_animation_meta(AnimationMeta {
-                animation_type: AnimationType::Skeletal,
-                node_animation_scale: 1.0,
-            })
-            .build();
+        let entity = attach_skeletal_schedule_to_model(&mut world);
 
         let mut bone_clip = EditableAnimationClip::new(0, "test_role".to_string());
         let track = bone_clip.add_track(hips_bone, "Hips".to_string());
@@ -570,8 +590,8 @@ mod tests {
 
     #[test]
     fn refresh_does_not_rescan_when_nothing_changed() {
-        use crate::ecs::systems::clip_library_systems::clip_library_register_and_activate;
-        use crate::ecs::systems::clip_schedule_systems::clip_schedule_add_instance;
+        use crate::ecs::systems::clip_library_register_and_activate;
+        use crate::ecs::systems::clip_schedule_add_instance;
 
         let temp_dir = tempfile::tempdir().expect("failed to create temp dir");
         let (fbx_path, _) = copy_test_humanoid_fixture(temp_dir.path());
@@ -579,19 +599,12 @@ mod tests {
         let skeleton = find_first_skeleton(&assets).expect("no skeleton").clone();
         let rig = build_humanoid_rig(&fbx_path, &skeleton, None).expect("test humanoid has no rig");
         let hips_bone = rig.track_bones["Hips"];
-        world.resource_mut::<HumanoidRigState>().rig = Some(rig);
+        set_test_model_rig(&mut world, Some(rig));
 
         world.insert_resource(ClipLibrary::default());
         world.insert_resource(TimelineState::default());
         world.insert_resource(BakedHumanoidClips::default());
-        let entity = world
-            .entity()
-            .with_clip_schedule(ClipSchedule::new())
-            .with_animation_meta(AnimationMeta {
-                animation_type: AnimationType::Skeletal,
-                node_animation_scale: 1.0,
-            })
-            .build();
+        let entity = attach_skeletal_schedule_to_model(&mut world);
 
         let mut bone_clip = EditableAnimationClip::new(0, "test_role".to_string());
         let track = bone_clip.add_track(hips_bone, "Hips".to_string());
@@ -627,8 +640,8 @@ mod tests {
 
     #[test]
     fn refresh_without_rig_drops_baked_clips() {
-        use crate::ecs::systems::clip_library_systems::clip_library_register_and_activate;
-        use crate::ecs::systems::clip_schedule_systems::clip_schedule_add_instance;
+        use crate::ecs::systems::clip_library_register_and_activate;
+        use crate::ecs::systems::clip_schedule_add_instance;
 
         let temp_dir = tempfile::tempdir().expect("failed to create temp dir");
         let (fbx_path, _) = copy_test_humanoid_fixture(temp_dir.path());
@@ -636,19 +649,12 @@ mod tests {
         let skeleton = find_first_skeleton(&assets).expect("no skeleton").clone();
         let rig = build_humanoid_rig(&fbx_path, &skeleton, None).expect("test humanoid has no rig");
         let hips_bone = rig.track_bones["Hips"];
-        world.resource_mut::<HumanoidRigState>().rig = Some(rig);
+        set_test_model_rig(&mut world, Some(rig));
 
         world.insert_resource(ClipLibrary::default());
         world.insert_resource(TimelineState::default());
         world.insert_resource(BakedHumanoidClips::default());
-        let entity = world
-            .entity()
-            .with_clip_schedule(ClipSchedule::new())
-            .with_animation_meta(AnimationMeta {
-                animation_type: AnimationType::Skeletal,
-                node_animation_scale: 1.0,
-            })
-            .build();
+        let entity = attach_skeletal_schedule_to_model(&mut world);
 
         let mut bone_clip = EditableAnimationClip::new(0, "test_role".to_string());
         let track = bone_clip.add_track(hips_bone, "Hips".to_string());
@@ -667,7 +673,7 @@ mod tests {
         refresh_baked_humanoid_clips(&mut world, &mut assets);
         assert_eq!(world.resource::<BakedHumanoidClips>().by_key.len(), 1);
 
-        world.resource_mut::<HumanoidRigState>().rig = None;
+        set_test_model_rig(&mut world, None);
         refresh_baked_humanoid_clips(&mut world, &mut assets);
         assert!(world.resource::<BakedHumanoidClips>().by_key.is_empty());
     }
@@ -727,8 +733,8 @@ mod tests {
 
     #[test]
     fn rig_revision_change_clears_failed_bakes() {
-        use crate::ecs::systems::clip_library_systems::clip_library_register_and_activate;
-        use crate::ecs::systems::clip_schedule_systems::clip_schedule_add_instance;
+        use crate::ecs::systems::clip_library_register_and_activate;
+        use crate::ecs::systems::clip_schedule_add_instance;
 
         let temp_dir = tempfile::tempdir().expect("failed to create temp dir");
         let (fbx_path, _) = copy_test_humanoid_fixture(temp_dir.path());
@@ -736,19 +742,12 @@ mod tests {
         let skeleton = find_first_skeleton(&assets).expect("no skeleton").clone();
         let rig = build_humanoid_rig(&fbx_path, &skeleton, None).expect("test humanoid has no rig");
         let hips_bone = rig.track_bones["Hips"];
-        world.resource_mut::<HumanoidRigState>().rig = Some(rig);
+        set_test_model_rig(&mut world, Some(rig));
 
         world.insert_resource(ClipLibrary::default());
         world.insert_resource(TimelineState::default());
         world.insert_resource(BakedHumanoidClips::default());
-        let entity = world
-            .entity()
-            .with_clip_schedule(ClipSchedule::new())
-            .with_animation_meta(AnimationMeta {
-                animation_type: AnimationType::Skeletal,
-                node_animation_scale: 1.0,
-            })
-            .build();
+        let entity = attach_skeletal_schedule_to_model(&mut world);
 
         let mut bone_clip = EditableAnimationClip::new(0, "test_role".to_string());
         let track = bone_clip.add_track(hips_bone, "Hips".to_string());
@@ -768,15 +767,16 @@ mod tests {
         {
             let baked = world.resource::<BakedHumanoidClips>();
             assert_eq!(baked.by_key.len(), 1);
-            let baked_revision = baked.rig_revision;
+            let baked_revision = baked.rig_revisions.get(&entity).copied();
             drop(baked);
-            let rig_revision = world.resource::<HumanoidRigState>().revision;
-            assert_eq!(baked_revision, rig_revision);
+            assert_eq!(baked_revision, Some(test_model_rig(&world).revision));
         }
 
         {
-            let mut rig_state = world.resource_mut::<HumanoidRigState>();
-            rig_state.revision += 1;
+            world
+                .get_component_mut::<ModelHumanoidRig>(entity)
+                .expect("the rig was attached")
+                .revision += 1;
         }
 
         refresh_baked_humanoid_clips(&mut world, &mut assets);
@@ -831,8 +831,8 @@ mod tests {
 
     #[test]
     fn bone_clip_is_baked_on_a_humanoid_model() {
-        use crate::ecs::systems::clip_library_systems::clip_library_register_and_activate;
-        use crate::ecs::systems::clip_schedule_systems::clip_schedule_add_instance;
+        use crate::ecs::systems::clip_library_register_and_activate;
+        use crate::ecs::systems::clip_schedule_add_instance;
 
         let temp_dir = tempfile::tempdir().expect("failed to create temp dir");
         let (fbx_path, _) = copy_test_humanoid_fixture(temp_dir.path());
@@ -840,19 +840,12 @@ mod tests {
         let skeleton = find_first_skeleton(&assets).expect("no skeleton").clone();
         let rig = build_humanoid_rig(&fbx_path, &skeleton, None).expect("test humanoid has no rig");
         let hips_bone = rig.track_bones["Hips"];
-        world.resource_mut::<HumanoidRigState>().rig = Some(rig);
+        set_test_model_rig(&mut world, Some(rig));
 
         world.insert_resource(ClipLibrary::default());
         world.insert_resource(TimelineState::default());
         world.insert_resource(BakedHumanoidClips::default());
-        let entity = world
-            .entity()
-            .with_clip_schedule(ClipSchedule::new())
-            .with_animation_meta(AnimationMeta {
-                animation_type: AnimationType::Skeletal,
-                node_animation_scale: 1.0,
-            })
-            .build();
+        let entity = attach_skeletal_schedule_to_model(&mut world);
 
         let mut bone_clip = EditableAnimationClip::new(0, "test_bone".to_string());
         let track = bone_clip.add_track(hips_bone, "Hips".to_string());
@@ -881,14 +874,7 @@ mod tests {
         world2.insert_resource(ClipLibrary::default());
         world2.insert_resource(TimelineState::default());
         world2.insert_resource(BakedHumanoidClips::default());
-        let entity2 = world2
-            .entity()
-            .with_clip_schedule(ClipSchedule::new())
-            .with_animation_meta(AnimationMeta {
-                animation_type: AnimationType::Skeletal,
-                node_animation_scale: 1.0,
-            })
-            .build();
+        let entity2 = attach_skeletal_schedule_to_model(&mut world2);
 
         let mut bone_clip2 = EditableAnimationClip::new(0, "test_bone2".to_string());
         let track2 = bone_clip2.add_track(0, "Hips".to_string());
@@ -916,8 +902,8 @@ mod tests {
 
     #[test]
     fn clip_is_still_baked_on_a_humanoid_model() {
-        use crate::ecs::systems::clip_library_systems::clip_library_register_and_activate;
-        use crate::ecs::systems::clip_schedule_systems::clip_schedule_add_instance;
+        use crate::ecs::systems::clip_library_register_and_activate;
+        use crate::ecs::systems::clip_schedule_add_instance;
 
         let temp_dir = tempfile::tempdir().expect("failed to create temp dir");
         let (fbx_path, _) = copy_test_humanoid_fixture(temp_dir.path());
@@ -925,19 +911,12 @@ mod tests {
         let skeleton = find_first_skeleton(&assets).expect("no skeleton").clone();
         let rig = build_humanoid_rig(&fbx_path, &skeleton, None).expect("test humanoid has no rig");
         let hips_bone = rig.track_bones["Hips"];
-        world.resource_mut::<HumanoidRigState>().rig = Some(rig);
+        set_test_model_rig(&mut world, Some(rig));
 
         world.insert_resource(ClipLibrary::default());
         world.insert_resource(TimelineState::default());
         world.insert_resource(BakedHumanoidClips::default());
-        let entity = world
-            .entity()
-            .with_clip_schedule(ClipSchedule::new())
-            .with_animation_meta(AnimationMeta {
-                animation_type: AnimationType::Skeletal,
-                node_animation_scale: 1.0,
-            })
-            .build();
+        let entity = attach_skeletal_schedule_to_model(&mut world);
 
         let mut clip = new_empty_clip("test_role");
         let track = clip.add_track(hips_bone, "Hips".to_string());

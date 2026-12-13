@@ -1,6 +1,8 @@
 use anyhow::Result;
 
-use crate::ecs::resource::{ClipLibrary, HierarchyState, OnionSkinningConfig, TimelineState};
+use crate::ecs::component::BoneEntity;
+use crate::ecs::resource::{HierarchyState, OnionSkinningConfig, TimelineState};
+use crate::ecs::systems::find_skeleton_owner;
 use crate::ecs::systems::onion_skinning_systems::{
     compute_onion_skin_ghosts, OnionSkinMeshContext,
 };
@@ -35,17 +37,7 @@ pub unsafe fn run_onion_skin_phase(ctx: &mut FrameContext, updated_meshes: &[usi
         skin_data: &skin_data,
     };
 
-    let result = {
-        let clip_library = ctx.world.resource::<ClipLibrary>();
-        compute_onion_skin_ghosts(
-            &config,
-            current_time,
-            ctx.world,
-            ctx.assets,
-            &clip_library,
-            &mesh_ctx,
-        )
-    };
+    let result = compute_onion_skin_ghosts(&config, current_time, ctx.world, ctx.assets, &mesh_ctx);
 
     if result.ghost_meshes.is_empty() {
         return Ok(());
@@ -70,11 +62,11 @@ fn extract_skin_data(
     ctx: &FrameContext,
     mesh_index: usize,
 ) -> Option<(
-    crate::animation::SkinData,
-    Vec<crate::vulkanr::data::Vertex>,
+    thyllore_anim_core::SkinData,
+    Vec<thyllore_vulkan_core::data::Vertex>,
 )> {
     let mesh = &ctx.graphics.meshes[mesh_index];
-    let skin_data = mesh.skin_data.as_ref()?;
+    let skin_data = mesh.skin_data()?;
     let base_vertices = &mesh.base_vertices;
 
     if base_vertices.len() != skin_data.base_positions.len() {
@@ -91,7 +83,11 @@ fn extract_skin_data(
 
 fn find_selected_mesh_index(ctx: &FrameContext) -> Option<usize> {
     let hierarchy = ctx.world.get_resource::<HierarchyState>()?;
-    let entity = hierarchy.selected_entity?;
+    let selected_entity = hierarchy.selected_entity?;
+    let entity = match ctx.world.get_component::<BoneEntity>(selected_entity) {
+        Some(bone) => find_skeleton_owner(ctx.world, bone.skeleton_id)?,
+        None => selected_entity,
+    };
 
     if let Some(mesh_ref) = ctx.world.get_component::<MeshRef>(entity) {
         let mesh_asset = ctx.assets.get_mesh(mesh_ref.mesh_asset_id)?;
@@ -123,7 +119,7 @@ unsafe fn upload_ghost_meshes(
     )?;
 
     let mesh = &ctx.graphics.meshes[mesh_index];
-    gpu.source_index_buffer = mesh.index_buffer.buffer;
+    gpu.set_source_index_buffer(mesh.index_buffer.buffer());
     gpu.source_index_count = mesh.index_buffer.indices;
     gpu.source_mesh_index = Some(mesh_index);
 

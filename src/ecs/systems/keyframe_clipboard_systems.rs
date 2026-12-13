@@ -1,8 +1,11 @@
-use crate::animation::editable::{build_mirror_mapping, curve_add_keyframe, mirror_keyframes};
 use crate::ecs::resource::{
     ClipLibrary, CopiedKeyframe, CurveTrackRef, KeyframeCopyBuffer, TimelineState,
 };
 use crate::ecs::systems::phases::event_dispatch::timeline::TimelineEvent;
+use crate::ecs::systems::timeline::keyframe_edit::edit_clip;
+use thyllore_anim_core::editable::{
+    build_mirror_mapping, curve_add_keyframe, mirror_keyframes, EditableAnimationClip,
+};
 
 pub fn process_keyframe_clipboard_events(
     events: &[TimelineEvent],
@@ -120,26 +123,33 @@ fn paste_keyframes(
         None => return,
     };
 
-    let clip = match clip_library.get_mut(clip_id) {
-        Some(c) => c,
-        None => return,
-    };
+    edit_clip(clip_library, clip_id, |clip| {
+        paste_entries_into_clip(clip, &copy_buffer.entries, paste_time)
+    });
+}
 
-    for entry in &copy_buffer.entries {
-        let time = paste_time + entry.relative_time;
-        paste_entry_into_clip(clip, entry, time);
+/// True when a key was pasted; an entry of a bone the clip has no track for is skipped.
+fn paste_entries_into_clip(
+    clip: &mut EditableAnimationClip,
+    entries: &[CopiedKeyframe],
+    paste_time: f32,
+) -> bool {
+    let mut was_pasted = false;
+    for entry in entries {
+        was_pasted |= paste_entry_into_clip(clip, entry, paste_time + entry.relative_time);
     }
+    was_pasted
 }
 
 fn paste_entry_into_clip(
-    clip: &mut crate::animation::editable::EditableAnimationClip,
+    clip: &mut EditableAnimationClip,
     entry: &CopiedKeyframe,
     time: f32,
-) {
+) -> bool {
     let curve = match entry.bone_id {
         Some(bone_id) => match clip.tracks.get_mut(&bone_id) {
             Some(track) => track.get_curve_mut(entry.property_type),
-            None => return,
+            None => return false,
         },
         None => match (&entry.source_mesh, &entry.channel) {
             (Some(source_mesh), Some(channel)) => {
@@ -152,6 +162,7 @@ fn paste_entry_into_clip(
     curve.set_keyframe_interpolation(new_id, entry.interpolation);
     curve.set_keyframe_tangents(new_id, entry.in_tangent.clone(), entry.out_tangent.clone());
     curve.set_keyframe_weight_mode(new_id, entry.weight_mode);
+    true
 }
 
 fn mirror_paste_keyframes(
@@ -181,13 +192,89 @@ fn mirror_paste_keyframes(
     let mapping = build_mirror_mapping(&bone_names);
     let mirrored = mirror_keyframes(copy_buffer, &mapping);
 
-    let clip = match clip_library.get_mut(clip_id) {
-        Some(c) => c,
-        None => return,
-    };
+    edit_clip(clip_library, clip_id, |clip| {
+        paste_entries_into_clip(clip, &mirrored.entries, paste_time)
+    });
+}
 
-    for entry in &mirrored.entries {
-        let time = paste_time + entry.relative_time;
-        paste_entry_into_clip(clip, entry, time);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::asset::AssetStorage;
+    use crate::ecs::systems::clip_library_register_and_activate;
+    use thyllore_anim_core::editable::{
+        BezierHandle, InterpolationType, PropertyType, SourceClipId, TangentWeightMode,
+    };
+    use thyllore_anim_core::BoneId;
+
+    const TRACKED_BONE: BoneId = 1;
+    const UNTRACKED_BONE: BoneId = 2;
+
+    fn library_showing_a_bake_clip() -> (ClipLibrary, TimelineState, SourceClipId) {
+        let mut baked_clip = EditableAnimationClip::new(0, "take_spring_baked".to_string());
+        baked_clip.add_track(TRACKED_BONE, "tracked".to_string());
+        let mut library = ClipLibrary::new();
+        let baked_clip_id =
+            clip_library_register_and_activate(&mut library, &mut AssetStorage::new(), baked_clip);
+        library.adopt_bake_clip(baked_clip_id);
+        let timeline_state = TimelineState {
+            current_clip_id: Some(baked_clip_id),
+            ..TimelineState::default()
+        };
+
+        (library, timeline_state, baked_clip_id)
+    }
+
+    fn buffer_with_a_key_of(bone_id: BoneId) -> KeyframeCopyBuffer {
+        KeyframeCopyBuffer {
+            entries: vec![CopiedKeyframe {
+                bone_id: Some(bone_id),
+                source_mesh: None,
+                channel: None,
+                property_type: PropertyType::RotationX,
+                relative_time: 0.0,
+                value: 10.0,
+                interpolation: InterpolationType::Linear,
+                in_tangent: BezierHandle::new(0.0, 0.0),
+                out_tangent: BezierHandle::new(0.0, 0.0),
+                weight_mode: TangentWeightMode::NonWeighted,
+            }],
+            base_time: 0.0,
+            source_clip_id: None,
+        }
+    }
+
+    #[test]
+    fn pasting_a_key_makes_a_bake_clip_the_users() {
+        let (mut library, timeline_state, baked_clip_id) = library_showing_a_bake_clip();
+
+        paste_keyframes(
+            0.5,
+            &timeline_state,
+            &mut library,
+            &buffer_with_a_key_of(TRACKED_BONE),
+        );
+
+        assert!(!library.is_unedited_bake_clip(baked_clip_id));
+    }
+
+    #[test]
+    fn pasting_only_keys_of_untracked_bones_leaves_a_bake_clip_unedited() {
+        let (mut library, timeline_state, baked_clip_id) = library_showing_a_bake_clip();
+
+        paste_keyframes(
+            0.5,
+            &timeline_state,
+            &mut library,
+            &buffer_with_a_key_of(UNTRACKED_BONE),
+        );
+        mirror_paste_keyframes(
+            0.5,
+            &timeline_state,
+            &mut library,
+            &buffer_with_a_key_of(UNTRACKED_BONE),
+        );
+
+        assert!(library.is_unedited_bake_clip(baked_clip_id));
     }
 }

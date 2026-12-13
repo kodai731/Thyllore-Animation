@@ -1,7 +1,8 @@
 use crate::ecs::resource::TimelineState;
-use crate::ecs::systems::humanoid_bake_systems::request_bake_scan;
+use crate::ecs::systems::request_bake_scan;
 use crate::ecs::systems::timeline::clip_instance::{
-    add_clip_instance, modify_clip_instance, remove_clip_instance, select_clip_instance,
+    add_clip_instance, duplicate_clip_instance, modify_clip_instance, move_clip_instance,
+    remove_clip_instance, select_clip_instance,
 };
 use crate::ecs::world::World;
 
@@ -40,9 +41,8 @@ fn apply_clip_instance_event(event: &ClipInstanceEvent, world: &mut World) {
             entity,
             instance_id,
             new_start_time,
-        } => modify_clip_instance(world, *entity, *instance_id, |inst| {
-            inst.start_time = *new_start_time;
-        }),
+            new_track,
+        } => move_clip_instance(world, *entity, *instance_id, *new_start_time, *new_track),
 
         ClipInstanceEvent::TrimStart {
             entity,
@@ -88,6 +88,19 @@ fn apply_clip_instance_event(event: &ClipInstanceEvent, world: &mut World) {
             inst.blend_mode = *blend_mode;
         }),
 
+        ClipInstanceEvent::SetExtrapolation {
+            entity,
+            instance_id,
+            extrapolation,
+        } => modify_clip_instance(world, *entity, *instance_id, |inst| {
+            inst.extrapolation = *extrapolation;
+        }),
+
+        ClipInstanceEvent::Duplicate {
+            entity,
+            instance_id,
+        } => duplicate_clip_instance(world, *entity, *instance_id),
+
         ClipInstanceEvent::GroupCreate { .. }
         | ClipInstanceEvent::GroupDelete { .. }
         | ClipInstanceEvent::GroupAddInstance { .. }
@@ -100,19 +113,19 @@ fn apply_clip_instance_event(event: &ClipInstanceEvent, world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animation::editable::{
-        ClipInstance, EditableAnimationClip, SourceClip, SourceClipId,
-    };
     use crate::ecs::component::ClipSchedule;
-    use crate::ecs::resource::{ClipLibrary, HumanoidRigState};
+    use crate::ecs::resource::ClipLibrary;
     use crate::ecs::systems::avatar_setup_systems::find_first_skeleton;
-    use crate::ecs::systems::humanoid_bake_systems::unresolved_clip_roles;
     use crate::ecs::systems::humanoid_rig_systems::{
-        build_humanoid_rig, copy_test_humanoid_fixture, test_humanoid_world,
+        build_humanoid_rig, copy_test_humanoid_fixture, set_test_model_rig, test_humanoid_world,
     };
+    use crate::ecs::systems::unresolved_clip_roles;
     use crate::ecs::world::Entity;
-    use thyllore_anim_core::editable::systems::curve_ops::curve_add_keyframe;
-    use thyllore_avatar_core::humanoid::components::role::HumanoidRole;
+    use thyllore_anim_core::editable::curve_add_keyframe;
+    use thyllore_anim_core::editable::{
+        BlendMode, ClipInstance, EditableAnimationClip, Extrapolation, SourceClip, SourceClipId,
+    };
+    use thyllore_avatar_core::humanoid::HumanoidRole;
 
     fn spawn_zero_length_clip_instance(world: &mut World) -> Entity {
         let entity = world.spawn();
@@ -127,6 +140,134 @@ mod tests {
         let schedule = world.get_component::<ClipSchedule>(entity).unwrap();
         let inst = &schedule.instances[0];
         (inst.clip_in, inst.clip_out)
+    }
+
+    fn spawn_instances_spanning(world: &mut World, spans: &[(f32, f32)]) -> Entity {
+        let entity = world.spawn();
+        let mut schedule = ClipSchedule::new();
+        for (start_time, end_time) in spans {
+            crate::ecs::systems::clip_schedule_place_instance(
+                &mut schedule,
+                1,
+                *start_time,
+                end_time - start_time,
+            );
+        }
+        world.insert_component(entity, schedule);
+        entity
+    }
+
+    fn find_instance(world: &World, entity: Entity, instance_id: u64) -> ClipInstance {
+        world
+            .get_component::<ClipSchedule>(entity)
+            .unwrap()
+            .instances
+            .iter()
+            .find(|instance| instance.instance_id == instance_id)
+            .cloned()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_blend_mode_change_keeps_the_chosen_extrapolation() {
+        let mut world = World::new();
+        let entity = spawn_instances_spanning(&mut world, &[(0.0, 1.0)]);
+
+        apply_clip_instance_events(
+            &[
+                ClipInstanceEvent::SetExtrapolation {
+                    entity,
+                    instance_id: 1,
+                    extrapolation: Extrapolation::Nothing,
+                },
+                ClipInstanceEvent::SetBlendMode {
+                    entity,
+                    instance_id: 1,
+                    blend_mode: BlendMode::Additive,
+                },
+            ],
+            &mut world,
+        );
+
+        let instance = find_instance(&world, entity, 1);
+        assert_eq!(instance.blend_mode, BlendMode::Additive);
+        assert_eq!(instance.extrapolation, Extrapolation::Nothing);
+    }
+
+    #[test]
+    fn a_move_changes_the_track_up_to_the_first_empty_one() {
+        let mut world = World::new();
+        let entity = spawn_instances_spanning(&mut world, &[(0.0, 1.0), (1.0, 2.0)]);
+
+        apply_clip_instance_events(
+            &[ClipInstanceEvent::Move {
+                entity,
+                instance_id: 2,
+                new_start_time: 0.5,
+                new_track: 5,
+            }],
+            &mut world,
+        );
+
+        let moved = find_instance(&world, entity, 2);
+        assert_eq!(moved.start_time, 0.5);
+        assert_eq!(moved.track, 1);
+    }
+
+    #[test]
+    fn a_move_onto_another_instance_of_the_track_lands_on_the_track_above() {
+        let mut world = World::new();
+        let entity = spawn_instances_spanning(&mut world, &[(0.0, 2.0), (3.0, 5.0)]);
+
+        apply_clip_instance_events(
+            &[ClipInstanceEvent::Move {
+                entity,
+                instance_id: 2,
+                new_start_time: 1.0,
+                new_track: 0,
+            }],
+            &mut world,
+        );
+
+        assert_eq!(find_instance(&world, entity, 1).track, 0);
+        assert_eq!(find_instance(&world, entity, 2).track, 1);
+    }
+
+    #[test]
+    fn a_trim_into_the_next_instance_of_the_track_lifts_the_trimmed_one() {
+        let mut world = World::new();
+        let entity = spawn_instances_spanning(&mut world, &[(0.0, 2.0), (3.0, 5.0)]);
+
+        apply_clip_instance_events(
+            &[ClipInstanceEvent::TrimEnd {
+                entity,
+                instance_id: 1,
+                new_clip_out: 4.0,
+            }],
+            &mut world,
+        );
+
+        assert_eq!(find_instance(&world, entity, 1).track, 1);
+        assert_eq!(find_instance(&world, entity, 2).track, 0);
+    }
+
+    #[test]
+    fn an_instance_made_additive_leaves_the_track_it_shares_with_an_override() {
+        let mut world = World::new();
+        let entity = spawn_instances_spanning(&mut world, &[(0.0, 2.0), (5.0, 6.0)]);
+        assert_eq!(find_instance(&world, entity, 2).track, 0);
+
+        apply_clip_instance_events(
+            &[ClipInstanceEvent::SetBlendMode {
+                entity,
+                instance_id: 2,
+                blend_mode: BlendMode::Additive,
+            }],
+            &mut world,
+        );
+
+        assert_eq!(find_instance(&world, entity, 1).track, 0);
+        assert_eq!(find_instance(&world, entity, 2).track, 1);
     }
 
     #[test]
@@ -215,7 +356,7 @@ mod tests {
 
         rig.mapping.by_role.remove(&HumanoidRole::Hips);
         assert!(!unresolved_clip_roles(&clip, Some(&rig.mapping)).is_empty());
-        world.resource_mut::<HumanoidRigState>().rig = Some(rig);
+        set_test_model_rig(&mut world, Some(rig));
 
         let mut library = ClipLibrary::default();
         library

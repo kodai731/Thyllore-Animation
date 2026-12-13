@@ -9,7 +9,7 @@ use crate::ecs::world::World;
 use crate::hooks::bootstrap::BootstrapOverrides;
 
 #[derive(Args, Debug)]
-pub struct HelmOverrides {
+pub(crate) struct HelmOverrides {
     #[arg(long = "batch-utterance")]
     pub utterance_input: Option<PathBuf>,
     #[arg(long = "batch-utterance-out")]

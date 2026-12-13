@@ -1,15 +1,14 @@
-use cgmath::{Matrix4, Vector3};
+use glam::{Mat4, Vec3};
 
-use crate::animation::editable::SourceClipId;
-use crate::animation::{Skeleton, SkeletonId, SkinData};
 use crate::asset::AssetStorage;
-use crate::ecs::component::ClipSchedule;
 use crate::ecs::resource::{
-    ClipLibrary, GhostFrameInfo, GhostMeshData, OnionSkinningConfig, OnionSkinningResult,
+    GhostFrameInfo, GhostMeshData, OnionSkinningConfig, OnionSkinningResult,
 };
-use crate::ecs::world::{Animator, World};
-use crate::ecs::{compute_pose_global_transforms, create_pose_from_rest, sample_clip_to_pose};
-use crate::vulkanr::data::Vertex;
+use crate::ecs::systems::evaluate_clip_pose_at;
+use crate::ecs::world::{Animator, Entity, MeshRef, World};
+use thyllore_anim_core::compute_pose_global_transforms;
+use thyllore_anim_core::{Skeleton, SkeletonId, SkinData};
+use thyllore_vulkan_core::data::Vertex;
 
 pub struct OnionSkinMeshContext<'a> {
     pub base_vertices: &'a [Vertex],
@@ -60,153 +59,103 @@ pub fn compute_onion_skin_ghosts(
     current_time: f32,
     world: &World,
     assets: &AssetStorage,
-    clip_library: &ClipLibrary,
     mesh_ctx: &OnionSkinMeshContext,
 ) -> OnionSkinningResult {
-    if !config.enabled {
+    let Some(posed_skeleton) = find_posed_skeleton(world, assets, mesh_ctx.mesh_index) else {
         return OnionSkinningResult {
             ghost_meshes: Vec::new(),
         };
-    }
-
-    let ghost_infos = compute_ghost_time_offsets(config);
-    if ghost_infos.is_empty() {
-        return OnionSkinningResult {
-            ghost_meshes: Vec::new(),
-        };
-    }
-
-    let animation_context = match collect_animation_context(
-        world,
-        assets,
-        mesh_ctx.mesh_index,
-        mesh_ctx.skin_data.clone(),
-    ) {
-        Some(ctx) => ctx,
-        None => {
-            return OnionSkinningResult {
-                ghost_meshes: Vec::new(),
-            };
-        }
     };
 
-    let ghost_meshes = ghost_infos
+    let ghost_meshes = compute_ghost_time_offsets(config)
         .iter()
         .filter_map(|info| {
-            compute_single_ghost(
-                info,
-                current_time,
-                &animation_context,
-                assets,
-                clip_library,
-                mesh_ctx.base_vertices,
-                mesh_ctx.mesh_index,
-            )
+            compute_single_ghost(info, current_time, &posed_skeleton, world, assets, mesh_ctx)
         })
         .collect();
 
     OnionSkinningResult { ghost_meshes }
 }
 
-struct AnimationContext {
+struct PosedSkeleton {
+    model: Entity,
     skeleton_id: SkeletonId,
-    source_id: SourceClipId,
-    looping: bool,
-    skin_data: SkinData,
 }
 
-fn collect_animation_context(
+fn find_posed_skeleton(
     world: &World,
     assets: &AssetStorage,
     mesh_index: usize,
-    skin_data: SkinData,
-) -> Option<AnimationContext> {
-    for (parent_entity, animator) in world.iter_components::<Animator>() {
-        let Some(schedule) = world.get_component::<ClipSchedule>(parent_entity) else {
-            continue;
-        };
+) -> Option<PosedSkeleton> {
+    world
+        .component_entities::<Animator>()
+        .into_iter()
+        .find_map(|model| {
+            let skeleton_id = find_child_mesh_skeleton(world, assets, model, mesh_index)?;
 
-        for mesh_entity in world.find_child_mesh_entities(parent_entity) {
-            let Some(mesh_ref) = world.get_component::<crate::ecs::world::MeshRef>(mesh_entity)
-            else {
-                continue;
-            };
-            let Some(mesh_asset) = assets.get_mesh(mesh_ref.mesh_asset_id) else {
-                continue;
-            };
+            Some(PosedSkeleton { model, skeleton_id })
+        })
+}
 
-            if mesh_asset.graphics_mesh_index != mesh_index {
-                continue;
-            }
-
-            let Some(skeleton_id) = mesh_asset.skeleton_id else {
-                continue;
-            };
-            let Some(source_id) = schedule.instances.first().map(|inst| inst.source_id) else {
-                continue;
-            };
-            if assets.get_skeleton_by_skeleton_id(skeleton_id).is_none() {
-                continue;
-            }
-
-            return Some(AnimationContext {
-                skeleton_id,
-                source_id,
-                looping: animator.looping,
-                skin_data,
-            });
-        }
-    }
-
-    None
+fn find_child_mesh_skeleton(
+    world: &World,
+    assets: &AssetStorage,
+    model: Entity,
+    mesh_index: usize,
+) -> Option<SkeletonId> {
+    world
+        .find_child_mesh_entities(model)
+        .into_iter()
+        .filter_map(|mesh_entity| world.get_component::<MeshRef>(mesh_entity))
+        .filter_map(|mesh_ref| assets.get_mesh(mesh_ref.mesh_asset_id))
+        .find(|mesh_asset| mesh_asset.graphics_mesh_index == mesh_index)
+        .and_then(|mesh_asset| mesh_asset.skeleton_id)
 }
 
 fn compute_single_ghost(
     info: &GhostFrameInfo,
     current_time: f32,
-    ctx: &AnimationContext,
+    posed_skeleton: &PosedSkeleton,
+    world: &World,
     assets: &AssetStorage,
-    clip_library: &ClipLibrary,
-    base_vertices: &[Vertex],
-    mesh_index: usize,
+    mesh_ctx: &OnionSkinMeshContext,
 ) -> Option<GhostMeshData> {
     let ghost_time = (current_time + info.time_offset).max(0.0);
-    let skeleton = assets.get_skeleton_by_skeleton_id(ctx.skeleton_id)?;
-    let asset_id = clip_library.get_asset_id_for_source(ctx.source_id)?;
-    let clip_asset = assets.animation_clips.get(&asset_id)?;
-
-    let mut pose = create_pose_from_rest(skeleton);
-    sample_clip_to_pose(
-        &clip_asset.clip,
+    let skeleton = assets.get_skeleton_by_skeleton_id(posed_skeleton.skeleton_id)?;
+    let pose = evaluate_clip_pose_at(
+        world,
+        assets,
+        posed_skeleton.model,
+        posed_skeleton.skeleton_id,
         ghost_time,
-        skeleton,
-        &mut pose,
-        ctx.looping,
-    );
+    )?;
 
     let globals = compute_pose_global_transforms(skeleton, &pose);
-
-    let skinning_result =
-        apply_skinning_to_vertices(&ctx.skin_data, &globals, skeleton, base_vertices);
+    let vertices = apply_skinning_to_vertices(
+        mesh_ctx.skin_data,
+        &globals,
+        skeleton,
+        mesh_ctx.base_vertices,
+    );
 
     Some(GhostMeshData {
-        vertices: skinning_result,
+        vertices,
         tint_color: info.tint_color,
         opacity: info.opacity,
-        mesh_index,
+        mesh_index: mesh_ctx.mesh_index,
     })
 }
 
 fn apply_skinning_to_vertices(
     skin_data: &SkinData,
-    global_transforms: &[Matrix4<f32>],
+    global_transforms: &[Mat4],
     skeleton: &Skeleton,
     base_vertices: &[Vertex],
 ) -> Vec<Vertex> {
     let vertex_count = skin_data.base_positions.len();
 
-    let mut skinned_positions = vec![Vector3::new(0.0, 0.0, 0.0); vertex_count];
-    let mut skinned_normals = vec![Vector3::new(0.0, 1.0, 0.0); vertex_count];
+    let mut skinned_positions = vec![Vec3::new(0.0, 0.0, 0.0); vertex_count];
+    let mut skinned_normals = vec![Vec3::new(0.0, 1.0, 0.0); vertex_count];
 
     let _ = thyllore_model_core::apply_skinning(
         skin_data,
@@ -327,15 +276,13 @@ mod tests {
 
     #[test]
     fn test_compute_ghosts_returns_empty_when_disabled() {
-        use crate::animation::SkinData;
         use crate::asset::AssetStorage;
-        use crate::ecs::resource::ClipLibrary;
-        use crate::ecs::World;
+        use crate::ecs::world::World;
+        use thyllore_anim_core::SkinData;
 
         let config = OnionSkinningConfig::default();
         let world = World::new();
         let assets = AssetStorage::default();
-        let clip_library = ClipLibrary::default();
         let skin_data = SkinData::default();
 
         let mesh_ctx = OnionSkinMeshContext {
@@ -343,23 +290,20 @@ mod tests {
             mesh_index: 0,
             skin_data: &skin_data,
         };
-        let result =
-            compute_onion_skin_ghosts(&config, 0.0, &world, &assets, &clip_library, &mesh_ctx);
+        let result = compute_onion_skin_ghosts(&config, 0.0, &world, &assets, &mesh_ctx);
         assert!(result.ghost_meshes.is_empty());
     }
 
     #[test]
     fn test_compute_ghosts_returns_empty_with_no_entities() {
-        use crate::animation::SkinData;
         use crate::asset::AssetStorage;
-        use crate::ecs::resource::ClipLibrary;
-        use crate::ecs::World;
+        use crate::ecs::world::World;
+        use thyllore_anim_core::SkinData;
 
         let mut config = OnionSkinningConfig::default();
         config.enabled = true;
         let world = World::new();
         let assets = AssetStorage::default();
-        let clip_library = ClipLibrary::default();
         let skin_data = SkinData::default();
 
         let mesh_ctx = OnionSkinMeshContext {
@@ -367,8 +311,7 @@ mod tests {
             mesh_index: 0,
             skin_data: &skin_data,
         };
-        let result =
-            compute_onion_skin_ghosts(&config, 1.0, &world, &assets, &clip_library, &mesh_ctx);
+        let result = compute_onion_skin_ghosts(&config, 1.0, &world, &assets, &mesh_ctx);
         assert!(result.ghost_meshes.is_empty());
     }
 

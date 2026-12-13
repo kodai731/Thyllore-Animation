@@ -1,5 +1,7 @@
-use cgmath::Matrix4;
-use thyllore_importer_core::{load_gltf_file, CameraProjection};
+#![cfg(test)]
+
+use thyllore_file_format_core::fbx::CameraProjection;
+use thyllore_importer_core::gltf::load_gltf_file;
 
 #[test]
 fn test_camera_only_gltf() {
@@ -43,10 +45,10 @@ fn test_camera_only_gltf() {
         }
     }
 
-    let transform: Matrix4<f32> = camera.world_transform;
-    let tx = transform[3][0];
-    let ty = transform[3][1];
-    let tz = transform[3][2];
+    let translation = camera.world_transform.w_axis;
+    let tx = translation.x;
+    let ty = translation.y;
+    let tz = translation.z;
 
     assert!(
         (tx - 7.36).abs() < 1e-3,

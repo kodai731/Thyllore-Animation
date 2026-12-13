@@ -3,11 +3,11 @@
 # Called from scripts/run_engine.sh before cargo run; never stops the engine.
 
 helm_preflight() {
-    # Bundle name SSoT: src/ecs/resource/helm_state.rs EXPORTS_BUNDLE_DIR
+    # Bundle name SSoT: src/ecs/resource/ml/helm_state.rs EXPORTS_BUNDLE_DIR
     local exports_bundle_dir
-    exports_bundle_dir=$(sed -n 's/^pub const EXPORTS_BUNDLE_DIR: &str = "\(.*\)";/\1/p' "$REPO_ROOT/src/ecs/resource/helm_state.rs")
+    exports_bundle_dir=$(sed -n 's/^pub const EXPORTS_BUNDLE_DIR: &str = "\(.*\)";/\1/p' "$REPO_ROOT/src/ecs/resource/ml/helm_state.rs")
     local router_model_name
-    router_model_name=$(sed -n 's/^pub const ROUTER_MODEL_NAME: &str = "\(.*\)";/\1/p' "$REPO_ROOT/src/ecs/resource/helm_state.rs")
+    router_model_name=$(sed -n 's/^pub const ROUTER_MODEL_NAME: &str = "\(.*\)";/\1/p' "$REPO_ROOT/src/ecs/resource/ml/helm_state.rs")
 
     # Resolve model_dir
     local model_dir

@@ -4,8 +4,8 @@
 //! makes routing by similarity viable at all — a small model picks a
 //! zero-argument target far more reliably than it fills one in.
 
-use thyllore_avatar_core::motion::seed::components::motion_spec::MotionSide;
-use thyllore_avatar_core::motion::seed::components::pose_table::PoseTable;
+use thyllore_avatar_core::motion::seed::MotionSide;
+use thyllore_avatar_core::motion::seed::PoseTable;
 
 use super::tool_call::{
     ComposeRequest, FocusTarget, MotionCategory, ObjectName, SeekPosition, ShotPreset, SpeedPreset,

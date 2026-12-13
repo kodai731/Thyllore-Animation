@@ -16,9 +16,9 @@ use std::path::PathBuf;
 
 use thyllore_animation::ecs::events::UiCommandQueue;
 use thyllore_animation::ecs::resource::{load_runtime, HelmRuntime, HierarchyState, TimelineState};
-use thyllore_animation::ecs::systems::helm::command::HelmCommand;
 use thyllore_animation::ecs::systems::helm::dispatcher::dispatch_tool_call;
 use thyllore_animation::ecs::systems::helm::name_resolver::list_entity_names;
+use thyllore_animation::ecs::systems::helm::HelmCommand;
 use thyllore_animation::ecs::world::{Entity, Name, World};
 use thyllore_animation::helm::components::route::{HelmMode, Route, RouteKind};
 use thyllore_animation::helm::systems::normalize::normalize_utterance;
@@ -487,7 +487,7 @@ fn e2e_gesture_sentences_reach_their_motion() {
     use thyllore_animation::ecs::systems::helm::routing::{route_with_runtime, RoutingThresholds};
     use thyllore_animation::helm::components::tool_call::ToolCall;
     use thyllore_animation::helm::systems::binder::{bind_route, BindOutcome};
-    use thyllore_avatar_core::motion::seed::components::motion_spec::MotionSide;
+    use thyllore_avatar_core::motion::seed::MotionSide;
 
     let Some(model_dir) = resolve_model_dir() else {
         eprintln!("Skipping: set {MODEL_DIR_ENV_VAR} to a router model directory");

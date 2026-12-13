@@ -11,7 +11,7 @@
 //! be lowercase. Longer terms come first within a preset because the first hit wins
 //! and `半分の速さ` must not be reached through `速`.
 
-use thyllore_avatar_core::motion::seed::components::motion_spec::MotionSide;
+use thyllore_avatar_core::motion::seed::MotionSide;
 
 use crate::helm::components::tool_call::SpeedPreset;
 

@@ -1,15 +1,16 @@
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
-use crate::ecs::resource::gizmo::BoneGizmoData;
+use crate::ecs::resource::BoneGizmoData;
 use crate::ecs::resource::CoordinateSpace;
 use crate::ecs::resource::TransformGizmoMode;
 use crate::ecs::resource::{
     AutoExposure, DepthOfField, GridMeshData, HierarchyState, MessageLog, OnionSkinningConfig,
     PhysicalCameraParameters, SceneBrightness, TransformGizmoState, WeightHeatmapState,
 };
+use crate::ecs::systems::model_load_systems::find_active_model_with;
 use crate::ecs::world::{Animator, World};
 use crate::hooks::effect_spawn::EffectSpawnHooks;
-use crate::vulkanr::resource::graphics_resource::GraphicsResources;
+use thyllore_vulkan_core::resource::GraphicsResources;
 
 #[derive(Clone, Debug)]
 pub enum OverlayEvent {
@@ -118,8 +119,7 @@ fn auto_select_animator_entity(world: &mut World) {
         return;
     }
 
-    let first_animator = world.iter_components::<Animator>().next().map(|(e, _)| e);
-    if let Some(entity) = first_animator {
+    if let Some(entity) = find_active_model_with::<Animator>(world) {
         let mut hierarchy = world.resource_mut::<HierarchyState>();
         crate::ecs::systems::hierarchy_select(&mut hierarchy, entity);
     }

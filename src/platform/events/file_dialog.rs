@@ -1,11 +1,13 @@
 use std::path::PathBuf;
 
-use crate::app::App;
-use crate::ecs::events::{ClipExportFormat, DialogRequest, EventQueue};
-use crate::ecs::resource::{
-    AssetEditCommand, ClipLibrary, CommandQueue, MaterialTextureState, ModelState, OutputCommand,
-    SpringBoneState,
+use crate::ecs::systems::model_load_systems::{
+    find_active_model_component, find_active_model_file,
 };
+
+use crate::app::App;
+use crate::ecs::component::SpringBake;
+use crate::ecs::events::{ClipExportFormat, DialogRequest, EventQueue};
+use crate::ecs::resource::{AssetEditCommand, ClipLibrary, CommandQueue, OutputCommand};
 
 pub(super) fn queue_file_dialog_commands(app: &App) {
     let requests: Vec<DialogRequest> = app
@@ -24,6 +26,7 @@ pub(super) fn queue_file_dialog_commands(app: &App) {
                 queue_command(app, open_clip_export_dialog(app, source_id, format))
             }
             DialogRequest::ExportModelGltf => queue_command(app, open_model_export_dialog(app)),
+            DialogRequest::ExportModelFbx => queue_command(app, open_model_fbx_export_dialog(app)),
             DialogRequest::SaveSpringBoneBake => {
                 queue_command(app, open_spring_bone_save_dialog(app))
             }
@@ -102,29 +105,31 @@ fn open_clip_export_dialog(
     })
 }
 
-fn open_model_export_dialog(app: &App) -> Option<OutputCommand> {
-    let model_path = app
-        .data
-        .ecs_world
-        .resource::<ModelState>()
-        .model_path
-        .clone();
-    let model_stem = std::path::Path::new(&model_path)
+fn loaded_model_stem(app: &App) -> String {
+    let model_path = crate::ecs::systems::find_model_path(&app.data.ecs_world).unwrap_or_default();
+    std::path::Path::new(&model_path)
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or("model");
+        .unwrap_or("model")
+        .to_string()
+}
 
+fn open_model_export_dialog(app: &App) -> Option<OutputCommand> {
+    let model_stem = loaded_model_stem(app);
     let path = save_file_dialog("glTF Binary", "glb", &format!("{}.glb", model_stem))?;
 
     Some(OutputCommand::ExportModelGltf { path })
 }
 
+fn open_model_fbx_export_dialog(app: &App) -> Option<OutputCommand> {
+    let model_stem = loaded_model_stem(app);
+    let path = save_file_dialog("FBX Binary", "fbx", &format!("{}.fbx", model_stem))?;
+
+    Some(OutputCommand::ExportModelFbx { path })
+}
+
 fn open_spring_bone_save_dialog(app: &App) -> Option<OutputCommand> {
-    let baked_id = app
-        .data
-        .ecs_world
-        .resource::<SpringBoneState>()
-        .baked_clip_source_id?;
+    let baked_id = find_active_model_component::<SpringBake>(&app.data.ecs_world)?.baked_clip_id;
 
     let path = rfd::FileDialog::new()
         .add_filter("Animation RON", &["anim.ron", "ron"])
@@ -135,13 +140,8 @@ fn open_spring_bone_save_dialog(app: &App) -> Option<OutputCommand> {
 }
 
 fn open_material_texture_dialog(app: &App, material: &str) -> Option<AssetEditCommand> {
-    let model_path = app
-        .data
-        .ecs_world
-        .resource::<MaterialTextureState>()
-        .source_model_path
-        .clone();
-    let model_dir = std::path::Path::new(&model_path).parent()?;
+    let model_path = find_active_model_file(&app.data.ecs_world)?;
+    let model_dir = model_path.parent()?;
 
     let path = rfd::FileDialog::new()
         .add_filter("PNG image", &["png"])

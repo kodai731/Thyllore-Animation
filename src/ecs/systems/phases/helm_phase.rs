@@ -479,11 +479,12 @@ fn handle_dispatch_outcome(
 
             // (b) Collect clip names from ClipLibrary
             let clip_library = world.resource::<ClipLibrary>();
-            let clip_names: Vec<(crate::animation::editable::SourceClipId, String)> = clip_library
-                .source_clips
-                .values()
-                .map(|c| (c.id, c.name().to_string()))
-                .collect();
+            let clip_names: Vec<(thyllore_anim_core::editable::SourceClipId, String)> =
+                clip_library
+                    .source_clips
+                    .values()
+                    .map(|c| (c.id, c.name().to_string()))
+                    .collect();
             drop(clip_library);
 
             // (c) Find seed candidates
@@ -584,7 +585,7 @@ mod tests {
     use crate::ecs::events::{apply_queued_ui_commands, UiCommandQueue};
     use crate::ecs::world::{Name, World};
     use crate::helm::systems::resolution::ConfirmReason;
-    use crate::vulkanr::resource::graphics_resource::GraphicsResources;
+    use thyllore_vulkan_core::resource::GraphicsResources;
 
     fn make_world() -> World {
         let mut world = World::new();
@@ -903,12 +904,12 @@ mod tests {
         // Insert a source clip named "Walk_Loop" into ClipLibrary
         {
             let mut library = world.resource_mut::<ClipLibrary>();
-            let source_id: crate::animation::editable::SourceClipId = 1;
-            let clip = crate::animation::editable::EditableAnimationClip::new(
+            let source_id: thyllore_anim_core::editable::SourceClipId = 1;
+            let clip = thyllore_anim_core::editable::EditableAnimationClip::new(
                 source_id,
                 "Walk_Loop".to_string(),
             );
-            let source = crate::animation::editable::SourceClip::new(source_id, clip);
+            let source = thyllore_anim_core::editable::SourceClip::new(source_id, clip);
             library.source_clips.insert(source_id, source);
         }
 
@@ -982,12 +983,12 @@ mod tests {
         // Insert a source clip named "Walk_Loop" into ClipLibrary
         {
             let mut library = world.resource_mut::<ClipLibrary>();
-            let source_id: crate::animation::editable::SourceClipId = 1;
-            let clip = crate::animation::editable::EditableAnimationClip::new(
+            let source_id: thyllore_anim_core::editable::SourceClipId = 1;
+            let clip = thyllore_anim_core::editable::EditableAnimationClip::new(
                 source_id,
                 "Walk_Loop".to_string(),
             );
-            let source = crate::animation::editable::SourceClip::new(source_id, clip);
+            let source = thyllore_anim_core::editable::SourceClip::new(source_id, clip);
             library.source_clips.insert(source_id, source);
         }
 

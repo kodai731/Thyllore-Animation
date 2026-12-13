@@ -1,35 +1,28 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use cgmath::Matrix4;
-
-use crate::animation::{BoneId, BoneLocalPose, Skeleton, SkeletonId, SkeletonPose};
 use crate::asset::AssetStorage;
 use crate::ecs::component::ConstraintSet;
-use crate::ecs::resource::{AnimationType, ClipLibrary, PoseApplyCache};
+use crate::ecs::resource::{AnimationType, ClipLibrary};
+use crate::ecs::systems::{apply_pending_bone_edits, pending_bone_edits};
 use crate::ecs::world::{Entity, World};
-use crate::ecs::{apply_pose_overrides, compute_pose_global_transforms};
-use crate::vulkanr::resource::graphics_resource::{GraphicsResources, NodeData};
+use thyllore_anim_core::{Skeleton, SkeletonId, SkeletonPose};
+use thyllore_vulkan_core::resource::GraphicsResources;
 
-use super::apply::{
-    apply_node_animation_to_single_mesh, apply_skinning_to_single_mesh,
-    build_node_based_bone_transforms, compute_node_global_transforms,
-};
 use super::collect::collect_animated_entities;
 use super::evaluate::evaluate_entity_blend;
-use super::post_process::{compute_spring_bone_result, find_shared_constraints};
-use super::{AnimatedEntityInfo, AnimationEvalResult};
+use super::post_process::compute_spring_bone_poses;
+use super::{
+    AnimatedEntityInfo, AnimationEvalResult, EvaluatedSkeletonPose, PosedNodeMesh, PosedSkinnedMesh,
+};
 use crate::ecs::systems::constraint_solve_systems::apply_constraints;
 
 pub fn run_animation_pipeline(
     world: &World,
-    graphics: &mut GraphicsResources,
-    nodes: &mut [NodeData],
+    graphics: &GraphicsResources,
     clip_library: &ClipLibrary,
     assets: &AssetStorage,
     dt: f32,
-    pose_overrides: &HashMap<BoneId, BoneLocalPose>,
-    pose_apply_cache: &mut PoseApplyCache,
     sub: &mut HashMap<String, f32>,
 ) -> AnimationEvalResult {
     let t = Instant::now();
@@ -39,58 +32,23 @@ pub fn run_animation_pipeline(
         t.elapsed().as_secs_f32() * 1000.0,
     );
     if entity_infos.is_empty() {
-        return AnimationEvalResult {
-            updated_meshes: Vec::new(),
-            bone_transforms: None,
-        };
+        return AnimationEvalResult::default();
     }
 
-    let (updated_meshes, bone_transforms) = apply_blended_animations(
-        &entity_infos,
-        world,
-        graphics,
-        nodes,
-        assets,
-        dt,
-        pose_overrides,
-        pose_apply_cache,
-        sub,
-    );
-
-    AnimationEvalResult {
-        updated_meshes,
-        bone_transforms,
-    }
+    evaluate_blended_animations(&entity_infos, world, assets, dt, sub)
 }
 
-fn apply_blended_animations(
+fn evaluate_blended_animations(
     entities: &[AnimatedEntityInfo],
     world: &World,
-    graphics: &mut GraphicsResources,
-    nodes: &mut [NodeData],
     assets: &AssetStorage,
     dt: f32,
-    pose_overrides: &HashMap<BoneId, BoneLocalPose>,
-    pose_apply_cache: &mut PoseApplyCache,
     sub: &mut HashMap<String, f32>,
-) -> (
-    Vec<usize>,
-    Option<(SkeletonId, Vec<Matrix4<f32>>, AnimationType)>,
-) {
-    let mut updated = Vec::new();
-    let mut first_bone_transforms: Option<(SkeletonId, Vec<Matrix4<f32>>, AnimationType)> = None;
-
-    let shared_constraints = find_shared_constraints(entities, world);
+) -> AnimationEvalResult {
+    let mut result = AnimationEvalResult::default();
 
     let t = Instant::now();
-    let spring_result = compute_spring_bone_result(
-        entities,
-        world,
-        assets,
-        &shared_constraints,
-        pose_overrides,
-        dt,
-    );
+    let spring_poses = compute_spring_bone_poses(entities, world, assets, dt);
     sub.insert(
         "pipeline.spring".to_string(),
         t.elapsed().as_secs_f32() * 1000.0,
@@ -98,12 +56,10 @@ fn apply_blended_animations(
 
     let pose_inputs = SharedPoseInputs {
         assets,
-        constraints: &shared_constraints,
-        spring_result: &spring_result,
-        pose_overrides,
+        spring_poses: &spring_poses,
+        world,
     };
-    let mut evaluated_globals: HashMap<(Entity, SkeletonId), Option<Vec<Matrix4<f32>>>> =
-        HashMap::new();
+    let mut pose_was_evaluated: HashMap<(Entity, SkeletonId), bool> = HashMap::new();
 
     for info in entities {
         let Some(skeleton) = assets.get_skeleton_by_skeleton_id(info.skeleton_id) else {
@@ -111,223 +67,199 @@ fn apply_blended_animations(
         };
 
         let key = (info.entity, info.skeleton_id);
-        let globals: &Option<Vec<Matrix4<f32>>> = if evaluated_globals.contains_key(&key) {
-            evaluated_globals.get(&key).unwrap()
-        } else {
+        if !pose_was_evaluated.contains_key(&key) {
             let t = Instant::now();
-            let result = evaluate_skeleton_globals(info, skeleton, nodes, &pose_inputs);
-            sub.entry("pipeline.pose".to_string())
-                .and_modify(|v| *v += t.elapsed().as_secs_f32() * 1000.0)
-                .or_insert(t.elapsed().as_secs_f32() * 1000.0);
-            evaluated_globals.insert(key, result);
-            evaluated_globals.get(&key).unwrap()
-        };
-        let Some(globals) = globals else {
-            continue;
-        };
+            let pose = evaluate_skeleton_pose(info, skeleton, &pose_inputs);
+            add_elapsed_ms(sub, "pipeline.pose", t);
 
-        if first_bone_transforms.is_none() {
-            let gizmo_transforms = if info.animation_type == AnimationType::Node {
-                build_node_based_bone_transforms(nodes, skeleton)
-            } else {
-                globals.clone()
-            };
-            first_bone_transforms = Some((
-                info.skeleton_id,
-                gizmo_transforms,
-                info.animation_type.clone(),
-            ));
+            pose_was_evaluated.insert(key, pose.is_some());
+            result
+                .skeleton_poses
+                .extend(pose.map(|pose| EvaluatedSkeletonPose {
+                    entity: info.entity,
+                    skeleton_id: info.skeleton_id,
+                    pose,
+                }));
         }
 
-        let mesh_updated = match info.animation_type {
-            AnimationType::Node => {
-                let mesh_ref = &graphics.meshes[info.mesh_idx];
-                let node_opt = mesh_ref
-                    .node_index
-                    .and_then(|idx| nodes.iter().find(|n| n.index == idx));
-                if let Some(node) = node_opt {
-                    let current_value = (node.global_transform, info.node_animation_scale);
-                    if should_skip_node(pose_apply_cache, info.mesh_idx, current_value) {
-                        continue;
-                    }
-                    pose_apply_cache
-                        .node_cache
-                        .insert(info.mesh_idx, current_value);
-                }
-                let t = Instant::now();
-                let updated = apply_node_animation_to_single_mesh(
-                    graphics,
-                    info.mesh_idx,
-                    nodes,
-                    info.node_animation_scale,
-                );
-                sub.entry("pipeline.node_apply".to_string())
-                    .and_modify(|v| *v += t.elapsed().as_secs_f32() * 1000.0)
-                    .or_insert(t.elapsed().as_secs_f32() * 1000.0);
-                updated
+        match info.animation_type {
+            AnimationType::Node => result.posed_node_meshes.push(PosedNodeMesh {
+                entity: info.entity,
+                skeleton_id: info.skeleton_id,
+                mesh_idx: info.mesh_idx,
+                node_animation_scale: info.node_animation_scale,
+            }),
+            AnimationType::Skeletal | AnimationType::None => {
+                result.posed_skinned_meshes.push(PosedSkinnedMesh {
+                    entity: info.entity,
+                    skeleton_id: info.skeleton_id,
+                    mesh_idx: info.mesh_idx,
+                })
             }
-            _ => {
-                if should_skip_skinned(pose_apply_cache, info.mesh_idx, globals) {
-                    continue;
-                }
-                pose_apply_cache
-                    .skinned_cache
-                    .insert(info.mesh_idx, globals.clone());
-                let t = Instant::now();
-                let updated =
-                    apply_skinning_to_single_mesh(graphics, info.mesh_idx, globals, skeleton);
-                sub.entry("pipeline.skinning".to_string())
-                    .and_modify(|v| *v += t.elapsed().as_secs_f32() * 1000.0)
-                    .or_insert(t.elapsed().as_secs_f32() * 1000.0);
-                updated
-            }
-        };
-
-        if mesh_updated && !updated.contains(&info.mesh_idx) {
-            updated.push(info.mesh_idx);
         }
     }
 
-    (updated, first_bone_transforms)
+    result
+}
+
+fn add_elapsed_ms(sub: &mut HashMap<String, f32>, label: &str, started: Instant) {
+    *sub.entry(label.to_string()).or_insert(0.0) += started.elapsed().as_secs_f32() * 1000.0;
 }
 
 struct SharedPoseInputs<'a> {
     assets: &'a AssetStorage,
-    constraints: &'a Option<ConstraintSet>,
-    spring_result: &'a Option<(SkeletonId, Vec<Matrix4<f32>>, SkeletonPose)>,
-    pose_overrides: &'a HashMap<BoneId, BoneLocalPose>,
+    spring_poses: &'a HashMap<(Entity, SkeletonId), SkeletonPose>,
+    world: &'a World,
 }
 
-fn evaluate_skeleton_globals(
+fn evaluate_skeleton_pose(
     info: &AnimatedEntityInfo,
     skeleton: &Skeleton,
-    nodes: &mut [NodeData],
     inputs: &SharedPoseInputs,
-) -> Option<Vec<Matrix4<f32>>> {
-    let spring_result = inputs
-        .spring_result
-        .as_ref()
-        .filter(|(skeleton_id, _, _)| *skeleton_id == info.skeleton_id);
-    if let Some((_, spring_globals, spring_pose)) = spring_result {
-        if info.animation_type == AnimationType::Node {
-            compute_node_global_transforms(nodes, skeleton, spring_pose);
-        }
-        return Some(spring_globals.clone());
+) -> Option<SkeletonPose> {
+    match inputs.spring_poses.get(&(info.entity, info.skeleton_id)) {
+        Some(spring_pose) => Some(spring_pose.clone()),
+        None => evaluate_posed_blend(info, skeleton, inputs),
     }
+}
 
+fn evaluate_posed_blend(
+    info: &AnimatedEntityInfo,
+    skeleton: &Skeleton,
+    inputs: &SharedPoseInputs,
+) -> Option<SkeletonPose> {
     let mut pose = evaluate_entity_blend(info, inputs.assets)?;
 
-    if let Some(constraints) = inputs.constraints {
+    if let Some(constraints) = inputs.world.get_component::<ConstraintSet>(info.entity) {
         apply_constraints(constraints, skeleton, &mut pose);
     }
 
-    if !inputs.pose_overrides.is_empty() {
-        apply_pose_overrides(&mut pose, inputs.pose_overrides);
-    }
+    let pending_edits = pending_bone_edits(inputs.world, info.entity, info.skeleton_id);
+    apply_pending_bone_edits(&mut pose, &pending_edits);
 
-    if info.animation_type == AnimationType::Node {
-        compute_node_global_transforms(nodes, skeleton, &pose);
-    }
-
-    Some(compute_pose_global_transforms(skeleton, &pose))
-}
-
-#[inline]
-fn should_skip_skinned(cache: &PoseApplyCache, mesh_idx: usize, globals: &[Matrix4<f32>]) -> bool {
-    if let Some(cached) = cache.skinned_cache.get(&mesh_idx) {
-        if cached == &globals {
-            return true;
-        }
-    }
-    false
-}
-
-#[inline]
-fn should_skip_node(
-    cache: &PoseApplyCache,
-    mesh_idx: usize,
-    current_value: (Matrix4<f32>, f32),
-) -> bool {
-    if let Some(cached) = cache.node_cache.get(&mesh_idx) {
-        if cached == &current_value {
-            return true;
-        }
-    }
-    false
+    Some(pose)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::resource::PoseApplyCache;
-    use cgmath::SquareMatrix;
+    use crate::asset::SkeletonAsset;
 
-    fn identity_matrices(count: usize) -> Vec<Matrix4<f32>> {
-        (0..count).map(|_| Matrix4::identity()).collect()
+    const SKELETON: SkeletonId = 3;
+
+    fn add_one_bone_skeleton(assets: &mut AssetStorage, skeleton_id: SkeletonId) {
+        let mut skeleton = Skeleton::new("model");
+        skeleton.id = skeleton_id;
+        skeleton.add_bone("root", None);
+        assets.add_skeleton(SkeletonAsset {
+            id: 0,
+            skeleton_id,
+            skeleton,
+        });
     }
 
-    fn translated_matrices(offset: f32, count: usize) -> Vec<Matrix4<f32>> {
-        (0..count)
-            .map(|i| {
-                Matrix4::from_translation(cgmath::Vector3::new(offset * (i as f32 + 1.0), 0.0, 0.0))
-            })
-            .collect()
+    fn playing_spring_model(
+        world: &mut World,
+        assets: &mut AssetStorage,
+        skeleton_id: SkeletonId,
+    ) -> AnimatedEntityInfo {
+        use crate::asset::AnimationClipAsset;
+        use crate::ecs::component::{SpringBoneSetup, WithSpringBone};
+        use crate::ecs::systems::animation::ActiveInstanceInfo;
+        use thyllore_anim_core::editable::BlendMode;
+        use thyllore_anim_core::AnimationClip;
+
+        add_one_bone_skeleton(assets, skeleton_id);
+        let asset_id = assets.add_animation_clip(AnimationClipAsset {
+            id: 0,
+            clip: AnimationClip::new("idle"),
+        });
+
+        let model_entity = world.spawn();
+        world.insert_component(model_entity, SpringBoneSetup::default());
+        world.insert_component(model_entity, WithSpringBone);
+
+        AnimatedEntityInfo {
+            entity: model_entity,
+            active_instances: vec![ActiveInstanceInfo {
+                asset_id,
+                local_time: 0.0,
+                influence: 1.0,
+                blend_mode: BlendMode::Override,
+            }],
+            skeleton_id,
+            mesh_idx: 0,
+            animation_type: AnimationType::Skeletal,
+            node_animation_scale: 1.0,
+            looping: false,
+        }
     }
 
     #[test]
-    fn test_should_skip_skinned_same_globals() {
-        let mut cache = PoseApplyCache::default();
-        let globals: Vec<Matrix4<f32>> = identity_matrices(4);
-        cache.skinned_cache.insert(0, globals.clone());
+    fn every_model_with_spring_bones_runs_its_own_simulation() {
+        use crate::ecs::resource::SpringBoneState;
 
-        assert!(should_skip_skinned(&cache, 0, &globals));
-    }
+        let mut world = World::new();
+        world.insert_resource(SpringBoneState::default());
+        let mut assets = AssetStorage::new();
+        let first_model = playing_spring_model(&mut world, &mut assets, 3);
+        let second_model = playing_spring_model(&mut world, &mut assets, 4);
+        let model_entities = [first_model.entity, second_model.entity];
 
-    #[test]
-    fn test_should_skip_skinned_different_globals() {
-        let mut cache = PoseApplyCache::default();
-        let cached_globals: Vec<Matrix4<f32>> = identity_matrices(4);
-        let new_globals: Vec<Matrix4<f32>> = translated_matrices(1.0, 4);
-        cache.skinned_cache.insert(0, cached_globals);
-
-        assert!(!should_skip_skinned(&cache, 0, &new_globals));
-    }
-
-    #[test]
-    fn test_should_skip_skinned_uncached_mesh() {
-        let cache = PoseApplyCache::default();
-        let globals: Vec<Matrix4<f32>> = identity_matrices(4);
-
-        assert!(!should_skip_skinned(&cache, 0, &globals));
-    }
-
-    #[test]
-    fn test_should_skip_node_same_value() {
-        let mut cache = PoseApplyCache::default();
-        let value: (Matrix4<f32>, f32) = (Matrix4::identity(), 1.0);
-        cache.node_cache.insert(0, value);
-
-        assert!(should_skip_node(&cache, 0, value));
-    }
-
-    #[test]
-    fn test_should_skip_node_different_value() {
-        let mut cache = PoseApplyCache::default();
-        let cached_value: (Matrix4<f32>, f32) = (Matrix4::identity(), 1.0);
-        let new_value: (Matrix4<f32>, f32) = (
-            Matrix4::from_translation(cgmath::Vector3::new(1.0, 0.0, 0.0)),
-            1.0,
+        let result = evaluate_blended_animations(
+            &[first_model, second_model],
+            &world,
+            &assets,
+            0.016,
+            &mut HashMap::new(),
         );
-        cache.node_cache.insert(0, cached_value);
 
-        assert!(!should_skip_node(&cache, 0, new_value));
+        let simulated_entities: Vec<Entity> = model_entities
+            .into_iter()
+            .filter(|entity| {
+                world
+                    .resource::<SpringBoneState>()
+                    .simulations
+                    .contains_key(entity)
+            })
+            .collect();
+        assert_eq!(simulated_entities, model_entities);
+        assert_eq!(result.skeleton_poses.len(), 2);
     }
 
     #[test]
-    fn test_should_skip_node_uncached_mesh() {
-        let cache = PoseApplyCache::default();
-        let value: (Matrix4<f32>, f32) = (Matrix4::identity(), 1.0);
+    fn a_model_no_layer_poses_returns_to_its_rest_pose() {
+        let mut world = World::new();
+        let owner = world.spawn();
+        let mut assets = AssetStorage::new();
+        add_one_bone_skeleton(&mut assets, SKELETON);
+        let idle_mesh = AnimatedEntityInfo {
+            entity: owner,
+            active_instances: Vec::new(),
+            skeleton_id: SKELETON,
+            mesh_idx: 4,
+            animation_type: AnimationType::Skeletal,
+            node_animation_scale: 1.0,
+            looping: false,
+        };
 
-        assert!(!should_skip_node(&cache, 0, value));
+        let result =
+            evaluate_blended_animations(&[idle_mesh], &world, &assets, 0.0, &mut HashMap::new());
+
+        let rest_pose = thyllore_anim_core::create_pose_from_rest(
+            assets.get_skeleton_by_skeleton_id(SKELETON).unwrap(),
+        );
+        let posed_bone = &result.skeleton_poses[0].pose.bone_poses[0];
+        assert_eq!(result.skeleton_poses.len(), 1);
+        assert_eq!(posed_bone.translation, rest_pose.bone_poses[0].translation);
+        assert_eq!(posed_bone.rotation, rest_pose.bone_poses[0].rotation);
+        assert_eq!(
+            result.posed_skinned_meshes,
+            [PosedSkinnedMesh {
+                entity: owner,
+                skeleton_id: SKELETON,
+                mesh_idx: 4,
+            }]
+        );
     }
 }

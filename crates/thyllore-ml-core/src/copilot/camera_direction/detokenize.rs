@@ -26,7 +26,7 @@ const SCALE_OFFSET: f32 = 2.0;
 ///
 /// Normalization is performed via `two_s = 2.0 / (w*w + x*x + y*y + z*z)` so that
 /// non-unit quaternions (e.g. from inverse quantization of discrete tokens) are handled correctly.
-pub fn quaternion_to_matrix(q: [f32; 4]) -> [[f32; 3]; 3] {
+pub(super) fn quaternion_to_matrix(q: [f32; 4]) -> [[f32; 3]; 3] {
     let w = q[0];
     let x = q[1];
     let y = q[2];
@@ -63,14 +63,6 @@ pub fn quaternion_to_matrix(q: [f32; 4]) -> [[f32; 3]; 3] {
     ]
 }
 
-/// Detokenize a single pose from its 10 raw token values into a 4x4 homogeneous matrix.
-///
-/// The `raw10` array contains `[q0, q1, q2, q3, t0, t1, t2, fx_raw, fy_raw, scale_raw]`.
-/// Returns the camera-to-world 4x4 matrix (row-major, right-handed).
-pub fn detokenize_pose(raw10: [f32; 10]) -> [[f32; 4]; 4] {
-    detokenize_pose_with_scale(raw10, None)
-}
-
 /// GenDoP `eval.py` applies the scale decoded from the sequence's first pose
 /// (`scale[0]`) to every translation; `sequence_scale` carries that value and
 /// `None` falls back to the pose's own scale token.
@@ -78,6 +70,10 @@ fn scale_from_token(scale_raw: f32) -> f32 {
     (scale_raw / DISCRETE_BINS * SCALE_FACTOR - SCALE_OFFSET).exp()
 }
 
+/// Detokenize a single pose from its 10 raw token values into a 4x4 homogeneous matrix.
+///
+/// The `raw10` array contains `[q0, q1, q2, q3, t0, t1, t2, fx_raw, fy_raw, scale_raw]`.
+/// Returns the camera-to-world 4x4 matrix (row-major, right-handed).
 fn detokenize_pose_with_scale(raw10: [f32; 10], sequence_scale: Option<f32>) -> [[f32; 4]; 4] {
     // Extract coords_traj (first 7) and coords_instri (last 3)
     let coords_traj = [
@@ -113,7 +109,7 @@ fn detokenize_pose_with_scale(raw10: [f32; 10], sequence_scale: Option<f32>) -> 
 ///
 /// The token slice must have length divisible by 10 (each pose is 10 tokens).
 /// Returns an error if the length is not a multiple of 10.
-pub fn detokenize_sequence(tokens: &[f32]) -> Result<Vec<[[f32; 4]; 4]>, String> {
+pub(super) fn detokenize_sequence(tokens: &[f32]) -> Result<Vec<[[f32; 4]; 4]>, String> {
     if tokens.len() % 10 != 0 {
         return Err(format!(
             "token length {} is not a multiple of 10",
@@ -136,7 +132,7 @@ mod tests {
     use super::*;
 
     /// near-identity quaternion (w≈1, x=y=z=0) and zero translation input should produce a rotation
-    /// matrix close to identity — confirms detokenize_pose handles the identity case correctly.
+    /// matrix close to identity — confirms detokenize_pose_with_scale handles the identity case correctly.
     #[test]
     fn test_detokenize_pose_identity() {
         // Construct tokens for near-identity: w≈1, x=y=z=0, t=(0,0,0)
@@ -148,7 +144,7 @@ mod tests {
             255.0, 128.0, 128.0, 128.0, 128.0, 128.0, 128.0, 0.0, 0.0, 0.0,
         ];
 
-        let matrix = detokenize_pose(tokens);
+        let matrix = detokenize_pose_with_scale(tokens, None);
 
         // w ≈ 0.992, x=y=z=0 => R should be very close to identity
         // T = [0, 0, 0] * scale = [0, 0, 0] (translation is zero regardless of scale)

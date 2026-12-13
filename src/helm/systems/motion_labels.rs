@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use thyllore_avatar_core::motion::seed::components::pose_table::PoseTable;
+use thyllore_avatar_core::motion::seed::PoseTable;
 
 use crate::helm::components::route::Route;
 use crate::helm::systems::normalize::normalize_utterance;

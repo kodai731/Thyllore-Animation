@@ -1,6 +1,5 @@
-use thyllore_avatar_core::motion::seed::components::motion_spec::MotionSpec;
+use thyllore_avatar_core::motion::seed::MotionSpec;
 
-use crate::animation::editable::SourceClipId;
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
 use crate::ecs::systems::phases::event_dispatch::camera::CameraEvent;
@@ -13,7 +12,8 @@ use crate::ecs::systems::phases::event_dispatch::timeline::TimelineEvent;
 use crate::ecs::systems::CameraMotion;
 use crate::ecs::world::{Entity, Visibility, World};
 use crate::helm::components::tool_call::{ShotPreset, SpeedPreset};
-use crate::vulkanr::resource::graphics_resource::GraphicsResources;
+use thyllore_anim_core::editable::SourceClipId;
+use thyllore_vulkan_core::resource::GraphicsResources;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum HelmCommand {

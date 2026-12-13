@@ -13,14 +13,14 @@ use tokenizers::Tokenizer;
 /// mean pooling or normalization — shape [1, 77, 1024] flattened to Vec<f32>.
 const GENDOP_PAD_TOKEN: &str = "!";
 
-pub struct TextEncoder {
+pub(super) struct TextEncoder {
     tokenizer: Tokenizer,
     session: Session,
 }
 
 impl TextEncoder {
     /// Load the text encoder from ONNX and tokenizer JSON files.
-    pub fn from_paths(text_encoder_onnx: &Path, tokenizer_json: &Path) -> Result<Self> {
+    pub(super) fn from_paths(text_encoder_onnx: &Path, tokenizer_json: &Path) -> Result<Self> {
         let tokenizer = Tokenizer::from_file(tokenizer_json).map_err(|e| anyhow::anyhow!("{e}"))?;
         let session = Session::builder()?
             .with_intra_threads(1)?
@@ -36,7 +36,7 @@ impl TextEncoder {
     /// num_cond_tokens), runs the ONNX model, and returns the
     /// `last_hidden_state` output as a flat Vec<f32> of length 78848
     /// (1 * 77 * 1024).
-    pub fn encode(&mut self, utterance: &str) -> Result<Vec<f32>> {
+    pub(super) fn encode(&mut self, utterance: &str) -> Result<Vec<f32>> {
         let pad_id = self.pad_token_id()?;
 
         // Configure padding and truncation on the tokenizer in-place.

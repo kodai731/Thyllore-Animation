@@ -1,4 +1,4 @@
-use cgmath::Vector3;
+use glam::Vec3;
 
 use super::path::adopt_lightning_child;
 use crate::ecs::component::{LightningEffect, LightningTarget, Locator};
@@ -6,16 +6,21 @@ use crate::ecs::world::{Entity, Name, Transform, World};
 use crate::ecs::FrameContext;
 use crate::hooks::scene::spawn_scene_owner;
 
-pub fn find_entity_named(world: &World, name: &str) -> Option<Entity> {
+/// Targets and waypoints are locators, so only locators are searched.
+pub fn find_locator_named(world: &World, name: &str) -> Option<Entity> {
     world
-        .iter_components::<Name>()
-        .find(|(_, entity_name)| entity_name.0 == name)
+        .iter_components::<Locator>()
         .map(|(entity, _)| entity)
+        .find(|entity| {
+            world
+                .get_component::<Name>(*entity)
+                .is_some_and(|entity_name| entity_name.0 == name)
+        })
 }
 
 pub fn resolve_lightning_target(world: &World, lightning: Entity) -> Option<Entity> {
     let target = world.get_component::<LightningTarget>(lightning)?;
-    find_entity_named(world, &target.entity_name)
+    find_locator_named(world, &target.entity_name)
 }
 
 /// Spawns a locator child at the bolt's end point and links the bolt to it.
@@ -29,7 +34,7 @@ pub fn spawn_lightning_target(world: &mut World, lightning: Entity) -> Option<En
         .unwrap_or_else(|| "Lightning".to_string());
 
     let target_name = format!("{lightning_name} Target");
-    let target = spawn_scene_owner(world, &target_name, Locator::at(Vector3::from(end_offset)));
+    let target = spawn_scene_owner(world, &target_name, Locator::at(Vec3::from(end_offset)));
     adopt_lightning_child(world, lightning, target);
     world.insert_component(
         lightning,

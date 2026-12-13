@@ -1,34 +1,66 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::animation::editable::{EditableAnimationClip, SourceClip, SourceClipId};
-use crate::animation::AnimationSystem;
 use crate::asset::AssetId;
+use crate::ecs::world::Entity;
+use thyllore_anim_core::editable::{EditableAnimationClip, SourceClip, SourceClipId};
+
+/// One load of a model entity; the clips it brought are that model's until the entity loads again or leaves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModelLoad {
+    owner: Entity,
+    serial: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipOrigin {
+    Model(ModelLoad),
+    /// A bake produced the clip and it is still as baked.
+    Bake,
+    User,
+}
+
+#[derive(Clone, Debug)]
+pub struct RemovedClip {
+    pub source: SourceClip,
+    pub origin: ClipOrigin,
+}
+
+/// A clip and whose clip it is, as an edit found it.
+#[derive(Clone, Debug)]
+pub struct ClipRevision {
+    pub clip: EditableAnimationClip,
+    pub origin: ClipOrigin,
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct ClipLibrary {
-    pub animation: AnimationSystem,
-
     pub source_clips: HashMap<SourceClipId, SourceClip>,
     pub dirty_sources: HashSet<SourceClipId>,
     pub next_source_id: SourceClipId,
     pub source_to_asset_id: HashMap<SourceClipId, AssetId>,
-    pub model_clip_ids: HashSet<SourceClipId>,
+    model_clip_loads: HashMap<SourceClipId, ModelLoad>,
+    unedited_bake_clips: HashSet<SourceClipId>,
+    live_model_loads: HashMap<Entity, ModelLoad>,
+    last_model_load_serial: u64,
+    released_asset_ids: Vec<AssetId>,
 }
 
 impl ClipLibrary {
     pub fn new() -> Self {
         Self {
-            animation: AnimationSystem::new(),
             source_clips: HashMap::new(),
             dirty_sources: HashSet::new(),
             next_source_id: 1,
             source_to_asset_id: HashMap::new(),
-            model_clip_ids: HashSet::new(),
+            model_clip_loads: HashMap::new(),
+            unedited_bake_clips: HashSet::new(),
+            live_model_loads: HashMap::new(),
+            last_model_load_serial: 0,
+            released_asset_ids: Vec::new(),
         }
     }
 
     pub fn clear(&mut self) {
-        self.animation.clear();
         self.clear_editable();
     }
 
@@ -36,22 +68,122 @@ impl ClipLibrary {
         self.source_clips.clear();
         self.dirty_sources.clear();
         self.source_to_asset_id.clear();
+        self.unedited_bake_clips.clear();
     }
 
-    pub fn clear_model_clips(&mut self) {
-        self.animation.clear();
-        let ids: HashSet<SourceClipId> = self.model_clip_ids.clone();
-        self.source_clips.retain(|id, _| !ids.contains(id));
-        self.dirty_sources.retain(|id| !ids.contains(id));
-        self.source_to_asset_id.retain(|id, _| !ids.contains(id));
-        self.model_clip_ids.clear();
+    /// Starts the one live load of `owner`; the clips it brings are adopted with the returned load.
+    pub fn begin_model_load(&mut self, owner: Entity) -> ModelLoad {
+        self.last_model_load_serial += 1;
+        let load = ModelLoad {
+            owner,
+            serial: self.last_model_load_serial,
+        };
+
+        let unreleased_load = self.live_model_loads.insert(owner, load);
+        debug_assert!(
+            unreleased_load.is_none(),
+            "model entity {owner} loads again before its clips were released"
+        );
+        load
+    }
+
+    pub fn adopt_model_clip(&mut self, id: SourceClipId, load: ModelLoad) {
+        self.model_clip_loads.insert(id, load);
+    }
+
+    fn is_live_load(&self, load: ModelLoad) -> bool {
+        self.live_model_loads.get(&load.owner) == Some(&load)
+    }
+
+    /// Makes the clip one of `owner`'s model clips, as if the load that gave the model its meshes brought it.
+    pub fn adopt_clip_of_model(&mut self, id: SourceClipId, owner: Entity) {
+        let load = match self.live_model_loads.get(&owner) {
+            Some(live_load) => *live_load,
+            None => self.begin_model_load(owner),
+        };
+
+        self.model_clip_loads.insert(id, load);
+    }
+
+    /// Registers the clip as what a bake produced, until an edit makes it the user's clip.
+    pub fn adopt_bake_clip(&mut self, id: SourceClipId) {
+        if self.source_clips.contains_key(&id) {
+            self.unedited_bake_clips.insert(id);
+        }
+    }
+
+    pub fn is_unedited_bake_clip(&self, id: SourceClipId) -> bool {
+        self.unedited_bake_clips.contains(&id)
+    }
+
+    /// Removes the clips `owner`'s file brought and ends its load; a clip the user edited stays.
+    pub fn release_model_clips(&mut self, owner: Entity) -> Vec<SourceClipId> {
+        self.live_model_loads.remove(&owner);
+
+        let released_ids: Vec<SourceClipId> = self
+            .model_clip_loads
+            .iter()
+            .filter(|(_, load)| load.owner == owner)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &released_ids {
+            self.remove(*id);
+        }
+        released_ids
+    }
+
+    #[cfg(test)]
+    pub(crate) fn adopt_model_clips_for_test(
+        &mut self,
+        ids: impl IntoIterator<Item = SourceClipId>,
+    ) {
+        const TEST_MODEL: Entity = 0;
+        for id in ids {
+            self.adopt_clip_of_model(id, TEST_MODEL);
+        }
+    }
+
+    /// The model entity whose file brought the clip, while the clip is still what the file brought.
+    pub fn model_clip_owner(&self, id: SourceClipId) -> Option<Entity> {
+        let load = *self.model_clip_loads.get(&id)?;
+
+        self.is_live_load(load).then_some(load.owner)
+    }
+
+    /// A loaded clip the model did not bring stays selected across a model load.
+    pub fn is_user_clip_selected(&self, selected: Option<SourceClipId>) -> bool {
+        selected.is_some_and(|id| self.get(id).is_some() && !self.is_model_clip(id))
+    }
+
+    /// A model clip is still what the model file brought, so the model file is its only source.
+    pub fn is_model_clip(&self, id: SourceClipId) -> bool {
+        self.model_clip_loads.contains_key(&id)
+    }
+
+    pub fn user_clip_ids(&self) -> Vec<SourceClipId> {
+        let mut ids: Vec<SourceClipId> = self
+            .all_clip_ids()
+            .copied()
+            .filter(|id| !self.is_model_clip(*id))
+            .collect();
+        ids.sort_unstable();
+        ids
     }
 
     pub fn get(&self, id: SourceClipId) -> Option<&EditableAnimationClip> {
         self.source_clips.get(&id).map(|s| &s.editable_clip)
     }
 
+    /// Editing a model clip or a bake clip makes it the user's clip.
     pub fn get_mut(&mut self, id: SourceClipId) -> Option<&mut EditableAnimationClip> {
+        self.model_clip_loads.remove(&id);
+        self.unedited_bake_clips.remove(&id);
+        self.dirty_sources.insert(id);
+        self.source_clips.get_mut(&id).map(|s| &mut s.editable_clip)
+    }
+
+    /// Binding a clip's tracks to a changed skeleton is not an edit: the clip keeps its origin.
+    pub fn rebind_mut(&mut self, id: SourceClipId) -> Option<&mut EditableAnimationClip> {
         self.dirty_sources.insert(id);
         self.source_clips.get_mut(&id).map(|s| &mut s.editable_clip)
     }
@@ -68,9 +200,76 @@ impl ClipLibrary {
         self.source_to_asset_id.get(&source_id).copied()
     }
 
-    pub fn remove(&mut self, id: SourceClipId) -> Option<EditableAnimationClip> {
+    pub fn origin(&self, id: SourceClipId) -> ClipOrigin {
+        match self.model_clip_loads.get(&id) {
+            Some(load) => ClipOrigin::Model(*load),
+            None if self.is_unedited_bake_clip(id) => ClipOrigin::Bake,
+            None => ClipOrigin::User,
+        }
+    }
+
+    pub fn revision(&self, id: SourceClipId) -> Option<ClipRevision> {
+        let clip = self.get(id)?.clone();
+        let origin = self.origin(id);
+
+        Some(ClipRevision { clip, origin })
+    }
+
+    /// Undoing the edit that made a model clip or a bake clip the user's gives the clip its origin back.
+    pub fn restore_revision(&mut self, id: SourceClipId, revision: ClipRevision) {
+        let Some(source) = self.source_clips.get_mut(&id) else {
+            return;
+        };
+
+        source.editable_clip = revision.clip;
+        self.dirty_sources.insert(id);
+        self.set_origin(id, revision.origin);
+    }
+
+    /// A clip of a model the scene no longer holds has no model to go back to and stays the user's.
+    pub fn set_origin(&mut self, id: SourceClipId, origin: ClipOrigin) {
+        if !self.source_clips.contains_key(&id) {
+            return;
+        }
+
+        self.model_clip_loads.remove(&id);
+        self.unedited_bake_clips.remove(&id);
+
+        match origin {
+            ClipOrigin::Model(load) if self.is_live_load(load) => {
+                self.model_clip_loads.insert(id, load);
+            }
+            ClipOrigin::Bake => {
+                self.unedited_bake_clips.insert(id);
+            }
+            ClipOrigin::Model(_) | ClipOrigin::User => {}
+        }
+    }
+
+    /// The playable asset of the removed clip is released by the next playable asset sync.
+    pub fn remove(&mut self, id: SourceClipId) -> Option<RemovedClip> {
+        let origin = self.origin(id);
+
         self.dirty_sources.remove(&id);
-        self.source_clips.remove(&id).map(|s| s.editable_clip)
+        self.model_clip_loads.remove(&id);
+        self.unedited_bake_clips.remove(&id);
+        self.released_asset_ids
+            .extend(self.source_to_asset_id.remove(&id));
+
+        self.source_clips
+            .remove(&id)
+            .map(|source| RemovedClip { source, origin })
+    }
+
+    /// The restored clip gets its playable asset from the next playable asset sync.
+    pub fn restore(&mut self, id: SourceClipId, removed: RemovedClip) {
+        self.source_clips.insert(id, removed.source);
+        self.dirty_sources.insert(id);
+        self.set_origin(id, removed.origin);
+    }
+
+    pub fn take_released_asset_ids(&mut self) -> Vec<AssetId> {
+        std::mem::take(&mut self.released_asset_ids)
     }
 
     pub fn is_dirty(&self, id: SourceClipId) -> bool {
@@ -104,5 +303,209 @@ impl ClipLibrary {
             .iter()
             .find(|(_, s)| s.editable_clip.name == name)
             .map(|(id, _)| *id)
+    }
+
+    pub fn find_sources_by_name(&self, name: &str) -> Vec<SourceClipId> {
+        let mut clip_ids: Vec<SourceClipId> = self
+            .source_clips
+            .iter()
+            .filter(|(_, source)| source.editable_clip.name == name)
+            .map(|(id, _)| *id)
+            .collect();
+        clip_ids.sort_unstable();
+        clip_ids
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CLIP_ID: SourceClipId = 7;
+    const ASSET_ID: AssetId = 107;
+    const MODEL: Entity = 3;
+
+    fn library_with_model_clip() -> ClipLibrary {
+        let mut library = ClipLibrary::new();
+        let clip = EditableAnimationClip::new(CLIP_ID, "clip".to_string());
+        library
+            .source_clips
+            .insert(CLIP_ID, SourceClip::new(CLIP_ID, clip));
+        library.source_to_asset_id.insert(CLIP_ID, ASSET_ID);
+        let load = library.begin_model_load(MODEL);
+        library.adopt_model_clip(CLIP_ID, load);
+        library.dirty_sources.insert(CLIP_ID);
+        library
+    }
+
+    #[test]
+    fn remove_leaves_no_record_of_the_clip() {
+        let mut library = library_with_model_clip();
+
+        let removed = library.remove(CLIP_ID).expect("removed clip");
+
+        assert_eq!(
+            removed.origin,
+            ClipOrigin::Model(library.live_model_loads[&MODEL])
+        );
+        assert!(library.get(CLIP_ID).is_none());
+        assert!(!library.is_model_clip(CLIP_ID));
+        assert!(!library.is_dirty(CLIP_ID));
+        assert!(library.get_asset_id_for_source(CLIP_ID).is_none());
+        assert_eq!(library.take_released_asset_ids(), vec![ASSET_ID]);
+    }
+
+    #[test]
+    fn remove_of_an_unknown_clip_releases_nothing() {
+        let mut library = ClipLibrary::new();
+
+        assert!(library.remove(CLIP_ID).is_none());
+        assert!(library.take_released_asset_ids().is_empty());
+    }
+
+    #[test]
+    fn editing_a_model_clip_makes_it_a_user_clip() {
+        let mut library = library_with_model_clip();
+
+        library.get_mut(CLIP_ID).expect("clip").duration = 2.0;
+
+        assert_eq!(library.origin(CLIP_ID), ClipOrigin::User);
+    }
+
+    #[test]
+    fn restoring_the_revision_before_an_edit_gives_the_clip_back_to_the_model() {
+        let mut library = library_with_model_clip();
+        let before = library.revision(CLIP_ID).expect("revision");
+        library.get_mut(CLIP_ID).expect("clip").duration = 2.0;
+
+        library.restore_revision(CLIP_ID, before);
+
+        assert!(library.is_model_clip(CLIP_ID));
+        assert_eq!(library.get(CLIP_ID).expect("clip").duration, 0.0);
+    }
+
+    #[test]
+    fn restoring_a_revision_after_the_model_was_replaced_keeps_the_clip_the_users() {
+        let mut library = library_with_model_clip();
+        let before = library.revision(CLIP_ID).expect("revision");
+        library.get_mut(CLIP_ID).expect("clip").duration = 2.0;
+        library.release_model_clips(MODEL);
+
+        library.restore_revision(CLIP_ID, before);
+
+        assert_eq!(library.origin(CLIP_ID), ClipOrigin::User);
+        assert_eq!(library.get(CLIP_ID).expect("clip").duration, 0.0);
+    }
+
+    #[test]
+    fn restoring_a_removed_clip_after_the_model_was_replaced_makes_it_the_users() {
+        let mut library = library_with_model_clip();
+        let removed = library.remove(CLIP_ID).expect("removed clip");
+        library.release_model_clips(MODEL);
+
+        library.restore(CLIP_ID, removed);
+
+        assert_eq!(library.origin(CLIP_ID), ClipOrigin::User);
+    }
+
+    #[test]
+    fn a_clip_adopted_for_a_loaded_model_joins_the_load_of_its_file_clips() {
+        let mut library = library_with_model_clip();
+        let adopted_clip_id = CLIP_ID + 1;
+
+        library.adopt_clip_of_model(adopted_clip_id, MODEL);
+
+        assert_eq!(library.origin(adopted_clip_id), library.origin(CLIP_ID));
+    }
+
+    fn library_with_bake_clip() -> ClipLibrary {
+        let mut library = ClipLibrary::new();
+        let clip = EditableAnimationClip::new(CLIP_ID, "clip_spring_baked".to_string());
+        library
+            .source_clips
+            .insert(CLIP_ID, SourceClip::new(CLIP_ID, clip));
+        library.adopt_bake_clip(CLIP_ID);
+        library
+    }
+
+    #[test]
+    fn editing_a_bake_clip_makes_it_a_user_clip() {
+        let mut library = library_with_bake_clip();
+
+        library.get_mut(CLIP_ID).expect("clip").duration = 2.0;
+
+        assert_eq!(library.origin(CLIP_ID), ClipOrigin::User);
+    }
+
+    #[test]
+    fn restoring_the_revision_before_an_edit_makes_a_bake_clip_unedited_again() {
+        let mut library = library_with_bake_clip();
+        let before = library.revision(CLIP_ID).expect("revision");
+        library.get_mut(CLIP_ID).expect("clip").duration = 2.0;
+
+        library.restore_revision(CLIP_ID, before);
+
+        assert!(library.is_unedited_bake_clip(CLIP_ID));
+    }
+
+    #[test]
+    fn rebinding_a_bake_clip_keeps_it_unedited() {
+        let mut library = library_with_bake_clip();
+
+        library.rebind_mut(CLIP_ID).expect("clip").tracks.clear();
+
+        assert!(library.is_unedited_bake_clip(CLIP_ID));
+    }
+
+    #[test]
+    fn a_bake_clip_is_not_a_model_clip() {
+        let library = library_with_bake_clip();
+
+        assert!(!library.is_model_clip(CLIP_ID));
+    }
+
+    #[test]
+    fn a_removed_bake_clip_comes_back_unedited() {
+        let mut library = library_with_bake_clip();
+        let removed = library.remove(CLIP_ID).expect("removed clip");
+        let is_unedited_while_removed = library.is_unedited_bake_clip(CLIP_ID);
+
+        library.restore(CLIP_ID, removed);
+
+        assert!(!is_unedited_while_removed);
+        assert!(library.is_unedited_bake_clip(CLIP_ID));
+    }
+
+    #[test]
+    fn rebinding_a_model_clip_keeps_its_origin() {
+        let mut library = library_with_model_clip();
+        library.mark_clean(CLIP_ID);
+
+        library.rebind_mut(CLIP_ID).expect("clip").tracks.clear();
+
+        assert!(library.is_model_clip(CLIP_ID));
+        assert!(library.is_dirty(CLIP_ID));
+    }
+
+    #[test]
+    fn origin_of_an_unknown_clip_is_not_recorded() {
+        let mut library = ClipLibrary::new();
+
+        let load = library.begin_model_load(MODEL);
+        library.set_origin(CLIP_ID, ClipOrigin::Model(load));
+
+        assert!(!library.is_model_clip(CLIP_ID));
+    }
+
+    #[test]
+    fn restore_brings_back_the_clip_with_its_origin() {
+        let mut library = library_with_model_clip();
+        let removed = library.remove(CLIP_ID).expect("removed clip");
+
+        library.restore(CLIP_ID, removed);
+
+        assert!(library.get(CLIP_ID).is_some());
+        assert!(library.is_model_clip(CLIP_ID));
+        assert!(library.is_dirty(CLIP_ID));
     }
 }

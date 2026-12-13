@@ -8,18 +8,23 @@ use thyllore_anim_core::editable::{EditableAnimationClip, EditableKeyframe};
 use thyllore_anim_core::BoneId;
 
 use crate::ecs::component::{
-    scalar_channel_domains, scalar_channel_for_property, AnimationMeta, ClipSchedule,
-    ScalarChannelDomain,
+    scalar_channel_domains, scalar_channel_for_property, AnimationMeta, BoneEntity, ClipSchedule,
+    EditorDisplay, ScalarChannelDomain,
 };
 use crate::ecs::resource::{
-    AnimationType, ClipLibrary, HumanoidRigState, TimelineState, UiFocusState,
+    AnimationType, ClipLibrary, HierarchyDisplayMode, HierarchyState, TimelineState, UiFocusState,
 };
+use crate::ecs::systems::avatar_setup_systems::find_active_avatar_setup;
+use crate::ecs::systems::find_active_model_rig;
+use crate::ecs::systems::hierarchy_systems::query_hierarchy_tree;
 use crate::ecs::world::{Entity, World};
 
 #[derive(Serialize)]
 struct ScheduleInstanceJson {
     instance_id: u64,
     source_id: u64,
+    track: usize,
+    extrapolation: &'static str,
     start_time: f32,
     clip_in: f32,
     clip_out: f32,
@@ -114,6 +119,31 @@ struct UiJson {
 }
 
 #[derive(Serialize)]
+struct HierarchyRowJson {
+    entity: Entity,
+    name: String,
+    depth: usize,
+    selected: bool,
+}
+
+#[derive(Serialize)]
+struct HierarchyJson {
+    display_mode: String,
+    selected_entity: Option<Entity>,
+    selected_bone_id: Option<BoneId>,
+    expanded_bone_ids: Vec<BoneId>,
+    scroll_to_selected: bool,
+    rows: Vec<HierarchyRowJson>,
+}
+
+#[derive(Serialize)]
+struct SkeletonBoneJson {
+    name: String,
+    parent: Option<String>,
+    rest_position: [f32; 3],
+}
+
+#[derive(Serialize)]
 struct AnimDumpJson {
     entities: Vec<EntityJson>,
     clips: Vec<ClipJson>,
@@ -121,6 +151,60 @@ struct AnimDumpJson {
     models: Vec<ModelJson>,
     ui: Option<UiJson>,
     curve_editor: serde_json::Value,
+    hierarchy: Option<HierarchyJson>,
+    skeleton_bones: Vec<SkeletonBoneJson>,
+    chain_gen: Option<thyllore_avatar_core::cloth_setup::ChainGenReport>,
+}
+
+fn skeleton_bones_dump(world: &World) -> Vec<SkeletonBoneJson> {
+    let Some(setup) = find_active_avatar_setup(world) else {
+        return Vec::new();
+    };
+    setup
+        .bones
+        .iter()
+        .map(|bone| SkeletonBoneJson {
+            name: bone.name.clone(),
+            parent: bone.parent.map(|parent| setup.bones[parent].name.clone()),
+            rest_position: bone.rest_position,
+        })
+        .collect()
+}
+
+fn hierarchy_dump(world: &World) -> Option<HierarchyJson> {
+    let state = world.get_resource::<HierarchyState>()?;
+    let display_mode = match state.display_mode {
+        HierarchyDisplayMode::Entities => "entities",
+        HierarchyDisplayMode::Bones => "bones",
+    };
+    let mut expanded_bone_ids: Vec<BoneId> = world
+        .iter_components::<BoneEntity>()
+        .filter(|(entity, _)| {
+            world
+                .get_component::<EditorDisplay>(*entity)
+                .is_some_and(|display| display.expanded)
+        })
+        .map(|(_, bone)| bone.bone_id)
+        .collect();
+    expanded_bone_ids.sort_unstable();
+    let rows = query_hierarchy_tree(world, &state)
+        .into_iter()
+        .map(|row| HierarchyRowJson {
+            entity: row.entity,
+            name: row.name,
+            depth: row.depth,
+            selected: row.selected,
+        })
+        .collect();
+
+    Some(HierarchyJson {
+        display_mode: display_mode.to_string(),
+        selected_entity: state.selected_entity,
+        selected_bone_id: crate::ecs::systems::active_selected_bone(world),
+        expanded_bone_ids,
+        scroll_to_selected: state.scroll_to_selected,
+        rows,
+    })
 }
 
 fn schedule_instances_json(world: &World, entity: Entity) -> Vec<ScheduleInstanceJson> {
@@ -132,6 +216,8 @@ fn schedule_instances_json(world: &World, entity: Entity) -> Vec<ScheduleInstanc
                 .map(|i| ScheduleInstanceJson {
                     instance_id: i.instance_id,
                     source_id: i.source_id,
+                    track: i.track,
+                    extrapolation: i.extrapolation.label(),
                     start_time: i.start_time,
                     clip_in: i.clip_in,
                     clip_out: i.clip_out,
@@ -146,8 +232,7 @@ fn schedule_instances_json(world: &World, entity: Entity) -> Vec<ScheduleInstanc
 fn collect_role_names_by_bone(world: &World) -> HashMap<BoneId, String> {
     let mut role_names: HashMap<BoneId, String> = HashMap::new();
 
-    let rig_state = world.get_resource::<HumanoidRigState>();
-    if let Some(rig) = rig_state.as_ref().and_then(|state| state.rig.as_ref()) {
+    if let Some(rig) = find_active_model_rig(world) {
         for (role, &bone_index) in &rig.mapping.by_role {
             role_names.insert(bone_index as BoneId, role.unity_name().to_string());
         }
@@ -202,7 +287,7 @@ fn entity_dumps(world: &World) -> Vec<EntityJson> {
 }
 
 fn entity_dump(world: &World, domain: &ScalarChannelDomain, entity: Entity) -> EntityJson {
-    use crate::ecs::systems::scalar_clip_systems::find_entity_clip_id;
+    use crate::ecs::systems::find_entity_clip_id;
 
     EntityJson {
         entity,
@@ -330,6 +415,9 @@ pub fn batch_anim_dump_json(world: &World, include_tracks: bool) -> serde_json::
             focused_window: focus.focused_window.clone(),
         }),
         curve_editor: crate::ecs::systems::live_dump::curve_editor_json(world),
+        hierarchy: hierarchy_dump(world),
+        skeleton_bones: skeleton_bones_dump(world),
+        chain_gen: find_active_avatar_setup(world).and_then(|state| state.chain_gen_report.clone()),
     };
     serde_json::to_value(&dump).expect("AnimDumpJson serialization")
 }

@@ -1,28 +1,45 @@
-use cgmath::Matrix4;
-
-use crate::animation::SkeletonId;
 use crate::ecs::resource::AnimationType;
+use crate::ecs::world::Entity;
+use thyllore_anim_core::{SkeletonId, SkeletonPose};
 
+pub struct EvaluatedSkeletonPose {
+    pub entity: Entity,
+    pub skeleton_id: SkeletonId,
+    pub pose: SkeletonPose,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PosedSkinnedMesh {
+    pub entity: Entity,
+    pub skeleton_id: SkeletonId,
+    pub mesh_idx: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PosedNodeMesh {
+    pub entity: Entity,
+    pub skeleton_id: SkeletonId,
+    pub mesh_idx: usize,
+    pub node_animation_scale: f32,
+}
+
+#[derive(Default)]
 pub struct AnimationEvalResult {
-    pub updated_meshes: Vec<usize>,
-    pub bone_transforms: Option<(SkeletonId, Vec<Matrix4<f32>>, AnimationType)>,
+    pub skeleton_poses: Vec<EvaluatedSkeletonPose>,
+    pub posed_skinned_meshes: Vec<PosedSkinnedMesh>,
+    pub posed_node_meshes: Vec<PosedNodeMesh>,
 }
 
 #[derive(Clone)]
 pub(crate) struct ActiveInstanceInfo {
-    pub(crate) source_id: crate::animation::editable::SourceClipId,
     pub(crate) asset_id: crate::asset::AssetId,
-    pub(crate) instance_id: Option<crate::animation::editable::ClipInstanceId>,
     pub(crate) local_time: f32,
-    pub(crate) weight: f32,
-    pub(crate) blend_mode: crate::animation::editable::BlendMode,
-    pub(crate) ease_out: crate::animation::editable::EaseType,
-    pub(crate) start_time: f32,
-    pub(crate) end_time: f32,
+    pub(crate) influence: f32,
+    pub(crate) blend_mode: thyllore_anim_core::editable::BlendMode,
 }
 
 pub(crate) struct AnimatedEntityInfo {
-    pub(crate) entity: crate::ecs::world::Entity,
+    pub(crate) entity: Entity,
     pub(crate) active_instances: Vec<ActiveInstanceInfo>,
     pub(crate) skeleton_id: SkeletonId,
     pub(crate) mesh_idx: usize,

@@ -13,7 +13,7 @@ pub enum CameraKeyParam {
 /// Mirrors `AnimationModelTraining/scripts/camera_copilot/gendop_traj_to_thyllore.py`'s
 /// `matrix_to_euler_xyz` bit-for-bit: `sy = sqrt(r[0][0]^2 + r[1][0]^2)`, falling back to
 /// `x = 0` when `sy` is near zero (gimbal lock).
-pub fn matrix_to_euler_xyz(r: &[[f32; 3]; 3]) -> (f32, f32, f32) {
+pub(super) fn matrix_to_euler_xyz(r: &[[f32; 3]; 3]) -> (f32, f32, f32) {
     let sy = (r[0][0] * r[0][0] + r[1][0] * r[1][0]).sqrt();
     let eps = 1e-6;
     let (x, y, z) = if sy > eps {

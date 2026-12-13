@@ -1,6 +1,6 @@
-use crate::animation::editable::{BoneTrack, EditableAnimationClip};
 use crate::ecs::resource::{ClipLibrary, TimelineState};
 use crate::helm::systems::seek::TimelineContext;
+use thyllore_anim_core::editable::{BoneTrack, EditableAnimationClip};
 
 /// Build a `TimelineContext` from the ECS timeline state and clip library.
 pub fn build_timeline_context(timeline: &TimelineState, clips: &ClipLibrary) -> TimelineContext {
@@ -45,9 +45,9 @@ pub fn build_timeline_context(timeline: &TimelineState, clips: &ClipLibrary) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animation::editable::{EditableKeyframe, PropertyCurve};
-    use crate::animation::BoneId;
     use std::collections::HashMap;
+    use thyllore_anim_core::editable::{EditableKeyframe, PropertyCurve};
+    use thyllore_anim_core::BoneId;
 
     fn make_clip(
         id: u64,
@@ -102,7 +102,7 @@ mod tests {
         timeline.current_time = 2.0;
 
         let mut clips = ClipLibrary::new();
-        let source_id: crate::animation::editable::SourceClipId = 1;
+        let source_id: thyllore_anim_core::editable::SourceClipId = 1;
 
         let mut track_a = BoneTrack::new(1, "bone_a".to_string(), 1);
         insert_keyframes(&mut track_a.translation_x, &[3.0, 1.0, 5.0]);
@@ -118,7 +118,7 @@ mod tests {
         let clip = make_clip(source_id, 10.0, tracks);
         clips.source_clips.insert(
             source_id,
-            crate::animation::editable::SourceClip::new(source_id, clip),
+            thyllore_anim_core::editable::SourceClip::new(source_id, clip),
         );
         timeline.current_clip_id = Some(source_id);
 
@@ -134,12 +134,12 @@ mod tests {
         timeline.current_time = 0.0;
 
         let mut clips = ClipLibrary::new();
-        let source_id: crate::animation::editable::SourceClipId = 1;
+        let source_id: thyllore_anim_core::editable::SourceClipId = 1;
 
         let clip = make_clip(source_id, 7.5, HashMap::new());
         clips.source_clips.insert(
             source_id,
-            crate::animation::editable::SourceClip::new(source_id, clip),
+            thyllore_anim_core::editable::SourceClip::new(source_id, clip),
         );
         timeline.current_clip_id = Some(source_id);
 

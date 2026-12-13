@@ -1,13 +1,14 @@
 use std::path::Path;
 
 use anyhow::{anyhow, Result};
-use cgmath::{Deg, Euler, Quaternion, Rad, Vector3};
+use glam::{Quat, Vec3};
 use thyllore_anim_core::editable::{curve_sample, EditableAnimationClip};
-use thyllore_exporter_core::systems::gltf::camera::{export_gltf_camera, CameraExport};
+use thyllore_exporter_core::gltf::{export_gltf_camera, CameraExport};
+use thyllore_math_core::{euler_degrees_to_quaternion, quaternion_to_euler_degrees};
 
 use crate::ecs::component::{CameraComponent, CameraParam};
 use crate::ecs::resource::{ActiveCamera, ClipLibrary};
-use crate::ecs::systems::scalar_clip_systems::find_entity_clip_id;
+use crate::ecs::systems::find_entity_clip_id;
 use crate::ecs::world::{Entity, Name, Transform, World};
 
 /// Build the glTF camera export for `entity`: rest pose from its components and
@@ -34,7 +35,7 @@ pub fn build_camera_export(world: &World, entity: Entity) -> Option<CameraExport
         name,
         translation: transform.translation,
         rotation: transform.rotation,
-        yfov_radians: Rad::from(camera.fov_y).0,
+        yfov_radians: camera.fov_y,
         znear: camera.near_plane,
         zfar: camera.far_plane,
         translation_keys,
@@ -46,7 +47,7 @@ pub fn build_camera_export(world: &World, entity: Entity) -> Option<CameraExport
 fn camera_pose_keys(
     clip: &EditableAnimationClip,
     rest: &Transform,
-) -> (Vec<(f32, Vector3<f32>)>, Vec<(f32, Quaternion<f32>)>) {
+) -> (Vec<(f32, Vec3)>, Vec<(f32, Quat)>) {
     let pose_params = [
         CameraParam::TranslationX,
         CameraParam::TranslationY,
@@ -72,12 +73,7 @@ fn camera_pose_keys(
     times.sort_by(|a, b| a.total_cmp(b));
     times.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
 
-    let rest_euler: Euler<Rad<f32>> = Euler::from(rest.rotation);
-    let rest_degrees = [
-        Deg::from(rest_euler.x).0,
-        Deg::from(rest_euler.y).0,
-        Deg::from(rest_euler.z).0,
-    ];
+    let rest_degrees = quaternion_to_euler_degrees(&rest.rotation);
     let sample = |param: CameraParam, time: f32, fallback: f32| {
         pose_curves
             .iter()
@@ -91,7 +87,7 @@ fn camera_pose_keys(
         .map(|&time| {
             (
                 time,
-                Vector3::new(
+                Vec3::new(
                     sample(CameraParam::TranslationX, time, rest.translation.x),
                     sample(CameraParam::TranslationY, time, rest.translation.y),
                     sample(CameraParam::TranslationZ, time, rest.translation.z),
@@ -102,19 +98,12 @@ fn camera_pose_keys(
     let rotation_keys = times
         .iter()
         .map(|&time| {
-            let degrees = [
-                sample(CameraParam::RotationX, time, rest_degrees[0]),
-                sample(CameraParam::RotationY, time, rest_degrees[1]),
-                sample(CameraParam::RotationZ, time, rest_degrees[2]),
-            ];
-            (
-                time,
-                Quaternion::from(Euler::new(
-                    Rad::from(Deg(degrees[0])),
-                    Rad::from(Deg(degrees[1])),
-                    Rad::from(Deg(degrees[2])),
-                )),
-            )
+            let degrees = Vec3::new(
+                sample(CameraParam::RotationX, time, rest_degrees.x),
+                sample(CameraParam::RotationY, time, rest_degrees.y),
+                sample(CameraParam::RotationZ, time, rest_degrees.z),
+            );
+            (time, euler_degrees_to_quaternion(&degrees))
         })
         .collect();
     (translation_keys, rotation_keys)
@@ -137,7 +126,7 @@ mod tests {
     use crate::asset::AssetStorage;
     use crate::ecs::component::{ClipSchedule, CAMERA_DOMAIN};
     use crate::ecs::resource::TimelineState;
-    use crate::ecs::systems::scalar_clip_systems::{ensure_entity_clip, scalar_clip_insert_key};
+    use crate::ecs::systems::{ensure_entity_clip, scalar_clip_insert_key};
 
     #[test]
     fn export_samples_one_pose_key_per_distinct_key_time() {
@@ -150,7 +139,7 @@ mod tests {
         world.insert_component(
             entity,
             Transform {
-                translation: Vector3::new(1.0, 2.0, 3.0),
+                translation: Vec3::new(1.0, 2.0, 3.0),
                 ..Transform::default()
             },
         );

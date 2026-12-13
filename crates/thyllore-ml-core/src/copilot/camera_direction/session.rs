@@ -19,7 +19,7 @@ pub struct CameraDirectionOnnxPaths {
 /// ONNX inference session for the GenDoP camera direction copilot.
 ///
 /// Holds two ONNX sessions (step-0 and with-past) and the embedding table loaded from disk.
-pub struct CameraDirectionSession {
+pub(super) struct CameraDirectionSession {
     step0: OrtSession,
     with_past: OrtSession,
     embd_table: Vec<f16>,
@@ -42,7 +42,7 @@ type PastCache = Vec<(Tensor<f16>, Tensor<f16>)>;
 
 impl CameraDirectionSession {
     /// Load ONNX sessions from the given paths.
-    pub fn from_paths(paths: &CameraDirectionOnnxPaths) -> Result<Self> {
+    pub(super) fn from_paths(paths: &CameraDirectionOnnxPaths) -> Result<Self> {
         let step0 = OrtSession::builder()?
             .with_intra_threads(1)?
             .with_inter_threads(1)?
@@ -82,7 +82,7 @@ impl CameraDirectionSession {
     /// `cond_embeds` is f32 [77, 1024] — the pre-computed condition embeddings.
     /// Returns the generated content token values (BOS/EOS excluded) as f32 Vec,
     /// which can be passed directly to `detokenize_sequence`.
-    pub fn generate_tokens(&mut self, cond_embeds: &[f32]) -> Result<Vec<f32>> {
+    pub(super) fn generate_tokens(&mut self, cond_embeds: &[f32]) -> Result<Vec<f32>> {
         if cond_embeds.len() != NUM_COND_TOKENS * HIDDEN_DIM {
             return Err(anyhow!(
                 "cond_embeds length mismatch: got {}, expected {}",

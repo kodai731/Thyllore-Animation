@@ -1,11 +1,13 @@
+#![cfg(feature = "ml")]
+
 use crate::asset::AssetStorage;
-use crate::ecs::World;
+use crate::ecs::world::World;
 use crate::helm::components::route::HelmMode;
 use crate::hooks::ui_window::init_window_state;
-use crate::vulkanr::resource::graphics_resource::GraphicsResources;
+use thyllore_vulkan_core::resource::GraphicsResources;
 
 #[derive(Clone, Debug)]
-pub struct CommandBarState {
+pub(crate) struct CommandBarState {
     pub open: bool,
     pub input_buffer: String,
 }
@@ -148,7 +150,7 @@ fn build_command_bar_window(
 crate::ui_window!(
     "command_bar",
     Floating,
-    8,
+    10,
     init = init_window_state::<CommandBarState>,
     build = build_command_bar_window
 );

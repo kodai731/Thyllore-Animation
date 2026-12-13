@@ -1,10 +1,7 @@
 use anyhow::{anyhow, Result};
-use thyllore_anim_core::editable::systems::curve_ops::curve_add_keyframe;
-use thyllore_anim_core::editable::SourceClipId;
-use thyllore_avatar_core::motion::seed::components::motion_spec::{MotionSide, MotionSpec};
-use thyllore_avatar_core::motion::seed::components::pose_table::{PoseAxis, PoseTable};
-use thyllore_avatar_core::motion::seed::systems::compose_motion::{
-    compose_motion, settle_requests, SettleRequest,
+use thyllore_anim_core::editable::{curve_add_keyframe, SourceClipId};
+use thyllore_avatar_core::motion::seed::{
+    compose_motion, settle_requests, MotionSide, MotionSpec, PoseAxis, PoseTable, SettleRequest,
 };
 
 use crate::asset::AssetStorage;
@@ -102,8 +99,7 @@ pub fn compose_new_clip(
         return Err(anyhow!("no rigged model to compose '{}' onto", spec.motion));
     }
 
-    let clip =
-        crate::ecs::systems::humanoid_bake_systems::new_empty_clip(&composed_clip_name(spec));
+    let clip = crate::ecs::systems::new_empty_clip(&composed_clip_name(spec));
     let clip_id = crate::ecs::systems::clip_library_register_and_activate(
         &mut world.resource_mut::<ClipLibrary>(),
         assets,
@@ -112,7 +108,7 @@ pub fn compose_new_clip(
     world.resource_mut::<TimelineState>().current_clip_id = Some(clip_id);
 
     compose_into_clip(world, assets, clip_id, spec)?;
-    crate::ecs::systems::humanoid_bake_systems::request_bake_scan(world);
+    crate::ecs::systems::request_bake_scan(world);
     log!("compose_motion: {} -> clip {}", spec, clip_id);
     Ok(clip_id)
 }
@@ -140,9 +136,7 @@ fn apply_settle_requests(
         return;
     };
     let mut session =
-        match thyllore_ml_core::copilot::v2::inference::V2CurveCopilotSession::from_onnx_path(
-            &model_path,
-        ) {
+        match thyllore_ml_core::v2::inference::V2CurveCopilotSession::from_onnx_path(&model_path) {
             Ok(s) => s,
             Err(e) => {
                 log_warn!("compose settle: failed to load model: {}", e);
@@ -165,7 +159,7 @@ fn apply_settle_requests(
             continue;
         };
         let curve = track.get_curve_mut(request.axis.property_type());
-        match crate::ecs::systems::curve_copilot::copilot_settle_curve(
+        match crate::ecs::systems::copilot_settle_curve(
             &mut session,
             curve,
             request.time,

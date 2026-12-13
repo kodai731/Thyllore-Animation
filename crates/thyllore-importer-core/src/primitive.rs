@@ -1,7 +1,6 @@
-use thyllore_anim_core::AnimationSystem;
-use thyllore_math_core::{Vec2, Vec3, Vec4};
-use thyllore_model_core::mesh::{Vertex, VertexData};
+use glam::{Vec2, Vec3, Vec4};
 use thyllore_model_core::MeshMorph;
+use thyllore_model_core::{Vertex, VertexData};
 
 use crate::model_result::{name_unnamed_material, LoadedMesh, ModelLoadResult};
 
@@ -91,6 +90,7 @@ pub fn build_box_model(size_x: f32, size_y: f32, size_z: f32, color: [f32; 4]) -
 
     ModelLoadResult {
         meshes: vec![LoadedMesh {
+            name: None,
             vertex_data,
             skin_data: None,
             skeleton_id: None,
@@ -103,7 +103,6 @@ pub fn build_box_model(size_x: f32, size_y: f32, size_z: f32, color: [f32; 4]) -
         }],
         nodes: Vec::new(),
         skeletons: Vec::new(),
-        animation_system: AnimationSystem::default(),
         clips: Vec::new(),
         has_skinned_meshes: false,
         node_animation_scale: 1.0,
@@ -194,6 +193,7 @@ pub fn build_uv_sphere_model(radius: f32, segments: u32, rings: u32) -> ModelLoa
 
     ModelLoadResult {
         meshes: vec![LoadedMesh {
+            name: None,
             vertex_data,
             skin_data: None,
             skeleton_id: None,
@@ -206,7 +206,6 @@ pub fn build_uv_sphere_model(radius: f32, segments: u32, rings: u32) -> ModelLoa
         }],
         nodes: Vec::new(),
         skeletons: Vec::new(),
-        animation_system: AnimationSystem::default(),
         clips: Vec::new(),
         has_skinned_meshes: false,
         node_animation_scale: 1.0,

@@ -5,7 +5,7 @@
 //! the scene names are matched by normalized substring inclusion with longest-match
 //! tiebreaking.
 
-use thyllore_avatar_core::motion::seed::components::motion_spec::MotionSide;
+use thyllore_avatar_core::motion::seed::MotionSide;
 
 use crate::helm::components::route::{Route, SlotKind};
 use crate::helm::components::tool_call::{ComposeRequest, ObjectName, SpeedPreset, ToolCall};

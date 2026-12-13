@@ -1,11 +1,14 @@
-use crate::animation::editable::SourceClipId;
-use crate::animation::{BoneId, Skeleton};
-use crate::asset::storage::AssetStorage;
+use crate::asset::AssetStorage;
 use crate::ecs::component::{
     ClipGroupSnapshot, ClipInstanceSnapshot, ClipSchedule, ClipTrackEntry, ClipTrackSnapshot,
 };
-use crate::ecs::resource::{ClipLibrary, NodeAssets};
+use crate::ecs::resource::{BakedHumanoidClips, ClipLibrary};
+use crate::ecs::systems::animation::collect::resolve_playable_asset;
+use crate::ecs::systems::model_load_systems::find_active_model_nodes;
+use crate::ecs::systems::{clip_schedule_spans, ScheduleSpans};
 use crate::ecs::world::{Entity, MeshRef, Name, World};
+use thyllore_anim_core::editable::SourceClipId;
+use thyllore_anim_core::{BoneId, Skeleton};
 
 pub fn query_clip_tracks(
     world: &World,
@@ -39,16 +42,14 @@ pub fn query_clip_tracks(
                     .unwrap_or_else(|| format!("Clip {}", inst.source_id));
 
                 let group_id =
-                    crate::ecs::systems::clip_schedule_systems::clip_schedule_find_group(
-                        schedule,
-                        inst.instance_id,
-                    )
-                    .map(|g| g.id);
+                    crate::ecs::systems::clip_schedule_find_group(schedule, inst.instance_id)
+                        .map(|g| g.id);
 
                 ClipInstanceSnapshot {
                     instance_id: inst.instance_id,
                     source_id: inst.source_id,
                     clip_name,
+                    track: inst.track,
                     start_time: inst.start_time,
                     end_time: inst.end_time(),
                     clip_in: inst.clip_in,
@@ -56,6 +57,7 @@ pub fn query_clip_tracks(
                     muted: inst.muted,
                     weight: inst.weight,
                     blend_mode: inst.blend_mode,
+                    extrapolation: inst.extrapolation,
                     group_id,
                 }
             })
@@ -90,6 +92,30 @@ pub fn query_clip_tracks(
     }
 }
 
+/// What each track of the entity's schedule shows up to `window_end`, as the animation evaluates it.
+pub fn query_clip_schedule_spans(
+    world: &World,
+    clip_library: &ClipLibrary,
+    entity: Entity,
+    window_end: f32,
+) -> ScheduleSpans {
+    let Some(schedule) = world.get_component::<ClipSchedule>(entity) else {
+        return ScheduleSpans::default();
+    };
+    let baked = world.get_resource::<BakedHumanoidClips>();
+
+    clip_schedule_spans(schedule, 0.0, window_end, |instance| {
+        match baked.as_deref() {
+            Some(baked) => {
+                resolve_playable_asset(instance.source_id, entity, clip_library, baked).is_some()
+            }
+            None => clip_library
+                .get_asset_id_for_source(instance.source_id)
+                .is_some(),
+        }
+    })
+}
+
 pub fn resolve_mesh_bone_id(
     world: &World,
     entity: Entity,
@@ -115,9 +141,7 @@ pub fn resolve_mesh_bone_id(
 }
 
 fn find_node_name_by_index(world: &World, node_index: usize) -> Option<String> {
-    let node_assets = world.get_resource::<NodeAssets>()?;
-    node_assets
-        .nodes
+    find_active_model_nodes(world)
         .iter()
         .find(|n| n.index == node_index)
         .map(|n| n.name.clone())
@@ -126,7 +150,7 @@ fn find_node_name_by_index(world: &World, node_index: usize) -> Option<String> {
 fn find_ancestor_with_track(
     skeleton: &Skeleton,
     bone_id: BoneId,
-    clip: &crate::animation::editable::EditableAnimationClip,
+    clip: &thyllore_anim_core::editable::EditableAnimationClip,
 ) -> Option<BoneId> {
     let mut current = bone_id;
     for _ in 0..skeleton.bones.len() {

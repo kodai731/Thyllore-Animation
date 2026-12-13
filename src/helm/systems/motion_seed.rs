@@ -7,9 +7,9 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 
-use crate::animation::editable::SourceClipId;
 use crate::helm::components::tool_call::MotionCategory;
 use crate::helm::systems::normalize::normalize_utterance;
+use thyllore_anim_core::editable::SourceClipId;
 
 const MOTION_SEED_CATALOG_JSON: &str = include_str!("../data/motion_seed_catalog.json");
 

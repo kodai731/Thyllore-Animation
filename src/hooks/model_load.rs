@@ -1,6 +1,6 @@
 use crate::asset::AssetStorage;
 use crate::ecs::world::{Entity, World};
-use crate::loader::ModelLoadResult;
+use thyllore_importer_core::ModelLoadResult;
 
 /// The entity a model load produced and the importer result it was built from.
 pub struct LoadedModel<'a> {
@@ -27,7 +27,7 @@ pub struct ModelLoadHook {
 
 inventory::collect!(ModelLoadHook);
 
-/// Registers a function that runs once after a model replaced the scene model.
+/// Registers a function that runs once after a model entity received its loaded contents.
 #[macro_export]
 macro_rules! model_load_hook {
     ($name:literal, $stage:ident, $apply:path) => {

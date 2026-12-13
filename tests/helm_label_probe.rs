@@ -14,7 +14,7 @@ use thyllore_animation::helm::systems::compose_decision::{
 };
 use thyllore_animation::helm::systems::normalize::normalize_utterance;
 use thyllore_animation::helm::systems::router::{rank_routes, RouterDecision};
-use thyllore_avatar_core::motion::seed::components::pose_table::PoseTable;
+use thyllore_avatar_core::motion::seed::PoseTable;
 use thyllore_ml_core::sentence_encoder::SentenceEncoder;
 
 const MODEL_DIR_ENV_VAR: &str = "THYLLORE_ROUTER_MODEL_DIR";

@@ -1,4 +1,4 @@
-use cgmath::Matrix4;
+use glam::Mat4;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum CameraProjection {
@@ -20,6 +20,6 @@ pub enum CameraProjection {
 pub struct LoadedCamera {
     pub node_index: usize,
     pub name: String,
-    pub world_transform: Matrix4<f32>,
+    pub world_transform: Mat4,
     pub projection: CameraProjection,
 }

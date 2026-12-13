@@ -1,9 +1,18 @@
 use crate::ecs::component::CameraComponent;
 use crate::ecs::resource::{ActiveCamera, Camera};
-use crate::ecs::systems::aim_solver::rotate_vector_by_quat;
-use crate::ecs::systems::camera_systems::camera_move_to_look_at;
+use crate::ecs::systems::camera_move_to_look_at;
+use crate::ecs::systems::{sync_active_camera_switch, sync_camera_aim, sync_camera_curves};
 use crate::ecs::world::{Transform, World};
-use cgmath::Vector3;
+use crate::ecs::FrameContext;
+use glam::Vec3;
+
+fn advance_camera_rig(ctx: &mut FrameContext) {
+    sync_active_camera_switch(ctx.world);
+    sync_camera_curves(ctx.world);
+    sync_camera_aim(ctx.world);
+}
+
+crate::frame_prep_hook!("camera_rig", Advance, advance_camera_rig);
 
 pub fn sync_active_camera_to_view(world: &mut World) {
     let Some(entity) = world.get_resource::<ActiveCamera>().and_then(|a| a.0) else {
@@ -21,7 +30,7 @@ pub fn sync_active_camera_to_view(world: &mut World) {
         return;
     };
 
-    let forward = rotate_vector_by_quat(transform.rotation, Vector3::new(0.0, 0.0, -1.0));
+    let forward = transform.rotation * Vec3::NEG_Z;
     let mut camera = world.resource_mut::<Camera>();
 
     camera_move_to_look_at(&mut camera, transform.translation + forward, -forward);
@@ -32,8 +41,8 @@ pub fn sync_active_camera_to_view(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::systems::camera_systems::{compute_camera_direction, compute_camera_position};
-    use cgmath::{Deg, Quaternion};
+    use crate::ecs::systems::{compute_camera_direction, compute_camera_position};
+    use glam::Quat;
 
     #[test]
     fn test_sync_active_camera_success() {
@@ -45,15 +54,15 @@ mod tests {
         world.insert_component(
             entity,
             Transform {
-                translation: Vector3::new(0.0, 0.0, 10.0),
-                rotation: Quaternion::new(1.0, 0.0, 0.0, 0.0),
-                scale: Vector3::new(1.0, 1.0, 1.0),
+                translation: Vec3::new(0.0, 0.0, 10.0),
+                rotation: Quat::IDENTITY,
+                scale: Vec3::new(1.0, 1.0, 1.0),
             },
         );
         world.insert_component(
             entity,
             CameraComponent {
-                fov_y: Deg(50.0),
+                fov_y: f32::to_radians(50.0),
                 near_plane: 0.1,
                 far_plane: Some(1000.0),
                 physical: Default::default(),
@@ -73,7 +82,7 @@ mod tests {
         assert!((dir.x - 0.0).abs() < 1e-4);
         assert!((dir.y - 0.0).abs() < 1e-4);
         assert!((dir.z - (-1.0)).abs() < 1e-4);
-        assert_eq!(camera.fov_y.0, 50.0);
+        assert_eq!(camera.fov_y, f32::to_radians(50.0));
     }
 
     #[test]
@@ -86,12 +95,11 @@ mod tests {
         world.insert_component(
             entity,
             Transform {
-                translation: Vector3::new(0.0, 0.0, 10.0),
-                rotation: Quaternion::new(1.0, 0.0, 0.0, 0.0),
-                scale: Vector3::new(1.0, 1.0, 1.0),
+                translation: Vec3::new(0.0, 0.0, 10.0),
+                rotation: Quat::IDENTITY,
+                scale: Vec3::new(1.0, 1.0, 1.0),
             },
         );
-        // No CameraComponent
 
         world.insert_resource(ActiveCamera(Some(entity)));
 

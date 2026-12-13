@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::copilot::camera_direction::session::CameraDirectionOnnxPaths;
+use crate::camera_direction::CameraDirectionOnnxPaths;
 
 pub const SHARED_DATA_ENV_VAR: &str = "THYLLORE_SHARED_DATA_DIR";
 pub const EXPORTS_SUBDIR: &str = "exports";

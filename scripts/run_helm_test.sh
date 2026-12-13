@@ -2,11 +2,12 @@
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
-source "$REPO_ROOT/scripts/lib/onnxruntime.sh"
+ORT_VERSION="${ORT_VERSION:-1.23.2}"
+ORT_DYLIB="$REPO_ROOT/vendor/onnxruntime/onnxruntime-linux-x64-${ORT_VERSION}/lib/libonnxruntime.so"
 MAIN_ROOT="$(cd "$(dirname "$(git rev-parse --git-common-dir)")" && pwd)"
-# Bundle name SSoT: src/ecs/resource/helm_state.rs EXPORTS_BUNDLE_DIR
-EXPORTS_BUNDLE_DIR=$(sed -n 's/^pub const EXPORTS_BUNDLE_DIR: &str = "\(.*\)";/\1/p' src/ecs/resource/helm_state.rs)
-ROUTER_MODEL_NAME=$(sed -n 's/^pub const ROUTER_MODEL_NAME: &str = "\(.*\)";/\1/p' src/ecs/resource/helm_state.rs)
+# Bundle name SSoT: src/ecs/resource/ml/helm_state.rs EXPORTS_BUNDLE_DIR
+EXPORTS_BUNDLE_DIR=$(sed -n 's/^pub const EXPORTS_BUNDLE_DIR: &str = "\(.*\)";/\1/p' src/ecs/resource/ml/helm_state.rs)
+ROUTER_MODEL_NAME=$(sed -n 's/^pub const ROUTER_MODEL_NAME: &str = "\(.*\)";/\1/p' src/ecs/resource/ml/helm_state.rs)
 
 # ORT resolution
 if [[ -f "$ORT_DYLIB" ]]; then
@@ -14,7 +15,7 @@ if [[ -f "$ORT_DYLIB" ]]; then
 elif [[ -f "$MAIN_ROOT/vendor/onnxruntime/onnxruntime-linux-x64-${ORT_VERSION}/lib/libonnxruntime.so" ]]; then
     export ORT_DYLIB="$MAIN_ROOT/vendor/onnxruntime/onnxruntime-linux-x64-${ORT_VERSION}/lib/libonnxruntime.so"
 else
-    ensure_onnxruntime
+    ORT_VERSION="$ORT_VERSION" bash "$REPO_ROOT/scripts/setup_onnxruntime.sh"
 fi
 export ORT_DYLIB_PATH="$ORT_DYLIB"
 
@@ -23,7 +24,7 @@ if [[ -z "${THYLLORE_SHARED_DATA_DIR:-}" ]] && [[ -d "$MAIN_ROOT/../SharedData" 
    export THYLLORE_SHARED_DATA_DIR="$MAIN_ROOT/../SharedData"
 fi
 
-# Router Model Dir (bundle name SSoT: src/ecs/resource/helm_state.rs EXPORTS_BUNDLE_DIR)
+# Router Model Dir (bundle name SSoT: src/ecs/resource/ml/helm_state.rs EXPORTS_BUNDLE_DIR)
 if [[ -z "${THYLLORE_ROUTER_MODEL_DIR:-}" ]]; then
     if [[ -n "${THYLLORE_SHARED_DATA_DIR:-}" ]] && [[ -d "${THYLLORE_SHARED_DATA_DIR}/exports/${EXPORTS_BUNDLE_DIR}/${ROUTER_MODEL_NAME}" ]]; then
         export THYLLORE_ROUTER_MODEL_DIR="${THYLLORE_SHARED_DATA_DIR}/exports/${EXPORTS_BUNDLE_DIR}/${ROUTER_MODEL_NAME}"

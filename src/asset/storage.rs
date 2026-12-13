@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 
-use cgmath::{Matrix4, SquareMatrix};
+use glam::Mat4;
 
-use crate::animation::{AnimationClip, Skeleton, SkeletonId};
-use crate::render::MaterialUBO;
-use crate::vulkanr::resource::graphics_resource::MaterialId;
+use thyllore_anim_core::{AnimationClip, Skeleton, SkeletonId};
+use thyllore_render_core::MaterialUBO;
+use thyllore_vulkan_core::descriptor::MaterialId;
 
 pub type AssetId = u64;
 
@@ -46,7 +46,7 @@ pub struct NodeAsset {
     pub id: AssetId,
     pub name: String,
     pub parent_id: Option<AssetId>,
-    pub local_transform: Matrix4<f32>,
+    pub local_transform: Mat4,
 }
 
 impl Default for NodeAsset {
@@ -55,7 +55,7 @@ impl Default for NodeAsset {
             id: 0,
             name: String::new(),
             parent_id: None,
-            local_transform: Matrix4::identity(),
+            local_transform: Mat4::IDENTITY,
         }
     }
 }
@@ -68,6 +68,7 @@ pub struct AssetStorage {
     pub animation_clips: HashMap<AssetId, AnimationClipAsset>,
     pub nodes: HashMap<AssetId, NodeAsset>,
     next_id: AssetId,
+    next_skeleton_id: SkeletonId,
 }
 
 impl AssetStorage {
@@ -79,12 +80,20 @@ impl AssetStorage {
             animation_clips: HashMap::new(),
             nodes: HashMap::new(),
             next_id: 1,
+            next_skeleton_id: 0,
         }
     }
 
     pub fn allocate_id(&mut self) -> AssetId {
         let id = self.next_id;
         self.next_id += 1;
+        id
+    }
+
+    /// Unique among every skeleton this storage ever held, so two loaded models never share an id.
+    pub fn allocate_skeleton_id(&mut self) -> SkeletonId {
+        let id = self.next_skeleton_id;
+        self.next_skeleton_id += 1;
         id
     }
 

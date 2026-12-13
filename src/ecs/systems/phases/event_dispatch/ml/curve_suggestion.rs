@@ -1,11 +1,11 @@
 #![cfg(feature = "ml")]
 
-use crate::animation::editable::PropertyType;
-use crate::animation::BoneId;
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
 use crate::ecs::world::World;
-use crate::vulkanr::resource::graphics_resource::GraphicsResources;
+use thyllore_anim_core::editable::PropertyType;
+use thyllore_anim_core::BoneId;
+use thyllore_vulkan_core::resource::GraphicsResources;
 
 #[derive(Clone, Debug)]
 pub enum CurveSuggestionEvent {
@@ -31,11 +31,11 @@ fn dispatch_curve_suggestion_events(
     use crate::ecs::resource::{
         ClipLibrary, CurveSuggestionState, InferenceActorState, TimelineState,
     };
+    use crate::ecs::systems::timeline::keyframe_edit::edit_clip;
     use crate::ecs::systems::{
-        curve_suggestion_apply, curve_suggestion_dismiss, curve_suggestion_submit,
-        CurveSuggestionInputs,
+        curve_suggestion_dismiss, curve_suggestion_submit, CurveSuggestionInputs,
     };
-    use crate::ml::{CurveCopilotMode, CURVE_COPILOT_ACTOR_ID};
+    use thyllore_ml_core::{CurveCopilotMode, CURVE_COPILOT_ACTOR_ID};
 
     for event in events {
         match event {
@@ -91,14 +91,9 @@ fn dispatch_curve_suggestion_events(
 
                     if let Some(cid) = clip_id {
                         let mut clip_library = world.resource_mut::<ClipLibrary>();
-                        if let Some(clip) = clip_library.get_mut(cid) {
-                            for suggestion in &suggestions {
-                                if let Some(track) = clip.tracks.get_mut(&suggestion.bone_id) {
-                                    let curve = track.get_curve_mut(suggestion.property_type);
-                                    curve_suggestion_apply(suggestion, curve);
-                                }
-                            }
-                        }
+                        edit_clip(&mut clip_library, cid, |clip| {
+                            apply_suggestions_to_clip(clip, &suggestions)
+                        });
                     }
 
                     let mut state = world.resource_mut::<CurveSuggestionState>();
@@ -110,8 +105,24 @@ fn dispatch_curve_suggestion_events(
                 let mut state = world.resource_mut::<CurveSuggestionState>();
                 curve_suggestion_dismiss(&mut state);
             }
-
-            _ => {}
         }
     }
+}
+
+/// True when a suggestion was applied; a suggestion for a bone the clip has no track for is skipped.
+fn apply_suggestions_to_clip(
+    clip: &mut thyllore_anim_core::editable::EditableAnimationClip,
+    suggestions: &[crate::ecs::resource::GhostCurveSuggestion],
+) -> bool {
+    let mut was_applied = false;
+    for suggestion in suggestions {
+        let Some(track) = clip.tracks.get_mut(&suggestion.bone_id) else {
+            continue;
+        };
+
+        let curve = track.get_curve_mut(suggestion.property_type);
+        crate::ecs::systems::curve_suggestion_apply(suggestion, curve);
+        was_applied = true;
+    }
+    was_applied
 }

@@ -1,20 +1,18 @@
-use cgmath::{Matrix4, SquareMatrix};
+use glam::Mat4;
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::ClipSchedule;
 use crate::ecs::resource::ClipLibrary;
-use crate::ecs::world::{
-    Animator, Children, Entity, GlobalTransform, SkeletonRef, Transform, World,
-};
+use crate::ecs::world::{Animator, Children, Entity, GlobalTransform, Transform, World};
 
 pub fn transform_propagation_system(world: &mut World) {
     let root_entities = world.get_root_entities();
 
-    fn propagate(world: &mut World, entity: Entity, parent_global: Matrix4<f32>) {
+    fn propagate(world: &mut World, entity: Entity, parent_global: Mat4) {
         let local_matrix = world
             .get_component::<Transform>(entity)
             .map(|t| t.to_matrix())
-            .unwrap_or_else(Matrix4::identity);
+            .unwrap_or(Mat4::IDENTITY);
 
         let global_matrix = parent_global * local_matrix;
 
@@ -33,7 +31,7 @@ pub fn transform_propagation_system(world: &mut World) {
     }
 
     for root in root_entities {
-        propagate(world, root, Matrix4::identity());
+        propagate(world, root, Mat4::IDENTITY);
     }
 }
 
@@ -80,55 +78,6 @@ pub fn animation_time_system(world: &mut World, delta_time: f32, assets: &AssetS
             state.time = duration;
             state.playing = false;
         }
-    }
-}
-
-pub fn skeleton_animation_system(world: &mut World, assets: &AssetStorage) {
-    use crate::ecs::{create_pose_from_rest, sample_clip_to_pose};
-
-    let animated_entities = world.query_animated();
-
-    let resolved_assets: Vec<_> = {
-        let clip_library = world.resource::<ClipLibrary>();
-        animated_entities
-            .iter()
-            .map(|&entity| {
-                (
-                    entity,
-                    resolve_asset_id_for_entity(world, entity, &clip_library),
-                )
-            })
-            .collect()
-    };
-
-    for (entity, resolved_asset_id) in resolved_assets {
-        let Some(state) = world.get_component::<Animator>(entity) else {
-            continue;
-        };
-        let Some(skeleton_ref) = world.get_component::<SkeletonRef>(entity) else {
-            continue;
-        };
-
-        let Some(asset_id) = resolved_asset_id else {
-            continue;
-        };
-
-        let Some(skeleton_asset) = assets.get_skeleton(skeleton_ref.0) else {
-            continue;
-        };
-        let Some(clip_asset) = assets.animation_clips.get(&asset_id) else {
-            continue;
-        };
-
-        let skeleton = &skeleton_asset.skeleton;
-        let mut pose = create_pose_from_rest(skeleton);
-        sample_clip_to_pose(
-            &clip_asset.clip,
-            state.time,
-            skeleton,
-            &mut pose,
-            state.looping,
-        );
     }
 }
 

@@ -541,7 +541,7 @@ mod tests {
 
     #[test]
     fn compose_motion_targets_the_selection_at_the_playhead() {
-        use thyllore_avatar_core::motion::seed::components::motion_spec::MotionSide;
+        use thyllore_avatar_core::motion::seed::MotionSide;
 
         let mut world = World::new();
         let hero = spawn_named(&mut world, "Hero");
@@ -574,7 +574,7 @@ mod tests {
 
     #[test]
     fn compose_motion_without_a_target_is_rejected() {
-        use thyllore_avatar_core::motion::seed::components::motion_spec::MotionSide;
+        use thyllore_avatar_core::motion::seed::MotionSide;
 
         let world = World::new();
         let outcome = dispatch(

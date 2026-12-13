@@ -1,33 +1,30 @@
+use std::collections::BTreeSet;
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::rc::Rc;
 
 use crate::command::RRCommandPool;
-use crate::core::device::RRDevice;
+use crate::core::RRDevice;
 use crate::data::{Vertex, VertexData};
 use crate::descriptor::ReflectedSetLayout;
-use crate::resource::buffer::{RRIndexBuffer, RRVertexBuffer};
-use crate::resource::image::{
-    create_image_view, create_texture_image_pixel, create_texture_sampler,
-};
 use crate::resource::GpuResource;
+use crate::resource::RRIndexBuffer;
+use crate::resource::{create_image_view, create_texture_image_pixel, create_texture_sampler};
+use crate::types::Instance;
 use crate::vulkan::*;
-use cgmath::{Matrix4, SquareMatrix, Vector3, Vector4};
+use glam::{Mat4, Vec3, Vec4};
 use thyllore_model_core::{MeshMorph, SkeletonId, SkinData};
 use thyllore_render_core::{MaterialUBO, ObjectUBO};
 
-pub use crate::descriptor::{
-    FrameDescriptorSet, Material, MaterialId, MaterialManager, ObjectDescriptorSet, ObjectId,
-};
-pub use crate::resource::MeshBuffer;
+use crate::descriptor::{FrameDescriptorSet, MaterialId, MaterialManager, ObjectDescriptorSet};
+use crate::resource::MeshBuffer;
 
 #[derive(Clone, Debug)]
 pub struct NodeData {
     pub index: usize,
     pub name: String,
     pub parent_index: Option<usize>,
-    pub local_transform: Matrix4<f32>,
-    pub global_transform: Matrix4<f32>,
+    pub local_transform: Mat4,
 }
 
 impl Default for NodeData {
@@ -36,8 +33,7 @@ impl Default for NodeData {
             index: 0,
             name: String::new(),
             parent_index: None,
-            local_transform: Matrix4::identity(),
-            global_transform: Matrix4::identity(),
+            local_transform: Mat4::IDENTITY,
         }
     }
 }
@@ -65,8 +61,10 @@ pub struct GraphicsResources {
     pub frame_set: FrameDescriptorSet,
     pub materials: MaterialManager,
     pub objects: ObjectDescriptorSet,
+    /// Indexed by mesh index; a released mesh leaves an empty, undrawn slot that the next mesh takes.
     pub meshes: Vec<MeshBuffer>,
     pub mesh_material_ids: Vec<MaterialId>,
+    released_mesh_slots: BTreeSet<usize>,
 }
 
 impl GraphicsResources {
@@ -87,6 +85,7 @@ impl GraphicsResources {
             objects,
             meshes: Vec::new(),
             mesh_material_ids: Vec::new(),
+            released_mesh_slots: BTreeSet::new(),
         })
     }
 
@@ -94,7 +93,7 @@ impl GraphicsResources {
         &self,
         rrdevice: &RRDevice,
         image_index: usize,
-        model: Matrix4<f32>,
+        model: Mat4,
     ) -> anyhow::Result<()> {
         for mesh in &self.meshes {
             let object_ubo = ObjectUBO { model };
@@ -124,13 +123,58 @@ impl GraphicsResources {
         command_pool: &Rc<RRCommandPool>,
         source: &MeshSource,
     ) -> anyhow::Result<usize> {
-        let mesh_index = self.meshes.len();
-        let mesh = self.create_mesh_buffer(instance, rrdevice, command_pool, source, mesh_index)?;
-        let material_id = self.create_material(instance, rrdevice, &mesh, mesh_index, source)?;
+        let released_slot = self.released_mesh_slots.first().copied();
+        let mesh_index = released_slot.unwrap_or(self.meshes.len());
 
-        self.meshes.push(mesh);
-        self.mesh_material_ids.push(material_id);
+        let mut mesh = self.create_mesh_buffer(instance, rrdevice, command_pool, source)?;
+        let material_id = match self.create_material(instance, rrdevice, &mesh, mesh_index, source)
+        {
+            Ok(material_id) => material_id,
+            Err(error) => {
+                mesh.destroy(rrdevice);
+                return Err(error);
+            }
+        };
+        mesh.object_index = match released_slot {
+            Some(slot) => self.meshes[slot].object_index,
+            None => self.objects.allocate_slot(),
+        };
+
+        match released_slot {
+            Some(slot) => {
+                self.meshes[slot] = mesh;
+                self.mesh_material_ids[slot] = material_id;
+                self.released_mesh_slots.remove(&slot);
+            }
+            None => {
+                self.meshes.push(mesh);
+                self.mesh_material_ids.push(material_id);
+            }
+        }
         Ok(mesh_index)
+    }
+
+    /// Destroys one mesh and its material; the caller guarantees the device is idle.
+    pub unsafe fn release_mesh(&mut self, rrdevice: &RRDevice, mesh_index: usize) {
+        if self.released_mesh_slots.contains(&mesh_index) {
+            return;
+        }
+        let Some(mesh) = self.meshes.get_mut(mesh_index) else {
+            return;
+        };
+
+        mesh.destroy(rrdevice);
+        let mut empty_slot = MeshBuffer::default();
+        empty_slot.object_index = mesh.object_index;
+        empty_slot.render_to_gbuffer = false;
+        *mesh = empty_slot;
+        self.materials
+            .remove_material(rrdevice, self.mesh_material_ids[mesh_index]);
+        self.released_mesh_slots.insert(mesh_index);
+    }
+
+    pub fn is_mesh_released(&self, mesh_index: usize) -> bool {
+        self.released_mesh_slots.contains(&mesh_index)
     }
 
     unsafe fn create_mesh_buffer(
@@ -139,7 +183,6 @@ impl GraphicsResources {
         rrdevice: &RRDevice,
         command_pool: &Rc<RRCommandPool>,
         source: &MeshSource,
-        mesh_index: usize,
     ) -> anyhow::Result<MeshBuffer> {
         let mut mesh = MeshBuffer::default();
 
@@ -163,7 +206,7 @@ impl GraphicsResources {
 
         mesh.vertex_data = source.vertex_data.clone();
         mesh.morph = source.morph.clone();
-        mesh.skin_data = source.skin_data.cloned();
+        mesh.set_skin_data(source.skin_data.cloned());
         mesh.skeleton_id = source.skeleton_id;
         mesh.node_index = source.node_index;
         mesh.base_vertices = source.base_vertices.to_vec();
@@ -171,18 +214,11 @@ impl GraphicsResources {
             mesh.vertex_data
                 .vertices
                 .iter()
-                .map(|v| Vector4::new(v.color.x, v.color.y, v.color.z, v.color.w))
+                .map(|v| Vec4::from_array(v.color))
                 .collect(),
         );
 
-        mesh.vertex_buffer = RRVertexBuffer::new(
-            instance,
-            rrdevice,
-            command_pool,
-            (size_of::<Vertex>() * mesh.vertex_data.vertices.len()) as vk::DeviceSize,
-            mesh.vertex_data.vertices.as_ptr() as *const c_void,
-            mesh.vertex_data.vertices.len(),
-        )?;
+        mesh.create_vertex_buffers(instance, rrdevice, command_pool)?;
         mesh.index_buffer = RRIndexBuffer::new(
             instance,
             rrdevice,
@@ -191,13 +227,6 @@ impl GraphicsResources {
             mesh.vertex_data.indices.as_ptr() as *const c_void,
             mesh.vertex_data.indices.len(),
         )?;
-
-        mesh.object_index = self.objects.allocate_slot();
-        log!(
-            "Allocated object_index {} for mesh {}",
-            mesh.object_index,
-            mesh_index
-        );
 
         Ok(mesh)
     }
@@ -212,7 +241,7 @@ impl GraphicsResources {
     ) -> anyhow::Result<MaterialId> {
         let [r, g, b, a] = source.base_color_factor;
         let properties = MaterialUBO {
-            base_color: Vector4::new(r, g, b, a),
+            base_color: Vec4::new(r, g, b, a),
             ..MaterialUBO::default()
         };
 
@@ -220,8 +249,8 @@ impl GraphicsResources {
             instance,
             rrdevice,
             source.material_name,
-            mesh.image_view,
-            mesh.sampler,
+            mesh.image_view(),
+            mesh.sampler(),
             properties,
         )?;
 
@@ -262,17 +291,17 @@ impl GraphicsResources {
         [&self.frame_set.layout, &self.objects.layout]
     }
 
-    pub fn calculate_model_bounds(&self) -> Option<(Vector3<f32>, Vector3<f32>, Vector3<f32>)> {
+    pub fn calculate_model_bounds(&self) -> Option<(Vec3, Vec3, Vec3)> {
         if self.meshes.is_empty() {
             return None;
         }
 
-        let mut min = Vector3::new(f32::MAX, f32::MAX, f32::MAX);
-        let mut max = Vector3::new(f32::MIN, f32::MIN, f32::MIN);
+        let mut min = Vec3::new(f32::MAX, f32::MAX, f32::MAX);
+        let mut max = Vec3::new(f32::MIN, f32::MIN, f32::MIN);
         let mut has_vertices = false;
 
         for mesh in &self.meshes {
-            for vertex in &mesh.vertex_data.vertices {
+            for vertex in &mesh.posed_geometry() {
                 has_vertices = true;
                 min.x = min.x.min(vertex.pos.x);
                 min.y = min.y.min(vertex.pos.y);
@@ -287,7 +316,7 @@ impl GraphicsResources {
             return None;
         }
 
-        let center = Vector3::new(
+        let center = Vec3::new(
             (min.x + max.x) * 0.5,
             (min.y + max.y) * 0.5,
             (min.z + max.z) * 0.5,
@@ -317,32 +346,7 @@ impl GraphicsResources {
         }
         self.meshes.clear();
         self.mesh_material_ids.clear();
-    }
-
-    pub fn create_pipeline_key(
-        &self,
-        vertex_shader: &str,
-        fragment_shader: &str,
-        topology: vk::PrimitiveTopology,
-        polygon_mode: vk::PolygonMode,
-        cull_mode: vk::CullModeFlags,
-        depth_test_enable: bool,
-        blend_enable: bool,
-        render_pass: vk::RenderPass,
-    ) -> crate::pipeline::PipelineKey {
-        crate::pipeline::PipelineKey::new(
-            vertex_shader,
-            fragment_shader,
-            topology,
-            polygon_mode,
-            cull_mode,
-            depth_test_enable,
-            depth_test_enable,
-            blend_enable,
-            vk::SampleCountFlags::_1,
-            1,
-            render_pass,
-        )
+        self.released_mesh_slots.clear();
     }
 }
 

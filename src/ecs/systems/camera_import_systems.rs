@@ -1,12 +1,11 @@
-use crate::animation::decompose_transform;
 use crate::asset::AssetStorage;
 use crate::ecs::component::{CameraComponent, EntityIcon};
 use crate::ecs::resource::ActiveCamera;
 use crate::ecs::systems::PendingActiveCamera;
 use crate::ecs::world::{Name, Transform, World};
 use crate::hooks::model_load::LoadedModel;
-use cgmath::Deg;
-use thyllore_importer_core::gltf::CameraProjection;
+use thyllore_anim_core::decompose_transform;
+use thyllore_file_format_core::fbx::CameraProjection;
 
 pub fn camera_import_spawn_loaded(world: &mut World, _: &AssetStorage, loaded: &LoadedModel) {
     let parent_entity = loaded.entity;
@@ -30,7 +29,7 @@ pub fn camera_import_spawn_loaded(world: &mut World, _: &AssetStorage, loaded: &
             CameraProjection::Perspective {
                 yfov, znear, zfar, ..
             } => CameraComponent {
-                fov_y: Deg(yfov.to_degrees()),
+                fov_y: *yfov,
                 near_plane: *znear,
                 far_plane: *zfar,
                 physical: Default::default(),
@@ -92,11 +91,13 @@ crate::model_load_hook!("camera_import", Rig, camera_import_spawn_loaded);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::world::{Entity, Parent};
-    fn make_perspective_camera(
-        world_transform: cgmath::Matrix4<f32>,
-    ) -> thyllore_importer_core::gltf::LoadedCamera {
-        thyllore_importer_core::gltf::LoadedCamera {
+    use crate::ecs::world::Parent;
+    use glam::{Mat4, Vec3};
+    use thyllore_file_format_core::fbx::LoadedCamera;
+    use thyllore_importer_core::ModelLoadResult;
+
+    fn make_perspective_camera(world_transform: Mat4) -> LoadedCamera {
+        LoadedCamera {
             node_index: 0,
             name: "Cam".into(),
             world_transform,
@@ -109,19 +110,14 @@ mod tests {
         }
     }
 
-    fn build_result(
-        cameras: Vec<thyllore_importer_core::gltf::LoadedCamera>,
-    ) -> thyllore_importer_core::ModelLoadResult {
-        thyllore_importer_core::ModelLoadResult {
+    fn build_result(cameras: Vec<LoadedCamera>) -> ModelLoadResult {
+        ModelLoadResult {
             cameras,
             ..Default::default()
         }
     }
 
-    fn build_loaded<'a>(
-        world: &mut World,
-        result: &'a thyllore_importer_core::ModelLoadResult,
-    ) -> LoadedModel<'a> {
+    fn build_loaded<'a>(world: &mut World, result: &'a ModelLoadResult) -> LoadedModel<'a> {
         let entity = world.entity().build();
         LoadedModel {
             entity,
@@ -133,9 +129,9 @@ mod tests {
     fn test_spawn_loaded_cameras() {
         let mut world = World::new();
 
-        let result = build_result(vec![make_perspective_camera(
-            cgmath::Matrix4::from_translation(cgmath::Vector3::new(1.0, 2.0, 3.0)),
-        )]);
+        let result = build_result(vec![make_perspective_camera(Mat4::from_translation(
+            Vec3::new(1.0, 2.0, 3.0),
+        ))]);
 
         let loaded = build_loaded(&mut world, &result);
         camera_import_spawn_loaded(&mut world, &AssetStorage::default(), &loaded);
@@ -152,7 +148,7 @@ mod tests {
         assert!((transform.translation.y - 2.0).abs() < 1e-6);
         assert!((transform.translation.z - 3.0).abs() < 1e-6);
 
-        let fov_deg = camera.fov_y.0;
+        let fov_deg = camera.fov_y.to_degrees();
         assert!(
             (fov_deg - 39.6).abs() < 0.1,
             "Expected fov_y ~39.6°, got {}",
@@ -171,9 +167,7 @@ mod tests {
         world.insert_resource(ActiveCamera(None));
         world.insert_resource(PendingActiveCamera("Cam".into()));
 
-        let result = build_result(vec![make_perspective_camera(
-            cgmath::Matrix4::from_translation(cgmath::Vector3::new(0.0, 0.0, 0.0)),
-        )]);
+        let result = build_result(vec![make_perspective_camera(Mat4::IDENTITY)]);
         let loaded = build_loaded(&mut world, &result);
         camera_import_spawn_loaded(&mut world, &AssetStorage::default(), &loaded);
 

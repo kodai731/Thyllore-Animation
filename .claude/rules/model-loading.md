@@ -83,9 +83,13 @@ paths:
   binds it to the reloaded clip of that name; a bake whose source does not come back is discarded
   (`src/ecs/systems/spring_bone_bake_systems.rs`).
 - A baked clip belongs to the model that baked it (its tracks hold that model's bone ids). A model that
-  leaves the scene takes the clip of an untouched bake with it (`release_untouched_spring_bake`); an edited
-  one stays as a user clip. Whether it was edited is the clip's origin in `ClipLibrary` (`ClipOrigin::Bake`
-  until `get_mut` hands the clip out for an edit, given back by undo), never a flag an edit path sets.
+  leaves the scene takes the clip of an untouched bake with it (`release_untouched_spring_bake`); one the
+  user edited or saved to a clip file stays as a user clip. Which of the two it is, is the clip's origin in
+  `ClipLibrary` (`ClipOrigin::Bake` until `get_mut` hands the clip out, given back by undo of an edit), never
+  a flag an edit path sets. A save from the clip browser (`clip_library_update_save_metadata`) goes through
+  `get_mut` on purpose, for a bake clip as for a model clip: a clip with a file of its own is the user's. A
+  change that is not an edit (binding tracks to a rig or a changed skeleton) uses `rebind_mut`, and an edit
+  that may change nothing uses `edit_clip`, which gives the origin back.
 - A solo preview poses the clip's own model (`find_clip_model`: the model whose file brought the clip or that
   baked it), otherwise the model the selection names (`find_preview_owner`); it never poses the selected model
   with a clip of another model.

@@ -186,7 +186,7 @@ fn build_spring_bone_bake_panel(ui: &imgui::Ui, ecs_world: &World) {
             ui.text(format!("Spring Bone: Baked (clip_id={})", clip_id));
             ui.text_colored(
                 [0.7, 0.7, 0.5, 1.0],
-                "  Editing will switch to BakedOverride",
+                "  Leaves with the model; an edit or a save makes it your clip",
             );
             if ui.button("Discard Bake") {
                 ecs_world.send_command(SpringBoneEvent::DiscardBake);
@@ -197,8 +197,14 @@ fn build_spring_bone_bake_panel(ui: &imgui::Ui, ecs_world: &World) {
             }
         }
         Some((ClipOrigin::User | ClipOrigin::Model(_), clip_id)) => {
-            ui.text(format!("Spring Bone: BakedOverride (clip_id={})", clip_id));
-            ui.text_colored([1.0, 0.7, 0.3, 1.0], "  Manually edited");
+            ui.text(format!(
+                "Spring Bone: Baked, your clip (clip_id={})",
+                clip_id
+            ));
+            ui.text_colored(
+                [1.0, 0.7, 0.3, 1.0],
+                "  Edited or saved; stays when the model leaves",
+            );
             if ui.button("Re-bake") {
                 ecs_world.send_command(SpringBoneEvent::Rebake);
             }

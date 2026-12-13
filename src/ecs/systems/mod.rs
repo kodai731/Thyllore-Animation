@@ -117,8 +117,9 @@ pub use batch_run_systems::*;
 pub use billboard_systems::*;
 pub use bone_entity_systems::{
     bone_model_transforms, bone_world_transforms, find_bone_entity, find_skeleton_owner,
-    rebuild_bone_entities, renumber_bone_state, rest_bone_transform, restore_bone_state,
-    skeleton_owner_world_transform, take_bone_state, write_bone_pose, CarriedBoneState,
+    rebuild_bone_entities, rebuild_model_bone_entities, renumber_bone_state, rest_bone_transform,
+    restore_bone_state, skeleton_owner_world_transform, take_bone_state, write_bone_pose,
+    CarriedBoneState,
 };
 pub use bone_gizmo_systems::*;
 pub use bone_selection_systems::*;

@@ -15,10 +15,10 @@ use crate::ecs::systems::avatar_setup_systems::{
     refresh_avatar_validation, skeleton_to_bone_inputs,
 };
 use crate::ecs::systems::humanoid_rig_systems::{find_model_rig, rebuild_humanoid_rig};
-use crate::ecs::systems::spring_bone_edit_systems::reset_spring_bone_state;
+use crate::ecs::systems::spring_bone_edit_systems::reset_model_spring_simulation;
 use crate::ecs::systems::{
     find_bone_entity, find_clip_scheduler, find_skeleton_owner, pending_edit_change_parent_frame,
-    renumber_bone_state, restore_bone_state, take_bone_state,
+    rebuild_model_bone_entities, renumber_bone_state, restore_bone_state, take_bone_state,
 };
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::{track_change_parent_frame, ParentFrameChange, SourceClipId};
@@ -802,24 +802,24 @@ fn remap_displayed_bone_state(world: &mut World, skeleton_id: SkeletonId, remap:
     }
 }
 
-/// Rebuilds everything derived from the skeleton: spring state, bone gizmo, setup bone list, FBX clusters.
+/// Rebuilds what the skeleton's model derives from it: spring state, bone entities, setup bone list, FBX clusters.
 pub fn refresh_after_skeleton_edit(
     world: &mut World,
     assets: &AssetStorage,
     graphics: &GraphicsResources,
     skeleton_id: SkeletonId,
 ) {
-    reset_spring_bone_state(world);
+    let Some(model_entity) = find_skeleton_owner(world, skeleton_id) else {
+        return;
+    };
+    reset_model_spring_simulation(world, model_entity);
 
     let Some(skeleton) = assets.get_skeleton_by_skeleton_id(skeleton_id) else {
         return;
     };
-    crate::ecs::systems::rebuild_bone_entities(world, assets);
+    rebuild_model_bone_entities(world, assets, model_entity);
     sync_fbx_clusters(world, assets, graphics, skeleton_id);
 
-    let Some(model_entity) = find_skeleton_owner(world, skeleton_id) else {
-        return;
-    };
     refresh_setup_bone_list(world, model_entity, skeleton);
     rebuild_humanoid_rig(world, assets, model_entity);
 }

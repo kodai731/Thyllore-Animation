@@ -277,23 +277,38 @@ pub fn renumber_bone_state(
 pub fn rebuild_bone_entities(world: &mut World, assets: &AssetStorage) {
     let carried_state = take_bone_state(world);
 
-    let owners: Vec<(Entity, SkeletonBones)> = world
+    let owners: Vec<Entity> = world
         .iter_components::<SkeletonBones>()
-        .map(|(owner, skeleton_bones)| (owner, skeleton_bones.clone()))
+        .map(|(owner, _)| owner)
         .collect();
-
-    for (owner, skeleton_bones) in owners {
-        despawn_bone_entities(world, owner, &skeleton_bones);
-
-        let skeleton_ids: Vec<SkeletonId> = skeleton_bones
-            .tables
-            .iter()
-            .map(|table| table.skeleton_id)
-            .collect();
-        spawn_skeleton_bones(world, assets, owner, &skeleton_ids);
+    for owner in owners {
+        respawn_bone_entities(world, assets, owner);
     }
 
     restore_bone_state(world, carried_state);
+}
+
+/// Respawns the bone entities of one model's skeletons, carrying the bone state like `rebuild_bone_entities`.
+pub fn rebuild_model_bone_entities(world: &mut World, assets: &AssetStorage, owner: Entity) {
+    let carried_state = take_bone_state(world);
+
+    respawn_bone_entities(world, assets, owner);
+
+    restore_bone_state(world, carried_state);
+}
+
+fn respawn_bone_entities(world: &mut World, assets: &AssetStorage, owner: Entity) {
+    let Some(skeleton_bones) = world.get_component::<SkeletonBones>(owner).cloned() else {
+        return;
+    };
+    despawn_bone_entities(world, owner, &skeleton_bones);
+
+    let skeleton_ids: Vec<SkeletonId> = skeleton_bones
+        .tables
+        .iter()
+        .map(|table| table.skeleton_id)
+        .collect();
+    spawn_skeleton_bones(world, assets, owner, &skeleton_ids);
 }
 
 /// The transform a bone entity is spawned with: its rest pose local to the parent bone.

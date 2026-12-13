@@ -282,6 +282,8 @@ fn forget_model_scales_in(stack: &mut Vec<EditEntry>, released_model: Entity) {
                 clips_of_forgotten_scales.extend(&edit.clips);
             }
             EditCommand::ClipModified { clip_id, .. }
+            | EditCommand::ClipAdded { clip_id, .. }
+            | EditCommand::ClipRemoved { clip_id, .. }
                 if clips_of_forgotten_scales.contains(clip_id) => {}
             EditCommand::ModelScaled { .. }
             | EditCommand::ClipModified { .. }
@@ -600,6 +602,19 @@ mod tests {
             drain_redo_descriptions(&mut history),
             ["scaled clip before the scale", "other clip after the scale"]
         );
+    }
+
+    #[test]
+    fn released_model_takes_the_added_and_removed_entries_of_its_scaled_clips() {
+        let mut history = EditHistory::default();
+        let added = |clip_id| SourceClip::new(clip_id, make_dummy_clip("added"));
+        history.push_clip_added(SCALED_CLIP, added(SCALED_CLIP), "scaled clip added");
+        history.push_clip_added(OTHER_CLIP, added(OTHER_CLIP), "other clip added");
+        push_scale_with_clips(&mut history, RELEASED_MODEL, &[SCALED_CLIP]);
+
+        history.forget_model_scales(RELEASED_MODEL);
+
+        assert_eq!(drain_undo_descriptions(&mut history), ["other clip added"]);
     }
 
     #[test]

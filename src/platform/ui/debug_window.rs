@@ -162,11 +162,16 @@ fn build_debug_panel(ui: &imgui::Ui, ecs_world: &World) {
 }
 
 fn build_spring_bone_bake_panel(ui: &imgui::Ui, ecs_world: &World) {
-    use crate::ecs::component::{SpringBake, SpringBakeEdit};
+    use crate::ecs::component::SpringBake;
+    use crate::ecs::resource::{ClipLibrary, ClipOrigin};
     use crate::ecs::systems::model_load_systems::find_active_model_component;
 
-    let bake = find_active_model_component::<SpringBake>(ecs_world)
-        .map(|bake| (bake.edit, bake.baked_clip_id));
+    let bake = find_active_model_component::<SpringBake>(ecs_world).map(|bake| {
+        let origin = ecs_world
+            .resource::<ClipLibrary>()
+            .origin(bake.baked_clip_id);
+        (origin, bake.baked_clip_id)
+    });
 
     ui.separator();
     match bake {
@@ -177,7 +182,7 @@ fn build_spring_bone_bake_panel(ui: &imgui::Ui, ecs_world: &World) {
                 ecs_world.send_command(SpringBoneEvent::Bake);
             }
         }
-        Some((SpringBakeEdit::Untouched, clip_id)) => {
+        Some((ClipOrigin::Bake, clip_id)) => {
             ui.text(format!("Spring Bone: Baked (clip_id={})", clip_id));
             ui.text_colored(
                 [0.7, 0.7, 0.5, 1.0],
@@ -191,7 +196,7 @@ fn build_spring_bone_bake_panel(ui: &imgui::Ui, ecs_world: &World) {
                 send_dialog_request(ecs_world, DialogRequest::SaveSpringBoneBake);
             }
         }
-        Some((SpringBakeEdit::Edited, clip_id)) => {
+        Some((ClipOrigin::User | ClipOrigin::Model(_), clip_id)) => {
             ui.text(format!("Spring Bone: BakedOverride (clip_id={})", clip_id));
             ui.text_colored([1.0, 0.7, 0.3, 1.0], "  Manually edited");
             if ui.button("Re-bake") {

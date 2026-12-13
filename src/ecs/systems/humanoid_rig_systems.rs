@@ -211,7 +211,7 @@ fn remap_user_clips_to_model(world: &mut World, assets: &AssetStorage, model_ent
         .collect();
 
     for id in user_clip_ids {
-        let Some(clip) = library.get_mut(id) else {
+        let Some(clip) = library.rebind_mut(id) else {
             continue;
         };
 

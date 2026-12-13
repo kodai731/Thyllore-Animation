@@ -18,12 +18,12 @@ pub fn process_bone_set_key(
     let Some(clip_id) = timeline_state.current_clip_id else {
         return false;
     };
-    let Some(clip) = clip_library.get_mut(clip_id) else {
-        return false;
-    };
     if overrides.is_empty() {
         return false;
     }
+    let Some(clip) = clip_library.get_mut(clip_id) else {
+        return false;
+    };
 
     let time = timeline_state.current_time;
     for (&bone_id, local_pose) in overrides {
@@ -104,4 +104,63 @@ fn key_local_pose(
     clip_add_keyframe(clip, bone_id, PropertyType::ScaleX, time, s.x);
     clip_add_keyframe(clip, bone_id, PropertyType::ScaleY, time, s.y);
     clip_add_keyframe(clip, bone_id, PropertyType::ScaleZ, time, s.z);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::asset::AssetStorage;
+    use crate::ecs::systems::clip_library_register_and_activate;
+    use thyllore_anim_core::editable::SourceClipId;
+
+    const KEYED_BONE: BoneId = 1;
+
+    fn library_showing_a_bake_clip() -> (ClipLibrary, TimelineState, SourceClipId) {
+        let mut library = ClipLibrary::new();
+        let baked_clip_id = clip_library_register_and_activate(
+            &mut library,
+            &mut AssetStorage::new(),
+            EditableAnimationClip::new(0, "take_spring_baked".to_string()),
+        );
+        library.adopt_bake_clip(baked_clip_id);
+        let timeline_state = TimelineState {
+            current_clip_id: Some(baked_clip_id),
+            ..TimelineState::default()
+        };
+
+        (library, timeline_state, baked_clip_id)
+    }
+
+    #[test]
+    fn keying_a_bone_on_a_bake_clip_makes_the_clip_the_users() {
+        let (mut library, timeline_state, baked_clip_id) = library_showing_a_bake_clip();
+        let edited_bones = HashMap::from([(KEYED_BONE, BoneLocalPose::default())]);
+
+        let was_keyed = process_bone_set_key(
+            &edited_bones,
+            &mut library,
+            &timeline_state,
+            &Skeleton::default(),
+            None,
+        );
+
+        assert!(was_keyed);
+        assert!(!library.is_unedited_bake_clip(baked_clip_id));
+    }
+
+    #[test]
+    fn setting_a_key_without_an_edited_bone_leaves_a_bake_clip_unedited() {
+        let (mut library, timeline_state, baked_clip_id) = library_showing_a_bake_clip();
+
+        let was_keyed = process_bone_set_key(
+            &HashMap::new(),
+            &mut library,
+            &timeline_state,
+            &Skeleton::default(),
+            None,
+        );
+
+        assert!(!was_keyed);
+        assert!(library.is_unedited_bake_clip(baked_clip_id));
+    }
 }

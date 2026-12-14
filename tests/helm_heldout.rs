@@ -282,8 +282,8 @@ fn helm_heldout_evaluation() {
     println!("  post-gate acc:   {:.4}", post_gate_accuracy);
     println!("  nearmiss rescued: {}/{}", nearmiss_rescued, routed_count);
 
-    // Assertions (measured on setfit-3ep-ruri310m, 36 routes incl. camera_direction, 2026-10-09;
-    // Ruri Python eval: routed 116, correct 106, escape rejected 11, retained correct 86)
+    // Assertions (measured on setfit-3ep-ruri310m-speed, 36 routes incl. camera_direction, 2026-12-15;
+    // Ruri Python eval: routed 116, correct 106, escape rejected 11, retained correct 90)
     assert_eq!(
         routed_count, 116,
         "expected 116 routed samples, got {}",
@@ -296,8 +296,8 @@ fn helm_heldout_evaluation() {
         escape_rejected
     );
     assert_eq!(
-        retained_correct, 86,
-        "expected 86 retained correct, got {}",
+        retained_correct, 90,
+        "expected 90 retained correct, got {}",
         retained_correct
     );
 }

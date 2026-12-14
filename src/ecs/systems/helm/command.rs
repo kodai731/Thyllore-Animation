@@ -2,6 +2,7 @@ use thyllore_avatar_core::motion::seed::MotionSpec;
 
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
+use crate::ecs::systems::phases::event_dispatch::avatar_setup::AvatarSetupEvent;
 use crate::ecs::systems::phases::event_dispatch::camera::CameraEvent;
 use crate::ecs::systems::phases::event_dispatch::camera_rig::CameraRigEvent;
 use crate::ecs::systems::phases::event_dispatch::clip_instance::ClipInstanceEvent;
@@ -9,9 +10,10 @@ use crate::ecs::systems::phases::event_dispatch::edit_history::EditHistoryEvent;
 use crate::ecs::systems::phases::event_dispatch::hierarchy::HierarchyEvent;
 use crate::ecs::systems::phases::event_dispatch::scene::SceneEvent;
 use crate::ecs::systems::phases::event_dispatch::timeline::TimelineEvent;
+use crate::ecs::systems::role_chain_requests;
 use crate::ecs::systems::CameraMotion;
 use crate::ecs::world::{Entity, Visibility, World};
-use crate::helm::components::tool_call::{ShotPreset, SpeedPreset};
+use crate::helm::components::tool_call::{ShotPreset, SpeedPreset, SpringTarget};
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
@@ -52,6 +54,7 @@ pub enum HelmCommand {
         spec: MotionSpec,
         start_time: f32,
     },
+    GenerateSprings(SpringTarget),
 }
 
 impl UiCommand for HelmCommand {
@@ -161,6 +164,12 @@ impl UiCommand for HelmCommand {
                     speed: 1.0,
                 })
                 .apply(world, assets, graphics);
+            }
+            HelmCommand::GenerateSprings(target) => {
+                for request in role_chain_requests(world, target.submesh_role()) {
+                    Box::new(AvatarSetupEvent::GenerateChainBones { request })
+                        .apply(world, assets, graphics);
+                }
             }
         }
     }

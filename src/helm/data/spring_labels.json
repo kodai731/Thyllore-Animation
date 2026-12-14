@@ -1,0 +1,23 @@
+{
+  "hair": [
+    "髪にスプリングをつけて",
+    "髪を揺れるようにして",
+    "髪に揺れものを設定して",
+    "髪にスプリングボーンを生成して",
+    "hairにspringをつけて",
+    "add springs to the hair",
+    "add spring bones to the hair",
+    "make the hair sway",
+    "generate hair spring chains"
+  ],
+  "garment": [
+    "服にスプリングをつけて",
+    "スカートを揺れるようにして",
+    "服に揺れものを設定して",
+    "衣装にスプリングボーンを生成して",
+    "add springs to the clothes",
+    "add spring bones to the skirt",
+    "make the skirt sway",
+    "generate garment spring chains"
+  ]
+}

@@ -9,10 +9,11 @@ use thyllore_avatar_core::motion::seed::PoseTable;
 
 use super::tool_call::{
     ComposeRequest, FocusTarget, MotionCategory, ObjectName, SeekPosition, ShotPreset, SpeedPreset,
-    ToolCall, VisibilityState,
+    SpringTarget, ToolCall, VisibilityState,
 };
 
 const COMPOSE_MOTION_TOOL: &str = "compose_motion";
+const GENERATE_SPRINGS_TOOL: &str = "generate_springs";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RouteKind {
@@ -53,6 +54,7 @@ pub enum Route {
     ComposeMotion(&'static str),
     CameraShot(ShotPreset),
     CameraDirection,
+    GenerateSprings(SpringTarget),
     EscapeAnchor,
 }
 
@@ -106,6 +108,15 @@ pub fn compose_motion_routes() -> Vec<Route> {
         .collect()
 }
 
+/// One route per spring target; like the motions, their exemplars are labels embedded when the
+/// runtime loads.
+pub fn generate_springs_routes() -> Vec<Route> {
+    SpringTarget::ALL
+        .iter()
+        .map(|target| Route::GenerateSprings(*target))
+        .collect()
+}
+
 /// Values the router fills in before a route can become a `ToolCall`. Slots come
 /// from name resolution, modifiers from `systems::modifier`.
 #[derive(Clone, Debug, Default)]
@@ -143,6 +154,9 @@ impl Route {
             Route::ComposeMotion(motion) => format!("{COMPOSE_MOTION_TOOL}:{motion}"),
             Route::CameraShot(preset) => format!("camera_shot:{}", preset.as_str()),
             Route::CameraDirection => "camera_direction".to_string(),
+            Route::GenerateSprings(target) => {
+                format!("{GENERATE_SPRINGS_TOOL}:{}", target.as_str())
+            }
             Route::EscapeAnchor => "__escape__".to_string(),
             other => other.tool_name().to_string(),
         }
@@ -163,6 +177,7 @@ impl Route {
         ALL_ROUTES
             .iter()
             .copied()
+            .chain(generate_springs_routes())
             .find(|route| route.id() == route_id)
     }
 
@@ -188,8 +203,15 @@ impl Route {
             Route::ComposeMotion(_) => COMPOSE_MOTION_TOOL,
             Route::CameraShot(_) => "camera_shot",
             Route::CameraDirection => "camera_direction",
+            Route::GenerateSprings(_) => GENERATE_SPRINGS_TOOL,
             Route::EscapeAnchor => "__escape__",
         }
+    }
+
+    /// Whether the route's exemplars are labels the engine declares and embeds with the raw
+    /// encoder, instead of rows of the trained index.
+    pub fn has_declared_labels(self) -> bool {
+        matches!(self, Route::ComposeMotion(_) | Route::GenerateSprings(_))
     }
 
     pub fn kind(self) -> RouteKind {
@@ -244,6 +266,7 @@ impl Route {
             })),
             Route::CameraShot(preset) => Ok(ToolCall::CameraShot(preset, speed)),
             Route::CameraDirection => unreachable!(),
+            Route::GenerateSprings(target) => Ok(ToolCall::GenerateSprings(target)),
 
             Route::SelectObject => Ok(ToolCall::SelectObject(self.take_object_name(slots)?)),
             Route::SetObjectVisibility(state) => Ok(ToolCall::SetObjectVisibility(
@@ -273,6 +296,7 @@ pub fn routes_for_mode(mode: HelmMode) -> Vec<Route> {
         .iter()
         .copied()
         .chain(compose_motion_routes())
+        .chain(generate_springs_routes())
         .filter(|route| route.is_available_in(mode))
         .collect()
 }
@@ -322,6 +346,15 @@ mod tests {
         "camera_shot:crane_down",
         "camera_direction",
     ];
+
+    #[test]
+    fn spring_routes_round_trip_through_their_ids() {
+        for route in generate_springs_routes() {
+            assert_eq!(Route::from_id(&route.id()), Some(route));
+            assert!(route.has_declared_labels());
+            assert!(!route.is_available_in(HelmMode::ReadOnly));
+        }
+    }
 
     #[test]
     fn route_ids_match_the_evaluated_index() {
@@ -410,7 +443,7 @@ mod tests {
     fn allow_edit_mode_exposes_every_route() {
         assert_eq!(
             routes_for_mode(HelmMode::AllowEdit).len(),
-            ALL_ROUTES.len() + compose_motion_routes().len()
+            ALL_ROUTES.len() + compose_motion_routes().len() + generate_springs_routes().len()
         );
     }
 

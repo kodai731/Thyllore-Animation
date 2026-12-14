@@ -3,7 +3,7 @@
 
 use crate::ecs::resource::HelmRuntime;
 use crate::helm::components::route::HelmMode;
-use crate::helm::systems::compose_decision::{decide_compose_motion, ComposeThresholds};
+use crate::helm::systems::compose_decision::{decide_label_route, ComposeThresholds};
 use crate::helm::systems::modifier::strip_slot_terms;
 use crate::helm::systems::router::{
     rank_routes, route_utterance, RouterDecision, RouterThresholds, RoutingRequest,
@@ -53,7 +53,7 @@ pub fn route_with_runtime(
             .map_err(|e| format!("raw encoding failed: {}", e))?;
         rank_routes(&runtime.raw_index, &query_vector, mode)
     };
-    if let Some(decision) = decide_compose_motion(&motion_ranked, thresholds.compose) {
+    if let Some(decision) = decide_label_route(&motion_ranked, thresholds.compose) {
         return Ok(RoutedUtterance {
             decision,
             raw_top_score,

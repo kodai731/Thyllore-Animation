@@ -12,8 +12,9 @@ use thyllore_avatar_core::motion::seed::PoseTable;
 
 use crate::helm::components::route::{HelmMode, Route};
 use crate::helm::systems::compose_decision::ComposeThresholds;
-use crate::helm::systems::motion_labels::{
-    append_motion_label_routes_cached, LabelVectorCache, LABEL_CACHE_FILENAME,
+use crate::helm::systems::label_routes::{
+    append_label_routes_cached, motion_label_blocks, spring_label_blocks, LabelVectorCache,
+    LABEL_CACHE_FILENAME,
 };
 use crate::helm::systems::polarity_tiebreak::embedded_exemplars_sha256;
 use crate::helm::systems::router::{ExemplarIndex, RouterThresholds};
@@ -193,7 +194,7 @@ pub fn load_runtime(model_dir: &Path) -> Result<HelmRuntime, String> {
 
     let mut raw_index = ExemplarIndex::from_export(&raw_manifest_json, &raw_vector_bytes)
         .map_err(|e| format!("failed to load raw exemplar index: {}", e))?;
-    append_raw_motion_labels(&mut raw_index, &mut raw_encoder, &raw_encoder_path)?;
+    append_raw_label_routes(&mut raw_index, &mut raw_encoder, &raw_encoder_path)?;
 
     // Validate that raw_index exemplars_sha256 matches setfit index
     validate_artifact_consistency(raw_index.exemplars_sha256(), index.exemplars_sha256())?;
@@ -207,7 +208,7 @@ pub fn load_runtime(model_dir: &Path) -> Result<HelmRuntime, String> {
     })
 }
 
-fn append_raw_motion_labels(
+fn append_raw_label_routes(
     raw_index: &mut ExemplarIndex,
     raw_encoder: &mut SentenceEncoder,
     raw_encoder_dir: &Path,
@@ -217,10 +218,11 @@ fn append_raw_motion_labels(
     let cache_path = raw_encoder_dir.join(LABEL_CACHE_FILENAME);
     let cached = LabelVectorCache::read(&cache_path, &fingerprint);
 
-    let refreshed =
-        append_motion_label_routes_cached(raw_index, PoseTable::builtin(), &cached, |label| {
-            raw_encoder.encode(label)
-        })?;
+    let mut blocks = motion_label_blocks(PoseTable::builtin());
+    blocks.extend(spring_label_blocks()?);
+    let refreshed = append_label_routes_cached(raw_index, &blocks, &cached, |label| {
+        raw_encoder.encode(label)
+    })?;
     if refreshed != cached {
         if let Err(e) = refreshed.write(&cache_path) {
             log_warn!(

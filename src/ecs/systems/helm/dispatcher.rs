@@ -6,10 +6,11 @@
 
 use crate::ecs::resource::{HierarchyState, TimelineState};
 use crate::ecs::systems::helm::HelmCommand;
+use crate::ecs::systems::role_chain_requests;
 use crate::ecs::world::{Entity, World};
 use crate::helm::components::tool_call::{
-    ComposeRequest, FocusTarget, MotionCategory, ObjectName, ShotPreset, SpeedPreset, ToolCall,
-    VisibilityState,
+    ComposeRequest, FocusTarget, MotionCategory, ObjectName, ShotPreset, SpeedPreset, SpringTarget,
+    ToolCall, VisibilityState,
 };
 use crate::helm::systems::seek::{resolve_seek_time, TimelineContext};
 
@@ -40,6 +41,7 @@ pub enum DispatchError {
         candidates: Vec<String>,
     },
     NothingSelected,
+    NoSpringTarget(SpringTarget),
 }
 
 pub fn dispatch_tool_call(
@@ -87,6 +89,8 @@ pub fn dispatch_tool_call(
         ToolCall::CameraShot(preset, speed) => dispatch_camera_shot(world, *preset, *speed),
 
         ToolCall::CameraDirection(name) => dispatch_camera_direction(world, name),
+
+        ToolCall::GenerateSprings(target) => dispatch_generate_springs(world, *target),
     }
 }
 
@@ -191,6 +195,13 @@ fn dispatch_camera_direction(world: &World, utterance: &str) -> DispatchOutcome 
     }
 }
 
+fn dispatch_generate_springs(world: &World, target: SpringTarget) -> DispatchOutcome {
+    if role_chain_requests(world, target.submesh_role()).is_empty() {
+        return DispatchOutcome::Rejected(DispatchError::NoSpringTarget(target));
+    }
+    DispatchOutcome::Command(HelmCommand::GenerateSprings(target))
+}
+
 fn read_selected_entity(world: &World) -> Option<Entity> {
     world
         .get_resource::<HierarchyState>()
@@ -276,6 +287,18 @@ mod tests {
             DispatchOutcome::Rejected(error) => error,
             other => panic!("expected a rejection, got {:?}", other),
         }
+    }
+
+    #[test]
+    fn generating_springs_without_a_submesh_of_the_role_is_rejected() {
+        let world = World::new();
+        assert_eq!(
+            expect_rejection(dispatch(
+                &world,
+                ToolCall::GenerateSprings(SpringTarget::Hair)
+            )),
+            DispatchError::NoSpringTarget(SpringTarget::Hair)
+        );
     }
 
     #[test]

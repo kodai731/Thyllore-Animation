@@ -95,7 +95,8 @@ operations, GPU primitives, importers and exporters, codegen used by build scrip
   `data/pose_table.toml`, the motion vocabulary with the labels helm matches), `MotionSpec` (the slots a
   sentence resolves to) and `compose_motion` (slots → sparse role keys). The engine's batch `compose=` and
   helm's `compose_motion:<motion>` routes call the same function; nothing in `src/` holds angles or poses.
-  `src/helm/systems/motion_labels.rs` embeds each motion's labels with the raw encoder into the raw index
+  `src/helm/systems/label_routes.rs` embeds each motion's labels (and the spring generation labels of
+  `src/helm/data/spring_labels.json`) with the raw encoder into the raw index
   when the runtime loads (cached beside that encoder), `src/ecs/systems/helm/routing.rs` ranks them on the
   utterance without its slot words (`modifier.rs::strip_slot_terms`) and `compose_decision.rs` decides
   before the trained router runs; `HelmCommand::ComposeMotion` composes a new clip through

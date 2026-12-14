@@ -1,4 +1,5 @@
-//! Embeds the pose table's motion labels so each motion becomes a route of the exemplar index.
+//! Embeds the labels the engine declares for a route (the pose table's motions, spring
+//! generation) so each of those routes becomes a block of the exemplar index.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -7,28 +8,74 @@ use serde::{Deserialize, Serialize};
 use thyllore_avatar_core::motion::seed::PoseTable;
 
 use crate::helm::components::route::Route;
+use crate::helm::components::tool_call::SpringTarget;
 use crate::helm::systems::normalize::normalize_utterance;
 use crate::helm::systems::router::ExemplarIndex;
 
-/// Appends one `ComposeMotion` block per motion, each label normalized like an utterance and
+#[derive(Clone, Debug, PartialEq)]
+pub struct LabelBlock {
+    pub route: Route,
+    pub labels: Vec<String>,
+}
+
+pub fn motion_label_blocks(table: &'static PoseTable) -> Vec<LabelBlock> {
+    table
+        .motions()
+        .iter()
+        .map(|motion| LabelBlock {
+            route: Route::ComposeMotion(motion.name.as_str()),
+            labels: motion.labels.clone(),
+        })
+        .collect()
+}
+
+const SPRING_LABELS_JSON: &str = include_str!("../data/spring_labels.json");
+
+pub fn spring_label_blocks() -> Result<Vec<LabelBlock>, String> {
+    let mut labels_by_target: BTreeMap<String, Vec<String>> =
+        serde_json::from_str(SPRING_LABELS_JSON)
+            .map_err(|e| format!("spring_labels.json is not a map of label lists: {e}"))?;
+
+    let blocks = SpringTarget::ALL
+        .iter()
+        .map(|target| LabelBlock {
+            route: Route::GenerateSprings(*target),
+            labels: labels_by_target.remove(target.as_str()).unwrap_or_default(),
+        })
+        .collect();
+
+    match labels_by_target.keys().next() {
+        Some(unknown) => Err(format!(
+            "spring_labels.json names an unknown spring target '{unknown}'"
+        )),
+        None => Ok(blocks),
+    }
+}
+
+/// Appends one block per route that has labels, each label normalized like an utterance and
 /// encoded on its own by `encode`, the way the utterance it must match is encoded.
-pub fn append_motion_label_routes(
+pub fn append_label_routes(
     index: &mut ExemplarIndex,
-    table: &'static PoseTable,
+    blocks: &[LabelBlock],
     mut encode: impl FnMut(&str) -> anyhow::Result<Vec<f32>>,
 ) -> Result<(), String> {
-    for motion in table.motions() {
-        if motion.labels.is_empty() {
+    for block in blocks {
+        if block.labels.is_empty() {
             continue;
         }
-        let vectors = motion
+        let vectors = block
             .labels
             .iter()
             .map(|label| encode(&normalize_utterance(label)))
             .collect::<anyhow::Result<Vec<Vec<f32>>>>()
-            .map_err(|e| format!("failed to encode labels of motion '{}': {e}", motion.name))?;
+            .map_err(|e| {
+                format!(
+                    "failed to encode labels of route '{}': {e}",
+                    block.route.id()
+                )
+            })?;
         index
-            .append_route(Route::ComposeMotion(motion.name.as_str()), &vectors)
+            .append_route(block.route, &vectors)
             .map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -64,11 +111,11 @@ impl LabelVectorCache {
     }
 }
 
-/// `append_motion_label_routes` that encodes only the labels `cached` lacks; the returned cache
-/// holds exactly the labels the table has now.
-pub fn append_motion_label_routes_cached(
+/// `append_label_routes` that encodes only the labels `cached` lacks; the returned cache
+/// holds exactly the labels the blocks have now.
+pub fn append_label_routes_cached(
     index: &mut ExemplarIndex,
-    table: &'static PoseTable,
+    blocks: &[LabelBlock],
     cached: &LabelVectorCache,
     mut encode: impl FnMut(&str) -> anyhow::Result<Vec<f32>>,
 ) -> Result<LabelVectorCache, String> {
@@ -76,7 +123,7 @@ pub fn append_motion_label_routes_cached(
         fingerprint: cached.fingerprint.clone(),
         vectors: BTreeMap::new(),
     };
-    append_motion_label_routes(index, table, |label| {
+    append_label_routes(index, blocks, |label| {
         let vector = match cached.vectors.get(label) {
             Some(vector) => vector.clone(),
             None => encode(label)?,
@@ -115,7 +162,7 @@ mod tests {
     fn every_motion_gets_a_block_with_one_row_per_label() {
         let mut index = one_route_index();
         let table = PoseTable::builtin();
-        append_motion_label_routes(&mut index, table, |label| {
+        append_label_routes(&mut index, &motion_label_blocks(table), |label| {
             Ok(unit([0.0, label.len() as f32, 1.0, 0.0]))
         })
         .unwrap();
@@ -134,15 +181,26 @@ mod tests {
     #[test]
     fn an_encoder_failure_names_the_motion() {
         let mut index = one_route_index();
-        let error = append_motion_label_routes(&mut index, PoseTable::builtin(), |_| {
-            anyhow::bail!("offline")
-        })
-        .unwrap_err();
+        let blocks = motion_label_blocks(PoseTable::builtin());
+        let error =
+            append_label_routes(&mut index, &blocks, |_| anyhow::bail!("offline")).unwrap_err();
         assert!(error.contains("offline"), "{error}");
         assert!(
             error.contains(&PoseTable::builtin().motions()[0].name),
             "{error}"
         );
+    }
+
+    #[test]
+    fn every_spring_target_declares_labels() {
+        let blocks = spring_label_blocks().unwrap();
+
+        let routes: Vec<Route> = blocks.iter().map(|block| block.route).collect();
+        assert_eq!(
+            routes,
+            crate::helm::components::route::generate_springs_routes()
+        );
+        assert!(blocks.iter().all(|block| !block.labels.is_empty()));
     }
 
     fn fake_encode(label: &str) -> anyhow::Result<Vec<f32>> {
@@ -151,12 +209,12 @@ mod tests {
 
     #[test]
     fn a_warm_cache_encodes_nothing_and_ranks_like_a_cold_one() {
-        let table = PoseTable::builtin();
+        let blocks = motion_label_blocks(PoseTable::builtin());
         let empty = LabelVectorCache::default();
 
         let mut cold_index = one_route_index();
         let mut encoded = 0;
-        let warm = append_motion_label_routes_cached(&mut cold_index, table, &empty, |label| {
+        let warm = append_label_routes_cached(&mut cold_index, &blocks, &empty, |label| {
             encoded += 1;
             fake_encode(label)
         })
@@ -164,9 +222,9 @@ mod tests {
         assert!(encoded > 0);
 
         let mut warm_index = one_route_index();
-        let rewarmed = append_motion_label_routes_cached(
+        let rewarmed = append_label_routes_cached(
             &mut warm_index,
-            table,
+            &blocks,
             &warm,
             |_| -> anyhow::Result<Vec<f32>> { anyhow::bail!("must not encode") },
         )
@@ -184,9 +242,9 @@ mod tests {
     fn a_cache_from_another_encoder_reads_as_empty() {
         let path = std::env::temp_dir().join("thyllore_test_label_vector_cache.json");
         let mut index = one_route_index();
-        let cache = append_motion_label_routes_cached(
+        let cache = append_label_routes_cached(
             &mut index,
-            PoseTable::builtin(),
+            &motion_label_blocks(PoseTable::builtin()),
             &LabelVectorCache {
                 fingerprint: "encoder-a".to_string(),
                 vectors: BTreeMap::new(),

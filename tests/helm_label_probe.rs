@@ -9,9 +9,7 @@ use std::collections::{BTreeMap, HashSet};
 use thyllore_animation::ecs::resource::{load_runtime, HelmRuntime};
 use thyllore_animation::ecs::systems::helm::routing::motion_query;
 use thyllore_animation::helm::components::route::{HelmMode, Route};
-use thyllore_animation::helm::systems::compose_decision::{
-    decide_compose_motion, ComposeThresholds,
-};
+use thyllore_animation::helm::systems::compose_decision::{decide_label_route, ComposeThresholds};
 use thyllore_animation::helm::systems::normalize::normalize_utterance;
 use thyllore_animation::helm::systems::router::{rank_routes, RouterDecision};
 use thyllore_avatar_core::motion::seed::PoseTable;
@@ -575,7 +573,7 @@ fn probe_compose_thresholds() {
             let mut reached = 0;
             let mut outright = 0;
             for (want, ranked) in &positives {
-                let decision = decide_compose_motion(ranked, thresholds);
+                let decision = decide_label_route(ranked, thresholds);
                 if reaches(&decision, *want) {
                     reached += 1;
                 }
@@ -586,7 +584,7 @@ fn probe_compose_thresholds() {
             }
             let taken = negative_rankings
                 .iter()
-                .filter(|(_, _, ranked)| takes_a_motion(&decide_compose_motion(ranked, thresholds)))
+                .filter(|(_, _, ranked)| takes_a_motion(&decide_label_route(ranked, thresholds)))
                 .count();
             eprintln!(
                 "  tau {tau:.2} margin {margin:.2}: reached {reached:>2} ({outright:>2}) | taken {taken}"

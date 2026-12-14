@@ -1,6 +1,7 @@
-//! Decides whether an utterance asks for a pose table motion, from the raw encoder's ranking
-//! of the slot-stripped utterance over every route of the raw index (trained routes and the
-//! motions' label blocks together), before the trained router sees the utterance.
+//! Decides whether an utterance asks for a route with declared labels (a pose table motion,
+//! spring generation), from the raw encoder's ranking of the slot-stripped utterance over every
+//! route of the raw index (trained routes and the label blocks together), before the trained
+//! router sees the utterance.
 
 use crate::helm::components::route::Route;
 use crate::helm::systems::router::RouterDecision;
@@ -8,7 +9,7 @@ use crate::helm::systems::router::RouterDecision;
 pub const DEFAULT_COMPOSE_TAU: f32 = 0.90;
 pub const DEFAULT_COMPOSE_MARGIN: f32 = 0.02;
 
-/// `tau` is the lowest raw similarity a motion is taken at, `margin` the lead over the runner-up
+/// `tau` is the lowest raw similarity a labelled route is taken at, `margin` the lead over the runner-up
 /// below which the user picks between the close candidates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ComposeThresholds {
@@ -25,13 +26,13 @@ impl Default for ComposeThresholds {
     }
 }
 
-/// `None` leaves the utterance to the trained router: no motion ranks first, or it ranks below `tau`.
-pub fn decide_compose_motion(
+/// `None` leaves the utterance to the trained router: no labelled route ranks first, or it ranks below `tau`.
+pub fn decide_label_route(
     ranked: &[(Route, f32)],
     thresholds: ComposeThresholds,
 ) -> Option<RouterDecision> {
     let &(best, score) = ranked.first()?;
-    if !matches!(best, Route::ComposeMotion(_)) || score < thresholds.tau {
+    if !best.has_declared_labels() || score < thresholds.tau {
         return None;
     }
 
@@ -85,7 +86,7 @@ mod tests {
             (Route::PlayAnimation, 0.88),
         ];
         assert_eq!(
-            accepted(decide_compose_motion(&ranked, THRESHOLDS)),
+            accepted(decide_label_route(&ranked, THRESHOLDS)),
             (Route::ComposeMotion("wave"), false)
         );
     }
@@ -96,7 +97,7 @@ mod tests {
             (Route::PlayAnimation, 0.99),
             (Route::ComposeMotion("wave"), 0.95),
         ];
-        assert_eq!(decide_compose_motion(&ranked, THRESHOLDS), None);
+        assert_eq!(decide_label_route(&ranked, THRESHOLDS), None);
     }
 
     #[test]
@@ -105,7 +106,7 @@ mod tests {
             (Route::ComposeMotion("wave"), 0.85),
             (Route::PlayAnimation, 0.70),
         ];
-        assert_eq!(decide_compose_motion(&ranked, THRESHOLDS), None);
+        assert_eq!(decide_label_route(&ranked, THRESHOLDS), None);
     }
 
     #[test]
@@ -117,7 +118,7 @@ mod tests {
             (Route::ComposeMotion("bow"), 0.80),
         ];
         assert_eq!(
-            decide_compose_motion(&ranked, THRESHOLDS),
+            decide_label_route(&ranked, THRESHOLDS),
             Some(RouterDecision::Clarify {
                 candidates: ranked[..3].to_vec()
             })
@@ -131,7 +132,7 @@ mod tests {
             (Route::ComposeMotion("bow"), 0.89),
         ];
         assert_eq!(
-            accepted(decide_compose_motion(&ranked, THRESHOLDS)),
+            accepted(decide_label_route(&ranked, THRESHOLDS)),
             (Route::ComposeMotion("wave"), true)
         );
     }

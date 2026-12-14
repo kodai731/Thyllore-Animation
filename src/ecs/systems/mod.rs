@@ -120,7 +120,10 @@ pub use aim_solver::*;
 pub use animation::*;
 #[cfg(feature = "auto-rig")]
 pub use auto_rig_systems::*;
-pub use avatar_chain_gen_systems::{generate_and_apply_chain_bones, set_chain_gen_settings};
+pub use avatar_chain_gen_systems::{
+    generate_and_apply_chain_bones, role_chain_requests, set_chain_gen_settings,
+    submesh_chain_request,
+};
 pub use avatar_collider_systems::fit_body_colliders;
 pub use avatar_export_systems::*;
 pub use avatar_hidden_mask_systems::*;

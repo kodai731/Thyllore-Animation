@@ -1,3 +1,4 @@
+use thyllore_avatar_core::cloth_setup::SubmeshRole;
 use thyllore_avatar_core::motion::seed::{MotionSide, MotionSpec};
 
 use crate::ecs::world::Visibility;
@@ -129,6 +130,31 @@ impl MotionCategory {
     }
 }
 
+/// What generated spring chains hang from: the submesh roles that have a chain root.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub enum SpringTarget {
+    Hair,
+    Garment,
+}
+
+impl SpringTarget {
+    pub const ALL: [SpringTarget; 2] = [SpringTarget::Hair, SpringTarget::Garment];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SpringTarget::Hair => "hair",
+            SpringTarget::Garment => "garment",
+        }
+    }
+
+    pub fn submesh_role(self) -> SubmeshRole {
+        match self {
+            SpringTarget::Hair => SubmeshRole::Hair,
+            SpringTarget::Garment => SubmeshRole::Garment,
+        }
+    }
+}
+
 /// A motion of the pose table with the slots the utterance filled; `motion` names an
 /// entry of `PoseTable::builtin()`, which is what keeps the call copyable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,6 +208,7 @@ pub enum ToolCall {
     ComposeMotion(ComposeRequest),
     CameraShot(ShotPreset, SpeedPreset),
     CameraDirection(String),
+    GenerateSprings(SpringTarget),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -221,7 +248,8 @@ impl ToolCall {
             ToolCall::SaveScene
             | ToolCall::GenerateMotion(_, _)
             | ToolCall::ComposeMotion(_)
-            | ToolCall::CameraDirection(_) => RiskLevel::Destructive,
+            | ToolCall::CameraDirection(_)
+            | ToolCall::GenerateSprings(_) => RiskLevel::Destructive,
         }
     }
 
@@ -247,7 +275,8 @@ impl ToolCall {
             | ToolCall::SaveScene
             | ToolCall::GenerateMotion(_, _)
             | ToolCall::CameraShot(_, _)
-            | ToolCall::CameraDirection(_) => None,
+            | ToolCall::CameraDirection(_)
+            | ToolCall::GenerateSprings(_) => None,
         }
     }
 
@@ -273,6 +302,7 @@ impl ToolCall {
             ToolCall::ComposeMotion(_) => "compose_motion",
             ToolCall::CameraShot(_, _) => "camera_shot",
             ToolCall::CameraDirection(_) => "camera_direction",
+            ToolCall::GenerateSprings(_) => "generate_springs",
         }
     }
 }

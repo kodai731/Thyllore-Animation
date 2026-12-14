@@ -65,6 +65,7 @@ fn direct_call(route: Route, normalized_utterance: &str) -> BindOutcome {
             ToolCall::CameraShot(preset, speed)
         }
         Route::CameraDirection => ToolCall::CameraDirection(normalized_utterance.to_string()),
+        Route::GenerateSprings(target) => ToolCall::GenerateSprings(target),
         // ObjectName slot routes are handled by resolve_object_name
         Route::SelectObject | Route::SetObjectVisibility(_) => unreachable!(
             "slot() returned None for {:?}, but it has an ObjectName slot",

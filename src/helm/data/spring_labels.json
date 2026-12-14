@@ -8,7 +8,10 @@
     "add springs to the hair",
     "add spring bones to the hair",
     "make the hair sway",
-    "generate hair spring chains"
+    "generate hair spring chains",
+    "髪の物理を有効にして",
+    "turn on the hair physics",
+    "enable hair physics"
   ],
   "garment": [
     "服にスプリングをつけて",
@@ -19,5 +22,22 @@
     "add spring bones to the skirt",
     "make the skirt sway",
     "generate garment spring chains"
+  ],
+  "unsupported": [
+    "スプリングを削除して",
+    "スプリングボーンを消して",
+    "髪のスプリングを外して",
+    "揺れものを解除して",
+    "髪の揺れを止めて",
+    "スプリングの硬さを変えて",
+    "remove the springs",
+    "delete the spring bones",
+    "remove the hair springs",
+    "turn off the hair physics",
+    "change the spring stiffness",
+    "髪の物理を無効にして",
+    "髪の物理を切って",
+    "remove the hair physics",
+    "disable hair physics"
   ]
 }

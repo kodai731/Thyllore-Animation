@@ -30,23 +30,32 @@ pub fn motion_label_blocks(table: &'static PoseTable) -> Vec<LabelBlock> {
 }
 
 const SPRING_LABELS_JSON: &str = include_str!("../data/spring_labels.json");
+const UNSUPPORTED_LABELS_KEY: &str = "unsupported";
 
+/// One block per spring target, then the spring requests helm has no tool for as an
+/// `EscapeAnchor` block, so they outrank the generation labels they resemble.
 pub fn spring_label_blocks() -> Result<Vec<LabelBlock>, String> {
     let mut labels_by_target: BTreeMap<String, Vec<String>> =
         serde_json::from_str(SPRING_LABELS_JSON)
             .map_err(|e| format!("spring_labels.json is not a map of label lists: {e}"))?;
 
-    let blocks = SpringTarget::ALL
+    let mut blocks: Vec<LabelBlock> = SpringTarget::ALL
         .iter()
         .map(|target| LabelBlock {
             route: Route::GenerateSprings(*target),
             labels: labels_by_target.remove(target.as_str()).unwrap_or_default(),
         })
         .collect();
+    blocks.push(LabelBlock {
+        route: Route::EscapeAnchor,
+        labels: labels_by_target
+            .remove(UNSUPPORTED_LABELS_KEY)
+            .unwrap_or_default(),
+    });
 
     match labels_by_target.keys().next() {
         Some(unknown) => Err(format!(
-            "spring_labels.json names an unknown spring target '{unknown}'"
+            "spring_labels.json names an unknown label group '{unknown}'"
         )),
         None => Ok(blocks),
     }
@@ -196,10 +205,9 @@ mod tests {
         let blocks = spring_label_blocks().unwrap();
 
         let routes: Vec<Route> = blocks.iter().map(|block| block.route).collect();
-        assert_eq!(
-            routes,
-            crate::helm::components::route::generate_springs_routes()
-        );
+        let mut expected = crate::helm::components::route::generate_springs_routes();
+        expected.push(Route::EscapeAnchor);
+        assert_eq!(routes, expected);
         assert!(blocks.iter().all(|block| !block.labels.is_empty()));
     }
 

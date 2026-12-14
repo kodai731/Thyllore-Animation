@@ -26,13 +26,20 @@ impl Default for ComposeThresholds {
     }
 }
 
-/// `None` leaves the utterance to the trained router: no labelled route ranks first, or it ranks below `tau`.
+/// `None` leaves the utterance to the trained router: no labelled route ranks first, or it ranks
+/// below `tau`. A declared unsupported request ranked first at `tau` or above is rejected here.
 pub fn decide_label_route(
     ranked: &[(Route, f32)],
     thresholds: ComposeThresholds,
 ) -> Option<RouterDecision> {
     let &(best, score) = ranked.first()?;
-    if !best.has_declared_labels() || score < thresholds.tau {
+    if score < thresholds.tau {
+        return None;
+    }
+    if best == Route::EscapeAnchor {
+        return Some(RouterDecision::Reject { best, score });
+    }
+    if !best.has_declared_labels() {
         return None;
     }
 
@@ -40,6 +47,7 @@ pub fn decide_label_route(
     let close_candidates: Vec<(Route, f32)> = ranked
         .iter()
         .take(3)
+        .filter(|(route, _)| *route != Route::EscapeAnchor)
         .filter(|(_, s)| *s >= thresholds.tau && score - *s < thresholds.margin)
         .copied()
         .collect();
@@ -60,7 +68,7 @@ pub fn decide_label_route(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::helm::components::tool_call::ShotPreset;
+    use crate::helm::components::tool_call::{ShotPreset, SpringTarget};
 
     const THRESHOLDS: ComposeThresholds = ComposeThresholds {
         tau: 0.9,
@@ -122,6 +130,34 @@ mod tests {
             Some(RouterDecision::Clarify {
                 candidates: ranked[..3].to_vec()
             })
+        );
+    }
+
+    #[test]
+    fn an_unsupported_request_ranked_first_is_rejected() {
+        let ranked = [
+            (Route::EscapeAnchor, 0.97),
+            (Route::GenerateSprings(SpringTarget::Hair), 0.95),
+        ];
+        assert_eq!(
+            decide_label_route(&ranked, THRESHOLDS),
+            Some(RouterDecision::Reject {
+                best: Route::EscapeAnchor,
+                score: 0.97
+            })
+        );
+    }
+
+    #[test]
+    fn an_unsupported_request_close_behind_is_never_offered_as_a_candidate() {
+        let ranked = [
+            (Route::GenerateSprings(SpringTarget::Hair), 0.96),
+            (Route::EscapeAnchor, 0.95),
+            (Route::PlayAnimation, 0.80),
+        ];
+        assert_eq!(
+            accepted(decide_label_route(&ranked, THRESHOLDS)),
+            (Route::GenerateSprings(SpringTarget::Hair), true)
         );
     }
 

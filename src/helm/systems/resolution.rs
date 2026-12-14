@@ -1,6 +1,6 @@
 //! Resolve a router decision into an action: dispatch, await confirmation, or feedback.
 
-use crate::helm::components::route::{Route, SlotKind};
+use crate::helm::components::route::Route;
 use crate::helm::components::tool_call::{RiskLevel, ToolCall};
 
 use super::binder::{bind_route, BindOutcome};
@@ -108,7 +108,6 @@ pub fn resolve_decision(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::helm::components::tool_call::{MotionCategory, SpeedPreset};
 
     #[test]
     fn confirm_reason_confirm_all_priority() {

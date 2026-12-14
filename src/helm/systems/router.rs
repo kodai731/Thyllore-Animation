@@ -22,7 +22,7 @@ use thiserror::Error;
 
 use crate::helm::components::route::{HelmMode, Route};
 use crate::helm::systems::normalize::normalize_utterance;
-use crate::helm::systems::polarity_tiebreak::{break_polarity_tie, share_axis, TieBreakOutcome};
+use crate::helm::systems::polarity_tiebreak::{break_polarity_tie, TieBreakOutcome};
 
 /// Chosen on `devset` as the lowest threshold that executes no wrong route there:
 /// it rejects 7 of 9 escape utterances and keeps 62 of 63 correct routes. Raising

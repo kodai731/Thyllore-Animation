@@ -35,8 +35,8 @@ impl UiCommand for CameraRigEvent {
                 target,
             } => handle_camera_shot(world, assets, preset, speed, target),
             #[cfg(feature = "ml")]
-            CameraRigEvent::Direction { utterance, target } => {
-                super::camera_direction::handle_camera_direction(world, assets, &utterance, target)
+            CameraRigEvent::Direction { utterance, .. } => {
+                super::camera_direction::handle_camera_direction(world, assets, &utterance)
             }
             CameraRigEvent::SetActive(target) => {
                 if let Some(mut active_camera) = world.get_resource_mut::<ActiveCamera>() {

@@ -43,6 +43,7 @@ fn row_label<C>(row: &UiRow<C>) -> Option<&str> {
         UiRow::Toggle { label, .. }
         | UiRow::Choice { label, .. }
         | UiRow::Text { label, .. }
+        | UiRow::Prompt { label, .. }
         | UiRow::Action { label, .. }
         | UiRow::Apply { label, .. }
         | UiRow::Slider { label, .. }

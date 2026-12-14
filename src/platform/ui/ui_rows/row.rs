@@ -29,6 +29,12 @@ pub enum UiRow<C: 'static> {
         get: fn(&C) -> &str,
         set: fn(&mut C, String),
     },
+    Prompt {
+        label: &'static str,
+        get: fn(&C) -> &str,
+        set: fn(&mut C, String),
+        submit: fn(&mut C),
+    },
     Action {
         label: &'static str,
         enabled: fn(&World, &C) -> bool,

@@ -95,7 +95,8 @@ a declaration carries the label, the range and which `View` field or `UiCommand`
 
 - A form window registers with `ui_window!(name, panel, order, form = builder)`; the builder returns
   a `FormWindow` of `FormSection`s (`src/platform/ui/form_window.rs`) and never receives
-  `&imgui::Ui`. Effect sections register
+  `&imgui::Ui`. A form that keeps window-local state (an input buffer) registers with
+  `init = init_window_state::<State>, form = builder`. Effect sections register
   `build_effect_section::<P>` with `effect_section_hook!` (see "Effect sections are `EffectPanel` impls").
 - A `RowsSection` reads a `View` snapshot in the builder, lets the rows edit a copy during drawing,
   and sends commands from `commit(world, shown, view)` only for the fields that changed. Reading

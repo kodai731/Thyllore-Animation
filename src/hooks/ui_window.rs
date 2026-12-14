@@ -71,12 +71,21 @@ macro_rules! ui_window {
         }
     };
     ($name:literal, $panel:ident, $order:literal, form = $form:path) => {
+        $crate::ui_window!(
+            $name,
+            $panel,
+            $order,
+            init = $crate::hooks::ui_window::no_window_state,
+            form = $form
+        );
+    };
+    ($name:literal, $panel:ident, $order:literal, init = $init:path, form = $form:path) => {
         inventory::submit! {
             $crate::hooks::ui_window::UiWindowHook {
                 name: $name,
                 panel: $crate::hooks::ui_window::UiPanel::$panel,
                 order: $order,
-                init: $crate::hooks::ui_window::no_window_state,
+                init: $init,
                 body: $crate::hooks::ui_window::UiWindowBody::Form($form),
             }
         }

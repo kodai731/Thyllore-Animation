@@ -7,7 +7,7 @@ use crate::ecs::systems::{
     compute_camera_direction, compute_camera_position, compute_camera_right, compute_camera_up,
     ensure_entity_clip, scalar_clip_insert_key,
 };
-use crate::ecs::world::{Entity, World};
+use crate::ecs::world::World;
 use thyllore_ml_core::camera_direction::{
     build_movement_caption, generate_camera_poses, poses_to_keyframe_tuples,
     transform_poses_to_world, CameraKeyParam,
@@ -17,7 +17,6 @@ pub(super) fn handle_camera_direction(
     world: &mut World,
     assets: &mut AssetStorage,
     utterance: &str,
-    target: Option<Entity>,
 ) {
     let active_camera = world.resource::<ActiveCamera>();
     let camera_entity = match active_camera.0 {

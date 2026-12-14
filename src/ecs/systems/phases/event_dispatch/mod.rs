@@ -7,6 +7,7 @@ pub mod clip_browser;
 pub mod clip_instance;
 pub mod constraint;
 pub mod edit_history;
+pub mod helm;
 pub mod hierarchy;
 pub mod ml;
 pub mod morph;

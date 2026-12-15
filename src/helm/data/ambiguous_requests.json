@@ -1,0 +1,24 @@
+{
+  "groups": {
+    "playback_halt": {
+      "pause_animation": [
+        "pause", "hold", "freeze", "suspend", "stay",
+        "一時", "いったん", "一旦", "ポーズ", "フレーム", "ここで", "そこで", "その場", "静止", "待"
+      ],
+      "stop_animation": [
+        "rewind", "reset", "restart", "start", "beginning", "zero", "reload", "go back",
+        "戻", "最初", "先頭", "頭", "リセット", "初期", "開始"
+      ]
+    },
+    "rotation_target": {
+      "generate_motion:turn": [
+        "model", "character", "motion", "animation", "animate", "turn", "pivot",
+        "モデル", "キャラ", "モーション", "アニメ", "動き", "動作", "ターン", "振り", "向き", "方向転換", "回れ右"
+      ],
+      "camera_shot:orbit_around_selection": [
+        "camera", "view", "shot", "orbit", "around", "circle", "lap", "loop",
+        "カメラ", "視点", "ショット", "アングル", "撮", "周", "まわり", "回り込", "ぐる", "巡", "円"
+      ]
+    }
+  }
+}

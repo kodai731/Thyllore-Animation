@@ -21,6 +21,7 @@ use serde::Deserialize;
 use thiserror::Error;
 
 use crate::helm::components::route::{HelmMode, Route};
+use crate::helm::systems::ambiguity::find_open_readings;
 use crate::helm::systems::normalize::normalize_utterance;
 use crate::helm::systems::polarity_tiebreak::{break_polarity_tie, TieBreakOutcome};
 
@@ -382,6 +383,10 @@ pub fn route_utterance(
     };
 
     if score >= thresholds.tau_reject {
+        if let Some(candidates) = find_open_readings(&normalized, winner, &ranked) {
+            return RouterDecision::Clarify { candidates };
+        }
+
         let needs_confirm = score < thresholds.tau_confirm;
         RouterDecision::Accept {
             route: winner,
@@ -978,5 +983,49 @@ mod tests {
                 raw_near_miss: false,
             }
         );
+    }
+
+    fn route_halt_request(utterance: &str) -> RouterDecision {
+        let index = load(&[
+            ("pause_animation", vec![unit([1.0, 0.0, 0.0, 0.0])]),
+            ("stop_animation", vec![unit([0.0, 1.0, 0.0, 0.0])]),
+        ]);
+        let query_near_pause = unit([0.999, 0.03, 0.0, 0.0]);
+
+        route_utterance(
+            RoutingRequest {
+                utterance,
+                query_vector: &query_near_pause,
+                mode: HelmMode::AllowEdit,
+                raw_top_score: None,
+            },
+            &index,
+            RouterThresholds {
+                tau_reject: 0.95,
+                delta: 0.0,
+                tau_confirm: 0.0,
+                tau_raw: 0.0,
+                tau_raw_nearmiss: 0.0,
+            },
+        )
+    }
+
+    #[test]
+    fn a_confident_route_is_asked_about_when_the_utterance_leaves_its_reading_open() {
+        match route_halt_request("アニメーションを止めて") {
+            RouterDecision::Clarify { candidates } => {
+                let routes: Vec<Route> = candidates.iter().map(|(route, _)| *route).collect();
+                assert_eq!(routes, vec![Route::PauseAnimation, Route::StopAnimation]);
+            }
+            other => panic!("expected Clarify, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn a_confident_route_is_accepted_when_the_utterance_names_its_reading() {
+        match route_halt_request("一時停止して") {
+            RouterDecision::Accept { route, .. } => assert_eq!(route, Route::PauseAnimation),
+            other => panic!("expected Accept, got {:?}", other),
+        }
     }
 }

@@ -34,6 +34,8 @@ struct CommandBarView {
     clarify_choice: Option<Route>,
     pending: Option<PendingConfirmation>,
     confirm_response: Option<bool>,
+    answered_from_memory: bool,
+    ask_again_next_time: bool,
     allow_edit: bool,
 }
 
@@ -97,6 +99,8 @@ fn read_command_bar_view(helm_state: &HelmState, input: &str) -> CommandBarView 
         clarify_choice: None,
         pending,
         confirm_response: None,
+        answered_from_memory: helm_state.answered_from_memory,
+        ask_again_next_time: false,
         allow_edit: matches!(helm_state.mode, HelmMode::AllowEdit),
     }
 }
@@ -160,6 +164,17 @@ fn command_bar_rows(view: &CommandBarView) -> Vec<UiRow<CommandBarView>> {
         });
     }
 
+    if view.answered_from_memory {
+        rows.push(UiRow::Canvas(|ui, _, _: &CommandBarView| {
+            ui.text_wrapped("前回選んだ候補で進めました")
+        }));
+        rows.push(UiRow::Apply {
+            label: "Ask Again Next Time",
+            enabled: |_, _| true,
+            apply: |view| view.ask_again_next_time = true,
+        });
+    }
+
     rows.push(UiRow::Toggle {
         label: "Allow Edit",
         get: |view| view.allow_edit,
@@ -181,6 +196,9 @@ fn commit_command_bar(world: &World, shown: &CommandBarView, view: &CommandBarVi
     }
     if let Some(response) = view.confirm_response {
         world.send_command(HelmInput::Confirm(response));
+    }
+    if view.ask_again_next_time {
+        world.send_command(HelmInput::AskAgainNextTime);
     }
     if view.allow_edit != shown.allow_edit {
         world.send_command(HelmInput::SetMode(if view.allow_edit {
@@ -253,6 +271,30 @@ mod tests {
     fn idle_bar_shows_the_prompt_and_the_edit_toggle() {
         let rows = command_bar_rows(&idle_view());
         assert_eq!(visible_labels(&rows), ["Send", "Allow Edit"]);
+    }
+
+    #[test]
+    fn a_reading_taken_from_memory_offers_to_ask_again_next_time() {
+        let helm_state = HelmState {
+            answered_from_memory: true,
+            ..HelmState::default()
+        };
+        let view = read_command_bar_view(&helm_state, "");
+
+        assert_eq!(
+            visible_labels(&command_bar_rows(&view)),
+            ["Send", "Ask Again Next Time", "Allow Edit"]
+        );
+        assert_eq!(
+            count_commands_sent(
+                &view,
+                &CommandBarView {
+                    ask_again_next_time: true,
+                    ..view.clone()
+                }
+            ),
+            1
+        );
     }
 
     #[test]

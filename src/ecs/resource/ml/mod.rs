@@ -6,6 +6,8 @@ mod grpc_server_process;
 mod helm_state;
 #[cfg(feature = "ml")]
 mod inference_actor_state;
+#[cfg(feature = "ml")]
+mod reading_memory_store;
 #[cfg(feature = "auto-rig")]
 mod text_to_animation_state;
 #[cfg(feature = "auto-rig")]
@@ -19,6 +21,8 @@ pub use grpc_server_process::*;
 pub use helm_state::*;
 #[cfg(feature = "ml")]
 pub use inference_actor_state::*;
+#[cfg(feature = "ml")]
+pub use reading_memory_store::*;
 #[cfg(feature = "auto-rig")]
 pub use text_to_animation_state::*;
 #[cfg(feature = "auto-rig")]

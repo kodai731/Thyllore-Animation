@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 pub struct BatchRow {
     pub utterance: String,
     pub expected_tool: Option<String>,
+    /// Route id to pick when the router asks which reading was meant.
+    #[serde(default)]
+    pub pick: Option<String>,
 }
 
 /// Helm batch state stored as an ECS resource.
@@ -22,6 +25,7 @@ pub struct HelmBatchState {
     /// (camera_direction inference etc.) dispatch before the process exits.
     pub drain_frames_left: Option<u32>,
     pub exit_code: i32,
+    pub picked_for_current_row: bool,
 }
 
 impl HelmBatchState {
@@ -59,5 +63,6 @@ impl HelmBatchState {
     /// Advance to the next row.
     pub fn advance(&mut self) {
         self.next += 1;
+        self.picked_for_current_row = false;
     }
 }

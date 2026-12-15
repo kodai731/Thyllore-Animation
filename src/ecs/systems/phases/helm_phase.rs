@@ -11,6 +11,7 @@ use crate::helm::components::route::Route;
 use crate::helm::components::tool_call::ToolCall;
 use crate::helm::systems::binder::{bind_route, BindOutcome};
 use crate::helm::systems::normalize::normalize_utterance;
+use crate::helm::systems::reading_memory::{settle_with_memory, SettledDecision};
 use crate::helm::systems::resolution::{confirm_reason, resolve_decision, ResolvedAction};
 
 use std::io::Write;
@@ -172,6 +173,9 @@ pub fn run_helm_phase(ctx: &mut EcsContext) {
             let state = ctx.world.resource::<HelmState>();
             state.last_utterance.clone().unwrap_or_default()
         };
+        ctx.world
+            .resource_mut::<HelmState>()
+            .remember_reading(&normalized_utterance, route);
         let scene_names = list_entity_names(ctx.world);
         let outcome = bind_route(route, &normalized_utterance, &scene_names);
 
@@ -289,6 +293,13 @@ pub fn run_helm_phase(ctx: &mut EcsContext) {
                     }
                 };
                 let elapsed_ms = start.elapsed().as_secs_f32() * 1000.0;
+
+                let decision = {
+                    let mut state = ctx.world.resource_mut::<HelmState>();
+                    let settled = settle_with_memory(decision, &normalized, &state.reading_memory);
+                    state.answered_from_memory = matches!(settled, SettledDecision::FromMemory(_));
+                    settled.into_decision()
+                };
 
                 // Extract last_routed_tool from decision before it's consumed.
                 let last_routed_tool = match &decision {
@@ -807,6 +818,56 @@ mod tests {
             state.pending.is_some(),
             "expected pending to be set for PlayAnimation"
         );
+    }
+
+    fn run_phase_once(world: &mut World) {
+        let mut ctx = EcsContext {
+            time: 0.0,
+            delta_time: 0.0,
+            image_index: 0,
+            swapchain_extent: (800, 600),
+            world,
+            assets: &mut crate::asset::AssetStorage::new(),
+        };
+        run_helm_phase(&mut ctx);
+    }
+
+    #[test]
+    fn a_picked_candidate_is_remembered_for_its_utterance_until_asked_to_forget() {
+        use crate::ecs::systems::phases::event_dispatch::helm::HelmInput;
+        use crate::helm::systems::reading_memory::{settle_with_memory, SettledDecision};
+        use crate::helm::systems::router::RouterDecision;
+
+        let question = RouterDecision::Clarify {
+            candidates: vec![(Route::PauseAnimation, 0.99), (Route::StopAnimation, 0.03)],
+        };
+        let mut world = make_world();
+        {
+            let mut state = world.resource_mut::<HelmState>();
+            state.last_utterance = Some("止めて".to_string());
+            state.clarify_choice = Some(Route::StopAnimation);
+        }
+
+        run_phase_once(&mut world);
+        {
+            let state = world.resource::<HelmState>();
+            assert!(matches!(
+                settle_with_memory(question.clone(), "止めて", &state.reading_memory),
+                SettledDecision::FromMemory(RouterDecision::Accept {
+                    route: Route::StopAnimation,
+                    ..
+                })
+            ));
+        }
+
+        world.send_command(HelmInput::AskAgainNextTime);
+        apply_ui_commands(&mut world);
+        let state = world.resource::<HelmState>();
+        assert_eq!(
+            settle_with_memory(question.clone(), "止めて", &state.reading_memory),
+            SettledDecision::FromRouter(question)
+        );
+        assert!(!state.answered_from_memory);
     }
 
     /// Test that clarify_choice with Route::ListObjects executes immediately.

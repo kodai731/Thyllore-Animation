@@ -17,6 +17,7 @@ use crate::helm::systems::label_routes::{
     LABEL_CACHE_FILENAME,
 };
 use crate::helm::systems::polarity_tiebreak::embedded_exemplars_sha256;
+use crate::helm::systems::reading_memory::ReadingMemory;
 use crate::helm::systems::router::{ExemplarIndex, RouterThresholds};
 
 /// Router model bundle subdirectory name (shared by the repo-local fallback and the exports bundle).
@@ -105,6 +106,10 @@ pub struct HelmState {
     pub last_routed_tool: Option<String>,
     pub last_route_latency_ms: Option<f32>,
     pub last_runtime_load_ms: Option<f32>,
+    pub reading_memory: ReadingMemory,
+    /// Where `reading_memory` is kept between sessions; `None` keeps it for this run only.
+    pub reading_memory_path: Option<std::path::PathBuf>,
+    pub answered_from_memory: bool,
 }
 
 impl Default for HelmState {
@@ -131,6 +136,30 @@ impl Default for HelmState {
             last_routed_tool: None,
             last_route_latency_ms: None,
             last_runtime_load_ms: None,
+            reading_memory: ReadingMemory::default(),
+            reading_memory_path: None,
+            answered_from_memory: false,
+        }
+    }
+}
+
+impl HelmState {
+    pub fn remember_reading(&mut self, normalized: &str, route: Route) {
+        self.reading_memory.remember(normalized, route);
+        self.persist_reading_memory();
+    }
+
+    pub fn forget_reading(&mut self, normalized: &str) {
+        self.reading_memory.forget(normalized);
+        self.persist_reading_memory();
+    }
+
+    fn persist_reading_memory(&self) {
+        let Some(path) = &self.reading_memory_path else {
+            return;
+        };
+        if let Err(e) = super::save_reading_memory(path, &self.reading_memory) {
+            log_warn!("Failed to save helm reading memory: {}", e);
         }
     }
 }

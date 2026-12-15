@@ -13,6 +13,7 @@ pub enum HelmInput {
     Confirm(bool),
     Clarify(Route),
     SetMode(HelmMode),
+    AskAgainNextTime,
 }
 
 impl UiCommand for HelmInput {
@@ -23,6 +24,12 @@ impl UiCommand for HelmInput {
             HelmInput::Confirm(response) => state.confirm_response = Some(response),
             HelmInput::Clarify(route) => state.clarify_choice = Some(route),
             HelmInput::SetMode(mode) => state.mode = mode,
+            HelmInput::AskAgainNextTime => {
+                if let Some(normalized) = state.last_utterance.clone() {
+                    state.forget_reading(&normalized);
+                }
+                state.answered_from_memory = false;
+            }
         }
     }
 }

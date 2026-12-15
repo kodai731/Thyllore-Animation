@@ -8,7 +8,9 @@ use std::io::Write;
 
 use crate::ecs::context::EcsContext;
 use crate::ecs::events::UiCommandQueue;
-use crate::ecs::resource::{CommandFeedback, HelmBatchState, HelmState};
+use crate::ecs::resource::{BatchRow, CommandFeedback, HelmBatchState, HelmState};
+use crate::helm::components::route::Route;
+use crate::helm::systems::resolution::HelmFeedback;
 
 /// Read RSS from /proc/self/status (VmRSS in kB). Returns 0 on error.
 fn read_rss_kb() -> usize {
@@ -43,10 +45,10 @@ pub fn run_before_helm(ctx: &mut EcsContext) {
         return;
     }
 
-    // If there's a pending confirmation, wait for it to resolve — do not inject.
+    // If there's a pending confirmation or an unprocessed pick, wait for it to resolve — do not inject.
     {
         let state = ctx.world.resource::<HelmState>();
-        if state.pending.is_some() {
+        if state.pending.is_some() || state.clarify_choice.is_some() {
             return;
         }
     }
@@ -68,6 +70,18 @@ pub fn run_before_helm(ctx: &mut EcsContext) {
 
     let mut state = ctx.world.resource_mut::<HelmState>();
     state.submitted_utterance = Some(utterance);
+}
+
+/// The route a batch row asks to pick, when the router's question offers it.
+fn find_pick_among_candidates(row: &BatchRow, feedback: &Option<CommandFeedback>) -> Option<Route> {
+    let Some(CommandFeedback::Router(HelmFeedback::ClarifyOptions(candidates))) = feedback else {
+        return None;
+    };
+    let picked = Route::from_id(row.pick.as_deref()?)?;
+    candidates
+        .iter()
+        .any(|(candidate, _)| *candidate == picked)
+        .then_some(picked)
 }
 
 /// Run after the helm phase: record results and check for completion.
@@ -124,8 +138,9 @@ pub fn run_after_helm(ctx: &mut EcsContext) {
         return;
     }
 
-    // (2) Confirm pending: if feedback is None and there's a pending confirmation,
-    if feedback.is_none() && has_pending {
+    // (2) Confirm pending. Feedback seen beside a pending call belongs to an earlier row
+    //     whose command finished late (camera_direction), so it does not answer this one.
+    if has_pending {
         let mut state = ctx.world.resource_mut::<HelmState>();
         state.confirm_response = Some(true);
         state.last_routed_tool = last_routed_tool;
@@ -135,7 +150,21 @@ pub fn run_after_helm(ctx: &mut EcsContext) {
         return;
     }
 
+    if !batch.picked_for_current_row {
+        let pick = batch
+            .peek_next()
+            .and_then(|row| find_pick_among_candidates(row, &feedback));
+        if let Some(route) = pick {
+            let mut state = ctx.world.resource_mut::<HelmState>();
+            state.clarify_choice = Some(route);
+            batch.picked_for_current_row = true;
+            batch.injected_last_frame = true;
+            return;
+        }
+    }
+
     batch.injected_last_frame = false;
+    let answered_from_memory = ctx.world.resource::<HelmState>().answered_from_memory;
 
     // Compute UI events diff from stored before count.
     let ui_events_before = batch.ui_events_before;
@@ -204,6 +233,8 @@ pub fn run_after_helm(ctx: &mut EcsContext) {
         "last_routed_tool": last_routed_tool,
         "latency_ms": last_route_latency_ms,
         "lazy_load_ms": last_runtime_load_ms,
+        "asked": batch.picked_for_current_row,
+        "answered_from_memory": answered_from_memory,
     });
 
     batch.results.push(result);

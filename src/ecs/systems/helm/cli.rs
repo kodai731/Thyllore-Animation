@@ -4,7 +4,7 @@ use anyhow::Result;
 use clap::Args;
 
 use crate::asset::AssetStorage;
-use crate::ecs::resource::{HelmBatchState, HelmState};
+use crate::ecs::resource::{load_reading_memory, HelmBatchState, HelmState, READING_MEMORY_PATH};
 use crate::ecs::world::World;
 use crate::hooks::bootstrap::BootstrapOverrides;
 
@@ -16,12 +16,25 @@ pub(crate) struct HelmOverrides {
     pub utterance_output: Option<PathBuf>,
 }
 
+impl HelmOverrides {
+    /// A batch run starts from an empty reading memory and never writes the user's file.
+    fn build_helm_state(&self) -> HelmState {
+        let mut state = HelmState::default();
+        if self.utterance_input.is_none() {
+            let path = PathBuf::from(READING_MEMORY_PATH);
+            state.reading_memory = load_reading_memory(&path);
+            state.reading_memory_path = Some(path);
+        }
+        state
+    }
+}
+
 impl BootstrapOverrides for HelmOverrides {
     const NAME: &'static str = "helm";
 
     fn apply(&self, world: &mut World, _assets: &mut AssetStorage) -> Result<()> {
         if !world.contains_resource::<HelmState>() {
-            world.insert_resource(HelmState::default());
+            world.insert_resource(self.build_helm_state());
         }
 
         if let Some(input_path) = &self.utterance_input {
@@ -41,6 +54,7 @@ impl BootstrapOverrides for HelmOverrides {
                 rss_start_kb,
                 drain_frames_left: None,
                 exit_code: 0,
+                picked_for_current_row: false,
             });
             let mut helm_state = world.resource_mut::<HelmState>();
             helm_state.mode = crate::helm::components::route::HelmMode::AllowEdit;

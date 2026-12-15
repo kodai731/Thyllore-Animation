@@ -320,6 +320,14 @@ pub fn route_utterance(
     };
     let normalized = normalize_utterance(request.utterance);
 
+    if let Some(&(leader, leader_score)) = ranked.first() {
+        if leader_score >= thresholds.tau_reject {
+            if let Some(candidates) = find_open_readings(&normalized, leader, &ranked) {
+                return RouterDecision::Clarify { candidates };
+            }
+        }
+    }
+
     let Some(outcome) = break_polarity_tie(&normalized, &ranked) else {
         return RouterDecision::NoCandidate;
     };
@@ -383,10 +391,6 @@ pub fn route_utterance(
     };
 
     if score >= thresholds.tau_reject {
-        if let Some(candidates) = find_open_readings(&normalized, winner, &ranked) {
-            return RouterDecision::Clarify { candidates };
-        }
-
         let needs_confirm = score < thresholds.tau_confirm;
         RouterDecision::Accept {
             route: winner,
@@ -1019,6 +1023,22 @@ mod tests {
             }
             other => panic!("expected Clarify, got {:?}", other),
         }
+    }
+
+    #[test]
+    fn an_open_reading_is_asked_about_before_the_polarity_table_can_swap_it_away() {
+        let utterance = "再生をやめて";
+        let ranked = [(Route::PauseAnimation, 0.999), (Route::StopAnimation, 0.03)];
+        assert_eq!(
+            break_polarity_tie(&normalize_utterance(utterance), &ranked),
+            Some(TieBreakOutcome::Decided(Route::StopAnimation)),
+            "the fixture must be an utterance the polarity table swaps"
+        );
+
+        assert!(matches!(
+            route_halt_request(utterance),
+            RouterDecision::Clarify { .. }
+        ));
     }
 
     #[test]

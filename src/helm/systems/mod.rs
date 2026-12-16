@@ -1,4 +1,3 @@
-pub mod ambiguity;
 pub mod binder;
 pub mod compose_decision;
 pub mod label_routes;

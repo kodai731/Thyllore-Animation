@@ -72,6 +72,7 @@ fn direct_call(route: Route, normalized_utterance: &str) -> BindOutcome {
             route
         ),
         Route::EscapeAnchor => unreachable!("EscapeAnchor should be rejected before binding"),
+        Route::OpenRequest(_) => unreachable!("an open request is asked about before binding"),
     };
     BindOutcome::Call(tool_call)
 }

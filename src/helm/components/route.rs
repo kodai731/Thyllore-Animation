@@ -7,6 +7,7 @@
 use thyllore_avatar_core::motion::seed::MotionSide;
 use thyllore_avatar_core::motion::seed::PoseTable;
 
+use super::open_request::OpenRequest;
 use super::tool_call::{
     ComposeRequest, FocusTarget, MotionCategory, ObjectName, SeekPosition, ShotPreset, SpeedPreset,
     SpringTarget, ToolCall, VisibilityState,
@@ -14,6 +15,8 @@ use super::tool_call::{
 
 const COMPOSE_MOTION_TOOL: &str = "compose_motion";
 const GENERATE_SPRINGS_TOOL: &str = "generate_springs";
+const REJECT_CLASS_ID: &str = "__escape__";
+const OPEN_REQUEST_PREFIX: &str = "__ask__";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RouteKind {
@@ -55,6 +58,7 @@ pub enum Route {
     CameraShot(ShotPreset),
     CameraDirection,
     GenerateSprings(SpringTarget),
+    OpenRequest(OpenRequest),
     EscapeAnchor,
 }
 
@@ -157,14 +161,24 @@ impl Route {
             Route::GenerateSprings(target) => {
                 format!("{GENERATE_SPRINGS_TOOL}:{}", target.as_str())
             }
-            Route::EscapeAnchor => "__escape__".to_string(),
+            Route::OpenRequest(request) => format!("{OPEN_REQUEST_PREFIX}:{}", request.as_str()),
+            Route::EscapeAnchor => REJECT_CLASS_ID.to_string(),
             other => other.tool_name().to_string(),
         }
     }
 
     pub fn from_id(route_id: &str) -> Option<Self> {
-        if route_id == "__escape__" {
+        if route_id == REJECT_CLASS_ID {
             return Some(Route::EscapeAnchor);
+        }
+        if let Some(request) = route_id
+            .strip_prefix(OPEN_REQUEST_PREFIX)
+            .and_then(|rest| rest.strip_prefix(':'))
+        {
+            return OpenRequest::ALL
+                .into_iter()
+                .find(|candidate| candidate.as_str() == request)
+                .map(Route::OpenRequest);
         }
         if let Some(motion) = route_id
             .strip_prefix(COMPOSE_MOTION_TOOL)
@@ -204,7 +218,8 @@ impl Route {
             Route::CameraShot(_) => "camera_shot",
             Route::CameraDirection => "camera_direction",
             Route::GenerateSprings(_) => GENERATE_SPRINGS_TOOL,
-            Route::EscapeAnchor => "__escape__",
+            Route::OpenRequest(_) => OPEN_REQUEST_PREFIX,
+            Route::EscapeAnchor => REJECT_CLASS_ID,
         }
     }
 
@@ -226,7 +241,7 @@ impl Route {
 
     pub fn is_available_in(self, mode: HelmMode) -> bool {
         match self {
-            Route::EscapeAnchor => true,
+            Route::EscapeAnchor | Route::OpenRequest(_) => true,
             _ => match mode {
                 HelmMode::ReadOnly => self.kind() == RouteKind::ReadOnly,
                 HelmMode::AllowEdit => true,
@@ -274,7 +289,7 @@ impl Route {
                 state,
             )),
 
-            Route::EscapeAnchor => Err(BindError::MissingObjectName(Route::EscapeAnchor)),
+            Route::EscapeAnchor | Route::OpenRequest(_) => Err(BindError::MissingObjectName(self)),
             Route::PauseAnimation => Ok(ToolCall::PauseAnimation),
         }
     }

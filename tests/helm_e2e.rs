@@ -448,7 +448,7 @@ fn e2e_text_to_ui_event_full_path() {
     }
 
     // Case (7): HelmMode::ReadOnly
-    // -> every route rank_routes returns is ReadOnly, apart from the reject class, which executes nothing
+    // -> every route rank_routes returns is ReadOnly, apart from the reject and ask classes, which execute nothing
     {
         let utterance = "play the animation";
         let query = runtime
@@ -465,7 +465,7 @@ fn e2e_text_to_ui_event_full_path() {
 
         let executable = ranked
             .iter()
-            .filter(|(route, _)| *route != Route::EscapeAnchor);
+            .filter(|(route, _)| !matches!(route, Route::EscapeAnchor | Route::OpenRequest(_)));
         for (route, _) in executable {
             assert_eq!(
                 route.kind(),

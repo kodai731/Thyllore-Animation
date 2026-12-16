@@ -20,8 +20,8 @@ use std::ops::Range;
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::helm::components::open_request::OpenRequest;
 use crate::helm::components::route::{HelmMode, Route};
-use crate::helm::systems::ambiguity::find_open_readings;
 use crate::helm::systems::normalize::normalize_utterance;
 use crate::helm::systems::polarity_tiebreak::{break_polarity_tie, TieBreakOutcome};
 
@@ -316,15 +316,14 @@ pub fn route_utterance(
     } else {
         false
     };
-    let normalized = normalize_utterance(request.utterance);
-
-    if let Some(&(leader, leader_score)) = ranked.first() {
-        if leader_score >= thresholds.tau_reject {
-            if let Some(candidates) = find_open_readings(&normalized, leader, &ranked) {
-                return RouterDecision::Clarify { candidates };
-            }
-        }
+    if let Some(&(Route::OpenRequest(open_request), score)) = ranked.first() {
+        return ask_about_open_request(open_request, score, &ranked, thresholds.tau_reject);
     }
+    let ranked: Vec<(Route, f32)> = ranked
+        .into_iter()
+        .filter(|(route, _)| !matches!(route, Route::OpenRequest(_)))
+        .collect();
+    let normalized = normalize_utterance(request.utterance);
 
     let Some(outcome) = break_polarity_tie(&normalized, &ranked) else {
         return RouterDecision::NoCandidate;
@@ -402,6 +401,28 @@ pub fn route_utterance(
             score,
         }
     }
+}
+
+/// The readings the mode allows, best score first; fewer than two leave nothing to ask.
+fn ask_about_open_request(
+    open_request: OpenRequest,
+    score: f32,
+    ranked: &[(Route, f32)],
+    tau_reject: f32,
+) -> RouterDecision {
+    let candidates: Vec<(Route, f32)> = ranked
+        .iter()
+        .filter(|(route, _)| open_request.readings().contains(route))
+        .copied()
+        .collect();
+
+    if score < tau_reject || candidates.len() < 2 {
+        return RouterDecision::Reject {
+            best: Route::OpenRequest(open_request),
+            score,
+        };
+    }
+    RouterDecision::Clarify { candidates }
 }
 
 fn is_camera_route(route: Route) -> bool {
@@ -1020,24 +1041,30 @@ mod tests {
         );
     }
 
-    fn route_halt_request(utterance: &str) -> RouterDecision {
+    const OPEN_HALT_EXEMPLAR: [f32; DIMENSIONS] = [0.0, 0.0, 1.0, 0.0];
+
+    fn route_halt_request(
+        open_exemplar: [f32; DIMENSIONS],
+        query: [f32; DIMENSIONS],
+        mode: HelmMode,
+    ) -> RouterDecision {
         let index = load(&[
             ("pause_animation", vec![unit([1.0, 0.0, 0.0, 0.0])]),
             ("stop_animation", vec![unit([0.0, 1.0, 0.0, 0.0])]),
+            ("__ask__:playback_halt", vec![unit(open_exemplar)]),
         ]);
-        let query_near_pause = unit([0.999, 0.03, 0.0, 0.0]);
 
         route_utterance(
             RoutingRequest {
-                utterance,
-                query_vector: &query_near_pause,
-                mode: HelmMode::AllowEdit,
+                utterance: "止めて",
+                query_vector: &unit(query),
+                mode,
                 raw_top_score: None,
             },
             &index,
             RouterThresholds {
                 tau_reject: 0.95,
-                delta: 0.0,
+                delta: 0.05,
                 tau_confirm: 0.0,
                 tau_raw: 0.0,
                 tau_raw_nearmiss: 0.0,
@@ -1045,36 +1072,52 @@ mod tests {
         )
     }
 
+    const HALT: Route = Route::OpenRequest(OpenRequest::PlaybackHalt);
+
     #[test]
-    fn a_confident_route_is_asked_about_when_the_utterance_leaves_its_reading_open() {
-        match route_halt_request("アニメーションを止めて") {
+    fn an_open_request_ranked_first_asks_about_its_readings_best_first() {
+        match route_halt_request(
+            OPEN_HALT_EXEMPLAR,
+            [0.03, 0.1, 0.999, 0.0],
+            HelmMode::AllowEdit,
+        ) {
             RouterDecision::Clarify { candidates } => {
                 let routes: Vec<Route> = candidates.iter().map(|(route, _)| *route).collect();
-                assert_eq!(routes, vec![Route::PauseAnimation, Route::StopAnimation]);
+                assert_eq!(routes, vec![Route::StopAnimation, Route::PauseAnimation]);
             }
             other => panic!("expected Clarify, got {:?}", other),
         }
     }
 
     #[test]
-    fn an_open_reading_is_asked_about_before_the_polarity_table_can_swap_it_away() {
-        let utterance = "再生をやめて";
-        let ranked = [(Route::PauseAnimation, 0.999), (Route::StopAnimation, 0.03)];
-        assert_eq!(
-            break_polarity_tie(&normalize_utterance(utterance), &ranked),
-            Some(TieBreakOutcome::Decided(Route::StopAnimation)),
-            "the fixture must be an utterance the polarity table swaps"
-        );
-
+    fn an_open_request_below_the_threshold_is_rejected() {
         assert!(matches!(
-            route_halt_request(utterance),
-            RouterDecision::Clarify { .. }
+            route_halt_request(
+                OPEN_HALT_EXEMPLAR,
+                [0.3, 0.3, 0.9, 0.0],
+                HelmMode::AllowEdit
+            ),
+            RouterDecision::Reject { best: HALT, .. }
         ));
     }
 
     #[test]
-    fn a_confident_route_is_accepted_when_the_utterance_names_its_reading() {
-        match route_halt_request("一時停止して") {
+    fn an_open_request_whose_readings_the_mode_excludes_is_rejected() {
+        assert!(matches!(
+            route_halt_request(
+                OPEN_HALT_EXEMPLAR,
+                [0.03, 0.1, 0.999, 0.0],
+                HelmMode::ReadOnly
+            ),
+            RouterDecision::Reject { best: HALT, .. }
+        ));
+    }
+
+    #[test]
+    fn a_reading_ranked_first_is_accepted_without_offering_the_open_request() {
+        let open_exemplar_beside_pause = [0.999, 0.0, 0.04, 0.0];
+        let pause_query = [1.0, 0.0, 0.0, 0.0];
+        match route_halt_request(open_exemplar_beside_pause, pause_query, HelmMode::AllowEdit) {
             RouterDecision::Accept { route, .. } => assert_eq!(route, Route::PauseAnimation),
             other => panic!("expected Accept, got {:?}", other),
         }

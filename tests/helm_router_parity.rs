@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use thyllore_animation::helm::components::route::{HelmMode, Route};
 use thyllore_animation::helm::systems::router::{
-    route_utterance, ExemplarIndex, RouterDecision, RouterThresholds, RoutingRequest,
+    rank_routes, route_utterance, ExemplarIndex, RouterDecision, RouterThresholds, RoutingRequest,
 };
 use thyllore_ml_core::sentence_encoder::SentenceEncoder;
 
@@ -116,6 +116,13 @@ fn decide(encoder: &mut SentenceEncoder, index: &ExemplarIndex, utterance: &str)
     let query = encoder
         .encode(utterance)
         .expect("the encoder must produce a vector");
+
+    let leader = rank_routes(index, &query, HelmMode::AllowEdit)
+        .first()
+        .copied();
+    if let Some((Route::OpenRequest(open_request), score)) = leader {
+        return (Route::OpenRequest(open_request), score);
+    }
 
     let decision = route_utterance(
         RoutingRequest {

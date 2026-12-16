@@ -137,6 +137,10 @@ fn decide(encoder: &mut SentenceEncoder, index: &ExemplarIndex, utterance: &str)
     match decision {
         RouterDecision::Accept { route, score, .. } => (route, score),
         RouterDecision::Clarify { candidates } => candidates[0],
+        RouterDecision::Reject {
+            best: Route::EscapeAnchor,
+            score,
+        } => (Route::EscapeAnchor, score),
         other => {
             panic!("an unthresholded decision must reach a route, got {other:?} for {utterance:?}")
         }

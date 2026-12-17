@@ -1,3 +1,4 @@
+mod batch_actions;
 pub mod batch_driver;
 mod cli;
 mod command;

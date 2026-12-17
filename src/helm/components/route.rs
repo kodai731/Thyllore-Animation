@@ -6,6 +6,7 @@
 
 use thyllore_avatar_core::motion::seed::MotionSide;
 use thyllore_avatar_core::motion::seed::PoseTable;
+use thyllore_scene_core::title_case_snake;
 
 use super::open_request::OpenRequest;
 use super::tool_call::{
@@ -165,6 +166,16 @@ impl Route {
             Route::EscapeAnchor => REJECT_CLASS_ID.to_string(),
             other => other.tool_name().to_string(),
         }
+    }
+
+    /// The name shown to the user: the route id title-cased (`camera_shot:dolly_in` reads
+    /// `Camera Shot: Dolly In`).
+    pub fn operation_name(self) -> String {
+        self.id()
+            .split(':')
+            .map(title_case_snake)
+            .collect::<Vec<_>>()
+            .join(": ")
     }
 
     pub fn from_id(route_id: &str) -> Option<Self> {
@@ -375,6 +386,15 @@ mod tests {
     fn route_ids_match_the_evaluated_index() {
         let actual: Vec<String> = ALL_ROUTES.iter().map(|route| route.id()).collect();
         assert_eq!(actual, EXPECTED_ROUTE_IDS);
+    }
+
+    #[test]
+    fn operation_names_are_title_cased_route_ids() {
+        assert_eq!(Route::PauseAnimation.operation_name(), "Pause Animation");
+        assert_eq!(
+            Route::CameraShot(ShotPreset::OrbitAroundSelection).operation_name(),
+            "Camera Shot: Orbit Around Selection"
+        );
     }
 
     #[test]

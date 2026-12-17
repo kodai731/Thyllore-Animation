@@ -48,8 +48,8 @@ fn feedback_text(feedback: &CommandFeedback) -> String {
         CommandFeedback::Router(router_feedback) => match router_feedback {
             HelmFeedback::Rejected { best, .. } => {
                 format!(
-                    "未実行: {:?} の可能性 — 言い換えるか候補を確認してください",
-                    best
+                    "未実行: {} の可能性 — 言い換えるか候補を確認してください",
+                    best.operation_name()
                 )
             }
             HelmFeedback::ClarifyOptions(_) => {
@@ -114,8 +114,8 @@ fn submit_input(view: &mut CommandBarView) {
 fn clarify_choice_options(_: &World, view: &CommandBarView) -> Vec<ChoiceOption> {
     view.clarify_options
         .iter()
-        .map(|(route, score)| ChoiceOption {
-            label: format!("{:?} ({:.2})", route, score),
+        .map(|(route, _)| ChoiceOption {
+            label: route.operation_name(),
             selected: false,
         })
         .collect()
@@ -315,6 +315,21 @@ mod tests {
             ["Send", "Candidate", "Execute", "Cancel", "Allow Edit"]
         );
         assert!(find_duplicate_labels(&rows).is_empty());
+    }
+
+    #[test]
+    fn candidates_are_listed_by_operation_name() {
+        let view = CommandBarView {
+            clarify_options: vec![(Route::PauseAnimation, 0.9), (Route::StopAnimation, 0.1)],
+            ..idle_view()
+        };
+
+        let labels: Vec<String> = clarify_choice_options(&World::new(), &view)
+            .into_iter()
+            .map(|option| option.label)
+            .collect();
+
+        assert_eq!(labels, ["Pause Animation", "Stop Animation"]);
     }
 
     #[test]

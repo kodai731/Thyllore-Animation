@@ -185,6 +185,7 @@ pub fn run_helm_phase(ctx: &mut EcsContext) {
                 if let Some(reason) = reason {
                     let mut state = ctx.world.resource_mut::<HelmState>();
                     state.pending = Some((call, reason));
+                    state.feedback = None;
                 } else {
                     let tool_name = call.tool_name().to_string();
                     let outcome = execute_call(ctx.world, call);
@@ -374,6 +375,7 @@ pub fn run_helm_phase(ctx: &mut EcsContext) {
                         );
                         let mut state = ctx.world.resource_mut::<HelmState>();
                         state.pending = Some((call, reason));
+                        state.feedback = None;
                         state.last_routed_tool = last_routed_tool;
                         state.last_route_latency_ms = Some(elapsed_ms);
                     }
@@ -779,6 +781,12 @@ mod tests {
             let mut state = world.resource_mut::<HelmState>();
             state.clarify_choice = Some(Route::PlayAnimation);
             state.confirm_all = false;
+            state.feedback = Some(crate::ecs::resource::CommandFeedback::Router(
+                crate::helm::systems::resolution::HelmFeedback::ClarifyOptions(vec![
+                    (Route::PlayAnimation, 0.9),
+                    (Route::PauseAnimation, 0.8),
+                ]),
+            ));
         }
 
         let events_before = {
@@ -817,6 +825,10 @@ mod tests {
         assert!(
             state.pending.is_some(),
             "expected pending to be set for PlayAnimation"
+        );
+        assert!(
+            state.feedback.is_none(),
+            "expected the answered question to leave the command bar"
         );
     }
 

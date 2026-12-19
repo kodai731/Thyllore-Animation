@@ -1,6 +1,6 @@
 {
- "dimensions": 384,
- "exemplars_sha256": "5bc307123508e3cbbc5146dad03c6bcf60fc40eb9c628a46dcf2f711b1b6d8b6",
+ "dimensions": 768,
+ "exemplars_sha256": "c05bc138d3fb13a340a57c715f8b9909d7cb08c9c94c2ca5ab17bb060a82313a",
  "routes": [
   {
    "route": "list_objects",
@@ -12,7 +12,7 @@
   },
   {
    "route": "get_playback_state",
-   "exemplars": 40
+   "exemplars": 44
   },
   {
    "route": "take_screenshot",
@@ -20,15 +20,15 @@
   },
   {
    "route": "play_animation",
-   "exemplars": 40
+   "exemplars": 43
   },
   {
    "route": "pause_animation",
-   "exemplars": 40
+   "exemplars": 49
   },
   {
    "route": "stop_animation",
-   "exemplars": 39
+   "exemplars": 51
   },
   {
    "route": "set_playback_speed:slow",
@@ -64,7 +64,7 @@
   },
   {
    "route": "select_object",
-   "exemplars": 37
+   "exemplars": 42
   },
   {
    "route": "set_object_visibility:show",
@@ -76,11 +76,11 @@
   },
   {
    "route": "focus_camera:selection",
-   "exemplars": 42
+   "exemplars": 44
   },
   {
    "route": "focus_camera:model",
-   "exemplars": 40
+   "exemplars": 44
   },
   {
    "route": "focus_camera:reset",
@@ -88,11 +88,11 @@
   },
   {
    "route": "undo",
-   "exemplars": 24
+   "exemplars": 28
   },
   {
    "route": "redo",
-   "exemplars": 24
+   "exemplars": 26
   },
   {
    "route": "save_scene",
@@ -100,51 +100,63 @@
   },
   {
    "route": "generate_motion:walk",
-   "exemplars": 40
+   "exemplars": 50
   },
   {
    "route": "generate_motion:run",
-   "exemplars": 34
+   "exemplars": 42
   },
   {
    "route": "generate_motion:idle",
-   "exemplars": 38
+   "exemplars": 46
   },
   {
    "route": "generate_motion:jump",
-   "exemplars": 40
+   "exemplars": 48
   },
   {
    "route": "generate_motion:turn",
-   "exemplars": 38
+   "exemplars": 63
   },
   {
    "route": "camera_shot:look_at_selection",
-   "exemplars": 40
+   "exemplars": 48
   },
   {
    "route": "camera_shot:orbit_around_selection",
-   "exemplars": 40
+   "exemplars": 66
   },
   {
    "route": "camera_shot:dolly_in",
-   "exemplars": 40
+   "exemplars": 48
   },
   {
    "route": "camera_shot:dolly_out",
-   "exemplars": 40
+   "exemplars": 49
   },
   {
    "route": "camera_shot:crane_up",
-   "exemplars": 40
+   "exemplars": 48
   },
   {
    "route": "camera_shot:crane_down",
-   "exemplars": 40
+   "exemplars": 50
   },
   {
    "route": "camera_direction",
-   "exemplars": 43
+   "exemplars": 84
+  },
+  {
+   "route": "__ask__:playback_halt",
+   "exemplars": 36
+  },
+  {
+   "route": "__ask__:rotation",
+   "exemplars": 31
+  },
+  {
+   "route": "__ask__:camera_rotation",
+   "exemplars": 23
   }
  ]
 }

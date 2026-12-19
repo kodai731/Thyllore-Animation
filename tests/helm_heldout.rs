@@ -282,7 +282,7 @@ fn helm_heldout_evaluation() {
     println!("  post-gate acc:   {:.4}", post_gate_accuracy);
     println!("  nearmiss rescued: {}/{}", nearmiss_rescued, routed_count);
 
-    // Assertions (measured on triplet-soup6-ruri310m, 36 routes with the trained reject and
+    // Assertions (measured on triplet-soup6-ruri310m-idx, 36 routes with the trained reject and
     // ask classes, 2026-12-19, at tau_reject 0.82). `correct` also counts the escape samples the
     // reject class ranks first.
     assert_eq!(
@@ -290,7 +290,7 @@ fn helm_heldout_evaluation() {
         "expected 116 routed samples, got {}",
         routed_count
     );
-    assert_eq!(correct, 111, "expected 111 correct routes, got {}", correct);
+    assert_eq!(correct, 112, "expected 112 correct routes, got {}", correct);
     assert_eq!(
         escape_rejected, 12,
         "expected 12 escape rejected, got {}",

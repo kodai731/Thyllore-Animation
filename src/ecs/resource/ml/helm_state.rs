@@ -21,10 +21,10 @@ use crate::helm::systems::reading_memory::ReadingMemory;
 use crate::helm::systems::router::{ExemplarIndex, RouterThresholds};
 
 /// Router model bundle subdirectory name (shared by the repo-local fallback and the exports bundle).
-pub const ROUTER_MODEL_NAME: &str = "triplet-soup6-ruri310m";
+pub const ROUTER_MODEL_NAME: &str = "triplet-soup6-ruri310m-idx";
 
 /// Default model directory for the helm runtime.
-pub const ROUTER_MODEL_DIR: &str = "models/gemma/triplet-soup6-ruri310m";
+pub const ROUTER_MODEL_DIR: &str = "models/gemma/triplet-soup6-ruri310m-idx";
 
 /// Raw encoder model directory (for escape detection).
 pub const RAW_ENCODER_DIR: &str = "models/gemma/e5-raw";
@@ -32,7 +32,7 @@ pub const RAW_ENCODER_DIR: &str = "models/gemma/e5-raw";
 pub const DEFAULT_RAW_ENCODER_NAME: &str = "e5-raw";
 
 /// Exports bundle directory name inside SharedData/exports.
-pub const EXPORTS_BUNDLE_DIR: &str = "helm_router_20261219_triplet_soup6";
+pub const EXPORTS_BUNDLE_DIR: &str = "helm_router_20261219_triplet_soup6_idx";
 
 /// Select the router model directory based on shared data availability.
 ///
@@ -300,6 +300,9 @@ pub fn apply_encoder_thresholds(thresholds: &mut RouterThresholds, overrides: &E
     if let Some(tau_reject) = overrides.tau_reject {
         thresholds.tau_reject = tau_reject;
     }
+    if let Some(tau_confirm) = overrides.tau_confirm {
+        thresholds.tau_confirm = tau_confirm;
+    }
     if let Some(tau_raw) = overrides.tau_raw {
         thresholds.tau_raw = tau_raw;
     }
@@ -403,6 +406,7 @@ mod tests {
         let mut thresholds = defaults;
         let overrides = EncoderThresholds {
             tau_reject: Some(0.95),
+            tau_confirm: Some(0.97),
             tau_raw: None,
             tau_raw_nearmiss: Some(0.8),
             ..EncoderThresholds::default()
@@ -411,8 +415,8 @@ mod tests {
         assert_eq!(thresholds.tau_reject, 0.95);
         assert_eq!(thresholds.tau_raw, defaults.tau_raw);
         assert_eq!(thresholds.tau_raw_nearmiss, 0.8);
+        assert_eq!(thresholds.tau_confirm, 0.97);
         assert_eq!(thresholds.delta, defaults.delta);
-        assert_eq!(thresholds.tau_confirm, defaults.tau_confirm);
     }
 
     #[test]

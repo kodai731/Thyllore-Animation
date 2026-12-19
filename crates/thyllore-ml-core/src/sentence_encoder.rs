@@ -44,6 +44,7 @@ pub struct EncoderConfig {
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
 pub struct EncoderThresholds {
     pub tau_reject: Option<f32>,
+    pub tau_confirm: Option<f32>,
     pub tau_raw: Option<f32>,
     pub tau_raw_nearmiss: Option<f32>,
     pub compose_tau: Option<f32>,
@@ -326,6 +327,7 @@ mod tests {
         assert!(config.query_prefix.is_none());
         assert!(config.raw_encoder.is_none());
         assert!(config.thresholds.tau_reject.is_none());
+        assert!(config.thresholds.tau_confirm.is_none());
         assert!(config.thresholds.tau_raw.is_none());
         assert!(config.thresholds.tau_raw_nearmiss.is_none());
         std::fs::remove_dir_all(&dir).ok();
@@ -335,12 +337,13 @@ mod tests {
     fn read_encoder_config_full_keys() {
         let dir = std::env::temp_dir().join("thyllore_test_full_encoder_json");
         std::fs::create_dir_all(&dir).unwrap();
-        let json = r#"{"query_prefix":"トピック: ","raw_encoder":"ruri-v3-310m-raw","thresholds":{"tau_reject":0.95,"tau_raw":0.85,"tau_raw_nearmiss":0.8}}"#;
+        let json = r#"{"query_prefix":"トピック: ","raw_encoder":"ruri-v3-310m-raw","thresholds":{"tau_reject":0.95,"tau_confirm":0.97,"tau_raw":0.85,"tau_raw_nearmiss":0.8}}"#;
         std::fs::write(dir.join("encoder.json"), json).unwrap();
         let config = read_encoder_config(&dir).unwrap();
         assert_eq!(config.query_prefix, Some("トピック: ".to_string()));
         assert_eq!(config.raw_encoder, Some("ruri-v3-310m-raw".to_string()));
         assert_eq!(config.thresholds.tau_reject, Some(0.95));
+        assert_eq!(config.thresholds.tau_confirm, Some(0.97));
         assert_eq!(config.thresholds.tau_raw, Some(0.85));
         assert_eq!(config.thresholds.tau_raw_nearmiss, Some(0.8));
         std::fs::remove_dir_all(&dir).ok();

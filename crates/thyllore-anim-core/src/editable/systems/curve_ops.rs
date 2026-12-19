@@ -64,6 +64,38 @@ pub fn curve_remove_keyframe(curve: &mut PropertyCurve, keyframe_id: KeyframeId)
     }
 }
 
+/// The moved keys decide the value at the times they landed on: every other key at those times is removed,
+/// and of two moved keys at one time the first listed stays. Returns the number of keys removed.
+pub fn curve_remove_keys_displaced_by(
+    curve: &mut PropertyCurve,
+    moved_keyframe_ids: &[KeyframeId],
+) -> usize {
+    let mut landed_times: Vec<f32> = Vec::new();
+    let mut staying_ids: Vec<KeyframeId> = Vec::new();
+    for &moved_id in moved_keyframe_ids {
+        let Some(moved_key) = curve.get_keyframe(moved_id) else {
+            continue;
+        };
+        if landed_times
+            .iter()
+            .any(|&landed_time| is_same_key_time(moved_key.time, landed_time))
+        {
+            continue;
+        }
+        landed_times.push(moved_key.time);
+        staying_ids.push(moved_id);
+    }
+
+    let count_before = curve.keyframes.len();
+    curve.keyframes.retain(|key| {
+        staying_ids.contains(&key.id)
+            || !landed_times
+                .iter()
+                .any(|&landed_time| is_same_key_time(key.time, landed_time))
+    });
+    count_before - curve.keyframes.len()
+}
+
 pub fn curve_set_keyframe_time(curve: &mut PropertyCurve, keyframe_id: KeyframeId, time: f32) {
     if let Some(kf) = curve.get_keyframe_mut(keyframe_id) {
         kf.time = time;
@@ -522,6 +554,45 @@ mod tests {
         assert_eq!(curve.keyframe_count(), 3);
         assert_eq!(curve.keyframes[1].time, 0.5);
         assert_eq!(curve.keyframes[1].value, 5.0);
+    }
+
+    #[test]
+    fn key_moved_onto_another_displaces_it() {
+        let mut curve = make_curve_with_keyframes(&[(0.0, 1.0), (1.0, 2.0), (2.0, 3.0)]);
+        let moved_id = curve.keyframes[0].id;
+        curve_set_keyframe_time(&mut curve, moved_id, 1.0);
+
+        let removed_count = curve_remove_keys_displaced_by(&mut curve, &[moved_id]);
+
+        assert_eq!(removed_count, 1);
+        assert_eq!(curve.keyframe_count(), 2);
+        assert_eq!(curve.keyframes[0].id, moved_id);
+        assert_eq!(curve.keyframes[0].value, 1.0);
+    }
+
+    #[test]
+    fn keys_moved_onto_one_time_keep_the_first_listed() {
+        let mut curve = make_curve_with_keyframes(&[(0.0, 1.0), (1.0, 2.0)]);
+        let first_id = curve.keyframes[0].id;
+        let second_id = curve.keyframes[1].id;
+        curve_set_keyframe_time(&mut curve, first_id, 3.0);
+        curve_set_keyframe_time(&mut curve, second_id, 3.0);
+
+        curve_remove_keys_displaced_by(&mut curve, &[second_id, first_id]);
+
+        assert_eq!(curve.keyframe_count(), 1);
+        assert_eq!(curve.keyframes[0].id, second_id);
+    }
+
+    #[test]
+    fn moved_keys_at_free_times_displace_nothing() {
+        let mut curve = make_curve_with_keyframes(&[(0.0, 1.0), (1.0, 2.0)]);
+        let moved_ids: Vec<KeyframeId> = curve.keyframes.iter().map(|key| key.id).collect();
+
+        let removed_count = curve_remove_keys_displaced_by(&mut curve, &moved_ids);
+
+        assert_eq!(removed_count, 0);
+        assert_eq!(curve.keyframe_count(), 2);
     }
 
     #[test]

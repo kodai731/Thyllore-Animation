@@ -92,7 +92,7 @@ crates/thyllore-anim-core/src/editable/
 │   └── mod.rs
 │
 ├── systems/             # Logic and operations (pure functions)
-│   ├── curve_ops.rs     # curve_sample, curve_add_keyframe, curve_sort_keyframes
+│   ├── curve_ops.rs     # curve_sample, curve_add_keyframe, curve_set_key, curve_sort_keyframes
 │   ├── clip_ops.rs      # clip-level edits
 │   ├── tangent.rs       # sample_bezier, apply_auto_tangent, apply_tangent_by_type
 │   ├── clip_convert.rs  # from_animation_clip, to_animation_clip

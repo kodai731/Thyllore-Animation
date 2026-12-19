@@ -4,8 +4,8 @@ use crate::ecs::resource::{
 };
 use crate::ml::FeedbackSenderHandle;
 use thyllore_anim_core::editable::{
-    curve_add_keyframe_with_tangents, curve_sample, BezierHandle, EditableAnimationClip,
-    EditableKeyframe, InterpolationType, PropertyCurve, PropertyType,
+    curve_sample, curve_set_key, BezierHandle, EditableAnimationClip, EditableKeyframe,
+    InterpolationType, PropertyCurve, PropertyType,
 };
 use thyllore_anim_core::BoneId;
 use thyllore_ml_core::v2::dump::{dump_v2_curve_copilot_inference, V2CurveCopilotInferenceDump};
@@ -246,14 +246,9 @@ pub fn curve_suggestion_apply(suggestion: &GhostCurveSuggestion, curve: &mut Pro
     let in_tangent = BezierHandle::new(suggestion.tangent_in.0, suggestion.tangent_in.1);
     let out_tangent = BezierHandle::new(suggestion.tangent_out.0, suggestion.tangent_out.1);
 
-    curve_add_keyframe_with_tangents(
-        curve,
-        suggestion.predicted_time,
-        suggestion.predicted_value,
-        in_tangent,
-        out_tangent,
-        InterpolationType::Bezier,
-    );
+    let suggested_id = curve_set_key(curve, suggestion.predicted_time, suggestion.predicted_value);
+    curve.set_keyframe_interpolation(suggested_id, InterpolationType::Bezier);
+    curve.set_keyframe_tangents(suggested_id, in_tangent, out_tangent);
 }
 
 pub fn curve_suggestion_dismiss(suggestion_state: &mut CurveSuggestionState) {
@@ -360,24 +355,44 @@ mod tests {
         assert!((suggestions[1].predicted_value - (origin_value + 1.0)).abs() < 1e-6);
     }
 
-    #[test]
-    fn test_suggestion_apply() {
-        let suggestion = GhostCurveSuggestion {
+    fn suggestion_at(predicted_time: f32) -> GhostCurveSuggestion {
+        GhostCurveSuggestion {
             bone_id: 0,
             property_type: PropertyType::TranslationX,
-            predicted_time: 1.5,
+            predicted_time,
             predicted_value: 0.8,
-            tangent_in: (-0.1, 0.0),
-            tangent_out: (0.1, 0.0),
+            tangent_in: (-0.1, 0.2),
+            tangent_out: (0.1, 0.3),
             confidence: 0.9,
             request_id: 1,
-        };
+        }
+    }
 
+    #[test]
+    fn applying_a_suggestion_at_an_unkeyed_time_adds_a_bezier_key() {
         let mut curve = create_test_curve(3);
         let before_count = curve.keyframe_count();
 
-        curve_suggestion_apply(&suggestion, &mut curve);
+        curve_suggestion_apply(&suggestion_at(1.25), &mut curve);
 
         assert_eq!(curve.keyframe_count(), before_count + 1);
+        let added = &curve.keyframes[2];
+        assert_eq!(added.time, 1.25);
+        assert_eq!(added.interpolation, InterpolationType::Bezier);
+    }
+
+    #[test]
+    fn applying_a_suggestion_at_a_keyed_time_replaces_the_key() {
+        let mut curve = create_test_curve(3);
+        let before_count = curve.keyframe_count();
+
+        curve_suggestion_apply(&suggestion_at(1.5), &mut curve);
+
+        assert_eq!(curve.keyframe_count(), before_count);
+        let replaced = &curve.keyframes[2];
+        assert_eq!(replaced.value, 0.8);
+        assert_eq!(replaced.interpolation, InterpolationType::Bezier);
+        assert_eq!(replaced.in_tangent.value_offset, 0.2);
+        assert_eq!(replaced.out_tangent.value_offset, 0.3);
     }
 }

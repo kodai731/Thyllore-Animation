@@ -1,8 +1,11 @@
+use std::collections::HashMap;
+
 use crate::ecs::resource::{ClipLibrary, CurveTrackRef, SelectedKeyframe};
 use thyllore_anim_core::editable::{
     clip_recalculate_duration, clip_set_key, curve_insert_keyframe_preserving_shape,
-    curve_remove_keyframe, curve_set_key, curve_set_keyframe_time, CurveExtrapolation,
-    EditableAnimationClip, KeyframeId, PropertyCurve, PropertyType, SourceClipId,
+    curve_remove_keyframe, curve_remove_keys_displaced_by, curve_set_key, curve_set_keyframe_time,
+    CurveExtrapolation, EditableAnimationClip, EditableKeyframe, KeyframeId, PropertyCurve,
+    PropertyType, SourceClipId,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -109,27 +112,64 @@ pub fn insert_keyframe_preserving_shape(
     true
 }
 
-/// True when a selected keyframe exists in the clip and was shifted.
+fn find_keyframe_mut<'clip>(
+    clip: &'clip mut EditableAnimationClip,
+    key: &SelectedKeyframe,
+) -> Option<&'clip mut EditableKeyframe> {
+    resolve_curve_mut(clip, key.track, key.property_type)?.get_keyframe_mut(key.keyframe_id)
+}
+
+/// True when a key that was not moved shared its time with a moved key and was removed.
+pub fn remove_keys_displaced_by_moves<'a>(
+    clip: &mut EditableAnimationClip,
+    moved: impl IntoIterator<Item = &'a SelectedKeyframe>,
+) -> bool {
+    let mut moved_ids_by_curve: HashMap<(CurveTrackRef, PropertyType), Vec<KeyframeId>> =
+        HashMap::new();
+    for key in moved {
+        moved_ids_by_curve
+            .entry((key.track, key.property_type))
+            .or_default()
+            .push(key.keyframe_id);
+    }
+
+    let mut was_removed = false;
+    for ((track, property_type), moved_ids) in moved_ids_by_curve {
+        if let Some(curve) = resolve_curve_mut(clip, track, property_type) {
+            was_removed |= curve_remove_keys_displaced_by(curve, &moved_ids) > 0;
+        }
+    }
+    was_removed
+}
+
+/// True when a selected keyframe exists in the clip and was shifted; the keys shift as one block that stops at time 0.
 pub fn shift_keyframes<'a>(
     clip: &mut EditableAnimationClip,
     selected: impl IntoIterator<Item = &'a SelectedKeyframe>,
     time_delta: f32,
 ) -> bool {
-    let mut was_shifted = false;
-    for sel in selected {
-        let Some(curve) = resolve_curve_mut(clip, sel.track, sel.property_type) else {
-            continue;
-        };
-        if let Some(kf) = curve.get_keyframe_mut(sel.keyframe_id) {
-            kf.time = (kf.time + time_delta).max(0.0);
-            was_shifted = true;
+    let selected: Vec<&SelectedKeyframe> = selected.into_iter().collect();
+
+    let mut earliest_time: Option<f32> = None;
+    for key in &selected {
+        if let Some(keyframe) = find_keyframe_mut(clip, key) {
+            earliest_time = Some(earliest_time.map_or(keyframe.time, |t| t.min(keyframe.time)));
         }
     }
-    if was_shifted {
-        clip_recalculate_duration(clip);
+    let Some(earliest_time) = earliest_time else {
+        return false;
+    };
+
+    let applied_delta = time_delta.max(-earliest_time);
+    for key in &selected {
+        if let Some(keyframe) = find_keyframe_mut(clip, key) {
+            keyframe.time += applied_delta;
+        }
     }
 
-    was_shifted
+    remove_keys_displaced_by_moves(clip, selected);
+    clip_recalculate_duration(clip);
+    true
 }
 
 /// True when a selected keyframe exists in the clip and was removed.

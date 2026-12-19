@@ -1,7 +1,7 @@
 use crate::ecs::resource::ClipLibrary;
 use thyllore_anim_core::editable::{
-    clip_recalculate_duration, curve_add_keyframe, curve_sample, EditableAnimationClip,
-    PropertyType, SourceClipId,
+    clip_recalculate_duration, curve_add_keyframe, curve_sample, curve_set_key,
+    EditableAnimationClip, PropertyType, SourceClipId,
 };
 
 const ALL_PROPERTIES: [PropertyType; 9] = [
@@ -58,7 +58,7 @@ pub fn apply_pose_to_clip(
             let source_curve = pose_track.get_curve(prop);
             if let Some(kf) = source_curve.keyframes.first() {
                 let target_curve = target_track.get_curve_mut(prop);
-                curve_add_keyframe(target_curve, target_time, kf.value);
+                curve_set_key(target_curve, target_time, kf.value);
             }
         }
     }
@@ -108,6 +108,24 @@ mod tests {
             .find(|k| (k.time - 2.5).abs() < 0.001);
         assert!(kf.is_some());
         assert!((kf.unwrap().value - 1.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn applying_a_pose_at_a_keyed_time_replaces_the_key() {
+        let mut pose_clip = EditableAnimationClip::new(0, "Pose".to_string());
+        let pose_track = pose_clip.add_track(0, "Bone0".to_string());
+        curve_add_keyframe(&mut pose_track.translation_x, 0.0, 1.5);
+
+        let mut target = EditableAnimationClip::new(1, "Target".to_string());
+        let target_track = target.add_track(0, "Bone0".to_string());
+        curve_add_keyframe(&mut target_track.translation_x, 2.5, 0.0);
+
+        apply_pose_to_clip(&pose_clip, &mut target, 2.5);
+        apply_pose_to_clip(&pose_clip, &mut target, 2.5);
+
+        let keyed_curve = &target.get_track(0).unwrap().translation_x;
+        assert_eq!(keyed_curve.keyframe_count(), 1);
+        assert_eq!(keyed_curve.keyframes[0].value, 1.5);
     }
 
     #[test]

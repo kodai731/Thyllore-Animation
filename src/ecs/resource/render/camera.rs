@@ -23,6 +23,8 @@ pub struct Camera {
     pub yaw: f32,
     pub pitch: f32,
     pub distance: f32,
+    /// Turn about the view axis; the editor camera stays level, an active camera entity sets it.
+    pub roll: f32,
     pub fov_y: f32,
     pub near_plane: f32,
 
@@ -70,6 +72,7 @@ impl Default for Camera {
             yaw,
             pitch,
             distance,
+            roll: 0.0,
             fov_y: f32::to_radians(45.0),
             near_plane: crate::ecs::systems::near_plane_for_distance(distance),
             initial_pivot: pivot,

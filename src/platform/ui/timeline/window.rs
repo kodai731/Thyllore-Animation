@@ -179,7 +179,15 @@ pub(super) fn build_timeline_content(
         .horizontal_scrollbar(true)
         .build(ui, || {
             ui.set_scroll_x(synced_scroll_x);
-            build_time_ruler_with_scrub(ui, world, state, interaction, timeline_width, duration);
+            build_time_ruler_with_scrub(
+                ui,
+                world,
+                state,
+                interaction,
+                timeline_width,
+                duration,
+                &clip_track_snapshot.camera_switch_markers,
+            );
         });
     ui.separator();
 

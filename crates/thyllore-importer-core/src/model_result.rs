@@ -68,6 +68,8 @@ pub struct LoadedNode {
     pub local_transform: Mat4,
 }
 
+use thyllore_file_format_core::fbx::LoadedCamera;
+
 #[derive(Clone, Debug, Default)]
 pub struct ModelLoadResult {
     pub meshes: Vec<LoadedMesh>,
@@ -78,6 +80,7 @@ pub struct ModelLoadResult {
     pub node_animation_scale: f32,
     pub constraints: Vec<LoadedConstraint>,
     pub spring_bone_setup: Option<SpringBoneSetup>,
+    pub cameras: Vec<LoadedCamera>,
     pub vrm_humanoid: Option<VrmHumanoid>,
 }
 
@@ -131,6 +134,7 @@ impl ModelLoadResult {
             node_animation_scale,
             constraints: Vec::new(),
             spring_bone_setup: result.spring_bone_setup,
+            cameras: result.cameras,
             vrm_humanoid: result.vrm_humanoid,
         }
     }
@@ -183,6 +187,7 @@ impl ModelLoadResult {
             node_animation_scale: 1.0,
             constraints: result.constraints,
             spring_bone_setup: None,
+            cameras: result.cameras,
             vrm_humanoid: None,
         }
     }

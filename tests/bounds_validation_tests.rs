@@ -12,6 +12,7 @@ use thyllore_animation::ecs::systems::{
     apply_pending_bone_edits, local_transform_after_drag, node_model_transform,
     sample_clip_to_pose, GizmoDrag,
 };
+use thyllore_animation::ecs::world::Transform;
 use thyllore_importer_core::ModelLoadResult;
 use thyllore_vulkan_core::resource::NodeData;
 
@@ -154,19 +155,26 @@ fn compute_skinned_bounds(load_result: &ModelLoadResult, time: f32) -> (Vec3, Ve
 
 fn moved_bone_local_pose(
     skeleton: &Skeleton,
+    rest_pose: &SkeletonPose,
     rest_globals: &[Mat4],
     bone_index: usize,
     new_position: Vec3,
 ) -> BoneLocalPose {
+    let rest_local = &rest_pose.bone_poses[bone_index];
+    let local_at_rest = Transform {
+        translation: rest_local.translation,
+        rotation: rest_local.rotation,
+        scale: rest_local.scale,
+    };
     let model_from_parent = skeleton.bones[bone_index]
         .parent_id
         .map_or(skeleton.root_transform, |parent_id| {
             rest_globals[parent_id as usize]
         });
     let moved = local_transform_after_drag(
-        rest_globals[bone_index],
+        &local_at_rest,
         model_from_parent,
-        GizmoDrag::MoveTo(new_position),
+        GizmoDrag::MoveToWorldPosition(new_position),
     );
 
     BoneLocalPose {
@@ -641,7 +649,8 @@ fn test_pending_bone_edit_roundtrip() {
         );
         let new_pos = original_pos + Vec3::new(0.5, 0.0, 0.0);
 
-        let override_pose = moved_bone_local_pose(skeleton, &rest_globals, idx, new_pos);
+        let override_pose =
+            moved_bone_local_pose(skeleton, &rest_pose, &rest_globals, idx, new_pos);
 
         let mut overrides = std::collections::HashMap::new();
         overrides.insert(bone.id, override_pose);
@@ -790,7 +799,8 @@ fn test_gltf_pending_bone_edit_roundtrip() {
         );
         let new_pos = original_pos + Vec3::new(0.5, 0.0, 0.0);
 
-        let override_pose = moved_bone_local_pose(skeleton, &rest_globals, idx, new_pos);
+        let override_pose =
+            moved_bone_local_pose(skeleton, &rest_pose, &rest_globals, idx, new_pos);
 
         let mut overrides = std::collections::HashMap::new();
         overrides.insert(bone.id, override_pose);

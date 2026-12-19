@@ -1,0 +1,392 @@
+#![cfg(feature = "ml")]
+
+use crate::asset::AssetStorage;
+use crate::ecs::resource::{CommandFeedback, HelmState, ViewportInput};
+use crate::ecs::systems::phases::event_dispatch::helm::HelmInput;
+use crate::ecs::world::World;
+use crate::helm::components::route::{HelmMode, Route};
+use crate::helm::systems::resolution::{ConfirmReason, HelmFeedback};
+use crate::hooks::ui_window::init_window_state;
+use crate::platform::ui::form_window::{rows_section, FormPlacement, FormWindow};
+use crate::platform::ui::scene_overlay::{OVERLAY_MARGIN, TOOLBAR_HEIGHT};
+use crate::platform::ui::ui_rows::{ChoiceOption, UiRow};
+use thyllore_vulkan_core::resource::GraphicsResources;
+
+const COMMAND_BAR_WIDTH: f32 = 420.0;
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CommandBarState {
+    pub input_buffer: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct PendingConfirmation {
+    tool_name: &'static str,
+    reason: &'static str,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct CommandBarView {
+    input: String,
+    submitted_utterance: Option<String>,
+    feedback: Option<String>,
+    clarify_options: Vec<(Route, f32)>,
+    clarify_choice: Option<Route>,
+    pending: Option<PendingConfirmation>,
+    confirm_response: Option<bool>,
+    answered_from_memory: bool,
+    ask_again_next_time: bool,
+    allow_edit: bool,
+}
+
+fn feedback_text(feedback: &CommandFeedback) -> String {
+    match feedback {
+        CommandFeedback::Report(report) => report.clone(),
+        CommandFeedback::Executed(report) => format!("実行済み: {}", report),
+        CommandFeedback::DispatchError(err) => format!("エラー: {}", err),
+        CommandFeedback::Unavailable(s) => s.clone(),
+        CommandFeedback::Router(router_feedback) => match router_feedback {
+            HelmFeedback::Rejected { best, .. } => {
+                format!(
+                    "未実行: {} の可能性 — 言い換えるか候補を確認してください",
+                    best.operation_name()
+                )
+            }
+            HelmFeedback::ClarifyOptions(_) => {
+                "複数の候補があります。候補から選択してください".to_string()
+            }
+            HelmFeedback::MissingObjectName { .. } => {
+                "対象オブジェクト名が見つかりません。名前を含めて言い直してください".to_string()
+            }
+            HelmFeedback::AmbiguousObjectName { candidates } => {
+                format!(
+                    "曖昧な名前: {:?} — 特定の名前を指定してください",
+                    candidates
+                )
+            }
+            HelmFeedback::NoCandidate => "一致する候補が見つかりませんでした".to_string(),
+        },
+    }
+}
+
+fn confirm_reason_text(reason: &ConfirmReason) -> &'static str {
+    match reason {
+        ConfirmReason::ConfirmAll => "確認モード",
+        ConfirmReason::NearMiss => "類似度が低め (要確認)",
+        ConfirmReason::LowConfidence => "低信頼度",
+        ConfirmReason::Mutating => "変更操作",
+    }
+}
+
+fn read_command_bar_view(helm_state: &HelmState, input: &str) -> CommandBarView {
+    let clarify_options = match &helm_state.feedback {
+        Some(CommandFeedback::Router(HelmFeedback::ClarifyOptions(options))) => options.clone(),
+        _ => Vec::new(),
+    };
+    let pending = helm_state
+        .pending
+        .as_ref()
+        .map(|(call, reason)| PendingConfirmation {
+            tool_name: call.tool_name(),
+            reason: confirm_reason_text(reason),
+        });
+
+    CommandBarView {
+        input: input.to_owned(),
+        submitted_utterance: None,
+        feedback: helm_state.feedback.as_ref().map(feedback_text),
+        clarify_options,
+        clarify_choice: None,
+        pending,
+        confirm_response: None,
+        answered_from_memory: helm_state.answered_from_memory,
+        ask_again_next_time: false,
+        allow_edit: matches!(helm_state.mode, HelmMode::AllowEdit),
+    }
+}
+
+fn submit_input(view: &mut CommandBarView) {
+    if !view.input.is_empty() {
+        view.submitted_utterance = Some(std::mem::take(&mut view.input));
+    }
+}
+
+fn clarify_choice_options(_: &World, view: &CommandBarView) -> Vec<ChoiceOption> {
+    view.clarify_options
+        .iter()
+        .map(|(route, _)| ChoiceOption {
+            label: route.operation_name(),
+            selected: false,
+        })
+        .collect()
+}
+
+fn draw_pending_confirmation(ui: &imgui::Ui, _: &World, view: &CommandBarView) {
+    if let Some(pending) = &view.pending {
+        ui.text(format!("ツール: {}", pending.tool_name));
+        ui.text(format!("理由: {}", pending.reason));
+    }
+}
+
+fn command_bar_rows(view: &CommandBarView) -> Vec<UiRow<CommandBarView>> {
+    let mut rows = vec![UiRow::Prompt {
+        label: "Send",
+        get: |view: &CommandBarView| view.input.as_str(),
+        set: |view, input| view.input = input,
+        submit: submit_input,
+    }];
+
+    if view.feedback.is_some() {
+        rows.push(UiRow::Canvas(|ui, _, view: &CommandBarView| {
+            ui.text_wrapped(view.feedback.as_deref().unwrap_or_default())
+        }));
+    }
+
+    if !view.clarify_options.is_empty() {
+        rows.push(UiRow::Choice {
+            label: "Candidate",
+            options: clarify_choice_options,
+            pick: |view, index| view.clarify_choice = Some(view.clarify_options[index].0),
+        });
+    }
+
+    if view.pending.is_some() {
+        rows.push(UiRow::Canvas(draw_pending_confirmation));
+        rows.push(UiRow::Apply {
+            label: "Execute",
+            enabled: |_, _| true,
+            apply: |view| view.confirm_response = Some(true),
+        });
+        rows.push(UiRow::Apply {
+            label: "Cancel",
+            enabled: |_, _| true,
+            apply: |view| view.confirm_response = Some(false),
+        });
+    }
+
+    if view.answered_from_memory {
+        rows.push(UiRow::Canvas(|ui, _, _: &CommandBarView| {
+            ui.text_wrapped("前回選んだ候補で進めました")
+        }));
+        rows.push(UiRow::Apply {
+            label: "Ask Again Next Time",
+            enabled: |_, _| true,
+            apply: |view| view.ask_again_next_time = true,
+        });
+    }
+
+    rows.push(UiRow::Toggle {
+        label: "Allow Edit",
+        get: |view| view.allow_edit,
+        set: |view, allow_edit| view.allow_edit = allow_edit,
+    });
+    rows
+}
+
+fn commit_command_bar(world: &World, shown: &CommandBarView, view: &CommandBarView) {
+    if view.input != shown.input {
+        world.resource_mut::<CommandBarState>().input_buffer = view.input.clone();
+    }
+
+    if let Some(utterance) = &view.submitted_utterance {
+        world.send_command(HelmInput::Submit(utterance.clone()));
+    }
+    if let Some(route) = view.clarify_choice {
+        world.send_command(HelmInput::Clarify(route));
+    }
+    if let Some(response) = view.confirm_response {
+        world.send_command(HelmInput::Confirm(response));
+    }
+    if view.ask_again_next_time {
+        world.send_command(HelmInput::AskAgainNextTime);
+    }
+    if view.allow_edit != shown.allow_edit {
+        world.send_command(HelmInput::SetMode(if view.allow_edit {
+            HelmMode::AllowEdit
+        } else {
+            HelmMode::ReadOnly
+        }));
+    }
+}
+
+fn command_bar_form(world: &World, _: &AssetStorage, _: &GraphicsResources) -> Option<FormWindow> {
+    let view = {
+        let helm_state = world.get_resource::<HelmState>()?;
+        let input = &world.resource::<CommandBarState>().input_buffer;
+        read_command_bar_view(&helm_state, input)
+    };
+
+    let viewport = world.resource::<ViewportInput>();
+    let position = [
+        viewport.position[0] + OVERLAY_MARGIN,
+        viewport.position[1] + TOOLBAR_HEIGHT + OVERLAY_MARGIN,
+    ];
+    let max_height = viewport.size[1] - TOOLBAR_HEIGHT - 2.0 * OVERLAY_MARGIN;
+
+    Some(FormWindow {
+        title: "Command Bar",
+        placement: FormPlacement::Overlay {
+            position,
+            width: COMMAND_BAR_WIDTH,
+            max_height,
+        },
+        sections: vec![rows_section(
+            command_bar_rows(&view),
+            view,
+            commit_command_bar,
+        )],
+    })
+}
+
+crate::ui_window!(
+    "command_bar",
+    Floating,
+    10,
+    init = init_window_state::<CommandBarState>,
+    form = command_bar_form
+);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ecs::events::UiCommandQueue;
+    use crate::platform::ui::ui_rows::{find_duplicate_labels, visible_labels};
+
+    fn idle_view() -> CommandBarView {
+        read_command_bar_view(&HelmState::default(), "")
+    }
+
+    fn count_commands_sent(shown: &CommandBarView, view: &CommandBarView) -> usize {
+        let mut world = World::new();
+        world.insert_resource(UiCommandQueue::default());
+        world.insert_resource(CommandBarState::default());
+
+        commit_command_bar(&world, shown, view);
+
+        let count = world.resource_mut::<UiCommandQueue>().drain().count();
+        count
+    }
+
+    #[test]
+    fn idle_bar_shows_the_prompt_and_the_edit_toggle() {
+        let rows = command_bar_rows(&idle_view());
+        assert_eq!(visible_labels(&rows), ["Send", "Allow Edit"]);
+    }
+
+    #[test]
+    fn a_reading_taken_from_memory_offers_to_ask_again_next_time() {
+        let helm_state = HelmState {
+            answered_from_memory: true,
+            ..HelmState::default()
+        };
+        let view = read_command_bar_view(&helm_state, "");
+
+        assert_eq!(
+            visible_labels(&command_bar_rows(&view)),
+            ["Send", "Ask Again Next Time", "Allow Edit"]
+        );
+        assert_eq!(
+            count_commands_sent(
+                &view,
+                &CommandBarView {
+                    ask_again_next_time: true,
+                    ..view.clone()
+                }
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn clarify_and_pending_rows_have_unique_labels() {
+        let view = CommandBarView {
+            clarify_options: vec![(Route::PlayAnimation, 0.9), (Route::ListObjects, 0.8)],
+            pending: Some(PendingConfirmation {
+                tool_name: "play_animation",
+                reason: confirm_reason_text(&ConfirmReason::Mutating),
+            }),
+            ..idle_view()
+        };
+
+        let rows = command_bar_rows(&view);
+
+        assert_eq!(
+            visible_labels(&rows),
+            ["Send", "Candidate", "Execute", "Cancel", "Allow Edit"]
+        );
+        assert!(find_duplicate_labels(&rows).is_empty());
+    }
+
+    #[test]
+    fn candidates_are_listed_by_operation_name() {
+        let view = CommandBarView {
+            clarify_options: vec![(Route::PauseAnimation, 0.9), (Route::StopAnimation, 0.1)],
+            ..idle_view()
+        };
+
+        let labels: Vec<String> = clarify_choice_options(&World::new(), &view)
+            .into_iter()
+            .map(|option| option.label)
+            .collect();
+
+        assert_eq!(labels, ["Pause Animation", "Stop Animation"]);
+    }
+
+    #[test]
+    fn submitting_moves_the_input_into_the_utterance() {
+        let mut view = CommandBarView {
+            input: "play".to_string(),
+            ..idle_view()
+        };
+
+        submit_input(&mut view);
+
+        assert_eq!(view.submitted_utterance.as_deref(), Some("play"));
+        assert!(view.input.is_empty());
+    }
+
+    #[test]
+    fn submitting_an_empty_input_sends_nothing() {
+        let mut view = idle_view();
+        submit_input(&mut view);
+        assert_eq!(count_commands_sent(&idle_view(), &view), 0);
+    }
+
+    #[test]
+    fn each_interaction_sends_one_command() {
+        let shown = idle_view();
+        let interactions = [
+            CommandBarView {
+                submitted_utterance: Some("play".to_string()),
+                ..shown.clone()
+            },
+            CommandBarView {
+                clarify_choice: Some(Route::PlayAnimation),
+                ..shown.clone()
+            },
+            CommandBarView {
+                confirm_response: Some(false),
+                ..shown.clone()
+            },
+            CommandBarView {
+                allow_edit: !shown.allow_edit,
+                ..shown.clone()
+            },
+        ];
+
+        for view in &interactions {
+            assert_eq!(count_commands_sent(&shown, view), 1);
+        }
+    }
+
+    #[test]
+    fn typing_updates_the_buffer_without_a_command() {
+        let shown = idle_view();
+        let view = CommandBarView {
+            input: "pl".to_string(),
+            ..shown.clone()
+        };
+
+        assert_eq!(count_commands_sent(&shown, &view), 0);
+    }
+}

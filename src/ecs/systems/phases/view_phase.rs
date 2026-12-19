@@ -2,8 +2,8 @@ use glam::Vec2;
 
 use crate::ecs::context::EcsContext;
 use crate::ecs::systems::{
-    advance_camera_transition, compute_camera_position, compute_camera_up,
-    tick_fly_speed_indicator, update_camera_near_plane,
+    advance_camera_transition, camera_shot_step, compute_camera_position, compute_camera_up,
+    sync_active_camera_to_view, tick_fly_speed_indicator, update_camera_near_plane,
 };
 use crate::ecs::systems::{
     calculate_projection, gizmo_sync_position, gizmo_update_selection_color,
@@ -17,8 +17,18 @@ pub fn run_view_phase_ecs(ctx: &mut EcsContext) {
         let mut camera = ctx.camera_mut();
         advance_camera_transition(&mut camera, delta_time);
         tick_fly_speed_indicator(&mut camera, delta_time);
-        update_camera_near_plane(&mut camera);
     }
+
+    camera_shot_step(
+        &mut ctx.camera_mut(),
+        &mut ctx
+            .world
+            .resource_mut::<crate::ecs::systems::CameraShotMotion>(),
+        ctx.delta_time,
+    );
+
+    update_camera_near_plane(&mut ctx.camera_mut());
+    sync_active_camera_to_view(&mut ctx.world);
 
     let proj_data = calculate_projection(&*ctx.camera(), ctx.swapchain_extent);
 

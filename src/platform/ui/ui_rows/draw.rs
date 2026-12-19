@@ -47,7 +47,8 @@ fn displayed_labels<C>(rows: &[UiRow<C>]) -> Vec<Cow<'_, str>> {
             | UiRow::Switch { label, .. }
             | UiRow::Color3 { label, .. } => vec![Cow::Borrowed(*label)],
             UiRow::Group { rows, .. } => displayed_labels(rows),
-            UiRow::Action { .. }
+            UiRow::Prompt { .. }
+            | UiRow::Action { .. }
             | UiRow::Apply { .. }
             | UiRow::Sliders { .. }
             | UiRow::Choices { .. }
@@ -88,6 +89,12 @@ fn draw_row<C>(
             label_column,
         ),
         UiRow::Text { label, get, set } => draw_text(ui, label, *get, *set, value, label_column),
+        UiRow::Prompt {
+            label,
+            get,
+            set,
+            submit,
+        } => draw_prompt(ui, label, *get, *set, *submit, value),
         UiRow::Action {
             label,
             enabled,
@@ -331,6 +338,37 @@ fn draw_text<C>(
     }
     set(value, text);
     true
+}
+
+fn draw_prompt<C>(
+    ui: &imgui::Ui,
+    label: &str,
+    get: fn(&C) -> &str,
+    set: fn(&mut C, String),
+    submit: fn(&mut C),
+    value: &mut C,
+) -> bool {
+    let style = ui.clone_style();
+    let button_width = ui.calc_text_size(label)[0] + 2.0 * style.frame_padding()[0];
+    ui.set_next_item_width(-(button_width + style.item_spacing()[0]));
+
+    let mut text = get(value).to_owned();
+    let entered = ui
+        .input_text(format!("##{label}"), &mut text)
+        .enter_returns_true(true)
+        .build();
+    ui.same_line();
+    let clicked = ui.button(label);
+
+    let edited = text != get(value);
+    if edited {
+        set(value, text);
+    }
+    let submitted = entered || clicked;
+    if submitted {
+        submit(value);
+    }
+    edited || submitted
 }
 
 fn draw_sliders<C>(

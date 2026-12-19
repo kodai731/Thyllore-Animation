@@ -2,15 +2,14 @@ use std::sync::LazyLock;
 
 use crate::ecs::component::AvatarSetupState;
 use crate::ecs::systems::phases::event_dispatch::avatar_setup::AvatarSetupEvent;
+use crate::ecs::systems::submesh_chain_request;
 use crate::ecs::world::World;
 use crate::platform::ui::ui_rows::{ChoiceOption, ListRows, UiRow};
 use thyllore_avatar_core::cloth_setup::{
-    attachment_or_default, default_attachment, default_root_of_submesh, ChainGenRequest,
-    ChainGenSettings, RootAttachment, CHAIN_GEN_UI_PARAMS,
+    default_attachment, default_root_of_submesh, ChainGenRequest, ChainGenSettings, RootAttachment,
+    CHAIN_GEN_UI_PARAMS,
 };
-use thyllore_avatar_core::cloth_setup::{SubmeshKey, SubmeshRole, SubmeshSelector};
-use thyllore_avatar_core::humanoid::BoneInput;
-use thyllore_avatar_core::humanoid::HumanoidRole;
+use thyllore_avatar_core::cloth_setup::{SubmeshKey, SubmeshRole};
 use thyllore_scene_core::{FieldPath, ScalarParam, SceneFields};
 
 const SUBMESH_ROLE_CHOICES: [SubmeshRole; 4] = [
@@ -59,22 +58,11 @@ impl SubmeshesView {
         let submeshes: Vec<SubmeshItem> = state
             .submesh_roles
             .iter()
-            .map(|(key, role)| {
-                let attachment = state.submesh_attachments.get(key).copied();
-                let chain_request = resolve_chain_request(
-                    *role,
-                    &state.mapping.by_role,
-                    &state.bones,
-                    key,
-                    &state.chain_gen,
-                    attachment,
-                );
-                SubmeshItem {
-                    key: key.clone(),
-                    role: *role,
-                    attachment,
-                    chain_request,
-                }
+            .map(|(key, role)| SubmeshItem {
+                key: key.clone(),
+                role: *role,
+                attachment: state.submesh_attachments.get(key).copied(),
+                chain_request: submesh_chain_request(state, key),
             })
             .collect();
         Self {
@@ -82,25 +70,6 @@ impl SubmeshesView {
             chain_gen: state.chain_gen.clone(),
         }
     }
-}
-
-fn resolve_chain_request(
-    role: SubmeshRole,
-    mapping: &std::collections::BTreeMap<HumanoidRole, usize>,
-    bones: &[BoneInput],
-    key: &SubmeshKey,
-    settings: &ChainGenSettings,
-    attachment: Option<RootAttachment>,
-) -> Option<ChainGenRequest> {
-    let root = default_root_of_submesh(role)?;
-    let bone_index = *mapping.get(&root)?;
-    bones.get(bone_index)?;
-    Some(ChainGenRequest {
-        target: SubmeshSelector::Submesh(key.clone()),
-        root,
-        attachment: attachment_or_default(Some(root), attachment),
-        settings: settings.clone(),
-    })
 }
 
 const CHAIN_GENERATION_HELP: &str = "Generate Chains places bone chains along a Hair or Garment \
@@ -301,6 +270,8 @@ fn root_attachment_label(att: RootAttachment) -> &'static str {
 mod tests {
     use super::*;
     use crate::platform::ui::ui_rows::visible_labels;
+    use thyllore_avatar_core::cloth_setup::SubmeshSelector;
+    use thyllore_avatar_core::humanoid::{BoneInput, HumanoidRole};
 
     #[test]
     fn test_row_labels() {

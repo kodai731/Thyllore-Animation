@@ -3,6 +3,7 @@ pub mod degrade;
 pub mod feedback;
 mod mode;
 pub mod model_path;
+pub mod sentence_encoder;
 
 #[cfg(feature = "python")]
 mod pybindings;

@@ -86,7 +86,10 @@ pub fn query_clip_tracks(
         }
     }
 
-    ClipTrackSnapshot { entries }
+    ClipTrackSnapshot {
+        entries,
+        camera_switch_markers: crate::ecs::systems::camera_switch_markers(world),
+    }
 }
 
 /// What each track of the entity's schedule shows up to `window_end`, as the animation evaluates it.

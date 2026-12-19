@@ -27,9 +27,9 @@ use crate::platform::ui::scene_settings::{
     read_scene_settings, scene_settings_rows, send_scene_settings_changes,
 };
 
-const OVERLAY_MARGIN: f32 = 8.0;
+pub(crate) const OVERLAY_MARGIN: f32 = 8.0;
 const OVERLAY_WIDTH: f32 = 420.0;
-const TOOLBAR_HEIGHT: f32 = 28.0;
+pub(crate) const TOOLBAR_HEIGHT: f32 = 28.0;
 const TOOLBAR_PADDING_X: f32 = 6.0;
 pub(super) const TOOLBAR_GROUP_GAP: f32 = 12.0;
 const UI_SETTINGS_POPUP: &str = "ui_settings_popup";

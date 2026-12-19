@@ -30,17 +30,17 @@ use thyllore_avatar_core::cloth_setup::joint_half_thicknesses;
 use thyllore_avatar_core::cloth_setup::root_head_capsule;
 use thyllore_avatar_core::cloth_setup::{append_chain_bones, write_chain_weights, ChainBoneIds};
 use thyllore_avatar_core::cloth_setup::{
+    attachment_or_default, chain_name, default_root_of_submesh, BodyCollider, ChainGenInput,
+    ChainGenParams, ChainGenReport, ChainGenRequest, ChainGenSettings, ChainPlacement,
+    ChainWeightRecord, GeneratedBoneRecord, GeneratedChain, GeneratedJoint, HeadCapsuleRecord,
+    InfluenceTarget, RootBandRecord, StrandPlacement, VertexInfluences,
+};
+use thyllore_avatar_core::cloth_setup::{
     cap_root_band, component_labels, compute_chain_weights, place_chains_with_strands,
     root_attachment_positions, RootBand,
 };
-use thyllore_avatar_core::cloth_setup::{
-    chain_name, default_root_of_submesh, BodyCollider, ChainGenInput, ChainGenParams,
-    ChainGenReport, ChainGenRequest, ChainGenSettings, ChainPlacement, ChainWeightRecord,
-    GeneratedBoneRecord, GeneratedChain, GeneratedJoint, HeadCapsuleRecord, InfluenceTarget,
-    RootBandRecord, StrandPlacement, VertexInfluences,
-};
 use thyllore_avatar_core::cloth_setup::{collider_surfaces, retain_torso_skin, supports_garments};
-use thyllore_avatar_core::cloth_setup::{SubmeshKey, SubmeshSelector};
+use thyllore_avatar_core::cloth_setup::{SubmeshKey, SubmeshRole, SubmeshSelector};
 use thyllore_avatar_core::collider::HeadCapsule;
 use thyllore_avatar_core::collider::RoleBone;
 use thyllore_avatar_core::humanoid::HumanoidRole;
@@ -609,6 +609,38 @@ fn register_spring_chains(
     add_generated_chains(&mut setup, chains, root_collider, spring_space);
 
     reset_spring_bone_state(world);
+}
+
+/// The generation the setup asks for on one submesh: `None` when its role has no chain root or the
+/// root's humanoid bone is not mapped.
+pub fn submesh_chain_request(
+    state: &AvatarSetupState,
+    key: &SubmeshKey,
+) -> Option<ChainGenRequest> {
+    let role = *state.submesh_roles.get(key)?;
+    let root = default_root_of_submesh(role)?;
+    let bone_index = *state.mapping.by_role.get(&root)?;
+    state.bones.get(bone_index)?;
+
+    Some(ChainGenRequest {
+        target: SubmeshSelector::Submesh(key.clone()),
+        root,
+        attachment: attachment_or_default(Some(root), state.submesh_attachments.get(key).copied()),
+        settings: state.chain_gen.clone(),
+    })
+}
+
+/// One request per submesh of the active model that has `role` and can take chains.
+pub fn role_chain_requests(world: &World, role: SubmeshRole) -> Vec<ChainGenRequest> {
+    let Some(state) = find_active_avatar_setup(world) else {
+        return Vec::new();
+    };
+    state
+        .submesh_roles
+        .iter()
+        .filter(|(_, submesh_role)| **submesh_role == role)
+        .filter_map(|(key, _)| submesh_chain_request(state, key))
+        .collect()
 }
 
 pub fn set_chain_gen_settings(world: &mut World, settings: ChainGenSettings) {

@@ -1,3 +1,5 @@
+mod active_camera_systems;
+mod aim_solver;
 pub(crate) mod animation;
 pub mod animation_debug_dump;
 #[cfg(feature = "auto-rig")]
@@ -18,6 +20,13 @@ mod bone_entity_systems;
 mod bone_gizmo_systems;
 mod bone_selection_systems;
 mod bone_visibility_systems;
+mod camera_aim_systems;
+mod camera_cli;
+mod camera_curve_systems;
+mod camera_export_systems;
+mod camera_import_systems;
+mod camera_shot_systems;
+mod camera_switch_systems;
 mod camera_systems;
 mod clip_delete_systems;
 mod clip_library_systems;
@@ -47,6 +56,8 @@ mod frame_timing_systems;
 mod generated_mesh_batch_actions;
 mod gizmo_systems;
 mod grid_systems;
+#[cfg(feature = "ml")]
+pub mod helm;
 mod hierarchy_navigation;
 mod hierarchy_systems;
 mod humanoid_bake_systems;
@@ -67,6 +78,7 @@ mod model_scale_systems;
 mod morph_track_systems;
 mod morph_weight_systems;
 mod motion_path_systems;
+mod motion_seed_systems;
 mod object_picking_systems;
 mod onion_skinning_systems;
 mod panel_layout_systems;
@@ -103,10 +115,15 @@ mod weight_heatmap_systems;
 pub(crate) mod wind;
 mod world;
 
+pub use active_camera_systems::*;
+pub use aim_solver::*;
 pub use animation::*;
 #[cfg(feature = "auto-rig")]
 pub use auto_rig_systems::*;
-pub use avatar_chain_gen_systems::{generate_and_apply_chain_bones, set_chain_gen_settings};
+pub use avatar_chain_gen_systems::{
+    generate_and_apply_chain_bones, role_chain_requests, set_chain_gen_settings,
+    submesh_chain_request,
+};
 pub use avatar_collider_systems::fit_body_colliders;
 pub use avatar_export_systems::*;
 pub use avatar_hidden_mask_systems::*;
@@ -124,6 +141,13 @@ pub use bone_entity_systems::{
 pub use bone_gizmo_systems::*;
 pub use bone_selection_systems::*;
 pub use bone_visibility_systems::*;
+pub use camera_aim_systems::*;
+pub use camera_cli::*;
+pub use camera_curve_systems::*;
+pub use camera_export_systems::*;
+pub use camera_import_systems::*;
+pub use camera_shot_systems::*;
+pub use camera_switch_systems::*;
 pub use camera_systems::*;
 pub use clip_delete_systems::*;
 pub use clip_library_systems::*;
@@ -163,6 +187,7 @@ pub use model_scale_systems::*;
 pub use morph_track_systems::*;
 pub use morph_weight_systems::*;
 pub use motion_path_systems::*;
+pub use motion_seed_systems::*;
 pub use object_picking_systems::*;
 pub use onion_skinning_systems::*;
 pub use panel_layout_systems::*;

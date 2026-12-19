@@ -2,6 +2,7 @@ mod avatar_setup;
 mod bone_choice;
 mod bottom_panel;
 mod clip_browser_window;
+mod command_bar;
 mod command_palette;
 mod curve_editor;
 mod debug_window;

@@ -1,3 +1,4 @@
+use crate::ecs::systems::CameraSwitchMarker;
 use crate::ecs::world::Entity;
 use thyllore_anim_core::editable::{
     BlendMode, ClipGroupId, ClipInstanceId, ClipTrackIndex, Extrapolation, SourceClipId,
@@ -6,6 +7,7 @@ use thyllore_anim_core::BoneId;
 
 pub struct ClipTrackSnapshot {
     pub entries: Vec<ClipTrackEntry>,
+    pub camera_switch_markers: Vec<CameraSwitchMarker>,
 }
 
 pub struct ClipTrackEntry {

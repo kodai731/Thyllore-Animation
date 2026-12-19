@@ -18,6 +18,7 @@ pub fn add_clip_instance(
     entity: Entity,
     source_id: SourceClipId,
     start_time: f32,
+    speed: f32,
 ) {
     let duration = {
         let library = world.resource::<ClipLibrary>();
@@ -31,7 +32,15 @@ pub fn add_clip_instance(
     let Some(schedule) = world.get_component_mut::<ClipSchedule>(entity) else {
         return;
     };
-    clip_schedule_place_instance(schedule, source_id, start_time, duration);
+    let instance_id = clip_schedule_place_instance(schedule, source_id, start_time, duration);
+    if let Some(instance) = schedule
+        .instances
+        .iter_mut()
+        .find(|instance| instance.instance_id == instance_id)
+    {
+        instance.speed = speed;
+    }
+    clip_schedule_settle_instance_track(schedule, instance_id);
 }
 
 /// Moves an instance in time, to the wanted track or the first free one above it.

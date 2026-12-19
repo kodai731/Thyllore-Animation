@@ -375,6 +375,7 @@ fn accept_clip_source_drop(ui: &imgui::Ui, world: &World, row: &ClipTrackRow) {
             entity: row.entry.entity,
             source_id: payload.data,
             start_time,
+            speed: 1.0,
         });
     }
 }

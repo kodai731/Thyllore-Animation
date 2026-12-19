@@ -1,4 +1,7 @@
+use crate::ecs::component::CameraComponent;
+use crate::ecs::resource::ActiveCamera;
 use crate::ecs::systems::phases::event_dispatch::avatar_setup::AvatarSetupEvent;
+use crate::ecs::systems::phases::event_dispatch::camera_rig::CameraRigEvent;
 use crate::ecs::systems::phases::event_dispatch::hierarchy::HierarchyEvent;
 use crate::ecs::systems::InspectorData;
 use crate::ecs::world::{Entity, Visibility, World};
@@ -43,6 +46,13 @@ struct VisibleView {
     pub visible: bool,
 }
 
+#[derive(Clone)]
+struct CameraView {
+    pub entity: Entity,
+    pub fov_y_degrees: f32,
+    pub near_plane: f32,
+}
+
 pub(super) fn no_selection_section() -> Box<dyn FormSection> {
     rows_section(
         vec![UiRow::Canvas(|ui, _, _: &()| ui.text("No entity selected"))],
@@ -63,7 +73,7 @@ fn avatar_setup_section() -> Box<dyn FormSection> {
     )
 }
 
-pub(super) fn entity_sections(_world: &World, data: &InspectorData) -> Vec<Box<dyn FormSection>> {
+pub(super) fn entity_sections(world: &World, data: &InspectorData) -> Vec<Box<dyn FormSection>> {
     let mut sections = Vec::new();
     sections.push(header_section(data));
     sections.push(avatar_setup_section());
@@ -77,6 +87,9 @@ pub(super) fn entity_sections(_world: &World, data: &InspectorData) -> Vec<Box<d
         sections.push(section);
     }
     if let Some(section) = visible_section(data) {
+        sections.push(section);
+    }
+    if let Some(section) = camera_section(world, data.entity) {
         sections.push(section);
     }
     sections
@@ -295,6 +308,49 @@ fn commit_visible_view(world: &World, shown: &VisibleView, view: &VisibleView) {
             Visibility::from(view.visible),
         ));
     }
+}
+
+fn camera_section(world: &World, entity: Entity) -> Option<Box<dyn FormSection>> {
+    let camera = world.get_component::<CameraComponent>(entity)?;
+    let is_active = world
+        .get_resource::<ActiveCamera>()
+        .is_some_and(|active| active.0 == Some(entity));
+
+    let view_switch = if is_active {
+        UiRow::Action {
+            label: "Release camera",
+            enabled: |_, _: &CameraView| true,
+            on_click: |_: &CameraView| Box::new(CameraRigEvent::SetActive(None)),
+        }
+    } else {
+        UiRow::Action {
+            label: "Look through this camera",
+            enabled: |_, _: &CameraView| true,
+            on_click: |view: &CameraView| Box::new(CameraRigEvent::SetActive(Some(view.entity))),
+        }
+    };
+
+    Some(rows_section(
+        vec![UiRow::Group {
+            title: "Camera".into(),
+            initially_open: true,
+            rows: vec![
+                UiRow::Canvas(|ui, _world, view: &CameraView| {
+                    ui.text(&format!("FOV Y       {:.1}°", view.fov_y_degrees));
+                }),
+                UiRow::Canvas(|ui, _world, view: &CameraView| {
+                    ui.text(&format!("Near Plane  {:.2}", view.near_plane));
+                }),
+                view_switch,
+            ],
+        }],
+        CameraView {
+            entity,
+            fov_y_degrees: camera.fov_y.to_degrees(),
+            near_plane: camera.near_plane,
+        },
+        |_, _, _| {},
+    ))
 }
 
 fn format_number(n: usize) -> String {

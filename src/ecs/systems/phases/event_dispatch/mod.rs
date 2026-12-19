@@ -1,10 +1,13 @@
 pub mod avatar_setup;
 pub mod bone_track;
 pub mod camera;
+mod camera_direction;
+pub mod camera_rig;
 pub mod clip_browser;
 pub mod clip_instance;
 pub mod constraint;
 pub mod edit_history;
+pub mod helm;
 pub mod hierarchy;
 pub mod ml;
 pub mod morph;

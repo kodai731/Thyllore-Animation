@@ -14,6 +14,7 @@ pub mod asset;
 pub mod debugview;
 pub mod ecs;
 pub mod effect;
+pub mod helm;
 pub mod hooks;
 #[cfg(feature = "ml")]
 pub mod ml;

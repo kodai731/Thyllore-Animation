@@ -3,6 +3,7 @@ use super::layout::{
 };
 use crate::ecs::resource::{TimelineInteractionState, TimelineState, UiPointerOwnerId};
 use crate::ecs::systems::phases::event_dispatch::timeline::TimelineEvent;
+use crate::ecs::systems::CameraSwitchMarker;
 use crate::ecs::world::World;
 use crate::platform::ui::pointer::{read_ui_pointer, ui_pointer_begin, PointerRegion};
 use imgui::MouseButton;
@@ -14,6 +15,7 @@ pub(super) fn build_time_ruler_with_scrub(
     interaction: &mut TimelineInteractionState,
     timeline_width: f32,
     display_duration: f32,
+    camera_switch_markers: &[CameraSwitchMarker],
 ) {
     let cursor_pos = ui.cursor_screen_pos();
     let ruler_start_x = cursor_pos[0] + TRACK_LABEL_WIDTH;
@@ -69,6 +71,11 @@ pub(super) fn build_time_ruler_with_scrub(
         time += tick_interval;
     }
 
+    for marker in camera_switch_markers {
+        let x = ruler_start_x + marker.time * pixels_per_second;
+        draw_camera_switch_marker(&draw_list, x, cursor_pos[1], &marker.camera_name);
+    }
+
     let playhead_x = ruler_start_x + state.current_time * pixels_per_second;
     draw_playhead_handle(&draw_list, playhead_x, cursor_pos[1], TIME_RULER_HEIGHT);
 
@@ -90,6 +97,26 @@ pub(super) fn build_time_ruler_with_scrub(
     );
 
     ui.dummy([ruler_width + TRACK_LABEL_WIDTH, TIME_RULER_HEIGHT]);
+}
+
+const CAMERA_SWITCH_MARKER_COLOR: [f32; 4] = [0.95, 0.75, 0.2, 1.0];
+
+fn draw_camera_switch_marker(draw_list: &imgui::DrawListMut, x: f32, y: f32, camera_name: &str) {
+    let size = PLAYHEAD_HANDLE_SIZE * 0.8;
+    draw_list
+        .add_triangle(
+            [x - size, y + TIME_RULER_HEIGHT],
+            [x + size, y + TIME_RULER_HEIGHT],
+            [x, y + TIME_RULER_HEIGHT - size * 1.5],
+            CAMERA_SWITCH_MARKER_COLOR,
+        )
+        .filled(true)
+        .build();
+    draw_list.add_text(
+        [x + size + 2.0, y + TIME_RULER_HEIGHT * 0.25],
+        CAMERA_SWITCH_MARKER_COLOR,
+        camera_name,
+    );
 }
 
 pub(super) fn draw_playhead_handle(

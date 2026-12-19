@@ -1,6 +1,9 @@
 use glam::{Mat4, Quat, Vec3, Vec4};
 
 use crate::ecs::component::ConstraintSet;
+use crate::ecs::systems::aim_solver::{
+    rotation_between_vectors, solve_aim_world_rotation, AimSolveInput,
+};
 use thyllore_anim_core::compute_pose_global_transforms;
 use thyllore_anim_core::{
     decompose_transform, normalize_quat, AimConstraintData, BoneId, ConstraintType,
@@ -64,36 +67,6 @@ fn get_parent_global_transform(bone_id: BoneId, skeleton: &Skeleton, globals: &[
 
 fn lerp_vec3(a: Vec3, b: Vec3, t: f32) -> Vec3 {
     a + (b - a) * t
-}
-
-fn rotation_between_vectors(from: Vec3, to: Vec3) -> Quat {
-    let from_n = from.normalize();
-    let to_n = to.normalize();
-    let dot = from_n.dot(to_n);
-
-    if dot > 0.9999 {
-        return Quat::from_xyzw(0.0, 0.0, 0.0, 1.0);
-    }
-
-    if dot < -0.9999 {
-        let perp = if from_n.x.abs() < 0.9 {
-            Vec3::new(1.0, 0.0, 0.0)
-        } else {
-            Vec3::new(0.0, 1.0, 0.0)
-        };
-        let axis = from_n.cross(perp).normalize();
-        return Quat::from_xyzw(axis.x, axis.y, axis.z, 0.0);
-    }
-
-    let axis = from_n.cross(to_n);
-    let s = ((1.0 + dot) * 2.0).sqrt();
-    let inv_s = 1.0 / s;
-    normalize_quat(Quat::from_xyzw(
-        axis.x * inv_s,
-        axis.y * inv_s,
-        axis.z * inv_s,
-        s * 0.5,
-    ))
 }
 
 fn solve_position_constraint(
@@ -332,39 +305,32 @@ fn solve_aim_constraint(
 
     let source_pos = extract_translation(&globals[source_idx]);
     let target_pos = extract_translation(&globals[target_idx]);
-    let direction = target_pos - source_pos;
-
-    if direction.length_squared() < 1e-8 {
-        return;
-    }
-    let direction = direction.normalize();
 
     let (_, source_rot, _) = decompose_transform(&globals[source_idx]);
-    let current_aim = source_rot * data.aim_axis;
-
-    let aim_rotation = rotation_between_vectors(current_aim, direction);
 
     let up_world = if let Some(up_bone) = data.up_target {
         let up_idx = up_bone as usize;
         if up_idx < globals.len() {
             let up_pos = extract_translation(&globals[up_idx]);
-            (up_pos - source_pos).normalize()
+            Some((up_pos - source_pos).normalize())
         } else {
-            data.up_axis
+            None
         }
     } else {
-        data.up_axis
+        None
     };
 
-    let rotated_up = aim_rotation * (source_rot * data.up_axis);
-    let desired_up = up_world - direction * direction.dot(up_world);
-    let actual_up = rotated_up - direction * direction.dot(rotated_up);
+    let input = AimSolveInput {
+        source_pos,
+        source_rot,
+        target_pos,
+        aim_axis: data.aim_axis,
+        up_axis: data.up_axis,
+        up_world,
+    };
 
-    let final_rot = if desired_up.length_squared() > 1e-8 && actual_up.length_squared() > 1e-8 {
-        let twist = rotation_between_vectors(actual_up.normalize(), desired_up.normalize());
-        normalize_quat(twist * aim_rotation * source_rot)
-    } else {
-        normalize_quat(aim_rotation * source_rot)
+    let Some(final_rot) = solve_aim_world_rotation(&input) else {
+        return;
     };
 
     let parent_global = get_parent_global_transform(data.source_bone, skeleton, globals);

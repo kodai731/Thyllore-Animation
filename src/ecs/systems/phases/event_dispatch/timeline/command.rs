@@ -24,7 +24,7 @@ use super::curve_buffer::dispatch_curve_buffer_events;
 use super::history::ClipSnapshot;
 use super::keyframe::apply_keyframe_edits;
 use super::tangent::apply_tangent_edits;
-use crate::ecs::systems::timeline::keyframe_edit::ExtrapolationEnd;
+use crate::ecs::systems::timeline::keyframe_edit::{ExtrapolationEnd, KeyframeMove};
 
 #[derive(Clone, Debug)]
 pub enum TimelineEvent {
@@ -68,12 +68,8 @@ pub enum TimelineEvent {
         property_type: PropertyType,
         keyframe_id: KeyframeId,
     },
-    MoveKeyframe {
-        track: CurveTrackRef,
-        property_type: PropertyType,
-        keyframe_id: KeyframeId,
-        new_time: f32,
-        new_value: f32,
+    MoveKeyframes {
+        moves: Vec<KeyframeMove>,
     },
     SetKeyframeInterpolation {
         track: CurveTrackRef,

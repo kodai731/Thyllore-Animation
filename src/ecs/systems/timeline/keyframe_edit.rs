@@ -15,6 +15,13 @@ pub enum ExtrapolationEnd {
     Both,
 }
 
+#[derive(Clone, Debug)]
+pub struct KeyframeMove {
+    pub key: SelectedKeyframe,
+    pub new_time: f32,
+    pub new_value: f32,
+}
+
 pub fn resolve_curve_mut(
     clip: &mut EditableAnimationClip,
     track: CurveTrackRef,
@@ -120,7 +127,7 @@ fn find_keyframe_mut<'clip>(
 }
 
 /// True when a key that was not moved shared its time with a moved key and was removed.
-pub fn remove_keys_displaced_by_moves<'a>(
+fn remove_keys_displaced_by_moves<'a>(
     clip: &mut EditableAnimationClip,
     moved: impl IntoIterator<Item = &'a SelectedKeyframe>,
 ) -> bool {
@@ -190,24 +197,31 @@ pub fn remove_keyframes<'a>(
     was_removed
 }
 
-/// False when the clip has no such keyframe.
-pub fn move_keyframe(
-    clip: &mut EditableAnimationClip,
-    track: CurveTrackRef,
-    property_type: PropertyType,
-    keyframe_id: KeyframeId,
-    new_time: f32,
-    new_value: f32,
-) -> bool {
-    let Some(curve) = resolve_curve_mut(clip, track, property_type) else {
-        return false;
-    };
-    if curve.get_keyframe(keyframe_id).is_none() {
+/// True when a moved keyframe exists in the clip; the keys move as one group, so they displace only keys outside it.
+pub fn move_keyframes(clip: &mut EditableAnimationClip, moves: &[KeyframeMove]) -> bool {
+    let mut moved_keys: Vec<&SelectedKeyframe> = Vec::new();
+    for KeyframeMove {
+        key,
+        new_time,
+        new_value,
+    } in moves
+    {
+        let Some(curve) = resolve_curve_mut(clip, key.track, key.property_type) else {
+            continue;
+        };
+        if curve.get_keyframe(key.keyframe_id).is_none() {
+            continue;
+        }
+
+        curve_set_keyframe_time(curve, key.keyframe_id, *new_time);
+        curve.set_keyframe_value(key.keyframe_id, *new_value);
+        moved_keys.push(key);
+    }
+    if moved_keys.is_empty() {
         return false;
     }
 
-    curve_set_keyframe_time(curve, keyframe_id, new_time);
-    curve.set_keyframe_value(keyframe_id, new_value);
+    remove_keys_displaced_by_moves(clip, moved_keys);
     clip_recalculate_duration(clip);
     true
 }

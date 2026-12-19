@@ -1,8 +1,7 @@
-use crate::ecs::resource::{ClipLibrary, SelectedKeyframe, TimelineState};
+use crate::ecs::resource::{ClipLibrary, TimelineState};
 use crate::ecs::systems::timeline::keyframe_edit::{
-    add_keyframe, edit_clip, edit_curve, insert_keyframe_preserving_shape, move_keyframe,
-    remove_keyframe, remove_keyframes, remove_keys_displaced_by_moves, set_extrapolation,
-    shift_keyframes,
+    add_keyframe, edit_clip, edit_curve, insert_keyframe_preserving_shape, move_keyframes,
+    remove_keyframe, remove_keyframes, set_extrapolation, shift_keyframes,
 };
 
 use super::TimelineEvent;
@@ -18,7 +17,6 @@ pub(super) fn apply_keyframe_edits(
     };
 
     let mut clip_modified = false;
-    let mut moved_keys: Vec<SelectedKeyframe> = Vec::new();
     for event in events {
         clip_modified |= match event {
             TimelineEvent::AddKeyframe {
@@ -51,27 +49,8 @@ pub(super) fn apply_keyframe_edits(
                 })
             }
 
-            TimelineEvent::MoveKeyframe {
-                track,
-                property_type,
-                keyframe_id,
-                new_time,
-                new_value,
-            } => {
-                let was_moved = edit_clip(clip_library, clip_id, |clip| {
-                    move_keyframe(
-                        clip,
-                        *track,
-                        *property_type,
-                        *keyframe_id,
-                        *new_time,
-                        *new_value,
-                    )
-                });
-                if was_moved {
-                    moved_keys.push(SelectedKeyframe::new(*track, *property_type, *keyframe_id));
-                }
-                was_moved
+            TimelineEvent::MoveKeyframes { moves } => {
+                edit_clip(clip_library, clip_id, |clip| move_keyframes(clip, moves))
             }
 
             TimelineEvent::DeleteKeyframe {
@@ -95,18 +74,14 @@ pub(super) fn apply_keyframe_edits(
         };
     }
 
-    edit_clip(clip_library, clip_id, |clip| {
-        remove_keys_displaced_by_moves(clip, &moved_keys)
-    });
-
     clip_modified
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::resource::CurveTrackRef;
-    use crate::ecs::systems::timeline::keyframe_edit::ExtrapolationEnd;
+    use crate::ecs::resource::{CurveTrackRef, SelectedKeyframe};
+    use crate::ecs::systems::timeline::keyframe_edit::{ExtrapolationEnd, KeyframeMove};
     use crate::ecs::systems::timeline::test_support::clip_with_three_keys;
     use thyllore_anim_core::editable::{
         curve_add_keyframe, curve_sample, CurveExtrapolation, EditableAnimationClip, PropertyType,
@@ -160,13 +135,11 @@ mod tests {
         key_index: usize,
         new_time: f32,
         library: &ClipLibrary,
-    ) -> TimelineEvent {
+    ) -> KeyframeMove {
         let track = &library.get(1).unwrap().tracks[&0];
         let key = &track.get_curve(PropertyType::TranslationX).keyframes[key_index];
-        TimelineEvent::MoveKeyframe {
-            track: CurveTrackRef::Bone(0),
-            property_type: PropertyType::TranslationX,
-            keyframe_id: key.id,
+        KeyframeMove {
+            key: SelectedKeyframe::for_bone(0, PropertyType::TranslationX, key.id),
             new_time,
             new_value: key.value,
         }
@@ -175,7 +148,9 @@ mod tests {
     #[test]
     fn key_moved_onto_a_keyed_time_replaces_the_key_there() {
         let (mut state, mut library) = clip_with_three_keys();
-        let events = [move_translation_x_key(0, 1.0, &library)];
+        let events = [TimelineEvent::MoveKeyframes {
+            moves: vec![move_translation_x_key(0, 1.0, &library)],
+        }];
 
         apply_keyframe_edits(&events, &mut state, &mut library);
 
@@ -185,10 +160,12 @@ mod tests {
     #[test]
     fn keys_moved_together_keep_each_other() {
         let (mut state, mut library) = clip_with_three_keys();
-        let events = [
-            move_translation_x_key(0, 1.0, &library),
-            move_translation_x_key(1, 1.5, &library),
-        ];
+        let events = [TimelineEvent::MoveKeyframes {
+            moves: vec![
+                move_translation_x_key(0, 1.0, &library),
+                move_translation_x_key(1, 1.5, &library),
+            ],
+        }];
 
         apply_keyframe_edits(&events, &mut state, &mut library);
 

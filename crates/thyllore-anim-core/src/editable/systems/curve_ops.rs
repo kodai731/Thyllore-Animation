@@ -9,12 +9,34 @@ enum CurveEnd {
     End,
 }
 
+const SAME_KEY_TIME_EPSILON: f32 = 1e-4;
+
+fn is_same_key_time(key_time: f32, time: f32) -> bool {
+    (key_time - time).abs() < SAME_KEY_TIME_EPSILON
+}
+
 pub fn curve_add_keyframe(curve: &mut PropertyCurve, time: f32, value: f32) -> KeyframeId {
     let id = curve.allocate_keyframe_id();
     let keyframe = EditableKeyframe::new(id, time, value);
     curve.keyframes.push(keyframe);
     curve_sort_keyframes(curve);
     id
+}
+
+/// Decides the curve's value at `time`: a key already there keeps its id, tangents and interpolation.
+pub fn curve_set_key(curve: &mut PropertyCurve, time: f32, value: f32) -> KeyframeId {
+    let key_at_time = curve
+        .keyframes
+        .iter_mut()
+        .find(|key| is_same_key_time(key.time, time));
+
+    match key_at_time {
+        Some(key) => {
+            key.value = value;
+            key.id
+        }
+        None => curve_add_keyframe(curve, time, value),
+    }
 }
 
 pub fn curve_add_keyframe_with_tangents(
@@ -278,6 +300,17 @@ pub fn clip_add_keyframe(
         .map(|track| curve_add_keyframe(track.get_curve_mut(property_type), time, value))
 }
 
+pub fn clip_set_key(
+    clip: &mut EditableAnimationClip,
+    bone_id: BoneId,
+    property_type: PropertyType,
+    time: f32,
+    value: f32,
+) -> Option<KeyframeId> {
+    clip.get_track_mut(bone_id)
+        .map(|track| curve_set_key(track.get_curve_mut(property_type), time, value))
+}
+
 pub fn curve_recalculate_auto_tangent_at(curve: &mut PropertyCurve, keyframe_id: KeyframeId) {
     if let Some(idx) = curve.keyframes.iter().position(|k| k.id == keyframe_id) {
         if idx > 0 {
@@ -294,10 +327,12 @@ pub fn curve_insert_keyframe_preserving_shape(
     curve: &mut PropertyCurve,
     time: f32,
 ) -> Option<KeyframeId> {
-    for kf in &curve.keyframes {
-        if (kf.time - time).abs() < 1e-4 {
-            return None;
-        }
+    if curve
+        .keyframes
+        .iter()
+        .any(|key| is_same_key_time(key.time, time))
+    {
+        return None;
     }
 
     let (Some(first), Some(last)) = (curve.keyframes.first(), curve.keyframes.last()) else {
@@ -458,6 +493,35 @@ mod tests {
         assert!(curve_remove_keyframe(&mut curve, id1));
         assert_eq!(curve.keyframe_count(), 1);
         assert_eq!(curve.keyframes[0].id, id2);
+    }
+
+    #[test]
+    fn setting_a_key_at_a_keyed_time_replaces_the_value_and_keeps_the_key() {
+        let mut curve = make_curve_with_keyframes(&[(0.0, 1.0), (1.0, 2.0)]);
+        let keyed_id = curve.keyframes[1].id;
+        curve.keyframes[1].interpolation = InterpolationType::Bezier;
+        curve.keyframes[1].in_tangent = BezierHandle::new(-0.2, 0.5);
+
+        let set_id = curve_set_key(&mut curve, 1.0, 5.0);
+        let set_again_id = curve_set_key(&mut curve, 1.0, 7.0);
+
+        assert_eq!(set_id, keyed_id);
+        assert_eq!(set_again_id, keyed_id);
+        assert_eq!(curve.keyframe_count(), 2);
+        assert_eq!(curve.keyframes[1].value, 7.0);
+        assert_eq!(curve.keyframes[1].interpolation, InterpolationType::Bezier);
+        assert_eq!(curve.keyframes[1].in_tangent.value_offset, 0.5);
+    }
+
+    #[test]
+    fn setting_a_key_at_an_unkeyed_time_adds_a_key_in_time_order() {
+        let mut curve = make_curve_with_keyframes(&[(0.0, 1.0), (1.0, 2.0)]);
+
+        curve_set_key(&mut curve, 0.5, 5.0);
+
+        assert_eq!(curve.keyframe_count(), 3);
+        assert_eq!(curve.keyframes[1].time, 0.5);
+        assert_eq!(curve.keyframes[1].value, 5.0);
     }
 
     #[test]

@@ -4,7 +4,7 @@ use crate::ecs::resource::{
 use crate::ecs::systems::phases::event_dispatch::timeline::TimelineEvent;
 use crate::ecs::systems::timeline::keyframe_edit::edit_clip;
 use thyllore_anim_core::editable::{
-    build_mirror_mapping, curve_add_keyframe, mirror_keyframes, EditableAnimationClip,
+    build_mirror_mapping, curve_set_key, mirror_keyframes, EditableAnimationClip,
 };
 
 pub fn process_keyframe_clipboard_events(
@@ -158,10 +158,14 @@ fn paste_entry_into_clip(
             _ => clip.get_or_add_scalar_curve(entry.property_type),
         },
     };
-    let new_id = curve_add_keyframe(curve, time, entry.value);
-    curve.set_keyframe_interpolation(new_id, entry.interpolation);
-    curve.set_keyframe_tangents(new_id, entry.in_tangent.clone(), entry.out_tangent.clone());
-    curve.set_keyframe_weight_mode(new_id, entry.weight_mode);
+    let pasted_id = curve_set_key(curve, time, entry.value);
+    curve.set_keyframe_interpolation(pasted_id, entry.interpolation);
+    curve.set_keyframe_tangents(
+        pasted_id,
+        entry.in_tangent.clone(),
+        entry.out_tangent.clone(),
+    );
+    curve.set_keyframe_weight_mode(pasted_id, entry.weight_mode);
     true
 }
 

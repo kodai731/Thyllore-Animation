@@ -133,8 +133,8 @@ fn insert_bone_key(
         BoneAxis::TranslationY => &mut track.translation_y,
         BoneAxis::TranslationZ => &mut track.translation_z,
     };
-    use thyllore_anim_core::editable::curve_add_keyframe;
-    curve_add_keyframe(curve, time, value);
+    use thyllore_anim_core::editable::curve_set_key;
+    curve_set_key(curve, time, value);
     if time > clip.duration {
         clip.duration = time;
     }

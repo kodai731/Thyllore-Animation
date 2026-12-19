@@ -1,9 +1,8 @@
 use crate::ecs::resource::{ClipLibrary, CurveTrackRef, SelectedKeyframe};
 use thyllore_anim_core::editable::{
-    clip_add_keyframe, clip_recalculate_duration, curve_add_keyframe,
-    curve_insert_keyframe_preserving_shape, curve_remove_keyframe, curve_set_keyframe_time,
-    CurveExtrapolation, EditableAnimationClip, KeyframeId, PropertyCurve, PropertyType,
-    SourceClipId,
+    clip_recalculate_duration, clip_set_key, curve_insert_keyframe_preserving_shape,
+    curve_remove_keyframe, curve_set_key, curve_set_keyframe_time, CurveExtrapolation,
+    EditableAnimationClip, KeyframeId, PropertyCurve, PropertyType, SourceClipId,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -74,20 +73,20 @@ pub fn add_keyframe(
 ) -> bool {
     match track {
         CurveTrackRef::Bone(bone_id) => {
-            clip_add_keyframe(clip, bone_id, property_type, time, value);
+            clip_set_key(clip, bone_id, property_type, time, value);
         }
         CurveTrackRef::Scalar => {
             if !matches!(property_type, PropertyType::Custom(_)) {
                 return false;
             }
             let curve = clip.get_or_add_scalar_curve(property_type);
-            curve_add_keyframe(curve, time, value);
+            curve_set_key(curve, time, value);
         }
         CurveTrackRef::Morph(i) => {
             let Some(morph_track) = clip.morph_tracks.get_mut(i) else {
                 return false;
             };
-            curve_add_keyframe(&mut morph_track.curve, time, value);
+            curve_set_key(&mut morph_track.curve, time, value);
         }
     }
     clip_recalculate_duration(clip);

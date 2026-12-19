@@ -27,9 +27,8 @@ pub fn run_view_phase_ecs(ctx: &mut EcsContext) {
         ctx.delta_time,
     );
 
-    sync_active_camera_to_view(&mut ctx.world);
-
     update_camera_near_plane(&mut ctx.camera_mut());
+    sync_active_camera_to_view(&mut ctx.world);
 
     let proj_data = calculate_projection(&*ctx.camera(), ctx.swapchain_extent);
 

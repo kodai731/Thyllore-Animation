@@ -3,10 +3,10 @@ use crate::ecs::component::{CameraAimTarget, CameraParam, CAMERA_DOMAIN};
 use crate::ecs::events::UiCommand;
 use crate::ecs::resource::{ActiveCamera, Camera, TimelineState};
 use crate::ecs::systems::{
-    compute_camera_direction, compute_camera_position, ensure_entity_clip, plan_camera_shot,
-    resolve_transform_entity, scalar_clip_insert_key,
+    camera_shot_duration, compute_camera_direction, compute_camera_position, ensure_entity_clip,
+    plan_camera_orbit_path, plan_camera_shot, resolve_transform_entity, scalar_clip_insert_key,
 };
-use crate::ecs::world::{Entity, World};
+use crate::ecs::world::{Entity, Transform, World};
 use crate::helm::components::tool_call::{ShotPreset, SpeedPreset};
 use glam::Vec3;
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -65,6 +65,9 @@ fn handle_camera_shot(
             drop(active_camera);
             let resolved_target = resolve_transform_entity(world, target_entity);
             world.insert_component(camera_entity, CameraAimTarget::look_at(resolved_target));
+            if preset == ShotPreset::OrbitAroundSelection {
+                key_camera_orbit(world, assets, camera_entity, resolved_target, speed);
+            }
             return;
         }
     }
@@ -84,12 +87,6 @@ fn handle_camera_shot(
             let current_pos = compute_camera_position(&camera);
             drop(camera);
 
-            let duration = match speed {
-                SpeedPreset::Slow => 2.0,
-                SpeedPreset::Normal => 1.0,
-                SpeedPreset::Fast => 0.5,
-            };
-
             let target_pos = match preset {
                 ShotPreset::DollyIn => current_pos + forward * 3.0,
                 ShotPreset::DollyOut => current_pos - forward * 3.0,
@@ -100,38 +97,11 @@ fn handle_camera_shot(
                 _ => unreachable!(),
             };
 
-            let timeline = world.resource::<TimelineState>();
-            let current_time = timeline.current_time;
-            let end_time = current_time + duration;
-            drop(timeline);
-
-            let clip_id = ensure_entity_clip(world, assets, camera_entity, &CAMERA_DOMAIN);
-
-            for param in [
-                CameraParam::TranslationX,
-                CameraParam::TranslationY,
-                CameraParam::TranslationZ,
-            ] {
-                let property_type = param.property_type();
-                let current_value = (CAMERA_DOMAIN.read)(world, camera_entity, property_type)
-                    .unwrap_or(match param {
-                        CameraParam::TranslationX => current_pos.x,
-                        CameraParam::TranslationY => current_pos.y,
-                        CameraParam::TranslationZ => current_pos.z,
-                        _ => 0.0,
-                    });
-                let target_value = match param {
-                    CameraParam::TranslationX => target_pos.x,
-                    CameraParam::TranslationY => target_pos.y,
-                    CameraParam::TranslationZ => target_pos.z,
-                    _ => 0.0,
-                };
-
-                super::scalar_curve::edit_clip(world, clip_id, "Camera shot", |clip| {
-                    scalar_clip_insert_key(clip, property_type, current_time, current_value);
-                    scalar_clip_insert_key(clip, property_type, end_time, target_value);
-                });
-            }
+            let start_pos = world
+                .get_component::<Transform>(camera_entity)
+                .map_or(current_pos, |transform| transform.translation);
+            let path = [(0.0, start_pos), (camera_shot_duration(speed), target_pos)];
+            key_camera_translation(world, assets, camera_entity, &path);
 
             return;
         }
@@ -152,4 +122,50 @@ fn handle_camera_shot(
 
     let mut motion = world.resource_mut::<crate::ecs::systems::CameraShotMotion>();
     motion.active = Some(tween);
+}
+
+fn key_camera_orbit(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    camera_entity: Entity,
+    target_entity: Entity,
+    speed: SpeedPreset,
+) {
+    let translation_of = |entity: Entity| {
+        world
+            .get_component::<Transform>(entity)
+            .map(|transform| transform.translation)
+    };
+    let (Some(camera_pos), Some(center)) =
+        (translation_of(camera_entity), translation_of(target_entity))
+    else {
+        return;
+    };
+
+    let path = plan_camera_orbit_path(camera_pos, center, speed);
+    key_camera_translation(world, assets, camera_entity, &path);
+}
+
+/// Keys the camera entity's position at each (seconds from the current time, position).
+fn key_camera_translation(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    camera_entity: Entity,
+    path: &[(f32, Vec3)],
+) {
+    let start_time = world.resource::<TimelineState>().current_time;
+    let clip_id = ensure_entity_clip(world, assets, camera_entity, &CAMERA_DOMAIN);
+    let axes = [
+        (CameraParam::TranslationX.property_type(), 0),
+        (CameraParam::TranslationY.property_type(), 1),
+        (CameraParam::TranslationZ.property_type(), 2),
+    ];
+
+    super::scalar_curve::edit_clip(world, clip_id, "Camera shot", |clip| {
+        for (property_type, axis) in axes {
+            for (seconds, position) in path {
+                scalar_clip_insert_key(clip, property_type, start_time + seconds, position[axis]);
+            }
+        }
+    });
 }

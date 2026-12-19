@@ -1,4 +1,4 @@
-use glam::Vec3;
+use glam::{Quat, Vec3};
 
 use crate::ecs::resource::{Camera, CameraPose};
 use crate::helm::components::tool_call::{ShotPreset, SpeedPreset};
@@ -56,18 +56,44 @@ pub fn plan_camera_shot(
         }
     }
 
-    let duration = match speed {
-        SpeedPreset::Slow => 2.0,
-        SpeedPreset::Normal => 1.0,
-        SpeedPreset::Fast => 0.5,
-    };
-
     CameraShotTween {
         start,
         end,
         elapsed: 0.0,
-        duration,
+        duration: camera_shot_duration(speed),
     }
+}
+
+pub fn camera_shot_duration(speed: SpeedPreset) -> f32 {
+    match speed {
+        SpeedPreset::Slow => 2.0,
+        SpeedPreset::Normal => 1.0,
+        SpeedPreset::Fast => 0.5,
+    }
+}
+
+const ORBIT_KEYS_PER_TURN: usize = 8;
+
+/// One turn around the vertical axis through `center`, as (seconds from the start, position)
+/// keys eased like the editor camera's orbit.
+pub fn plan_camera_orbit_path(
+    position: Vec3,
+    center: Vec3,
+    speed: SpeedPreset,
+) -> Vec<(f32, Vec3)> {
+    let duration = camera_shot_duration(speed);
+    let arm = position - center;
+
+    (0..=ORBIT_KEYS_PER_TURN)
+        .map(|step| {
+            let progress = step as f32 / ORBIT_KEYS_PER_TURN as f32;
+            let angle = std::f32::consts::TAU * smoothstep(progress);
+            (
+                duration * progress,
+                center + Quat::from_rotation_y(angle) * arm,
+            )
+        })
+        .collect()
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -147,6 +173,30 @@ mod tests {
             Some(target),
         );
         assert_eq!(tween.end.pivot, target);
+    }
+
+    #[test]
+    fn an_orbit_path_circles_the_center_at_the_start_height_and_closes() {
+        let position = Vec3::new(3.0, 2.0, 4.0);
+        let center = Vec3::new(1.0, 0.5, 1.0);
+        let path = plan_camera_orbit_path(position, center, SpeedPreset::Slow);
+
+        let horizontal_distance = |point: Vec3| Vec3::new(point.x, 0.0, point.z).length();
+        let radius = horizontal_distance(position - center);
+        for (_, key_position) in &path {
+            assert!((key_position.y - position.y).abs() < 1e-4);
+            assert!((horizontal_distance(*key_position - center) - radius).abs() < 1e-4);
+        }
+
+        let (first_time, first_position) = path[0];
+        let (last_time, last_position) = path[path.len() - 1];
+        assert_eq!(first_time, 0.0);
+        assert_eq!(last_time, camera_shot_duration(SpeedPreset::Slow));
+        assert!(first_position.abs_diff_eq(position, 1e-4));
+        assert!(last_position.abs_diff_eq(position, 1e-4));
+
+        let half_way = path[path.len() / 2].1;
+        assert!(half_way.abs_diff_eq(Vec3::new(-1.0, 2.0, -2.0), 1e-4));
     }
 
     #[test]

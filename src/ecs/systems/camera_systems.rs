@@ -24,6 +24,7 @@ pub fn create_camera(position: Vec3, target: Vec3) -> Camera {
         yaw,
         pitch,
         distance,
+        roll: 0.0,
         fov_y: f32::to_radians(45.0),
         near_plane: near_plane_for_distance(distance),
         initial_pivot: target,
@@ -60,16 +61,15 @@ pub fn compute_camera_direction(camera: &Camera) -> Vec3 {
     -compute_camera_backward(camera)
 }
 
+// Yaw, pitch and roll are the Y, X and Z angles of an intrinsic YXZ rotation of a camera that looks along -Z.
 pub fn compute_camera_right(camera: &Camera) -> Vec3 {
-    let world_up = Vec3::new(0.0, 1.0, 0.0);
-    let direction = compute_camera_direction(camera);
-    direction.cross(world_up).normalize()
+    let level_right = Vec3::new(camera.yaw.cos(), 0.0, -camera.yaw.sin());
+    let level_up = level_right.cross(compute_camera_direction(camera));
+    level_right * camera.roll.cos() + level_up * camera.roll.sin()
 }
 
 pub fn compute_camera_up(camera: &Camera) -> Vec3 {
-    let right = compute_camera_right(camera);
-    let backward = compute_camera_backward(camera);
-    right.cross(-backward).normalize()
+    compute_camera_right(camera).cross(compute_camera_direction(camera))
 }
 
 pub fn camera_input_system_inner(

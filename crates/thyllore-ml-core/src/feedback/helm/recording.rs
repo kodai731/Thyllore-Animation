@@ -1,0 +1,147 @@
+use std::path::Path;
+
+use super::consent::{save_consent, ConsentState, HelmConsent};
+use super::limits::HelmFeedbackLimits;
+use super::queue::{append_queued_turn, clear_queue};
+use super::turn::TurnRecord;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordOutcome {
+    Queued,
+    SkippedWithoutConsent,
+}
+
+/// The only way a turn reaches the disk; without consent nothing is created.
+pub fn record_turn(
+    consent: &HelmConsent,
+    queue_path: &Path,
+    record: &TurnRecord,
+    limits: &HelmFeedbackLimits,
+) -> anyhow::Result<RecordOutcome> {
+    match consent.state() {
+        ConsentState::NotAsked | ConsentState::Declined => Ok(RecordOutcome::SkippedWithoutConsent),
+        ConsentState::Granted => {
+            append_queued_turn(queue_path, record, limits.queue_turn_limit)?;
+            Ok(RecordOutcome::Queued)
+        }
+    }
+}
+
+/// Declines, and removes every turn that was not sent yet.
+pub fn withdraw_consent(
+    consent: &mut HelmConsent,
+    consent_path: &Path,
+    queue_path: &Path,
+) -> anyhow::Result<()> {
+    consent.decline();
+    save_consent(consent_path, consent)?;
+    clear_queue(queue_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::feedback::helm::consent::load_consent;
+    use crate::feedback::helm::day::EpochDay;
+    use crate::feedback::helm::id::SessionId;
+    use crate::feedback::helm::queue::read_queued_turns;
+    use crate::feedback::helm::redact::redact_utterance;
+    use crate::feedback::helm::turn::{
+        InputTurn, Judgement, RecordedMode, SessionContext, TurnEvent, TurnPosition, TurnSettings,
+    };
+
+    fn record() -> TurnRecord {
+        TurnRecord::new(
+            SessionContext {
+                session_id: SessionId::generate(),
+                bundle: "bundle".to_string(),
+                exemplars_sha256: None,
+                engine_version: "0.0.1".to_string(),
+            },
+            TurnPosition {
+                seq: 0,
+                gap_ms: None,
+                day: EpochDay::from_unix_seconds(0),
+            },
+            TurnSettings {
+                mode: RecordedMode::ReadOnly,
+                confirm_all: true,
+                tau_reject: 0.5,
+                tau_confirm: 0.75,
+            },
+            TurnEvent::Input(InputTurn {
+                utterance: redact_utterance("play", &[], 512),
+                judgement: Judgement::Unavailable,
+            }),
+        )
+    }
+
+    fn granted() -> HelmConsent {
+        let mut consent = HelmConsent::default();
+        consent.grant();
+        consent
+    }
+
+    #[test]
+    fn nothing_is_created_without_consent() {
+        let mut declined = HelmConsent::default();
+        declined.decline();
+
+        for consent in [HelmConsent::default(), declined] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let config_dir = dir.path().join("config");
+            let queue_path = config_dir.join("queue.jsonl");
+
+            let outcome = record_turn(
+                &consent,
+                &queue_path,
+                &record(),
+                &HelmFeedbackLimits::default(),
+            )
+            .expect("record");
+
+            assert_eq!(outcome, RecordOutcome::SkippedWithoutConsent);
+            assert!(!config_dir.exists());
+        }
+    }
+
+    #[test]
+    fn a_turn_is_queued_with_consent() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+
+        let outcome = record_turn(
+            &granted(),
+            &queue_path,
+            &record(),
+            &HelmFeedbackLimits::default(),
+        )
+        .expect("record");
+
+        assert_eq!(outcome, RecordOutcome::Queued);
+        assert_eq!(read_queued_turns(&queue_path).expect("read").len(), 1);
+    }
+
+    #[test]
+    fn withdrawing_stores_the_answer_and_removes_the_unsent_turns() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let consent_path = dir.path().join("consent.json");
+        let queue_path = dir.path().join("queue.jsonl");
+        let mut consent = granted();
+        record_turn(
+            &consent,
+            &queue_path,
+            &record(),
+            &HelmFeedbackLimits::default(),
+        )
+        .expect("record");
+
+        withdraw_consent(&mut consent, &consent_path, &queue_path).expect("withdraw");
+
+        assert_eq!(
+            load_consent(&consent_path).expect("load").state(),
+            ConsentState::Declined
+        );
+        assert!(!queue_path.exists());
+    }
+}

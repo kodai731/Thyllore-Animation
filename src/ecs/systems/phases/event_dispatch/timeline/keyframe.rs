@@ -1,6 +1,6 @@
 use crate::ecs::resource::{ClipLibrary, TimelineState};
 use crate::ecs::systems::timeline::keyframe_edit::{
-    add_keyframe, edit_clip, edit_curve, insert_keyframe_preserving_shape, move_keyframe,
+    add_keyframe, edit_clip, edit_curve, insert_keyframe_preserving_shape, move_keyframes,
     remove_keyframe, remove_keyframes, set_extrapolation, shift_keyframes,
 };
 
@@ -49,22 +49,9 @@ pub(super) fn apply_keyframe_edits(
                 })
             }
 
-            TimelineEvent::MoveKeyframe {
-                track,
-                property_type,
-                keyframe_id,
-                new_time,
-                new_value,
-            } => edit_clip(clip_library, clip_id, |clip| {
-                move_keyframe(
-                    clip,
-                    *track,
-                    *property_type,
-                    *keyframe_id,
-                    *new_time,
-                    *new_value,
-                )
-            }),
+            TimelineEvent::MoveKeyframes { moves } => {
+                edit_clip(clip_library, clip_id, |clip| move_keyframes(clip, moves))
+            }
 
             TimelineEvent::DeleteKeyframe {
                 track,
@@ -93,8 +80,8 @@ pub(super) fn apply_keyframe_edits(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::resource::CurveTrackRef;
-    use crate::ecs::systems::timeline::keyframe_edit::ExtrapolationEnd;
+    use crate::ecs::resource::{CurveTrackRef, SelectedKeyframe};
+    use crate::ecs::systems::timeline::keyframe_edit::{ExtrapolationEnd, KeyframeMove};
     use crate::ecs::systems::timeline::test_support::clip_with_three_keys;
     use thyllore_anim_core::editable::{
         curve_add_keyframe, curve_sample, CurveExtrapolation, EditableAnimationClip, PropertyType,
@@ -132,6 +119,84 @@ mod tests {
             "Expected 1.05, got {}",
             ty_time
         );
+    }
+
+    fn translation_x_keys(library: &ClipLibrary) -> Vec<(f32, f32)> {
+        let track = &library.get(1).unwrap().tracks[&0];
+        track
+            .get_curve(PropertyType::TranslationX)
+            .keyframes
+            .iter()
+            .map(|key| (key.time, key.value))
+            .collect()
+    }
+
+    fn move_translation_x_key(
+        key_index: usize,
+        new_time: f32,
+        library: &ClipLibrary,
+    ) -> KeyframeMove {
+        let track = &library.get(1).unwrap().tracks[&0];
+        let key = &track.get_curve(PropertyType::TranslationX).keyframes[key_index];
+        KeyframeMove {
+            key: SelectedKeyframe::for_bone(0, PropertyType::TranslationX, key.id),
+            new_time,
+            new_value: key.value,
+        }
+    }
+
+    #[test]
+    fn key_moved_onto_a_keyed_time_replaces_the_key_there() {
+        let (mut state, mut library) = clip_with_three_keys();
+        let events = [TimelineEvent::MoveKeyframes {
+            moves: vec![move_translation_x_key(0, 1.0, &library)],
+        }];
+
+        apply_keyframe_edits(&events, &mut state, &mut library);
+
+        assert_eq!(translation_x_keys(&library), vec![(1.0, 1.0)]);
+    }
+
+    #[test]
+    fn keys_moved_together_keep_each_other() {
+        let (mut state, mut library) = clip_with_three_keys();
+        let events = [TimelineEvent::MoveKeyframes {
+            moves: vec![
+                move_translation_x_key(0, 1.0, &library),
+                move_translation_x_key(1, 1.5, &library),
+            ],
+        }];
+
+        apply_keyframe_edits(&events, &mut state, &mut library);
+
+        assert_eq!(translation_x_keys(&library), vec![(1.0, 1.0), (1.5, 2.0)]);
+    }
+
+    #[test]
+    fn selected_key_shifted_onto_a_keyed_time_replaces_the_key_there() {
+        let (mut state, mut library) = clip_with_three_keys();
+        let first_key_id = library.get(1).unwrap().tracks[&0].translation_x.keyframes[0].id;
+        state.selected_keyframes.clear();
+        state.selected_keyframes.insert(SelectedKeyframe::for_bone(
+            0,
+            PropertyType::TranslationX,
+            first_key_id,
+        ));
+        let events = [TimelineEvent::MoveSelectedKeyframes { time_delta: 0.5 }];
+
+        apply_keyframe_edits(&events, &mut state, &mut library);
+
+        assert_eq!(translation_x_keys(&library), vec![(1.0, 1.0)]);
+    }
+
+    #[test]
+    fn selected_keys_shifted_past_zero_keep_their_spacing() {
+        let (mut state, mut library) = clip_with_three_keys();
+        let events = [TimelineEvent::MoveSelectedKeyframes { time_delta: -2.0 }];
+
+        apply_keyframe_edits(&events, &mut state, &mut library);
+
+        assert_eq!(translation_x_keys(&library), vec![(0.0, 1.0), (0.5, 2.0)]);
     }
 
     #[test]

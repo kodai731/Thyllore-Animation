@@ -7,9 +7,11 @@ use super::view::*;
 use super::window::{CURVE_PADDING, TIME_RULER_HEIGHT, Y_AXIS_WIDTH};
 use crate::ecs::resource::{
     AxisLock, BoxSelectMode, CurveEditorState, CurveInteractionMode, CurveSelectedKeyframe,
-    CurveTrackRef, CurveViewMode, DraggingTangent, TimelineState, UiPointerOwnerId,
+    CurveTrackRef, CurveViewMode, DraggingTangent, SelectedKeyframe, TimelineState,
+    UiPointerOwnerId,
 };
 use crate::ecs::systems::phases::event_dispatch::timeline::TimelineEvent;
+use crate::ecs::systems::timeline::keyframe_edit::KeyframeMove;
 use crate::ecs::world::World;
 use crate::platform::ui::curve_editor::context_menu::{
     build_curve_editor_context_menu, build_keyframe_context_menu,
@@ -347,24 +349,28 @@ fn finish_keyframe_drag(
     };
     let applied_axis_lock = effective_axis_lock(editor_state.view_mode, axis_lock);
 
-    for selected in &editor_state.selected_keyframes {
-        let curve_vt = vt.for_property(selected.property_type, curves_to_draw);
-        let delta = dragged_key_delta(&curve_vt, editor_state.drag_start_mouse_pos, mouse_pos);
-        let [new_time, new_value] = dragged_key_position(
-            [selected.original_time, selected.original_value],
-            delta,
-            applied_axis_lock,
-            time_snap,
-        );
+    let moves = editor_state
+        .selected_keyframes
+        .iter()
+        .map(|selected| {
+            let curve_vt = vt.for_property(selected.property_type, curves_to_draw);
+            let delta = dragged_key_delta(&curve_vt, editor_state.drag_start_mouse_pos, mouse_pos);
+            let [new_time, new_value] = dragged_key_position(
+                [selected.original_time, selected.original_value],
+                delta,
+                applied_axis_lock,
+                time_snap,
+            );
 
-        world.send_command(TimelineEvent::MoveKeyframe {
-            track: track_ref,
-            property_type: selected.property_type,
-            keyframe_id: selected.keyframe_id,
-            new_time,
-            new_value,
-        });
-    }
+            KeyframeMove {
+                key: SelectedKeyframe::new(track_ref, selected.property_type, selected.keyframe_id),
+                new_time,
+                new_value,
+            }
+        })
+        .collect();
+
+    world.send_command(TimelineEvent::MoveKeyframes { moves });
 }
 
 fn finish_box_selection(

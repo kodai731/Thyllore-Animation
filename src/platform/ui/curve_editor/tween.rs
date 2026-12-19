@@ -1,6 +1,9 @@
 use super::view::DrawnCurve;
-use crate::ecs::resource::{CurveEditorState, CurveSelectedKeyframe, CurveTrackRef, TweenSession};
+use crate::ecs::resource::{
+    CurveEditorState, CurveSelectedKeyframe, CurveTrackRef, SelectedKeyframe, TweenSession,
+};
 use crate::ecs::systems::phases::event_dispatch::timeline::TimelineEvent;
+use crate::ecs::systems::timeline::keyframe_edit::KeyframeMove;
 use crate::ecs::world::World;
 use thyllore_anim_core::editable::{
     compute_tween, KeyframeId, PropertyCurve, PropertyType, TweenKind,
@@ -93,6 +96,7 @@ pub(super) fn apply_tween(
         return;
     };
 
+    let mut moves = Vec::new();
     for DrawnCurve { curve, .. } in curves {
         for (keyframe_id, new_value) in
             compute_curve_tween(curve, &editor_state.selected_keyframes, &session)
@@ -100,15 +104,15 @@ pub(super) fn apply_tween(
             let Some(keyframe) = curve.get_keyframe(keyframe_id) else {
                 continue;
             };
-            world.send_command(TimelineEvent::MoveKeyframe {
-                track: track_ref,
-                property_type: curve.property_type,
-                keyframe_id,
+            moves.push(KeyframeMove {
+                key: SelectedKeyframe::new(track_ref, curve.property_type, keyframe_id),
                 new_time: keyframe.time,
                 new_value,
             });
         }
     }
+
+    world.send_command(TimelineEvent::MoveKeyframes { moves });
 }
 
 pub(super) fn collect_selected_key_ids(

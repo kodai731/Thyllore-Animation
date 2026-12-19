@@ -7,8 +7,8 @@ use crate::ecs::component::{
 use crate::ecs::resource::{ClipLibrary, HierarchyState};
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::{
-    clip_recalculate_duration, curve_add_keyframe, curve_sample, ClipInstance,
-    EditableAnimationClip, SourceClipId,
+    clip_recalculate_duration, curve_sample, curve_set_key, ClipInstance, EditableAnimationClip,
+    SourceClipId,
 };
 
 pub fn find_entity_clip_id(world: &World, entity: Entity) -> Option<SourceClipId> {
@@ -140,8 +140,6 @@ pub fn sampled_scalar_values(clip: &EditableAnimationClip, time: f32) -> Vec<(Pr
         .collect()
 }
 
-/// Insert (or overwrite, when a key already sits within `1e-6` of `time`) a
-/// key on the property's scalar curve.
 pub fn scalar_clip_insert_key(
     clip: &mut EditableAnimationClip,
     property_type: PropertyType,
@@ -149,15 +147,7 @@ pub fn scalar_clip_insert_key(
     value: f32,
 ) {
     let curve = clip.get_or_add_scalar_curve(property_type);
-    if let Some(existing) = curve
-        .keyframes
-        .iter_mut()
-        .find(|k| (k.time - time).abs() < 1e-6)
-    {
-        existing.value = value;
-    } else {
-        curve_add_keyframe(curve, time, value);
-    }
+    curve_set_key(curve, time, value);
     clip_recalculate_duration(clip);
 }
 

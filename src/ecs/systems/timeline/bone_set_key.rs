@@ -4,7 +4,7 @@ use crate::ecs::component::HumanoidRig;
 use crate::ecs::resource::{ClipLibrary, TimelineState};
 use crate::ecs::systems::humanoid_import_systems::{local_pose_to_standard, StandardBoneKey};
 use thyllore_anim_core::editable::{
-    clip_add_keyframe, clip_recalculate_duration, EditableAnimationClip, PropertyType,
+    clip_recalculate_duration, clip_set_key, EditableAnimationClip, PropertyType,
 };
 use thyllore_anim_core::{BoneId, BoneLocalPose, Skeleton};
 
@@ -64,14 +64,14 @@ fn key_standard_pose(
     }
 
     let [x_degrees, y_degrees, z_degrees] = standard.euler_degrees;
-    clip_add_keyframe(clip, bone_id, PropertyType::RotationX, time, x_degrees);
-    clip_add_keyframe(clip, bone_id, PropertyType::RotationY, time, y_degrees);
-    clip_add_keyframe(clip, bone_id, PropertyType::RotationZ, time, z_degrees);
+    clip_set_key(clip, bone_id, PropertyType::RotationX, time, x_degrees);
+    clip_set_key(clip, bone_id, PropertyType::RotationY, time, y_degrees);
+    clip_set_key(clip, bone_id, PropertyType::RotationZ, time, z_degrees);
 
     if let Some([x, y, z]) = standard.hips_translation {
-        clip_add_keyframe(clip, bone_id, PropertyType::TranslationX, time, x);
-        clip_add_keyframe(clip, bone_id, PropertyType::TranslationY, time, y);
-        clip_add_keyframe(clip, bone_id, PropertyType::TranslationZ, time, z);
+        clip_set_key(clip, bone_id, PropertyType::TranslationX, time, x);
+        clip_set_key(clip, bone_id, PropertyType::TranslationY, time, y);
+        clip_set_key(clip, bone_id, PropertyType::TranslationZ, time, z);
     }
 }
 
@@ -95,15 +95,15 @@ fn key_local_pose(
     let euler = thyllore_math_core::quaternion_to_euler_degrees(&local_pose.rotation);
     let t = &local_pose.translation;
     let s = &local_pose.scale;
-    clip_add_keyframe(clip, bone_id, PropertyType::TranslationX, time, t.x);
-    clip_add_keyframe(clip, bone_id, PropertyType::TranslationY, time, t.y);
-    clip_add_keyframe(clip, bone_id, PropertyType::TranslationZ, time, t.z);
-    clip_add_keyframe(clip, bone_id, PropertyType::RotationX, time, euler.x);
-    clip_add_keyframe(clip, bone_id, PropertyType::RotationY, time, euler.y);
-    clip_add_keyframe(clip, bone_id, PropertyType::RotationZ, time, euler.z);
-    clip_add_keyframe(clip, bone_id, PropertyType::ScaleX, time, s.x);
-    clip_add_keyframe(clip, bone_id, PropertyType::ScaleY, time, s.y);
-    clip_add_keyframe(clip, bone_id, PropertyType::ScaleZ, time, s.z);
+    clip_set_key(clip, bone_id, PropertyType::TranslationX, time, t.x);
+    clip_set_key(clip, bone_id, PropertyType::TranslationY, time, t.y);
+    clip_set_key(clip, bone_id, PropertyType::TranslationZ, time, t.z);
+    clip_set_key(clip, bone_id, PropertyType::RotationX, time, euler.x);
+    clip_set_key(clip, bone_id, PropertyType::RotationY, time, euler.y);
+    clip_set_key(clip, bone_id, PropertyType::RotationZ, time, euler.z);
+    clip_set_key(clip, bone_id, PropertyType::ScaleX, time, s.x);
+    clip_set_key(clip, bone_id, PropertyType::ScaleY, time, s.y);
+    clip_set_key(clip, bone_id, PropertyType::ScaleZ, time, s.z);
 }
 
 #[cfg(test)]
@@ -146,6 +146,32 @@ mod tests {
 
         assert!(was_keyed);
         assert!(!library.is_unedited_bake_clip(baked_clip_id));
+    }
+
+    #[test]
+    fn keying_a_bone_twice_at_one_time_keeps_one_key_with_the_last_value() {
+        let (mut library, timeline_state, baked_clip_id) = library_showing_a_bake_clip();
+        let skeleton = Skeleton::default();
+        let mut moved_pose = BoneLocalPose::default();
+
+        for translation_x in [1.0, 2.0] {
+            moved_pose.translation.x = translation_x;
+            let edited_bones = HashMap::from([(KEYED_BONE, moved_pose.clone())]);
+            process_bone_set_key(
+                &edited_bones,
+                &mut library,
+                &timeline_state,
+                &skeleton,
+                None,
+            );
+        }
+
+        let clip = library.get(baked_clip_id).unwrap();
+        let track = &clip.tracks[&KEYED_BONE];
+        assert_eq!(track.translation_x.keyframe_count(), 1);
+        assert_eq!(track.translation_x.keyframes[0].value, 2.0);
+        assert_eq!(track.rotation_y.keyframe_count(), 1);
+        assert_eq!(track.scale_z.keyframe_count(), 1);
     }
 
     #[test]

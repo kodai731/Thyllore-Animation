@@ -1,5 +1,8 @@
-use crate::ecs::resource::{CurveEditorState, CurveSelectedKeyframe, CurveTrackRef};
+use crate::ecs::resource::{
+    CurveEditorState, CurveSelectedKeyframe, CurveTrackRef, SelectedKeyframe,
+};
 use crate::ecs::systems::phases::event_dispatch::timeline::TimelineEvent;
+use crate::ecs::systems::timeline::keyframe_edit::KeyframeMove;
 use crate::ecs::world::World;
 use thyllore_anim_core::editable::EditableKeyframe;
 
@@ -128,19 +131,23 @@ fn send_key_edits(
     edit: NumericEdit,
     field: KeyField,
 ) {
-    for (selected, key) in selected_keys {
-        let (new_time, new_value) = match field {
-            KeyField::Time => (apply_numeric_edit(edit, key.time).max(0.0), key.value),
-            KeyField::Value => (key.time, apply_numeric_edit(edit, key.value)),
-        };
-        world.send_command(TimelineEvent::MoveKeyframe {
-            track: track_ref,
-            property_type: selected.property_type,
-            keyframe_id: selected.keyframe_id,
-            new_time,
-            new_value,
-        });
-    }
+    let moves = selected_keys
+        .iter()
+        .map(|(selected, key)| {
+            let (new_time, new_value) = match field {
+                KeyField::Time => (apply_numeric_edit(edit, key.time).max(0.0), key.value),
+                KeyField::Value => (key.time, apply_numeric_edit(edit, key.value)),
+            };
+
+            KeyframeMove {
+                key: SelectedKeyframe::new(track_ref, selected.property_type, selected.keyframe_id),
+                new_time,
+                new_value,
+            }
+        })
+        .collect();
+
+    world.send_command(TimelineEvent::MoveKeyframes { moves });
 }
 
 #[cfg(test)]

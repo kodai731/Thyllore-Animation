@@ -6,7 +6,7 @@ use crate::ecs::component::{ClipSchedule, MorphWeights};
 use crate::ecs::resource::{ClipLibrary, MorphTrackPlayback, TimelineState};
 use crate::ecs::world::{Entity, Parent, World};
 use thyllore_anim_core::editable::{
-    clip_recalculate_duration, curve_add_keyframe, EditableAnimationClip,
+    clip_recalculate_duration, curve_set_key, EditableAnimationClip,
 };
 use thyllore_vulkan_core::resource::GraphicsResources;
 
@@ -15,7 +15,6 @@ use super::scalar_clip_systems::{ensure_entity_clip_named, find_entity_clip_id};
 use super::timeline::keyframe_edit::edit_clip;
 
 const EXPRESSION_CLIP_NAME: &str = "Expression";
-const SAME_KEY_TIME_EPSILON: f32 = 1e-6;
 
 pub fn key_morph_weights(
     world: &mut World,
@@ -85,15 +84,7 @@ fn insert_morph_key(
     weight: f32,
 ) {
     let curve = &mut clip.get_or_add_morph_track(source_mesh, channel).curve;
-    if let Some(existing) = curve
-        .keyframes
-        .iter_mut()
-        .find(|key| (key.time - time).abs() < SAME_KEY_TIME_EPSILON)
-    {
-        existing.value = weight;
-    } else {
-        curve_add_keyframe(curve, time, weight);
-    }
+    curve_set_key(curve, time, weight);
 }
 
 pub fn evaluate_morph_tracks(

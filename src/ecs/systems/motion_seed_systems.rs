@@ -1,5 +1,5 @@
 use anyhow::{anyhow, Result};
-use thyllore_anim_core::editable::{curve_add_keyframe, SourceClipId};
+use thyllore_anim_core::editable::{curve_set_key, SourceClipId};
 use thyllore_avatar_core::motion::seed::{
     compose_motion, settle_requests, MotionSide, MotionSpec, PoseAxis, PoseTable, SettleRequest,
 };
@@ -54,7 +54,7 @@ pub fn insert_bone_key(
         BoneAxis::TranslationY => &mut track.translation_y,
         BoneAxis::TranslationZ => &mut track.translation_z,
     };
-    curve_add_keyframe(curve, time, value);
+    curve_set_key(curve, time, value);
     if time > clip.duration {
         clip.duration = time;
     }

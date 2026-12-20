@@ -14,8 +14,8 @@ use crate::ecs::world::World;
 use crate::helm::components::route::Route;
 use crate::helm::components::tool_call::ToolCall;
 use crate::helm::components::turn_fact::{
-    AcceptedFollowup, CallRun, ConfirmAnswer, HelmFact, JudgedInput, JudgingConditions,
-    PickFollowup, ReadingSource, RunOutcome, Verdict,
+    AcceptedFollowup, CallRun, ConfirmAnswer, CorrectedOperation, HelmFact, JudgedInput,
+    JudgingConditions, PickFollowup, ReadingSource, RunOutcome, Verdict,
 };
 use crate::helm::systems::binder::{bind_route, BindOutcome};
 use crate::helm::systems::normalize::normalize_utterance;
@@ -34,12 +34,13 @@ enum HelmRuntimeKind {
 
 /// Run the helm phase.
 pub fn run_helm_phase(ctx: &mut EcsContext) {
-    let (submitted_utterance, confirm_response, clarify_choice, conditions) = {
+    let (submitted_utterance, confirm_response, clarify_choice, correction_choice, conditions) = {
         let mut state = ctx.world.resource_mut::<HelmState>();
         (
             state.submitted_utterance.take(),
             state.confirm_response.take(),
             state.clarify_choice.take(),
+            state.correction_choice.take(),
             state.judging_conditions(),
         )
     };
@@ -49,6 +50,9 @@ pub fn run_helm_phase(ctx: &mut EcsContext) {
     }
     if let Some(route) = clarify_choice {
         apply_clarify_choice(ctx.world, route, conditions.confirm_all);
+    }
+    if let Some(route) = correction_choice {
+        apply_correction(ctx.world, route, conditions);
     }
     if let Some(utterance) = submitted_utterance {
         handle_submitted_utterance(ctx.world, utterance, conditions);
@@ -86,9 +90,38 @@ fn apply_clarify_choice(world: &World, route: Route, confirm_all: bool) {
     world
         .resource_mut::<HelmState>()
         .remember_reading(&normalized_utterance, route);
+
+    let followup = follow_chosen_route(world, route, &normalized_utterance, confirm_all);
+    publish_fact(world, HelmFact::CandidatePicked { route, followup });
+}
+
+/// Runs the operation the user names for the latest input, under the rules of a typed input.
+fn apply_correction(world: &World, route: Route, conditions: JudgingConditions) {
+    let last_utterance = world.resource::<HelmState>().last_utterance.clone();
+    let Some(normalized_utterance) = last_utterance else {
+        return;
+    };
+
+    let followup = follow_chosen_route(world, route, &normalized_utterance, conditions.confirm_all);
+    publish_fact(
+        world,
+        HelmFact::OperationCorrected(CorrectedOperation {
+            route,
+            followup,
+            conditions,
+        }),
+    );
+}
+
+fn follow_chosen_route(
+    world: &World,
+    route: Route,
+    normalized_utterance: &str,
+    confirm_all: bool,
+) -> PickFollowup {
     let scene_names = list_entity_names(world);
 
-    let followup = match bind_route(route, &normalized_utterance, &scene_names) {
+    match bind_route(route, normalized_utterance, &scene_names) {
         BindOutcome::Call(call) => {
             let reason = confirm_reason(&call, false, false, confirm_all);
             PickFollowup::Accepted(follow_accepted_call(world, call, reason))
@@ -101,8 +134,7 @@ fn apply_clarify_choice(world: &World, route: Route, confirm_all: bool) {
             show_router_feedback(world, HelmFeedback::AmbiguousObjectName { candidates });
             PickFollowup::SlotUnresolved
         }
-    };
-    publish_fact(world, HelmFact::CandidatePicked { route, followup });
+    }
 }
 
 fn show_router_feedback(world: &World, feedback: HelmFeedback) {
@@ -1148,6 +1180,71 @@ mod tests {
                 followup: PickFollowup::SlotUnresolved,
             }]
         );
+    }
+
+    #[test]
+    fn a_correction_runs_the_named_operation_for_the_latest_input() {
+        let mut world = make_world();
+        {
+            let mut state = world.resource_mut::<HelmState>();
+            state.confirm_all = false;
+            state.last_utterance = Some("what is here".to_string());
+            state.correction_choice = Some(Route::ListObjects);
+        }
+
+        run_phase_once(&mut world);
+
+        let conditions = world.resource::<HelmState>().judging_conditions();
+        assert_eq!(
+            published_facts(&world),
+            [HelmFact::OperationCorrected(CorrectedOperation {
+                route: Route::ListObjects,
+                followup: PickFollowup::Accepted(AcceptedFollowup::Ran(CallRun {
+                    tool_name: "list_objects",
+                    argument_summary: None,
+                    outcome: RunOutcome::Reported,
+                })),
+                conditions,
+            })]
+        );
+        assert!(world.resource::<HelmState>().reading_memory.is_empty());
+    }
+
+    #[test]
+    fn a_correction_to_a_mutating_operation_waits_for_its_confirmation() {
+        let mut world = make_world();
+        {
+            let mut state = world.resource_mut::<HelmState>();
+            state.confirm_all = false;
+            state.last_utterance = Some("go".to_string());
+            state.correction_choice = Some(Route::PlayAnimation);
+        }
+
+        run_phase_once(&mut world);
+
+        let facts = published_facts(&world);
+        let [HelmFact::OperationCorrected(corrected)] = facts.as_slice() else {
+            panic!("expected one correction, got {facts:?}");
+        };
+        assert_eq!(corrected.route, Route::PlayAnimation);
+        assert_eq!(
+            corrected.followup,
+            PickFollowup::Accepted(AcceptedFollowup::AwaitingConfirmation {
+                tool_name: "play_animation",
+                reason: ConfirmReason::Mutating,
+            })
+        );
+        assert!(world.resource::<HelmState>().pending.is_some());
+    }
+
+    #[test]
+    fn a_correction_without_an_input_to_correct_publishes_nothing() {
+        let mut world = make_world();
+        world.resource_mut::<HelmState>().correction_choice = Some(Route::ListObjects);
+
+        run_phase_once(&mut world);
+
+        assert!(published_facts(&world).is_empty());
     }
 
     #[test]

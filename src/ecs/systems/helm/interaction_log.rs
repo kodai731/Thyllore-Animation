@@ -38,10 +38,11 @@ pub(super) fn build_interaction_entry(fact: &HelmFact, unix_seconds: u64) -> Val
         ),
         HelmFact::CandidatePicked { route, followup } => merge_entries(
             json!({"decision": "candidate_picked", "route": route.id()}),
-            match followup {
-                PickFollowup::Accepted(followup) => build_followup_fields(followup),
-                PickFollowup::SlotUnresolved => json!({"followup": "slot_unresolved"}),
-            },
+            build_pick_followup_fields(followup),
+        ),
+        HelmFact::OperationCorrected(corrected) => merge_entries(
+            json!({"decision": "operation_corrected", "route": corrected.route.id()}),
+            build_pick_followup_fields(&corrected.followup),
         ),
         HelmFact::ReadingForgotten { .. } => json!({"decision": "reading_forgotten"}),
     };
@@ -83,6 +84,13 @@ fn build_candidate_list(ranked: &[(Route, f32)]) -> Value {
         .iter()
         .map(|(route, score)| json!([route.id(), score]))
         .collect()
+}
+
+fn build_pick_followup_fields(followup: &PickFollowup) -> Value {
+    match followup {
+        PickFollowup::Accepted(followup) => build_followup_fields(followup),
+        PickFollowup::SlotUnresolved => json!({"followup": "slot_unresolved"}),
+    }
 }
 
 fn build_followup_fields(followup: &AcceptedFollowup) -> Value {

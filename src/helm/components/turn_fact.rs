@@ -75,6 +75,14 @@ pub enum PickFollowup {
     SlotUnresolved,
 }
 
+/// The operation the user named in place of what the latest input led to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CorrectedOperation {
+    pub route: Route,
+    pub followup: PickFollowup,
+    pub conditions: JudgingConditions,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum HelmFact {
     InputJudged(JudgedInput),
@@ -83,6 +91,7 @@ pub enum HelmFact {
         route: Route,
         followup: PickFollowup,
     },
+    OperationCorrected(CorrectedOperation),
     ReadingForgotten {
         conditions: JudgingConditions,
     },

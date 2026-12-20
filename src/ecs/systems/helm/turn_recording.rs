@@ -16,8 +16,8 @@ use crate::ecs::systems::helm::name_resolver::list_entity_names;
 use crate::ecs::world::World;
 use crate::helm::components::route::{HelmMode, Route};
 use crate::helm::components::turn_fact::{
-    AcceptedFollowup, ConfirmAnswer, HelmFact, JudgedInput, JudgingConditions, PickFollowup,
-    ReadingSource, RunOutcome, Verdict,
+    AcceptedFollowup, ConfirmAnswer, CorrectedOperation, HelmFact, JudgedInput, JudgingConditions,
+    PickFollowup, ReadingSource, RunOutcome, Verdict,
 };
 use crate::helm::systems::normalize::normalize_utterance;
 use crate::helm::systems::resolution::ConfirmReason;
@@ -96,13 +96,20 @@ pub fn record_fact(recorder: &mut HelmFeedbackRecorder, fact: HelmFact, scene: &
                 return;
             };
             apply_confirm_answer(&mut turn, &answer);
-            write_input_turn(recorder, turn);
+            write_turn(recorder, turn);
         }
         HelmFact::CandidatePicked { route, followup } => {
             let Some(mut turn) = recorder.open_turn.take() else {
                 return;
             };
             apply_candidate_pick(&mut turn, route, &followup);
+            keep_open_or_settle(recorder, turn);
+        }
+        HelmFact::OperationCorrected(corrected) => {
+            settle_open_turn(recorder);
+            let Some(turn) = open_correction(recorder, &corrected, scene) else {
+                return;
+            };
             keep_open_or_settle(recorder, turn);
         }
         HelmFact::ReadingForgotten { conditions } => {
@@ -114,7 +121,7 @@ pub fn record_fact(recorder: &mut HelmFeedbackRecorder, fact: HelmFact, scene: &
 
 pub fn settle_open_turn(recorder: &mut HelmFeedbackRecorder) {
     if let Some(turn) = recorder.open_turn.take() {
-        write_input_turn(recorder, turn);
+        write_turn(recorder, turn);
     }
 }
 
@@ -139,7 +146,7 @@ fn keep_unrecorded_sample(
     };
 
     let turn = open_input_turn(recorder, judged, unnumbered_position, scene);
-    recorder.unrecorded_sample = serde_json::to_string_pretty(&to_input_record(turn)).ok();
+    recorder.unrecorded_sample = serde_json::to_string_pretty(&to_record(turn)).ok();
 }
 
 fn open_input_turn(
@@ -167,11 +174,50 @@ fn open_input_turn(
         session: build_session_context(recorder, scene),
         position,
         settings: to_turn_settings(&judged.conditions),
-        input: InputTurn {
+        event: TurnEvent::Input(InputTurn {
             utterance,
             judgement,
+        }),
+        route_awaiting_confirmation,
+    }
+}
+
+/// A correction names the input turn it corrects, so there is none without a written input.
+fn open_correction(
+    recorder: &mut HelmFeedbackRecorder,
+    corrected: &CorrectedOperation,
+    scene: &RecordingScene,
+) -> Option<OpenTurn> {
+    let target_turn = recorder.last_input_turn.clone()?;
+    let route = to_route_id(corrected.route);
+    let (result, route_awaiting_confirmation) = resolve_pick_followup(&route, &corrected.followup);
+
+    Some(OpenTurn {
+        session: build_session_context(recorder, scene),
+        position: take_next_position(recorder, scene),
+        settings: to_turn_settings(&corrected.conditions),
+        event: TurnEvent::Correction {
+            target_turn,
+            route,
+            result,
         },
         route_awaiting_confirmation,
+    })
+}
+
+/// What ran at once, and the route whose confirmation is still to come.
+fn resolve_pick_followup(
+    route_id: &RouteId,
+    followup: &PickFollowup,
+) -> (Option<RunResult>, Option<RouteId>) {
+    match followup {
+        PickFollowup::Accepted(AcceptedFollowup::Ran(run)) => {
+            (Some(to_run_result(route_id.clone(), run.outcome)), None)
+        }
+        PickFollowup::Accepted(AcceptedFollowup::AwaitingConfirmation { .. }) => {
+            (None, Some(route_id.clone()))
+        }
+        PickFollowup::SlotUnresolved => (None, None),
     }
 }
 
@@ -224,7 +270,24 @@ fn apply_confirm_answer(turn: &mut OpenTurn, answer: &ConfirmAnswer) {
         return;
     };
 
-    match (&mut turn.input.judgement, answer) {
+    match (&mut turn.event, answer) {
+        (TurnEvent::Input(input), _) => {
+            apply_confirm_answer_to_input(&mut input.judgement, answer, route_id)
+        }
+        (TurnEvent::Correction { result, .. }, ConfirmAnswer::Confirmed(run)) => {
+            *result = Some(to_run_result(route_id, run.outcome))
+        }
+        (TurnEvent::Correction { .. }, ConfirmAnswer::Cancelled { .. })
+        | (TurnEvent::ForgetReading { .. }, _) => {}
+    }
+}
+
+fn apply_confirm_answer_to_input(
+    judgement: &mut Judgement,
+    answer: &ConfirmAnswer,
+    route_id: RouteId,
+) {
+    match (judgement, answer) {
         (
             Judgement::Accepted {
                 course: feedback::AcceptedCourse::Confirmation { reply, .. },
@@ -251,21 +314,17 @@ fn apply_confirm_answer(turn: &mut OpenTurn, answer: &ConfirmAnswer) {
 }
 
 fn apply_candidate_pick(turn: &mut OpenTurn, route: Route, followup: &PickFollowup) {
-    let Judgement::Clarified { reply, .. } = &mut turn.input.judgement else {
+    let TurnEvent::Input(InputTurn {
+        judgement: Judgement::Clarified { reply, .. },
+        ..
+    }) = &mut turn.event
+    else {
         return;
     };
     let route_id = to_route_id(route);
 
-    let result = match followup {
-        PickFollowup::Accepted(AcceptedFollowup::Ran(run)) => {
-            Some(to_run_result(route_id.clone(), run.outcome))
-        }
-        PickFollowup::Accepted(AcceptedFollowup::AwaitingConfirmation { .. }) => {
-            turn.route_awaiting_confirmation = Some(route_id.clone());
-            None
-        }
-        PickFollowup::SlotUnresolved => None,
-    };
+    let (result, route_awaiting_confirmation) = resolve_pick_followup(&route_id, followup);
+    turn.route_awaiting_confirmation = route_awaiting_confirmation;
     *reply = feedback::ClarifyReply::Picked {
         route: route_id,
         result,
@@ -275,32 +334,33 @@ fn apply_candidate_pick(turn: &mut OpenTurn, route: Route, followup: &PickFollow
 fn keep_open_or_settle(recorder: &mut HelmFeedbackRecorder, turn: OpenTurn) {
     let awaits_confirmation = turn.route_awaiting_confirmation.is_some();
     let awaits_pick = matches!(
-        turn.input.judgement,
-        Judgement::Clarified {
-            reply: feedback::ClarifyReply::Unanswered,
+        turn.event,
+        TurnEvent::Input(InputTurn {
+            judgement: Judgement::Clarified {
+                reply: feedback::ClarifyReply::Unanswered,
+                ..
+            },
             ..
-        }
+        })
     );
 
     if awaits_confirmation || awaits_pick {
         recorder.open_turn = Some(turn);
     } else {
-        write_input_turn(recorder, turn);
+        write_turn(recorder, turn);
     }
 }
 
-fn to_input_record(turn: OpenTurn) -> TurnRecord {
-    TurnRecord::new(
-        turn.session,
-        turn.position,
-        turn.settings,
-        TurnEvent::Input(turn.input),
-    )
+fn to_record(turn: OpenTurn) -> TurnRecord {
+    TurnRecord::new(turn.session, turn.position, turn.settings, turn.event)
 }
 
-fn write_input_turn(recorder: &mut HelmFeedbackRecorder, turn: OpenTurn) {
-    let record = to_input_record(turn);
-    recorder.last_input_turn = Some(record.turn_id().clone());
+fn write_turn(recorder: &mut HelmFeedbackRecorder, turn: OpenTurn) {
+    let record = to_record(turn);
+    match record.event() {
+        TurnEvent::Input(_) => recorder.last_input_turn = Some(record.turn_id().clone()),
+        TurnEvent::Correction { .. } | TurnEvent::ForgetReading { .. } => {}
+    }
     write_record(recorder, &record);
 }
 
@@ -693,6 +753,132 @@ mod tests {
         let lines = queued_lines(&queue_path);
         assert_eq!(lines[0]["response"], "picked:pause_animation");
         assert_eq!(lines[0]["result"], "executed:pause_animation");
+    }
+
+    fn corrected(route: Route, followup: AcceptedFollowup) -> HelmFact {
+        HelmFact::OperationCorrected(CorrectedOperation {
+            route,
+            followup: PickFollowup::Accepted(followup),
+            conditions: conditions(),
+        })
+    }
+
+    #[test]
+    fn a_correction_names_the_rejected_input_and_what_ran_instead() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        let mut recorder = granted_recorder(&queue_path);
+
+        record_fact(&mut recorder, judged("stop", Verdict::Rejected), &scene());
+        let correction = corrected(
+            Route::ListObjects,
+            AcceptedFollowup::Ran(ran("list_objects", RunOutcome::Reported)),
+        );
+        record_fact(&mut recorder, correction, &scene());
+
+        let lines = queued_lines(&queue_path);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1]["kind"], "correction");
+        assert_eq!(lines[1]["target_turn"], lines[0]["turn_id"]);
+        assert_eq!(lines[1]["route"], "list_objects");
+        assert_eq!(lines[1]["result"], "reported:list_objects");
+        assert_eq!(lines[1]["seq"], 1);
+    }
+
+    #[test]
+    fn a_correction_settles_the_unanswered_turn_it_corrects() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        let mut recorder = granted_recorder(&queue_path);
+
+        record_fact(&mut recorder, judged("stop", Verdict::Clarified), &scene());
+        let correction = corrected(
+            Route::ListObjects,
+            AcceptedFollowup::Ran(ran("list_objects", RunOutcome::Reported)),
+        );
+        record_fact(&mut recorder, correction, &scene());
+
+        let lines = queued_lines(&queue_path);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["response"], "none");
+        assert_eq!(lines[1]["target_turn"], lines[0]["turn_id"]);
+    }
+
+    #[test]
+    fn a_correction_waits_for_its_confirmation() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        let mut recorder = granted_recorder(&queue_path);
+        let awaiting = AcceptedFollowup::AwaitingConfirmation {
+            tool_name: "pause_animation",
+            reason: ConfirmReason::Mutating,
+        };
+
+        record_fact(&mut recorder, judged("stop", Verdict::Rejected), &scene());
+        record_fact(
+            &mut recorder,
+            corrected(Route::PauseAnimation, awaiting),
+            &scene(),
+        );
+        assert_eq!(queued_lines(&queue_path).len(), 1);
+
+        let confirmed = ConfirmAnswer::Confirmed(ran("pause_animation", RunOutcome::Executed));
+        record_fact(
+            &mut recorder,
+            HelmFact::ConfirmAnswered(confirmed),
+            &scene(),
+        );
+
+        let lines = queued_lines(&queue_path);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1]["route"], "pause_animation");
+        assert_eq!(lines[1]["result"], "executed:pause_animation");
+    }
+
+    #[test]
+    fn a_cancelled_correction_is_written_as_not_executed() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        let mut recorder = granted_recorder(&queue_path);
+        let awaiting = AcceptedFollowup::AwaitingConfirmation {
+            tool_name: "pause_animation",
+            reason: ConfirmReason::Mutating,
+        };
+
+        record_fact(&mut recorder, judged("stop", Verdict::Rejected), &scene());
+        record_fact(
+            &mut recorder,
+            corrected(Route::PauseAnimation, awaiting),
+            &scene(),
+        );
+        let cancelled = ConfirmAnswer::Cancelled {
+            tool_name: "pause_animation",
+        };
+        record_fact(
+            &mut recorder,
+            HelmFact::ConfirmAnswered(cancelled),
+            &scene(),
+        );
+
+        let lines = queued_lines(&queue_path);
+        assert_eq!(lines[1]["route"], "pause_animation");
+        assert_eq!(lines[1]["result"], "not_executed");
+    }
+
+    #[test]
+    fn a_correction_without_a_written_input_is_not_written_or_numbered() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        let mut recorder = granted_recorder(&queue_path);
+        let correction = corrected(
+            Route::ListObjects,
+            AcceptedFollowup::Ran(ran("list_objects", RunOutcome::Reported)),
+        );
+
+        record_fact(&mut recorder, correction, &scene());
+
+        assert!(queued_lines(&queue_path).is_empty());
+        assert_eq!(recorder.next_seq, 0);
     }
 
     #[test]

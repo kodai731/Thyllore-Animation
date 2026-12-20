@@ -13,6 +13,7 @@ pub enum HelmInput {
     Submit(String),
     Confirm(bool),
     Clarify(Route),
+    Correct(Route),
     SetMode(HelmMode),
     AskAgainNextTime,
 }
@@ -24,6 +25,7 @@ impl UiCommand for HelmInput {
             HelmInput::Submit(utterance) => state.submitted_utterance = Some(utterance),
             HelmInput::Confirm(response) => state.confirm_response = Some(response),
             HelmInput::Clarify(route) => state.clarify_choice = Some(route),
+            HelmInput::Correct(route) => state.correction_choice = Some(route),
             HelmInput::SetMode(mode) => state.mode = mode,
             HelmInput::AskAgainNextTime => {
                 if let Some(normalized) = state.last_utterance.clone() {

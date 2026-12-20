@@ -101,6 +101,7 @@ pub struct HelmState {
     pub submitted_utterance: Option<String>,
     pub confirm_response: Option<bool>,
     pub clarify_choice: Option<Route>,
+    pub correction_choice: Option<Route>,
     pub last_utterance: Option<String>,
     pub pending: Option<(
         crate::helm::components::tool_call::ToolCall,
@@ -131,6 +132,7 @@ impl Default for HelmState {
             submitted_utterance: None,
             confirm_response: None,
             clarify_choice: None,
+            correction_choice: None,
             last_utterance: None,
             pending: None,
             feedback: None,

@@ -2,20 +2,20 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use thyllore_ml_core::feedback::helm::{
-    load_consent, load_limits, HelmConsent, HelmFeedbackLimits, InputTurn, RouteId, SessionContext,
-    SessionId, TurnId, TurnPosition, TurnSettings,
+    load_consent, load_limits, HelmConsent, HelmFeedbackLimits, RouteId, SessionContext, SessionId,
+    TurnEvent, TurnId, TurnPosition, TurnSettings,
 };
 
 pub const HELM_CONSENT_PATH: &str = ".config/helm_feedback_consent.json";
 pub const HELM_LIMITS_PATH: &str = ".config/helm_feedback_limits.json";
 pub const HELM_QUEUE_PATH: &str = ".config/helm_feedback_queue.jsonl";
 
-/// An input whose confirmation or candidate pick is still to come.
+/// An input or a correction whose confirmation or candidate pick is still to come.
 pub struct OpenTurn {
     pub session: SessionContext,
     pub position: TurnPosition,
     pub settings: TurnSettings,
-    pub input: InputTurn,
+    pub event: TurnEvent,
     pub route_awaiting_confirmation: Option<RouteId>,
 }
 

@@ -1,13 +1,14 @@
 #![cfg(feature = "ml")]
 
 use crate::asset::AssetStorage;
-use crate::ecs::resource::{CommandFeedback, HelmState, ViewportInput};
+use crate::ecs::resource::{CommandFeedback, HelmFeedbackRecorder, HelmState, ViewportInput};
 use crate::ecs::systems::phases::event_dispatch::helm::HelmInput;
 use crate::ecs::world::World;
 use crate::helm::components::route::{HelmMode, Route};
 use crate::helm::systems::resolution::{ConfirmReason, HelmFeedback};
 use crate::hooks::ui_window::init_window_state;
 use crate::platform::ui::form_window::{rows_section, FormPlacement, FormWindow};
+use crate::platform::ui::helm_feedback::{build_consent_notice_section, FeedbackWindowState};
 use crate::platform::ui::scene_overlay::{OVERLAY_MARGIN, TOOLBAR_HEIGHT};
 use crate::platform::ui::ui_rows::{ChoiceOption, UiRow};
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -37,6 +38,8 @@ struct CommandBarView {
     answered_from_memory: bool,
     ask_again_next_time: bool,
     allow_edit: bool,
+    records_feedback: bool,
+    opens_feedback_settings: bool,
 }
 
 fn feedback_text(feedback: &CommandFeedback) -> String {
@@ -102,6 +105,8 @@ fn read_command_bar_view(helm_state: &HelmState, input: &str) -> CommandBarView 
         answered_from_memory: helm_state.answered_from_memory,
         ask_again_next_time: false,
         allow_edit: matches!(helm_state.mode, HelmMode::AllowEdit),
+        records_feedback: false,
+        opens_feedback_settings: false,
     }
 }
 
@@ -180,6 +185,14 @@ fn command_bar_rows(view: &CommandBarView) -> Vec<UiRow<CommandBarView>> {
         get: |view| view.allow_edit,
         set: |view, allow_edit| view.allow_edit = allow_edit,
     });
+
+    if view.records_feedback {
+        rows.push(UiRow::Apply {
+            label: "Feedback Settings",
+            enabled: |_, _| true,
+            apply: |view| view.opens_feedback_settings = true,
+        });
+    }
     rows
 }
 
@@ -200,6 +213,9 @@ fn commit_command_bar(world: &World, shown: &CommandBarView, view: &CommandBarVi
     if view.ask_again_next_time {
         world.send_command(HelmInput::AskAgainNextTime);
     }
+    if view.opens_feedback_settings {
+        world.resource_mut::<FeedbackWindowState>().is_open = true;
+    }
     if view.allow_edit != shown.allow_edit {
         world.send_command(HelmInput::SetMode(if view.allow_edit {
             HelmMode::AllowEdit
@@ -213,7 +229,10 @@ fn command_bar_form(world: &World, _: &AssetStorage, _: &GraphicsResources) -> O
     let view = {
         let helm_state = world.get_resource::<HelmState>()?;
         let input = &world.resource::<CommandBarState>().input_buffer;
-        read_command_bar_view(&helm_state, input)
+        CommandBarView {
+            records_feedback: world.contains_resource::<HelmFeedbackRecorder>(),
+            ..read_command_bar_view(&helm_state, input)
+        }
     };
 
     let viewport = world.resource::<ViewportInput>();
@@ -230,11 +249,13 @@ fn command_bar_form(world: &World, _: &AssetStorage, _: &GraphicsResources) -> O
             width: COMMAND_BAR_WIDTH,
             max_height,
         },
-        sections: vec![rows_section(
+        sections: std::iter::once(rows_section(
             command_bar_rows(&view),
             view,
             commit_command_bar,
-        )],
+        ))
+        .chain(build_consent_notice_section(world))
+        .collect(),
     })
 }
 
@@ -330,6 +351,30 @@ mod tests {
             .collect();
 
         assert_eq!(labels, ["Pause Animation", "Stop Animation"]);
+    }
+
+    #[test]
+    fn a_recording_run_offers_the_feedback_settings_and_opens_them_without_a_command() {
+        let shown = CommandBarView {
+            records_feedback: true,
+            ..idle_view()
+        };
+        let view = CommandBarView {
+            opens_feedback_settings: true,
+            ..shown.clone()
+        };
+        let mut world = World::new();
+        world.insert_resource(UiCommandQueue::default());
+        world.insert_resource(FeedbackWindowState::default());
+
+        commit_command_bar(&world, &shown, &view);
+
+        assert_eq!(
+            visible_labels(&command_bar_rows(&shown)),
+            ["Send", "Allow Edit", "Feedback Settings"]
+        );
+        assert!(world.resource::<FeedbackWindowState>().is_open);
+        assert_eq!(world.resource_mut::<UiCommandQueue>().drain().count(), 0);
     }
 
     #[test]

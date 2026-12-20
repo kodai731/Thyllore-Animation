@@ -50,6 +50,8 @@ fn displayed_labels<C>(rows: &[UiRow<C>]) -> Vec<Cow<'_, str>> {
             UiRow::Prompt { .. }
             | UiRow::Action { .. }
             | UiRow::Apply { .. }
+            | UiRow::EqualButtons { .. }
+            | UiRow::Entries { .. }
             | UiRow::Sliders { .. }
             | UiRow::Choices { .. }
             | UiRow::Heading(_)
@@ -138,6 +140,15 @@ fn draw_row<C>(
                 apply(value);
             }
             clicked
+        }
+        UiRow::EqualButtons { labels, pick } => draw_equal_buttons(ui, labels, *pick, value),
+        UiRow::Entries {
+            count,
+            text,
+            remove,
+        } => {
+            draw_entries(ui, world, count(value), *text, *remove, value);
+            false
         }
         UiRow::Slider {
             label,
@@ -369,6 +380,64 @@ fn draw_prompt<C>(
         submit(value);
     }
     edited || submitted
+}
+
+fn draw_equal_buttons<C>(
+    ui: &imgui::Ui,
+    labels: &[&str],
+    pick: fn(&mut C, usize),
+    value: &mut C,
+) -> bool {
+    let spacing = ui.clone_style().item_spacing()[0];
+    let gaps = labels.len().saturating_sub(1) as f32;
+    let button_width = (ui.content_region_avail()[0] - spacing * gaps) / labels.len().max(1) as f32;
+
+    let mut picked = false;
+    for (index, label) in labels.iter().enumerate() {
+        if index > 0 {
+            ui.same_line();
+        }
+        if ui.button_with_size(label, [button_width, 0.0]) {
+            pick(value, index);
+            picked = true;
+        }
+    }
+    picked
+}
+
+const ENTRIES_VISIBLE_AT_ONCE: usize = 10;
+const ENTRY_REMOVE_LABEL: &str = "x";
+
+fn draw_entries<C>(
+    ui: &imgui::Ui,
+    world: &World,
+    count: usize,
+    text: fn(&C, usize) -> &str,
+    remove: fn(&C, usize) -> Box<dyn UiCommand>,
+    value: &C,
+) {
+    if count == 0 {
+        return;
+    }
+    let entry_height = ui.frame_height_with_spacing();
+    let list_height = entry_height * count.min(ENTRIES_VISIBLE_AT_ONCE) as f32;
+
+    ui.child_window("##entries")
+        .size([0.0, list_height])
+        .build(ui, || {
+            let visible = imgui::ListClipper::new(count)
+                .items_height(entry_height)
+                .begin(ui)
+                .iter();
+            for index in visible {
+                let _entry_id = ui.push_id(index);
+                if ui.button(ENTRY_REMOVE_LABEL) {
+                    world.send_boxed_command(remove(value, index));
+                }
+                ui.same_line();
+                ui.text(text(value, index));
+            }
+        });
 }
 
 fn draw_sliders<C>(

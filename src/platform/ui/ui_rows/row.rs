@@ -45,6 +45,15 @@ pub enum UiRow<C: 'static> {
         enabled: fn(&World, &C) -> bool,
         apply: fn(&mut C),
     },
+    EqualButtons {
+        labels: &'static [&'static str],
+        pick: fn(&mut C, usize),
+    },
+    Entries {
+        count: fn(&C) -> usize,
+        text: fn(&C, usize) -> &str,
+        remove: fn(&C, usize) -> Box<dyn UiCommand>,
+    },
     Slider {
         label: &'static str,
         min: f32,

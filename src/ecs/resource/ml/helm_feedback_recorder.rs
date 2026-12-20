@@ -19,43 +19,55 @@ pub struct OpenTurn {
     pub route_awaiting_confirmation: Option<RouteId>,
 }
 
+pub struct HelmFeedbackPaths {
+    pub consent: PathBuf,
+    pub queue: PathBuf,
+}
+
 /// The command bar turns of this run on their way to the feedback queue.
 pub struct HelmFeedbackRecorder {
     pub consent: HelmConsent,
     pub limits: HelmFeedbackLimits,
-    pub queue_path: PathBuf,
+    pub paths: HelmFeedbackPaths,
     pub bundle: String,
     pub session_id: SessionId,
     pub next_seq: u32,
     pub last_turn_at: Option<Instant>,
     pub open_turn: Option<OpenTurn>,
     pub last_input_turn: Option<TurnId>,
+    /// The line the latest input would be queued as, kept in memory until consent is granted.
+    pub unrecorded_sample: Option<String>,
 }
 
 impl HelmFeedbackRecorder {
     pub fn new(
         consent: HelmConsent,
         limits: HelmFeedbackLimits,
-        queue_path: PathBuf,
+        paths: HelmFeedbackPaths,
         bundle: String,
     ) -> Self {
         Self {
             consent,
             limits,
-            queue_path,
+            paths,
             bundle,
             session_id: SessionId::generate(),
             next_seq: 0,
             last_turn_at: None,
             open_turn: None,
             last_input_turn: None,
+            unrecorded_sample: None,
         }
     }
 }
 
 /// An unreadable consent reads as not asked, so nothing is recorded.
 pub fn load_helm_feedback_recorder() -> HelmFeedbackRecorder {
-    let consent = load_consent(Path::new(HELM_CONSENT_PATH)).unwrap_or_else(|e| {
+    let paths = HelmFeedbackPaths {
+        consent: PathBuf::from(HELM_CONSENT_PATH),
+        queue: PathBuf::from(HELM_QUEUE_PATH),
+    };
+    let consent = load_consent(&paths.consent).unwrap_or_else(|e| {
         log_warn!(
             "helm feedback: consent not read, recording stays off: {:#}",
             e
@@ -73,7 +85,7 @@ pub fn load_helm_feedback_recorder() -> HelmFeedbackRecorder {
     HelmFeedbackRecorder::new(
         consent,
         limits,
-        PathBuf::from(HELM_QUEUE_PATH),
+        paths,
         super::resolve_router_bundle_name().to_string(),
     )
 }

@@ -54,6 +54,8 @@ fn row_label<C>(row: &UiRow<C>) -> Option<&str> {
         | UiRow::Color3 { label, .. } => Some(label),
         UiRow::List(list) => Some(list.title()),
         UiRow::Canvas(_)
+        | UiRow::EqualButtons { .. }
+        | UiRow::Entries { .. }
         | UiRow::Sliders { .. }
         | UiRow::Choices { .. }
         | UiRow::Group { .. }

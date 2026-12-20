@@ -27,6 +27,16 @@ pub fn record_turn(
     }
 }
 
+/// Grants, and keeps the previous answer when the new one cannot be stored.
+pub fn grant_consent(consent: &mut HelmConsent, consent_path: &Path) -> anyhow::Result<()> {
+    let mut granted = consent.clone();
+    granted.grant();
+    save_consent(consent_path, &granted)?;
+
+    *consent = granted;
+    Ok(())
+}
+
 /// Declines, and removes every turn that was not sent yet.
 pub fn withdraw_consent(
     consent: &mut HelmConsent,
@@ -120,6 +130,31 @@ mod tests {
 
         assert_eq!(outcome, RecordOutcome::Queued);
         assert_eq!(read_queued_turns(&queue_path).expect("read").len(), 1);
+    }
+
+    #[test]
+    fn granting_stores_the_answer() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let consent_path = dir.path().join("consent.json");
+        let mut consent = HelmConsent::default();
+
+        grant_consent(&mut consent, &consent_path).expect("grant");
+
+        assert_eq!(consent.state(), ConsentState::Granted);
+        assert_eq!(load_consent(&consent_path).expect("load"), consent);
+    }
+
+    #[test]
+    fn an_answer_that_cannot_be_stored_is_not_granted() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let blocking_file = dir.path().join("not_a_directory");
+        std::fs::write(&blocking_file, "").expect("write");
+        let mut consent = HelmConsent::default();
+
+        let granted = grant_consent(&mut consent, &blocking_file.join("consent.json"));
+
+        assert!(granted.is_err());
+        assert_eq!(consent.state(), ConsentState::NotAsked);
     }
 
     #[test]

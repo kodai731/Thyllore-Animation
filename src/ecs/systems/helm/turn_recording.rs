@@ -80,13 +80,15 @@ fn read_recording_scene(world: &World) -> RecordingScene {
 /// Without consent no turn is opened, numbered or written.
 pub fn record_fact(recorder: &mut HelmFeedbackRecorder, fact: HelmFact, scene: &RecordingScene) {
     if recorder.consent.state() != ConsentState::Granted {
+        keep_unrecorded_sample(recorder, fact, scene);
         return;
     }
 
     match fact {
         HelmFact::InputJudged(judged) => {
             settle_open_turn(recorder);
-            let turn = open_input_turn(recorder, judged, scene);
+            let position = take_next_position(recorder, scene);
+            let turn = open_input_turn(recorder, judged, position, scene);
             keep_open_or_settle(recorder, turn);
         }
         HelmFact::ConfirmAnswered(answer) => {
@@ -122,9 +124,28 @@ impl Drop for HelmFeedbackRecorder {
     }
 }
 
-fn open_input_turn(
+fn keep_unrecorded_sample(
     recorder: &mut HelmFeedbackRecorder,
+    fact: HelmFact,
+    scene: &RecordingScene,
+) {
+    let HelmFact::InputJudged(judged) = fact else {
+        return;
+    };
+    let unnumbered_position = TurnPosition {
+        seq: recorder.next_seq,
+        gap_ms: None,
+        day: scene.today,
+    };
+
+    let turn = open_input_turn(recorder, judged, unnumbered_position, scene);
+    recorder.unrecorded_sample = serde_json::to_string_pretty(&to_input_record(turn)).ok();
+}
+
+fn open_input_turn(
+    recorder: &HelmFeedbackRecorder,
     judged: JudgedInput,
+    position: TurnPosition,
     scene: &RecordingScene,
 ) -> OpenTurn {
     let utterance = redact_utterance(
@@ -144,7 +165,7 @@ fn open_input_turn(
 
     OpenTurn {
         session: build_session_context(recorder, scene),
-        position: take_next_position(recorder, scene),
+        position,
         settings: to_turn_settings(&judged.conditions),
         input: InputTurn {
             utterance,
@@ -268,13 +289,17 @@ fn keep_open_or_settle(recorder: &mut HelmFeedbackRecorder, turn: OpenTurn) {
     }
 }
 
-fn write_input_turn(recorder: &mut HelmFeedbackRecorder, turn: OpenTurn) {
-    let record = TurnRecord::new(
+fn to_input_record(turn: OpenTurn) -> TurnRecord {
+    TurnRecord::new(
         turn.session,
         turn.position,
         turn.settings,
         TurnEvent::Input(turn.input),
-    );
+    )
+}
+
+fn write_input_turn(recorder: &mut HelmFeedbackRecorder, turn: OpenTurn) {
+    let record = to_input_record(turn);
     recorder.last_input_turn = Some(record.turn_id().clone());
     write_record(recorder, &record);
 }
@@ -300,7 +325,7 @@ fn write_forgotten_reading(
 fn write_record(recorder: &HelmFeedbackRecorder, record: &TurnRecord) {
     let written = record_turn(
         &recorder.consent,
-        &recorder.queue_path,
+        &recorder.paths.queue,
         record,
         &recorder.limits,
     );
@@ -378,6 +403,7 @@ mod tests {
     use thyllore_ml_core::feedback::helm::{read_queued_turns, HelmConsent, HelmFeedbackLimits};
 
     use super::*;
+    use crate::ecs::resource::HelmFeedbackPaths;
     use crate::helm::components::turn_fact::CallRun;
     use crate::helm::systems::router::RouterThresholds;
 
@@ -408,7 +434,10 @@ mod tests {
         HelmFeedbackRecorder::new(
             consent,
             HelmFeedbackLimits::default(),
-            queue_path.to_path_buf(),
+            HelmFeedbackPaths {
+                consent: queue_path.with_file_name("consent.json"),
+                queue: queue_path.to_path_buf(),
+            },
             "bundle".to_string(),
         )
     }
@@ -468,6 +497,25 @@ mod tests {
         assert!(!queue_path.parent().expect("parent").exists());
         assert_eq!(recorder.next_seq, 0);
         assert!(recorder.open_turn.is_none());
+    }
+
+    #[test]
+    fn the_latest_input_before_consent_is_kept_in_memory_without_the_object_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("config").join("queue.jsonl");
+        let mut recorder = recorder_with(HelmConsent::default(), &queue_path);
+
+        record_fact(&mut recorder, judged("first", Verdict::Rejected), &scene());
+        record_fact(
+            &mut recorder,
+            judged("hide herosword", Verdict::Rejected),
+            &scene(),
+        );
+
+        let sample = recorder.unrecorded_sample.as_deref().expect("sample");
+        assert!(sample.contains("hide"));
+        assert!(!sample.contains("first"));
+        assert!(!sample.contains("herosword"));
     }
 
     #[test]

@@ -3,6 +3,7 @@ pub mod batch_driver;
 mod cli;
 mod command;
 pub mod dispatcher;
+pub mod feedback_consent;
 mod frame_prep;
 mod interaction_log;
 pub mod name_resolver;

@@ -80,13 +80,15 @@ mod tests {
     use crate::feedback::helm::queue::read_queued_turns;
     use crate::feedback::helm::redact::redact_utterance;
     use crate::feedback::helm::turn::{
-        InputTurn, Judgement, RecordedMode, SessionContext, TurnEvent, TurnPosition, TurnSettings,
+        InputOrigin, InputTurn, Judgement, RecordedMode, SessionContext, TurnEvent, TurnPosition,
+        TurnSettings,
     };
 
     fn record() -> TurnRecord {
         TurnRecord::new(
             SessionContext {
                 session_id: SessionId::generate(),
+                origin: InputOrigin::Interactive,
                 bundle: "bundle".to_string(),
                 exemplars_sha256: None,
                 engine_version: "0.0.1".to_string(),

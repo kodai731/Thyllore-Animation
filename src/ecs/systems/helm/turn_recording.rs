@@ -4,12 +4,12 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use thyllore_ml_core::feedback::helm as feedback;
 use thyllore_ml_core::feedback::helm::{
-    record_turn, redact_utterance, ConsentState, EpochDay, InputTurn, Judgement, Ranking, RouteId,
-    RunResult, SessionContext, TurnEvent, TurnPosition, TurnRecord, TurnSettings,
+    record_turn, redact_utterance, ConsentState, EpochDay, InputOrigin, InputTurn, Judgement,
+    Ranking, RouteId, RunResult, SessionContext, TurnEvent, TurnPosition, TurnRecord, TurnSettings,
 };
 
 use crate::ecs::resource::{
-    HelmFeedbackRecorder, HelmFeedbackTransport, HelmState, OpenTurn, RuntimeSlot,
+    FrameClock, HelmFeedbackRecorder, HelmFeedbackTransport, HelmState, OpenTurn, RuntimeSlot,
 };
 use crate::ecs::systems::helm::feedback_sending::notify_feedback_sender;
 use crate::ecs::systems::helm::interaction_log::{
@@ -28,6 +28,7 @@ use crate::helm::systems::resolution::ConfirmReason;
 /// What a fact is recorded against: the scene's names and the router artifacts, read once.
 pub struct RecordingScene {
     pub normalized_object_names: Vec<String>,
+    pub origin: InputOrigin,
     pub exemplars_sha256: Option<String>,
     pub now: Instant,
     pub today: EpochDay,
@@ -78,9 +79,19 @@ fn read_recording_scene(world: &World) -> RecordingScene {
 
     RecordingScene {
         normalized_object_names,
+        origin: find_input_origin(&world.resource::<FrameClock>()),
         exemplars_sha256,
         now: Instant::now(),
         today: EpochDay::today(),
+    }
+}
+
+/// A reproducible run is driven by a script, not by a person at the editor.
+fn find_input_origin(frame_clock: &FrameClock) -> InputOrigin {
+    if frame_clock.is_fixed() {
+        InputOrigin::Automated
+    } else {
+        InputOrigin::Interactive
     }
 }
 
@@ -407,6 +418,7 @@ fn build_session_context(
 ) -> SessionContext {
     SessionContext {
         session_id: recorder.session_id.clone(),
+        origin: scene.origin,
         bundle: recorder.bundle.clone(),
         exemplars_sha256: scene.exemplars_sha256.clone(),
         engine_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -491,6 +503,7 @@ mod tests {
     fn scene() -> RecordingScene {
         RecordingScene {
             normalized_object_names: vec!["herosword".to_string()],
+            origin: InputOrigin::Interactive,
             exemplars_sha256: Some("c05b".to_string()),
             now: Instant::now(),
             today: EpochDay::from_unix_seconds(0),
@@ -586,6 +599,18 @@ mod tests {
     }
 
     #[test]
+    fn a_fixed_step_run_is_automated_and_a_wall_clock_run_is_interactive() {
+        assert_eq!(
+            find_input_origin(&FrameClock::fixed(FrameClock::BATCH_DELTA_SECONDS)),
+            InputOrigin::Automated
+        );
+        assert_eq!(
+            find_input_origin(&FrameClock::wall_clock()),
+            InputOrigin::Interactive
+        );
+    }
+
+    #[test]
     fn an_input_that_ran_at_once_is_one_line() {
         let dir = tempfile::tempdir().expect("tempdir");
         let queue_path = dir.path().join("queue.jsonl");
@@ -605,6 +630,7 @@ mod tests {
         assert_eq!(lines[0]["result"], "reported:list_objects");
         assert_eq!(lines[0]["bundle"], "bundle");
         assert_eq!(lines[0]["exemplars_sha256"], "c05b");
+        assert_eq!(lines[0]["origin"], "interactive");
         assert_eq!(lines[0]["settings"]["mode"], "allow_edit");
     }
 
@@ -915,6 +941,7 @@ mod tests {
         let entity = world.spawn();
         world.insert_component(entity, crate::ecs::world::Name(entity_name.to_string()));
         world.insert_resource(granted_recorder(&queue_path));
+        world.insert_resource(FrameClock::fixed(FrameClock::BATCH_DELTA_SECONDS));
         world.insert_resource(HelmState {
             facts: vec![judged("hide herosword", Verdict::Rejected)],
             ..HelmState::default()
@@ -926,6 +953,7 @@ mod tests {
         let lines = queued_lines(&queue_path);
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0]["utterance"], "hide <object>");
+        assert_eq!(lines[0]["origin"], "automated");
         assert!(world.resource::<HelmState>().facts.is_empty());
     }
 

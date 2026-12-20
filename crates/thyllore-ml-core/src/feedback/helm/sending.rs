@@ -49,14 +49,28 @@ pub struct TurnBatch<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SendOutcome {
     NothingQueued,
-    Sent { turn_count: usize },
+    Sent {
+        turn_count: usize,
+    },
+    /// The endpoint will never accept these turns, so they left the queue unsent.
+    Discarded {
+        turn_count: usize,
+    },
+}
+
+/// An answer that sending the same turns again cannot change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PermanentRefusal {
+    Malformed,
+    TooLarge,
 }
 
 pub fn count_queued_turns(queue_path: &Path) -> anyhow::Result<usize> {
     Ok(read_queued_turns(queue_path)?.len())
 }
 
-/// Sends the oldest turns and removes them from the queue only once the endpoint accepted them.
+/// Sends the oldest turns. They leave the queue once the endpoint accepted them, or once it
+/// refused them for good: a batch that is too large is halved first, down to a single turn.
 pub fn send_oldest_queued_turns(
     queue_path: &Path,
     batch: &TurnBatch,
@@ -67,10 +81,33 @@ pub fn send_oldest_queued_turns(
         return Ok(SendOutcome::NothingQueued);
     }
 
-    let lines = oldest
+    loop {
+        let refusal = match post_turns(&oldest, batch) {
+            Ok(()) => {
+                let turn_count = remove_turns_from_queue(queue_path, oldest)?;
+                return Ok(SendOutcome::Sent { turn_count });
+            }
+            Err(e) => match find_permanent_refusal(&e) {
+                Some(refusal) => refusal,
+                None => return Err(e),
+            },
+        };
+
+        if refusal == PermanentRefusal::TooLarge && oldest.len() > 1 {
+            oldest.truncate(oldest.len() / 2);
+            continue;
+        }
+        let turn_count = remove_turns_from_queue(queue_path, oldest)?;
+        return Ok(SendOutcome::Discarded { turn_count });
+    }
+}
+
+fn post_turns(turns: &[QueuedTurn], batch: &TurnBatch) -> anyhow::Result<()> {
+    let lines = turns
         .iter()
         .map(|queued| add_submitter(queued, batch.submitter))
         .collect::<anyhow::Result<Vec<_>>>()?;
+
     post_gzip_jsonl(&GzipJsonlPost {
         url: &batch.endpoint.url,
         bearer_token: &batch.endpoint.ingest_token,
@@ -78,12 +115,21 @@ pub fn send_oldest_queued_turns(
         extra_headers: &[],
         lines: &lines,
     })?;
+    Ok(())
+}
 
-    let sent_turn_ids: Vec<_> = oldest.into_iter().map(|queued| queued.turn_id).collect();
-    remove_queued_turns(queue_path, &sent_turn_ids)?;
-    Ok(SendOutcome::Sent {
-        turn_count: sent_turn_ids.len(),
-    })
+fn find_permanent_refusal(error: &anyhow::Error) -> Option<PermanentRefusal> {
+    match error.downcast_ref::<ureq::Error>() {
+        Some(ureq::Error::Status(400, _)) => Some(PermanentRefusal::Malformed),
+        Some(ureq::Error::Status(413, _)) => Some(PermanentRefusal::TooLarge),
+        Some(ureq::Error::Status(..) | ureq::Error::Transport(_)) | None => None,
+    }
+}
+
+fn remove_turns_from_queue(queue_path: &Path, turns: Vec<QueuedTurn>) -> anyhow::Result<usize> {
+    let turn_ids: Vec<_> = turns.into_iter().map(|queued| queued.turn_id).collect();
+    remove_queued_turns(queue_path, &turn_ids)?;
+    Ok(turn_ids.len())
 }
 
 /// The submitter joins the line only on its way out; the queue never holds it.
@@ -115,8 +161,8 @@ mod tests {
     use crate::feedback::helm::queue::append_queued_turn;
     use crate::feedback::helm::redact::redact_utterance;
     use crate::feedback::helm::turn::{
-        InputTurn, Judgement, RecordedMode, SessionContext, TurnEvent, TurnPosition, TurnRecord,
-        TurnSettings,
+        InputOrigin, InputTurn, Judgement, RecordedMode, SessionContext, TurnEvent, TurnPosition,
+        TurnRecord, TurnSettings,
     };
 
     const QUEUE_TURN_LIMIT: usize = 100;
@@ -130,6 +176,7 @@ mod tests {
         let record = TurnRecord::new(
             SessionContext {
                 session_id: SessionId::generate(),
+                origin: InputOrigin::Interactive,
                 bundle: "bundle".to_string(),
                 exemplars_sha256: None,
                 engine_version: "0.0.1".to_string(),
@@ -161,56 +208,65 @@ mod tests {
             .collect()
     }
 
-    /// Answers one request with `status_line` and hands back what it received.
-    fn serve_one_request(status_line: &'static str) -> (TurnEndpoint, JoinHandle<ReceivedRequest>) {
+    /// Answers one request per status line, in order, and hands back what it received.
+    fn serve_requests(
+        status_lines: &'static [&'static str],
+    ) -> (TurnEndpoint, JoinHandle<Vec<ReceivedRequest>>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let address = listener.local_addr().expect("address");
 
         let server = std::thread::spawn(move || {
-            let (stream, _) = listener.accept().expect("accept");
-            let mut reader = BufReader::new(stream);
-
-            let mut head = String::new();
-            let mut content_length = 0;
-            loop {
-                let mut header_line = String::new();
-                reader.read_line(&mut header_line).expect("header");
-                if header_line.trim().is_empty() {
-                    break;
-                }
-                if let Some(length) = header_line
-                    .to_ascii_lowercase()
-                    .strip_prefix("content-length:")
-                {
-                    content_length = length.trim().parse().expect("length");
-                }
-                head.push_str(&header_line);
-            }
-
-            let mut body = vec![0; content_length];
-            reader.read_exact(&mut body).expect("body");
-            let mut text = String::new();
-            GzDecoder::new(body.as_slice())
-                .read_to_string(&mut text)
-                .expect("gunzip");
-
-            let response = format!("HTTP/1.1 {status_line}\r\nContent-Length: 0\r\n\r\n");
-            reader
-                .into_inner()
-                .write_all(response.as_bytes())
-                .expect("respond");
-
-            ReceivedRequest {
-                head,
-                lines: text
-                    .lines()
-                    .map(|line| serde_json::from_str(line).expect("json"))
-                    .collect(),
-            }
+            status_lines
+                .iter()
+                .map(|status_line| answer_one_request(&listener, status_line))
+                .collect()
         });
 
         let endpoint = TurnEndpoint::new(&format!("http://{address}"), "ingest-key");
         (endpoint, server)
+    }
+
+    fn answer_one_request(listener: &TcpListener, status_line: &str) -> ReceivedRequest {
+        let (stream, _) = listener.accept().expect("accept");
+        let mut reader = BufReader::new(stream);
+
+        let mut head = String::new();
+        let mut content_length = 0;
+        loop {
+            let mut header_line = String::new();
+            reader.read_line(&mut header_line).expect("header");
+            if header_line.trim().is_empty() {
+                break;
+            }
+            if let Some(length) = header_line
+                .to_ascii_lowercase()
+                .strip_prefix("content-length:")
+            {
+                content_length = length.trim().parse().expect("length");
+            }
+            head.push_str(&header_line);
+        }
+
+        let mut body = vec![0; content_length];
+        reader.read_exact(&mut body).expect("body");
+        let mut text = String::new();
+        GzDecoder::new(body.as_slice())
+            .read_to_string(&mut text)
+            .expect("gunzip");
+
+        let response = format!("HTTP/1.1 {status_line}\r\nContent-Length: 0\r\n\r\n");
+        reader
+            .into_inner()
+            .write_all(response.as_bytes())
+            .expect("respond");
+
+        ReceivedRequest {
+            head,
+            lines: text
+                .lines()
+                .map(|line| serde_json::from_str(line).expect("json"))
+                .collect(),
+        }
     }
 
     fn batch<'a>(
@@ -265,12 +321,12 @@ mod tests {
         }
         let queued_before = std::fs::read_to_string(&queue_path).expect("read");
         let submitter = SubmitterId::generate();
-        let (endpoint, server) = serve_one_request("204 No Content");
+        let (endpoint, server) = serve_requests(&["204 No Content"]);
 
         let outcome =
             send_oldest_queued_turns(&queue_path, &batch(&endpoint, &submitter, 2)).expect("send");
 
-        let received = server.join().expect("server");
+        let received = server.join().expect("server").pop().expect("request");
         assert_eq!(outcome, SendOutcome::Sent { turn_count: 2 });
         assert_eq!(queued_utterances(&queue_path), ["third"]);
         assert!(!queued_before.contains(SUBMITTER_FIELD));
@@ -311,13 +367,69 @@ mod tests {
         let queue_path = dir.path().join("queue.jsonl");
         queue_turn(&queue_path, "kept");
         let submitter = SubmitterId::generate();
-        let (endpoint, server) = serve_one_request("429 Too Many Requests");
+        let (endpoint, server) = serve_requests(&["429 Too Many Requests"]);
 
         let sent = send_oldest_queued_turns(&queue_path, &batch(&endpoint, &submitter, 50));
 
         server.join().expect("server");
         assert!(sent.is_err());
         assert_eq!(queued_utterances(&queue_path), ["kept"]);
+    }
+
+    #[test]
+    fn a_malformed_batch_is_discarded_and_the_turns_behind_it_stay() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        for utterance in ["first", "second", "third"] {
+            queue_turn(&queue_path, utterance);
+        }
+        let submitter = SubmitterId::generate();
+        let (endpoint, server) = serve_requests(&["400 Bad Request"]);
+
+        let outcome =
+            send_oldest_queued_turns(&queue_path, &batch(&endpoint, &submitter, 2)).expect("send");
+
+        server.join().expect("server");
+        assert_eq!(outcome, SendOutcome::Discarded { turn_count: 2 });
+        assert_eq!(queued_utterances(&queue_path), ["third"]);
+    }
+
+    #[test]
+    fn a_batch_that_is_too_large_is_sent_again_as_its_older_half() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        for utterance in ["first", "second", "third", "fourth"] {
+            queue_turn(&queue_path, utterance);
+        }
+        let submitter = SubmitterId::generate();
+        let (endpoint, server) = serve_requests(&["413 Payload Too Large", "204 No Content"]);
+
+        let outcome =
+            send_oldest_queued_turns(&queue_path, &batch(&endpoint, &submitter, 4)).expect("send");
+
+        let received = server.join().expect("server");
+        assert_eq!(outcome, SendOutcome::Sent { turn_count: 2 });
+        assert_eq!(received[0].lines.len(), 4);
+        assert_eq!(received[1].lines.len(), 2);
+        assert_eq!(received[1].lines[1]["utterance"], "second");
+        assert_eq!(queued_utterances(&queue_path), ["third", "fourth"]);
+    }
+
+    #[test]
+    fn a_single_turn_that_is_too_large_is_discarded() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        queue_turn(&queue_path, "oversized");
+        queue_turn(&queue_path, "behind");
+        let submitter = SubmitterId::generate();
+        let (endpoint, server) = serve_requests(&["413 Payload Too Large"]);
+
+        let outcome =
+            send_oldest_queued_turns(&queue_path, &batch(&endpoint, &submitter, 1)).expect("send");
+
+        server.join().expect("server");
+        assert_eq!(outcome, SendOutcome::Discarded { turn_count: 1 });
+        assert_eq!(queued_utterances(&queue_path), ["behind"]);
     }
 
     #[test]

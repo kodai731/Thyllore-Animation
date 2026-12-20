@@ -43,6 +43,7 @@ mod tests {
 
     use thyllore_ml_core::feedback::helm::{
         load_consent, read_queued_turns, ConsentState, EpochDay, HelmConsent, HelmFeedbackLimits,
+        InputOrigin,
     };
 
     use super::*;
@@ -65,6 +66,7 @@ mod tests {
     fn record_input(recorder: &mut HelmFeedbackRecorder, utterance: &str, verdict: Verdict) {
         let scene = RecordingScene {
             normalized_object_names: Vec::new(),
+            origin: InputOrigin::Interactive,
             exemplars_sha256: None,
             now: Instant::now(),
             today: EpochDay::from_unix_seconds(0),

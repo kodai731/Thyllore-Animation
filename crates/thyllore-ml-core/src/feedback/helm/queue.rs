@@ -174,7 +174,8 @@ mod tests {
     use crate::feedback::helm::id::SessionId;
     use crate::feedback::helm::redact::redact_utterance;
     use crate::feedback::helm::turn::{
-        InputTurn, Judgement, RecordedMode, SessionContext, TurnEvent, TurnPosition, TurnSettings,
+        InputOrigin, InputTurn, Judgement, RecordedMode, SessionContext, TurnEvent, TurnPosition,
+        TurnSettings,
     };
 
     const TURN_LIMIT: usize = 5000;
@@ -183,6 +184,7 @@ mod tests {
         TurnRecord::new(
             SessionContext {
                 session_id: SessionId::generate(),
+                origin: InputOrigin::Interactive,
                 bundle: "bundle".to_string(),
                 exemplars_sha256: None,
                 engine_version: "0.0.1".to_string(),

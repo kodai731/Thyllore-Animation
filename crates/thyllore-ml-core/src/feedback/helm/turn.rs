@@ -135,10 +135,19 @@ pub struct TurnSettings {
     pub tau_confirm: f32,
 }
 
+/// Who typed the inputs of a run: a person at the editor, or a script driving the engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InputOrigin {
+    Interactive,
+    Automated,
+}
+
 /// What every turn of one engine run shares.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionContext {
     pub session_id: SessionId,
+    pub origin: InputOrigin,
     pub bundle: String,
     pub exemplars_sha256: Option<String>,
     pub engine_version: String,

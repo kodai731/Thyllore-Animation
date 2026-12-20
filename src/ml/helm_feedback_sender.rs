@@ -4,16 +4,33 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use thyllore_ml_core::feedback::describe_send_failure;
 use thyllore_ml_core::feedback::helm::{
     count_queued_turns, send_oldest_queued_turns, EpochDay, HelmFeedbackLimits, RetryBackoff,
     SendOutcome, SubmitterId, TurnBatch, TurnEndpoint,
 };
+use thyllore_ml_core::feedback::{describe_send_failure, mask_text, unmask_text};
 
 pub const HELM_FEEDBACK_ENDPOINT_ENV: &str = "THYLLORE_HELM_FEEDBACK_ENDPOINT";
 pub const HELM_INGEST_TOKEN_ENV: &str = "THYLLORE_HELM_INGEST_TOKEN";
 
 const USER_AGENT: &str = concat!("ThylloreHelm/", env!("CARGO_PKG_VERSION"));
+
+/// The value a variable had when the engine was built, stored masked in the binary.
+macro_rules! read_masked_build_value {
+    ($variable:literal) => {{
+        const PLAIN: Option<&str> = option_env!($variable);
+        const LENGTH: usize = match PLAIN {
+            Some(plain) => plain.len(),
+            None => 0,
+        };
+        const MASKED: Option<[u8; LENGTH]> = match PLAIN {
+            Some(plain) => Some(mask_text(plain)),
+            None => None,
+        };
+
+        MASKED.as_ref().and_then(|masked| unmask_text(masked))
+    }};
+}
 
 /// The address and key of the helm ingest worker as one source gives them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -32,8 +49,8 @@ impl EndpointSource {
 
     pub fn from_build_environment() -> Self {
         Self {
-            worker_url: option_env!("THYLLORE_HELM_FEEDBACK_ENDPOINT").map(str::to_string),
-            ingest_token: option_env!("THYLLORE_HELM_INGEST_TOKEN").map(str::to_string),
+            worker_url: read_masked_build_value!("THYLLORE_HELM_FEEDBACK_ENDPOINT"),
+            ingest_token: read_masked_build_value!("THYLLORE_HELM_INGEST_TOKEN"),
         }
     }
 
@@ -225,6 +242,11 @@ fn send_every_queued_turn(
             Ok(SendOutcome::Sent { turn_count }) => {
                 schedule.record_success();
                 record_sent_turns(report, turn_count);
+            }
+            Ok(SendOutcome::Discarded { turn_count }) => {
+                let reason = format!("{turn_count} turns refused for good and discarded");
+                log_warn!("helm feedback: {}", reason);
+                lock_report(report).last_failure = Some(reason);
             }
             Err(e) => {
                 let reason = describe_send_failure(&e);

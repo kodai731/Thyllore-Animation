@@ -3,8 +3,8 @@ use serde::{Serialize, Serializer};
 use super::id::{SessionId, TurnId};
 use super::turn::{
     AcceptedCourse, Candidate, ClarifyReply, ConfirmReason, ConfirmReply, DecisionSource,
-    InputTurn, Judgement, Ranking, RouteId, RunResult, TurnEvent, TurnRecord, TurnSettings,
-    HELM_FEEDBACK_SCHEMA,
+    InputOrigin, InputTurn, Judgement, Ranking, RouteId, RunResult, TurnEvent, TurnRecord,
+    TurnSettings, HELM_FEEDBACK_SCHEMA,
 };
 
 const DROPPED_MARK: &str = "dropped";
@@ -20,6 +20,7 @@ impl Serialize for TurnRecord {
             schema: HELM_FEEDBACK_SCHEMA,
             turn_id: self.turn_id(),
             session_id: &session.session_id,
+            origin: session.origin,
             seq: position.seq,
             gap_ms: position.gap_ms,
             day: position.day.calendar_number(),
@@ -38,6 +39,7 @@ struct RecordLine<'a> {
     schema: &'static str,
     turn_id: &'a TurnId,
     session_id: &'a SessionId,
+    origin: InputOrigin,
     seq: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     gap_ms: Option<u64>,
@@ -235,6 +237,7 @@ mod tests {
         let record = TurnRecord::new(
             SessionContext {
                 session_id: SessionId::generate(),
+                origin: InputOrigin::Automated,
                 bundle: "bundle".to_string(),
                 exemplars_sha256: Some("c05b".to_string()),
                 engine_version: "0.0.1".to_string(),
@@ -267,6 +270,7 @@ mod tests {
         let line = input_line("play", Judgement::Unavailable);
 
         assert_eq!(line["schema"], HELM_FEEDBACK_SCHEMA);
+        assert_eq!(line["origin"], "automated");
         assert_eq!(line["seq"], 12);
         assert_eq!(line["gap_ms"], 4200);
         assert_eq!(line["day"], 19_700_101);

@@ -11,6 +11,7 @@ use thyllore_ml_core::sentence_encoder::{
 use thyllore_avatar_core::motion::seed::PoseTable;
 
 use crate::helm::components::route::{HelmMode, Route};
+use crate::helm::components::turn_fact::{HelmFact, JudgingConditions};
 use crate::helm::systems::compose_decision::ComposeThresholds;
 use crate::helm::systems::label_routes::{
     append_label_routes_cached, motion_label_blocks, spring_label_blocks, LabelVectorCache,
@@ -58,6 +59,15 @@ pub fn resolve_router_model_dir() -> std::path::PathBuf {
         .ok()
         .map(std::path::PathBuf::from);
     select_router_model_dir(shared_data_dir.as_deref())
+}
+
+/// The name feedback records give the router artifacts in use.
+pub fn resolve_router_bundle_name() -> &'static str {
+    if resolve_router_model_dir() == Path::new(ROUTER_MODEL_DIR) {
+        ROUTER_MODEL_NAME
+    } else {
+        EXPORTS_BUNDLE_DIR
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -110,6 +120,8 @@ pub struct HelmState {
     /// Where `reading_memory` is kept between sessions; `None` keeps it for this run only.
     pub reading_memory_path: Option<std::path::PathBuf>,
     pub answered_from_memory: bool,
+    /// What the phase reported since the facts were last recorded.
+    pub facts: Vec<HelmFact>,
 }
 
 impl Default for HelmState {
@@ -139,11 +151,20 @@ impl Default for HelmState {
             reading_memory: ReadingMemory::default(),
             reading_memory_path: None,
             answered_from_memory: false,
+            facts: Vec::new(),
         }
     }
 }
 
 impl HelmState {
+    pub fn judging_conditions(&self) -> JudgingConditions {
+        JudgingConditions {
+            mode: self.mode,
+            confirm_all: self.confirm_all,
+            thresholds: self.thresholds,
+        }
+    }
+
     pub fn remember_reading(&mut self, normalized: &str, route: Route) {
         self.reading_memory.remember(normalized, route);
         self.persist_reading_memory();

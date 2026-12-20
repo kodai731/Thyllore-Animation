@@ -4,7 +4,10 @@ use anyhow::Result;
 use clap::Args;
 
 use crate::asset::AssetStorage;
-use crate::ecs::resource::{load_reading_memory, HelmBatchState, HelmState, READING_MEMORY_PATH};
+use crate::ecs::resource::{
+    load_helm_feedback_recorder, load_reading_memory, HelmBatchState, HelmFeedbackRecorder,
+    HelmState, READING_MEMORY_PATH,
+};
 use crate::ecs::world::World;
 use crate::hooks::bootstrap::BootstrapOverrides;
 
@@ -35,6 +38,11 @@ impl BootstrapOverrides for HelmOverrides {
     fn apply(&self, world: &mut World, _assets: &mut AssetStorage) -> Result<()> {
         if !world.contains_resource::<HelmState>() {
             world.insert_resource(self.build_helm_state());
+        }
+
+        let records_feedback = self.utterance_input.is_none();
+        if records_feedback && !world.contains_resource::<HelmFeedbackRecorder>() {
+            world.insert_resource(load_helm_feedback_recorder());
         }
 
         if let Some(input_path) = &self.utterance_input {

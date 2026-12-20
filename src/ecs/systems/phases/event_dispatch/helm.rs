@@ -5,6 +5,7 @@ use crate::ecs::events::UiCommand;
 use crate::ecs::resource::HelmState;
 use crate::ecs::world::World;
 use crate::helm::components::route::{HelmMode, Route};
+use crate::helm::components::turn_fact::HelmFact;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
 #[derive(Clone, Debug)]
@@ -29,6 +30,9 @@ impl UiCommand for HelmInput {
                     state.forget_reading(&normalized);
                 }
                 state.answered_from_memory = false;
+
+                let conditions = state.judging_conditions();
+                state.facts.push(HelmFact::ReadingForgotten { conditions });
             }
         }
     }

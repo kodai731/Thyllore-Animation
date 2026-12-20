@@ -1,54 +1,42 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Deploys the Curve Copilot feedback Worker to Cloudflare using only curl + jq
-# (no npm, no wrangler). Reads non-secret config from wrangler.toml as the
-# single source of truth; secrets come from the environment and are never
-# printed or written to disk unencrypted.
+# Deploys one of the Workers under src/ml/worker/ to Cloudflare using only
+# curl + jq (no npm, no wrangler). Reads non-secret config from the Worker's
+# wrangler.toml as the single source of truth; secrets come from the
+# environment and are never printed or written to disk unencrypted. What only
+# one Worker needs (its secrets, its env file) is in <worker>/settings.sh.
 #
-# Required environment (loaded automatically from the gitignored
-# <repo>/.config/curve_copilot_full.env when it exists, else from the caller's
-# environment):
+# Required environment (loaded automatically from the gitignored env file the
+# Worker's settings.sh names when it exists, else from the caller's environment):
 #   CF_API_TOKEN            Cloudflare API token (scopes: Workers Scripts:Edit,
 #                           Workers R2 Storage:Edit, Account Settings:Read)
 #   CF_ACCOUNT_ID           Cloudflare account id
-#   THYLLORE_INGEST_TOKEN   shared bearer token baked into mode B addon builds
-#   Ed25519 private key (PKCS8 DER, base64), via EITHER:
-#     THYLLORE_FULL_TOKEN_PRIVATE_KEY_PKCS8_B64_FILE   path to the b64 file
-#     THYLLORE_FULL_TOKEN_PRIVATE_KEY_PKCS8_B64         the b64 value itself
-#   (scripts/gen_license_keypair.sh writes secrets/private_key_pkcs8.b64)
+#   the secrets listed in <worker>/settings.sh
 
-WORKER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$WORKER_DIR/../../.." && pwd)"
-WRANGLER_TOML="$WORKER_DIR/wrangler.toml"
+WORKERS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$WORKERS_DIR/../../.." && pwd)"
 API_BASE="https://api.cloudflare.com/client/v4"
 
-SECRETS_ENV_FILE="$REPO_ROOT/.config/curve_copilot_full.env"
-if [[ -f "$SECRETS_ENV_FILE" ]]; then
-    set -a
-    # shellcheck disable=SC1090
-    source "$SECRETS_ENV_FILE"
-    set +a
-    echo "[deploy] Loaded secrets from .config/curve_copilot_full.env"
-fi
-
-DEFAULT_PRIVATE_KEY_FILE="$REPO_ROOT/secrets/private_key_pkcs8.b64"
-if [[ -z "${THYLLORE_FULL_TOKEN_PRIVATE_KEY_PKCS8_B64_FILE:-}" \
-    && -z "${THYLLORE_FULL_TOKEN_PRIVATE_KEY_PKCS8_B64:-}" \
-    && -f "$DEFAULT_PRIVATE_KEY_FILE" ]]; then
-    THYLLORE_FULL_TOKEN_PRIVATE_KEY_PKCS8_B64_FILE="$DEFAULT_PRIVATE_KEY_FILE"
-    echo "[deploy] Using signing key from secrets/private_key_pkcs8.b64"
-fi
-
+WORKER=""
 SKIP_BUCKET=0
 DRY_RUN=0
 ENVIRONMENT="prod"
 
+list_workers() {
+    local settings
+    for settings in "$WORKERS_DIR"/*/settings.sh; do
+        echo "  $(basename "$(dirname "$settings")")"
+    done
+}
+
 usage() {
     cat <<EOF
-Usage: $0 [options]
+Usage: $0 <worker> [options]
 
-Deploys src/ml/worker/src/index.mjs to Cloudflare via the REST API (curl only).
+Deploys src/ml/worker/<worker>/src/index.mjs to Cloudflare via the REST API
+(curl only). <worker> is a directory beside this script:
+$(list_workers)
 
 Options:
   --env prod|test  Target environment (default: prod). "test" appends a "-test"
@@ -72,9 +60,36 @@ while [[ $# -gt 0 ]]; do
         --skip-bucket) SKIP_BUCKET=1; shift ;;
         --dry-run)     DRY_RUN=1; shift ;;
         -h|--help)     usage; exit 0 ;;
-        *) echo "unknown arg: $1" >&2; usage >&2; exit 2 ;;
+        -*) echo "unknown arg: $1" >&2; usage >&2; exit 2 ;;
+        *)
+            if [[ -n "$WORKER" ]]; then
+                echo "more than one worker given: $WORKER, $1" >&2
+                exit 2
+            fi
+            WORKER="$1"
+            shift
+            ;;
     esac
 done
+
+WORKER_DIR="$WORKERS_DIR/$WORKER"
+if [[ -z "$WORKER" || ! -f "$WORKER_DIR/settings.sh" ]]; then
+    echo "name the worker to deploy:" >&2
+    list_workers >&2
+    exit 2
+fi
+WRANGLER_TOML="$WORKER_DIR/wrangler.toml"
+# shellcheck disable=SC1091
+source "$WORKER_DIR/settings.sh"
+
+SECRETS_ENV_FILE="$REPO_ROOT/$WORKER_SECRETS_ENV_FILE"
+if [[ -f "$SECRETS_ENV_FILE" ]]; then
+    set -a
+    # shellcheck disable=SC1090
+    source "$SECRETS_ENV_FILE"
+    set +a
+    echo "[deploy] Loaded secrets from $WORKER_SECRETS_ENV_FILE"
+fi
 
 for tool in curl jq; do
     if ! command -v "$tool" >/dev/null 2>&1; then
@@ -93,25 +108,6 @@ require_env() {
 
 require_env CF_API_TOKEN
 require_env CF_ACCOUNT_ID
-require_env THYLLORE_INGEST_TOKEN
-
-resolve_private_key() {
-    if [[ -n "${THYLLORE_FULL_TOKEN_PRIVATE_KEY_PKCS8_B64_FILE:-}" ]]; then
-        if [[ ! -f "$THYLLORE_FULL_TOKEN_PRIVATE_KEY_PKCS8_B64_FILE" ]]; then
-            echo "private key file not found: $THYLLORE_FULL_TOKEN_PRIVATE_KEY_PKCS8_B64_FILE" >&2
-            exit 2
-        fi
-        tr -d '\r\n' <"$THYLLORE_FULL_TOKEN_PRIVATE_KEY_PKCS8_B64_FILE"
-        return
-    fi
-    if [[ -n "${THYLLORE_FULL_TOKEN_PRIVATE_KEY_PKCS8_B64:-}" ]]; then
-        printf '%s' "$THYLLORE_FULL_TOKEN_PRIVATE_KEY_PKCS8_B64" | tr -d '\r\n'
-        return
-    fi
-    echo "provide THYLLORE_FULL_TOKEN_PRIVATE_KEY_PKCS8_B64_FILE or THYLLORE_FULL_TOKEN_PRIVATE_KEY_PKCS8_B64" >&2
-    exit 2
-}
-
 toml_scalar() {
     local key="$1"
     sed -n -E "s/^${key}[[:space:]]*=[[:space:]]*\"([^\"]*)\".*/\1/p" "$WRANGLER_TOML" | head -n1
@@ -123,6 +119,32 @@ toml_r2_field() {
         /^\[\[r2_buckets\]\]/ { in_block = 1; next }
         /^\[/ { in_block = 0 }
         in_block && $0 ~ ("^" field "[[:space:]]*=") { print $2; exit }
+    ' "$WRANGLER_TOML"
+}
+
+build_ratelimit_bindings() {
+    awk '
+        function emit() {
+            if (name != "") {
+                printf "%s{\"type\":\"ratelimit\",\"name\":\"%s\",\"namespace_id\":\"%s\",\"simple\":{\"limit\":%s,\"period\":%s}}", separator, name, namespace_id, limit, period
+                separator = ","
+            }
+            name = ""
+        }
+        function value_of(line) {
+            sub(/^[^=]*=[[:space:]]*/, "", line)
+            gsub(/"|[[:space:]]+$/, "", line)
+            return line
+        }
+        /^\[\[ratelimits\]\]/      { emit(); in_block = 1; next }
+        /^\[ratelimits\.simple\]/  { next }
+        /^\[/                       { in_block = 0 }
+        in_block && /^name[[:space:]]*=/          { name = value_of($0) }
+        in_block && /^namespace_id[[:space:]]*=/  { namespace_id = value_of($0) }
+        in_block && /^limit[[:space:]]*=/         { limit = value_of($0) }
+        in_block && /^period[[:space:]]*=/        { period = value_of($0) }
+        BEGIN { printf "[" }
+        END   { emit(); printf "]" }
     ' "$WRANGLER_TOML"
 }
 
@@ -188,32 +210,30 @@ fail_on_api_error() {
 
 echo "[deploy] Env: $ENVIRONMENT  worker: $SCRIPT_NAME  bucket: $BUCKET_NAME  compat: $COMPAT_DATE"
 
-PRIVATE_KEY_B64="$(resolve_private_key)"
-
 VAR_BINDINGS="$(build_var_bindings)"
+RATELIMIT_BINDINGS="$(build_ratelimit_bindings)"
+SECRET_BINDINGS="$(worker_secret_bindings)"
 METADATA="$(jq -nc \
     --arg main "$MODULE_NAME" \
     --arg compat "$COMPAT_DATE" \
     --arg r2name "$R2_BINDING" \
     --arg bucket "$BUCKET_NAME" \
-    --arg ingest "$THYLLORE_INGEST_TOKEN" \
-    --arg privkey "$PRIVATE_KEY_B64" \
     --argjson vars "$VAR_BINDINGS" \
+    --argjson ratelimits "$RATELIMIT_BINDINGS" \
+    --argjson secrets "$SECRET_BINDINGS" \
     '{
         main_module: $main,
         compatibility_date: $compat,
         bindings: (
             [{type: "r2_bucket", name: $r2name, bucket_name: $bucket}]
             + $vars
-            + [
-                {type: "secret_text", name: "INGEST_TOKEN", text: $ingest},
-                {type: "secret_text", name: "FULL_TOKEN_PRIVATE_KEY_PKCS8_B64", text: $privkey}
-            ]
+            + $ratelimits
+            + $secrets
         )
     }')"
 
 echo "[deploy] Bindings (secret values hidden):"
-jq -r '.bindings[] | if .type | startswith("secret") then "  \(.type)  \(.name)  <hidden>" else "  \(.type)  \(.name)  \(.bucket_name // .class_name // .text)" end' <<<"$METADATA"
+jq -r '.bindings[] | if .type | startswith("secret") then "  \(.type)  \(.name)  <hidden>" else "  \(.type)  \(.name)  \(.bucket_name // .class_name // .text // (.simple | tojson))" end' <<<"$METADATA"
 
 if [[ $DRY_RUN -eq 1 ]]; then
     echo "[deploy] --dry-run: config valid, no Cloudflare API calls made."
@@ -237,6 +257,18 @@ if [[ $SKIP_BUCKET -eq 0 ]]; then
     else
         echo "[deploy] Bucket created."
     fi
+
+    if [[ -n "${WORKER_R2_RETENTION_DAYS:-}" ]]; then
+        echo "[deploy] Setting the bucket to delete objects after $WORKER_R2_RETENTION_DAYS days..."
+        lifecycle_response="$(cf_api PUT "/accounts/$CF_ACCOUNT_ID/r2/buckets/$BUCKET_NAME/lifecycle" \
+            "$(jq -nc --argjson seconds "$((WORKER_R2_RETENTION_DAYS * 86400))" '{rules: [{
+                id: "retention",
+                enabled: true,
+                conditions: {prefix: ""},
+                deleteObjectsTransition: {condition: {type: "Age", maxAge: $seconds}}
+            }]}')")"
+        fail_on_api_error "$lifecycle_response" "R2 lifecycle rule"
+    fi
 fi
 
 upload_worker() {
@@ -255,20 +287,13 @@ upload_worker() {
 
 echo "[deploy] Uploading worker script..."
 upload_response="$(upload_worker "$METADATA")"
-if [[ "$(jq -r '.success' <<<"$upload_response")" != "true" ]]; then
-    # Workers that once shipped the retired mode C licensing still have the
-    # LicenseSeats Durable Object class registered (migration tag v1); removing
-    # the class requires an explicit deleted_classes migration. Mode C was
-    # never released, so the object holds no data and deletion is safe.
-    echo "[deploy] Plain upload failed (expected once per worker after the mode C retirement):" >&2
+if [[ "$(jq -r '.success' <<<"$upload_response")" != "true" ]] && declare -F worker_retry_metadata >/dev/null; then
+    echo "[deploy] Plain upload failed:" >&2
     jq -r '.errors // [] | .[] | "  [\(.code)] \(.message)"' <<<"$upload_response" >&2
-    echo "[deploy] Retrying with LicenseSeats deletion migration (v1 -> v2)..."
-    metadata_with_migrations="$(jq -c \
-        '. + {migrations: {old_tag: "v1", new_tag: "v2", deleted_classes: ["LicenseSeats"]}}' \
-        <<<"$METADATA")"
-    upload_response="$(upload_worker "$metadata_with_migrations")"
-    fail_on_api_error "$upload_response" "worker upload (with deletion migration)"
+    echo "[deploy] Retrying with the metadata this worker's settings.sh asks for..."
+    upload_response="$(upload_worker "$(worker_retry_metadata <<<"$METADATA")")"
 fi
+fail_on_api_error "$upload_response" "worker upload"
 echo "[deploy] Worker uploaded."
 
 echo "[deploy] Enabling workers.dev route..."
@@ -283,6 +308,4 @@ SUBDOMAIN="$(jq -r '.result.subdomain' <<<"$account_subdomain")"
 
 echo
 echo "[deploy] Deployed: https://$SCRIPT_NAME.$SUBDOMAIN.workers.dev"
-echo "[deploy] Endpoints: POST /v1/feedback  /v1/message"
-echo "[deploy] Bake THYLLORE_FEEDBACK_ENDPOINT into mode B builds:"
-echo "           https://$SCRIPT_NAME.$SUBDOMAIN.workers.dev/v1/feedback"
+worker_print_next_steps "https://$SCRIPT_NAME.$SUBDOMAIN.workers.dev"

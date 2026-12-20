@@ -11,6 +11,8 @@ pub struct HelmFeedbackLimits {
     pub submitter_rotation_days: u64,
     pub queue_turn_limit: usize,
     pub send_batch_size: usize,
+    pub send_retry_first_seconds: u64,
+    pub send_retry_longest_seconds: u64,
 }
 
 impl Default for HelmFeedbackLimits {
@@ -20,6 +22,8 @@ impl Default for HelmFeedbackLimits {
             submitter_rotation_days: 30,
             queue_turn_limit: 5000,
             send_batch_size: 50,
+            send_retry_first_seconds: 60,
+            send_retry_longest_seconds: 3600,
         }
     }
 }

@@ -9,10 +9,11 @@ use super::consent_notice::{consent_text_groups, draw_consent_clauses};
 use super::state::{read_current_queue, FeedbackWindowState};
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
-use crate::ecs::resource::HelmFeedbackRecorder;
+use crate::ecs::resource::{HelmFeedbackRecorder, HelmFeedbackTransport, SendDestination};
 use crate::ecs::systems::phases::event_dispatch::ml::helm_feedback::HelmFeedbackEdit;
 use crate::ecs::world::World;
 use crate::hooks::ui_window::init_window_state;
+use crate::ml::{SendReport, SentTurns};
 use crate::platform::ui::form_window::{rows_section, FormPlacement, FormWindow};
 use crate::platform::ui::ui_rows::UiRow;
 
@@ -20,11 +21,25 @@ const WINDOW_SIZE: [f32; 2] = [480.0, 560.0];
 const CONSENT_TEXT_GROUP_TITLE: &str = "同意の文面";
 const DELETE_ALL_LABEL: &str = "全て消す";
 const UTTERANCE_NOT_RECORDED: &str = "(本文なし)";
-const NOTHING_IS_SENT_NOTE: &str = "このビルドは送信しません。記録はこの PC に残ります。";
+const NO_DESTINATION_NOTE: &str = "このビルドは送り先を持ちません。記録はこの PC に残ります。";
+const STOPPED_AT_STARTUP_NOTE: &str =
+    "起動時の指定で送信を止めています。記録はこの PC に残ります。";
+const WAITING_FOR_CONSENT_NOTE: &str = "同意があるまで、記録も送信もしません。";
+const NOTHING_SENT_YET_NOTE: &str = "この起動ではまだ送信していません。";
+
+/// Whether the queued turns leave this machine, and how the last attempt went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SendStatus {
+    NoDestination,
+    StoppedAtStartup,
+    WaitingForConsent,
+    Sending(SendReport),
+}
 
 #[derive(Clone, Debug)]
 struct FeedbackSettingsView {
     cooperates: bool,
+    send_status: SendStatus,
     queued: Rc<Vec<QueuedTurn>>,
     deletes_all: bool,
 }
@@ -42,8 +57,51 @@ fn remove_queued_turn(view: &FeedbackSettingsView, index: usize) -> Box<dyn UiCo
     ))
 }
 
+fn read_send_status(transport: Option<&HelmFeedbackTransport>) -> SendStatus {
+    let Some(transport) = transport else {
+        return SendStatus::NoDestination;
+    };
+
+    match (&transport.destination, &transport.sender) {
+        (SendDestination::Missing, _) => SendStatus::NoDestination,
+        (SendDestination::StoppedAtStartup, _) => SendStatus::StoppedAtStartup,
+        (SendDestination::Ready(_), None) => SendStatus::WaitingForConsent,
+        (SendDestination::Ready(_), Some(sender)) => SendStatus::Sending(sender.report()),
+    }
+}
+
+fn describe_sent_turns(sent: SentTurns) -> String {
+    let calendar_number = sent.day.calendar_number();
+    format!(
+        "最後の送信: {:04}-{:02}-{:02} に {} 件",
+        calendar_number / 10_000,
+        calendar_number / 100 % 100,
+        calendar_number % 100,
+        sent.turn_count
+    )
+}
+
+fn describe_send_status(status: &SendStatus) -> Vec<String> {
+    let report = match status {
+        SendStatus::NoDestination => return vec![NO_DESTINATION_NOTE.to_string()],
+        SendStatus::StoppedAtStartup => return vec![STOPPED_AT_STARTUP_NOTE.to_string()],
+        SendStatus::WaitingForConsent => return vec![WAITING_FOR_CONSENT_NOTE.to_string()],
+        SendStatus::Sending(report) => report,
+    };
+
+    let last_sent = report
+        .last_sent
+        .map_or_else(|| NOTHING_SENT_YET_NOTE.to_string(), describe_sent_turns);
+    let failure = report.last_failure.as_ref().map(|reason| {
+        format!("送信できませんでした ({reason})。記録は残り、後でもう一度送ります。")
+    });
+    std::iter::once(last_sent).chain(failure).collect()
+}
+
 fn draw_queue_summary(ui: &imgui::Ui, _: &World, view: &FeedbackSettingsView) {
-    ui.text_wrapped(NOTHING_IS_SENT_NOTE);
+    for note in describe_send_status(&view.send_status) {
+        ui.text_wrapped(note);
+    }
     ui.text(format!("未送信の記録: {} 件", view.queued.len()));
 }
 
@@ -113,6 +171,7 @@ fn feedback_window_form(
 
         FeedbackSettingsView {
             cooperates: recorder.consent.state() == ConsentState::Granted,
+            send_status: read_send_status(world.get_resource::<HelmFeedbackTransport>().as_deref()),
             queued: read_current_queue(&mut window_state.queue, &recorder.paths.queue),
             deletes_all: false,
         }
@@ -142,7 +201,7 @@ crate::ui_window!(
 
 #[cfg(test)]
 mod tests {
-    use thyllore_ml_core::feedback::helm::TurnId;
+    use thyllore_ml_core::feedback::helm::{EpochDay, TurnEndpoint, TurnId};
 
     use super::*;
     use crate::ecs::events::UiCommandQueue;
@@ -160,6 +219,7 @@ mod tests {
 
         FeedbackSettingsView {
             cooperates: true,
+            send_status: SendStatus::NoDestination,
             queued: Rc::new(queued),
             deletes_all: false,
         }
@@ -184,6 +244,49 @@ mod tests {
             [CONSENT_TEXT_JA.accept, DELETE_ALL_LABEL]
         );
         assert!(find_duplicate_labels(&rows).is_empty());
+    }
+
+    #[test]
+    fn a_run_that_cannot_send_says_why() {
+        let ready = HelmFeedbackTransport::new(SendDestination::Ready(TurnEndpoint::new(
+            "https://example.invalid",
+            "key",
+        )));
+        let stopped = HelmFeedbackTransport::new(SendDestination::StoppedAtStartup);
+        let missing = HelmFeedbackTransport::new(SendDestination::Missing);
+
+        assert_eq!(read_send_status(None), SendStatus::NoDestination);
+        assert_eq!(read_send_status(Some(&missing)), SendStatus::NoDestination);
+        assert_eq!(
+            read_send_status(Some(&stopped)),
+            SendStatus::StoppedAtStartup
+        );
+        assert_eq!(
+            read_send_status(Some(&ready)),
+            SendStatus::WaitingForConsent
+        );
+        assert_eq!(
+            describe_send_status(&SendStatus::StoppedAtStartup),
+            [STOPPED_AT_STARTUP_NOTE]
+        );
+    }
+
+    #[test]
+    fn a_sending_run_shows_the_last_send_and_the_last_failure() {
+        let nothing_yet = SendStatus::Sending(SendReport::default());
+        let failed_after_a_send = SendStatus::Sending(SendReport {
+            last_sent: Some(SentTurns {
+                day: EpochDay::from_unix_seconds(0),
+                turn_count: 53,
+            }),
+            last_failure: Some("HTTP 429".to_string()),
+        });
+
+        let notes = describe_send_status(&failed_after_a_send);
+
+        assert_eq!(describe_send_status(&nothing_yet), [NOTHING_SENT_YET_NOTE]);
+        assert_eq!(notes[0], "最後の送信: 1970-01-01 に 53 件");
+        assert!(notes[1].contains("HTTP 429"));
     }
 
     #[test]

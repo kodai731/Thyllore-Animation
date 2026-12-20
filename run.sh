@@ -92,7 +92,7 @@ Commands:
   auto [args...]
       Launch the Claude auto-mode container (scripts/run_auto_mode.sh).
   worker-smoke [worker-url] [args...]
-      Smoke-test the deployed feedback worker (src/ml/worker/smoke.sh). Sources the
+      Smoke-test the deployed feedback worker (src/ml/worker/curve_copilot/smoke.sh). Sources the
       full-mode env file; WORKER_URL is derived from
       THYLLORE_FEEDBACK_TEST_ENDPOINT when not given.
   helm-test [args...]
@@ -243,7 +243,7 @@ case "$command" in
         if [[ -z "${WORKER_URL:-}" && -n "$smoke_endpoint" ]]; then
             export WORKER_URL="${smoke_endpoint%/v1/feedback}"
         fi
-        exec bash "$REPO_ROOT/src/ml/worker/smoke.sh" "$@"
+        exec bash "$REPO_ROOT/src/ml/worker/curve_copilot/smoke.sh" "$@"
         ;;
     helm-test)
         exec bash "$REPO_ROOT/scripts/run_helm_test.sh" "$@"

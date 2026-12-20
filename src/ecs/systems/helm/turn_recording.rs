@@ -8,7 +8,10 @@ use thyllore_ml_core::feedback::helm::{
     RunResult, SessionContext, TurnEvent, TurnPosition, TurnRecord, TurnSettings,
 };
 
-use crate::ecs::resource::{HelmFeedbackRecorder, HelmState, OpenTurn, RuntimeSlot};
+use crate::ecs::resource::{
+    HelmFeedbackRecorder, HelmFeedbackTransport, HelmState, OpenTurn, RuntimeSlot,
+};
+use crate::ecs::systems::helm::feedback_sending::notify_feedback_sender;
 use crate::ecs::systems::helm::interaction_log::{
     append_interaction_entry, build_interaction_entry,
 };
@@ -43,6 +46,10 @@ pub fn record_helm_facts(world: &World) {
     let scene = read_recording_scene(world);
     for fact in facts {
         record_fact(&mut recorder, fact, &scene);
+    }
+
+    if let Some(transport) = world.get_resource::<HelmFeedbackTransport>() {
+        notify_feedback_sender(&mut recorder, &transport, scene.today);
     }
 }
 

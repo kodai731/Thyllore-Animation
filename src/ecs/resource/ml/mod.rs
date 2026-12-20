@@ -5,6 +5,8 @@ mod grpc_server_process;
 #[cfg(feature = "ml")]
 mod helm_feedback_recorder;
 #[cfg(feature = "ml")]
+mod helm_feedback_transport;
+#[cfg(feature = "ml")]
 mod helm_state;
 #[cfg(feature = "ml")]
 mod inference_actor_state;
@@ -21,6 +23,8 @@ pub use auto_rig_state::*;
 pub use grpc_server_process::*;
 #[cfg(feature = "ml")]
 pub use helm_feedback_recorder::*;
+#[cfg(feature = "ml")]
+pub use helm_feedback_transport::*;
 #[cfg(feature = "ml")]
 pub use helm_state::*;
 #[cfg(feature = "ml")]

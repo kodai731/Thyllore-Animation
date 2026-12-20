@@ -1,26 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Runs src/ml/worker/src/index.mjs in a local workerd instance so the exact production
-# code path (gzip decode, schema validation, Ed25519 signing) can be tested
-# without npm or wrangler. The workerd binary is the standalone GitHub release
-# (the npm 'workerd' package merely wraps it); it is downloaded with curl and
-# pinned by SHA256, so the only trusted artifact is one Cloudflare binary.
+# Runs src/ml/worker/<worker>/src/index.mjs in a local workerd instance so the
+# exact production code path can be tested without npm or wrangler. The workerd
+# binary is the standalone GitHub release (the npm 'workerd' package merely
+# wraps it); it is downloaded with curl and pinned by SHA256, so the only
+# trusted artifact is one Cloudflare binary.
 #
-# Required environment:
-#   INGEST_TOKEN                        bearer token the local worker accepts
-#   FULL_TOKEN_PRIVATE_KEY_PKCS8_B64[_FILE] Ed25519 PKCS8 DER base64 signing key;
-#                                       must match the public key baked into the
-#                                       wheel under test
-#
-# R2 is not bound locally: workerd's r2Bucket binding needs a simulator service
-# (what miniflare/npm provides), so the R2 write path is verified against the
-# real -test bucket instead (deploy.sh --env test). The empty-batch token
-# handshake and every validation branch here never touch R2.
+# The environment a Worker needs is listed in <worker>/settings.sh, and what
+# stands in for its Cloudflare-only bindings in <worker>/workerd.capnp.
 
-WORKER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LOCAL_DIR="$WORKER_DIR/.local"
+WORKERS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$WORKERS_DIR/../../.." && pwd)"
+LOCAL_DIR="$WORKERS_DIR/.local"
 PORT="8787"
+WORKER=""
 
 WORKERD_VERSION="v1.20260710.1"
 WORKERD_GZ_SHA256="4189eaeed663d09b81b41ea0555a7a9fb2ab92e09adf990a4353b4b306e97338"
@@ -28,9 +22,9 @@ WORKERD_BINARY_SHA256="801175112d8efcce94f03bd4fd71dcd47cadad9431dbd69edf604e8ff
 
 usage() {
     cat <<EOF
-Usage: $0 [--port N]
+Usage: $0 <worker> [--port N]
 
-Serves src/ml/worker/src/index.mjs locally with workerd (foreground).
+Serves src/ml/worker/<worker>/src/index.mjs locally with workerd (foreground).
 
 Options:
   --port N    HTTP port (default: $PORT)
@@ -42,9 +36,19 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --port)    PORT="$2"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
-        *) echo "unknown arg: $1" >&2; usage >&2; exit 2 ;;
+        -*) echo "unknown arg: $1" >&2; usage >&2; exit 2 ;;
+        *)  WORKER="$1"; shift ;;
     esac
 done
+
+WORKER_DIR="$WORKERS_DIR/$WORKER"
+if [[ -z "$WORKER" || ! -f "$WORKER_DIR/settings.sh" ]]; then
+    echo "name a worker directory beside this script" >&2
+    usage >&2
+    exit 2
+fi
+# shellcheck disable=SC1091
+source "$WORKER_DIR/settings.sh"
 
 if [[ "$(uname -s)-$(uname -m)" != "Linux-x86_64" ]]; then
     echo "run_local.sh pins the linux-x86_64 workerd build; on other platforms" >&2
@@ -54,18 +58,7 @@ if [[ "$(uname -s)-$(uname -m)" != "Linux-x86_64" ]]; then
     exit 1
 fi
 
-if [[ -z "${INGEST_TOKEN:-}" ]]; then
-    echo "INGEST_TOKEN is required" >&2
-    exit 2
-fi
-if [[ -n "${FULL_TOKEN_PRIVATE_KEY_PKCS8_B64_FILE:-}" ]]; then
-    FULL_TOKEN_PRIVATE_KEY_PKCS8_B64="$(tr -d '\r\n' <"$FULL_TOKEN_PRIVATE_KEY_PKCS8_B64_FILE")"
-fi
-if [[ -z "${FULL_TOKEN_PRIVATE_KEY_PKCS8_B64:-}" ]]; then
-    echo "provide FULL_TOKEN_PRIVATE_KEY_PKCS8_B64_FILE or FULL_TOKEN_PRIVATE_KEY_PKCS8_B64" >&2
-    exit 2
-fi
-export INGEST_TOKEN FULL_TOKEN_PRIVATE_KEY_PKCS8_B64
+worker_export_local_env
 
 ensure_workerd() {
     local binary="$LOCAL_DIR/workerd"
@@ -106,10 +99,14 @@ ensure_workerd() {
 
 WORKERD_BIN="$(ensure_workerd)"
 
+LOCAL_STATE_DIRECTORY="$LOCAL_DIR/state/$WORKER"
+mkdir -p "$LOCAL_STATE_DIRECTORY"
+
 LOCAL_CAPNP="$WORKER_DIR/.workerd.local.capnp"
-sed "s/SOCKET_ADDRESS/127.0.0.1:$PORT/" "$WORKER_DIR/workerd.capnp" >"$LOCAL_CAPNP"
+sed -e "s/SOCKET_ADDRESS/127.0.0.1:$PORT/" -e "s|LOCAL_STATE_DIRECTORY|$LOCAL_STATE_DIRECTORY|" \
+    "$WORKER_DIR/workerd.capnp" >"$LOCAL_CAPNP"
 trap 'rm -f "$LOCAL_CAPNP"' EXIT
 
-echo "[run_local] Serving worker on http://127.0.0.1:$PORT (Ctrl-C to stop)"
+echo "[run_local] Serving $WORKER on http://127.0.0.1:$PORT (Ctrl-C to stop)"
 cd "$WORKER_DIR"
 exec "$WORKERD_BIN" serve "$LOCAL_CAPNP"

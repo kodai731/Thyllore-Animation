@@ -1,6 +1,8 @@
 use std::path::Path;
 
 use super::consent::{save_consent, ConsentState, HelmConsent};
+use super::day::EpochDay;
+use super::id::SubmitterId;
 use super::limits::HelmFeedbackLimits;
 use super::queue::{append_queued_turn, clear_queue};
 use super::turn::TurnRecord;
@@ -35,6 +37,27 @@ pub fn grant_consent(consent: &mut HelmConsent, consent_path: &Path) -> anyhow::
 
     *consent = granted;
     Ok(())
+}
+
+/// The submitter a batch sent today carries; a new id is stored before it is used.
+/// `None` without consent.
+pub fn refresh_stored_submitter(
+    consent: &mut HelmConsent,
+    consent_path: &Path,
+    today: EpochDay,
+    limits: &HelmFeedbackLimits,
+) -> anyhow::Result<Option<SubmitterId>> {
+    let mut refreshed = consent.clone();
+    let submitter = refreshed
+        .refresh_submitter(today, limits.submitter_rotation_days)
+        .cloned();
+    if refreshed == *consent {
+        return Ok(submitter);
+    }
+
+    save_consent(consent_path, &refreshed)?;
+    *consent = refreshed;
+    Ok(submitter)
 }
 
 /// Declines, and removes every turn that was not sent yet.
@@ -155,6 +178,43 @@ mod tests {
 
         assert!(granted.is_err());
         assert_eq!(consent.state(), ConsentState::NotAsked);
+    }
+
+    #[test]
+    fn a_new_submitter_is_stored_and_then_reused() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let consent_path = dir.path().join("consent.json");
+        let today = EpochDay::from_unix_seconds(0);
+        let limits = HelmFeedbackLimits::default();
+        let mut consent = granted();
+
+        let first =
+            refresh_stored_submitter(&mut consent, &consent_path, today, &limits).expect("refresh");
+        let stored = load_consent(&consent_path).expect("load");
+        let second =
+            refresh_stored_submitter(&mut consent, &consent_path, today, &limits).expect("refresh");
+
+        assert!(first.is_some());
+        assert_eq!(first, second);
+        assert_eq!(stored, consent);
+    }
+
+    #[test]
+    fn there_is_no_submitter_and_no_file_without_consent() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let consent_path = dir.path().join("consent.json");
+        let mut consent = HelmConsent::default();
+
+        let submitter = refresh_stored_submitter(
+            &mut consent,
+            &consent_path,
+            EpochDay::from_unix_seconds(0),
+            &HelmFeedbackLimits::default(),
+        )
+        .expect("refresh");
+
+        assert!(submitter.is_none());
+        assert!(!consent_path.exists());
     }
 
     #[test]

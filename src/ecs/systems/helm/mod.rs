@@ -4,6 +4,7 @@ mod cli;
 mod command;
 pub mod dispatcher;
 pub mod feedback_consent;
+pub mod feedback_sending;
 mod frame_prep;
 mod interaction_log;
 pub mod name_resolver;

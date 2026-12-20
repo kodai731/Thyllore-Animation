@@ -1,6 +1,7 @@
 pub mod helm;
 mod record;
 mod sender;
+mod transport;
 
 pub use record::{
     build_feedback_record, channel_for_property_type, hash_model_file, FeedbackChannel,
@@ -8,5 +9,9 @@ pub use record::{
 };
 pub use sender::{
     message_endpoint_from_feedback, send_feedback_batch, send_message, FeedbackEndpoint,
-    FeedbackResponse, REQUEST_TIMEOUT, USER_AGENT,
+    FeedbackResponse, USER_AGENT,
+};
+pub use transport::{
+    describe_send_failure, ensure_encrypted_endpoint, post_gzip_jsonl, GzipJsonlPost,
+    REQUEST_TIMEOUT,
 };

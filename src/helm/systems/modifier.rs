@@ -7,124 +7,128 @@
 //! otherwise correct call. The rules it sat beside chose the route itself and could
 //! turn a save into a screenshot.
 //!
-//! Terms are matched against `normalize::normalize_utterance` output, so they must
-//! be lowercase. Longer terms come first within a preset because the first hit wins
-//! and `半分の速さ` must not be reached through `速`.
+//! The words are declared in `data/slot_terms.json`, which the training repository reads too
+//! when it scores a recorded utterance the way it was routed. Terms are matched against
+//! `normalize::normalize_utterance` output, so they must be lowercase.
 
+use std::sync::LazyLock;
+
+use serde::Deserialize;
 use thyllore_avatar_core::motion::seed::MotionSide;
 
 use crate::helm::components::tool_call::SpeedPreset;
 
-const SLOW_TERMS: [&str; 8] = [
-    "slowly",
-    "slower",
-    "slow",
-    "遅く",
-    "ゆっくり",
-    "スロー",
-    "低速",
-    "半分の速さ",
-];
+const SLOT_TERMS_JSON: &str = include_str!("../data/slot_terms.json");
 
-const FAST_TERMS: [&str; 7] = [
-    "faster",
-    "fast",
-    "quickly",
-    "速く",
-    "高速",
-    "倍速",
-    "早送り",
-];
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SlotTerms {
+    speed: SpeedTerms,
+    side: SideTerms,
+    count: CountTerms,
+    degree: Vec<String>,
+}
 
-const NORMAL_TERMS: [&str; 7] = [
-    "normal speed",
-    "standard",
-    "default speed",
-    "標準",
-    "等速",
-    "通常速度",
-    "普通",
-];
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpeedTerms {
+    slow: Vec<String>,
+    fast: Vec<String>,
+    normal: Vec<String>,
+}
 
-const SPEED_MODIFIERS: [(SpeedPreset, &[&str]); 3] = [
-    (SpeedPreset::Slow, &SLOW_TERMS),
-    (SpeedPreset::Fast, &FAST_TERMS),
-    (SpeedPreset::Normal, &NORMAL_TERMS),
-];
+impl SpeedTerms {
+    /// The first preset with a term in the utterance wins, so `slow` is asked before `fast`.
+    fn by_preset(&self) -> [(SpeedPreset, &[String]); 3] {
+        [
+            (SpeedPreset::Slow, &self.slow),
+            (SpeedPreset::Fast, &self.fast),
+            (SpeedPreset::Normal, &self.normal),
+        ]
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SideTerms {
+    left: SideTerm,
+    right: SideTerm,
+    particles: Vec<String>,
+}
+
+impl SideTerms {
+    fn by_side(&self) -> [(MotionSide, &SideTerm); 2] {
+        [
+            (MotionSide::Left, &self.left),
+            (MotionSide::Right, &self.right),
+        ]
+    }
+}
+
+/// `word` is the Latin word, `mark` the character that names the side inside a Japanese phrase.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SideTerm {
+    word: String,
+    mark: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CountTerms {
+    words: Vec<CountWord>,
+    units: Vec<String>,
+    digit_units: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CountWord {
+    word: String,
+    count: u32,
+}
+
+static SLOT_TERMS: LazyLock<SlotTerms> = LazyLock::new(|| {
+    serde_json::from_str(SLOT_TERMS_JSON)
+        .expect("slot_terms.json is embedded at compile time and must parse")
+});
 
 pub fn extract_speed_modifier(normalized: &str) -> Option<SpeedPreset> {
-    SPEED_MODIFIERS
-        .iter()
-        .find(|(_, terms)| terms.iter().any(|term| normalized.contains(term)))
-        .map(|(preset, _)| *preset)
+    SLOT_TERMS
+        .speed
+        .by_preset()
+        .into_iter()
+        .find(|(_, terms)| terms.iter().any(|term| normalized.contains(term.as_str())))
+        .map(|(preset, _)| preset)
 }
-
-const LEFT_WORD: &str = "left";
-const RIGHT_WORD: &str = "right";
-const LEFT_MARK: &str = "左";
-const RIGHT_MARK: &str = "右";
-
-const LEFT_TERMS: [&str; 3] = [LEFT_WORD, "左手", LEFT_MARK];
-const RIGHT_TERMS: [&str; 3] = [RIGHT_WORD, "右手", RIGHT_MARK];
-
-const SIDE_PARTICLES: [&str; 4] = ["の", "で", "を", "に"];
-
-const SIDE_MODIFIERS: [(MotionSide, &[&str]); 2] = [
-    (MotionSide::Left, &LEFT_TERMS),
-    (MotionSide::Right, &RIGHT_TERMS),
-];
 
 pub fn extract_side_modifier(normalized: &str) -> Option<MotionSide> {
-    SIDE_MODIFIERS
-        .iter()
-        .find(|(_, terms)| terms.iter().any(|term| normalized.contains(term)))
-        .map(|(side, _)| *side)
+    SLOT_TERMS
+        .side
+        .by_side()
+        .into_iter()
+        .find(|(_, term)| {
+            normalized.contains(term.word.as_str()) || normalized.contains(term.mark.as_str())
+        })
+        .map(|(side, _)| side)
 }
-
-const COUNT_WORDS: [(&str, u32); 10] = [
-    ("twice", 2),
-    ("two times", 2),
-    ("three times", 3),
-    ("四回", 4),
-    ("三回", 3),
-    ("二回", 2),
-    ("2度", 2),
-    ("3度", 3),
-    ("二度", 2),
-    ("三度", 3),
-];
-
-const COUNT_UNITS: [&str; 2] = ["回", " times"];
-
-const DIGIT_COUNT_UNITS: [&str; 4] = ["回", "度", " times", "times"];
-
-const DEGREE_TERMS: [&str; 11] = [
-    "してください",
-    "ください",
-    "もう一度",
-    "大きく",
-    "深く",
-    "高く",
-    "低く",
-    "deeply",
-    "high",
-    "low",
-    "please",
-];
 
 /// `3回` / `3 times` style counts first, then the spelled-out words; a count of 0 is no count.
 pub fn extract_count_modifier(normalized: &str) -> Option<u32> {
-    if let Some(count) = COUNT_UNITS
+    let counts = &SLOT_TERMS.count;
+    if let Some(count) = counts
+        .units
         .iter()
         .filter_map(|unit| digits_before(normalized, unit))
         .find(|count| *count >= 1)
     {
         return Some(count);
     }
-    COUNT_WORDS
+    counts
+        .words
         .iter()
-        .find(|(word, _)| normalized.contains(word))
-        .map(|(_, count)| *count)
+        .find(|count_word| normalized.contains(count_word.word.as_str()))
+        .map(|count_word| count_word.count)
 }
 
 fn digits_before(normalized: &str, unit: &str) -> Option<u32> {
@@ -143,39 +147,45 @@ fn digits_before(normalized: &str, unit: &str) -> Option<u32> {
 /// The utterance without its side, count, speed and degree words; body part nouns stay
 /// (`左手を振って` → `手を振って`), and the slots themselves are read by the extractors above.
 pub fn strip_slot_terms(normalized: &str) -> String {
-    let mut text = strip_side_terms(normalized);
-    text = strip_digit_counts(&text);
+    let terms = &*SLOT_TERMS;
+    let mut text = strip_side_terms(normalized, &terms.side);
+    text = strip_digit_counts(&text, &terms.count.digit_units);
 
-    let count_words = COUNT_WORDS.iter().map(|(word, _)| *word);
-    let speed_terms = SPEED_MODIFIERS
-        .iter()
-        .flat_map(|(_, terms)| terms.iter().copied());
-    for term in count_words.chain(speed_terms).chain(DEGREE_TERMS) {
+    let count_words = terms.count.words.iter().map(|count_word| &count_word.word);
+    let speed_terms = terms
+        .speed
+        .by_preset()
+        .into_iter()
+        .flat_map(|(_, preset_terms)| preset_terms);
+    for term in count_words.chain(speed_terms).chain(&terms.degree) {
         text = strip_term(&text, term);
     }
     text.split_whitespace().collect::<Vec<&str>>().join(" ")
 }
 
-fn strip_side_terms(normalized: &str) -> String {
-    let mut text = strip_term(&strip_term(normalized, LEFT_WORD), RIGHT_WORD);
-    for mark in [LEFT_MARK, RIGHT_MARK] {
-        for particle in SIDE_PARTICLES {
-            text = text.replace(&format!("{mark}{particle}"), "");
+fn strip_side_terms(normalized: &str, side: &SideTerms) -> String {
+    let mut text = normalized.to_string();
+    for (_, term) in side.by_side() {
+        text = strip_term(&text, &term.word);
+    }
+    for (_, term) in side.by_side() {
+        for particle in &side.particles {
+            text = text.replace(&format!("{}{particle}", term.mark), "");
         }
-        text = text.replace(mark, "");
+        text = text.replace(term.mark.as_str(), "");
     }
     text
 }
 
-fn strip_digit_counts(text: &str) -> String {
+fn strip_digit_counts(text: &str, digit_units: &[String]) -> String {
     let mut stripped = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
         stripped.push_str(&rest[..start]);
         let after_digits = rest[start..].trim_start_matches(|c: char| c.is_ascii_digit());
-        rest = DIGIT_COUNT_UNITS
+        rest = digit_units
             .iter()
-            .find_map(|unit| after_digits.strip_prefix(unit))
+            .find_map(|unit| after_digits.strip_prefix(unit.as_str()))
             .unwrap_or(after_digits);
     }
     stripped.push_str(rest);
@@ -202,10 +212,19 @@ mod tests {
 
     #[test]
     fn every_term_is_lowercase_so_it_matches_normalized_text() {
-        for (_, terms) in SPEED_MODIFIERS {
-            for term in terms {
-                assert_eq!(*term, term.to_lowercase());
-            }
+        let terms = &*SLOT_TERMS;
+        let speed_terms = terms.speed.by_preset().into_iter().flat_map(|(_, t)| t);
+        let side_words = terms.side.by_side().into_iter().map(|(_, term)| &term.word);
+        let count_words = terms.count.words.iter().map(|count_word| &count_word.word);
+
+        for term in speed_terms
+            .chain(side_words)
+            .chain(count_words)
+            .chain(&terms.count.units)
+            .chain(&terms.count.digit_units)
+            .chain(&terms.degree)
+        {
+            assert_eq!(*term, term.to_lowercase());
         }
     }
 

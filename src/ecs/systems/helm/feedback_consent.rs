@@ -65,7 +65,7 @@ mod tests {
 
     fn record_input(recorder: &mut HelmFeedbackRecorder, utterance: &str, verdict: Verdict) {
         let scene = RecordingScene {
-            normalized_object_names: Vec::new(),
+            private_object_names: Vec::new(),
             origin: InputOrigin::Interactive,
             exemplars_sha256: None,
             now: Instant::now(),

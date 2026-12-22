@@ -8,7 +8,7 @@ use super::id::SubmitterId;
 
 /// Raised whenever the consent text promises less than what is sent, so that everyone is
 /// asked again.
-pub const CONSENT_VERSION: u32 = 1;
+pub const CONSENT_VERSION: u32 = 2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

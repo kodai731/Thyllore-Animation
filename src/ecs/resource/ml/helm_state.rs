@@ -3,6 +3,7 @@
 use std::env;
 use std::path::{Path, PathBuf};
 
+use thyllore_ml_core::feedback::helm::{PublicWords, PUBLIC_WORDS_FILENAME};
 use thyllore_ml_core::model_path::{EXPORTS_SUBDIR, SHARED_DATA_ENV_VAR};
 use thyllore_ml_core::sentence_encoder::{
     model_fingerprint, read_encoder_config, EncoderThresholds, SentenceEncoder,
@@ -85,6 +86,7 @@ pub struct HelmRuntime {
     pub index: ExemplarIndex,
     pub raw_encoder: SentenceEncoder,
     pub raw_index: ExemplarIndex,
+    pub public_words: PublicWords,
     pub thresholds: EncoderThresholds,
 }
 
@@ -251,13 +253,34 @@ pub fn load_runtime(model_dir: &Path) -> Result<HelmRuntime, String> {
     // Validate that raw_index exemplars_sha256 matches setfit index
     validate_artifact_consistency(raw_index.exemplars_sha256(), index.exemplars_sha256())?;
 
+    let public_words = load_public_words(model_dir)?;
+    validate_artifact_consistency(index.exemplars_sha256(), public_words.exemplars_sha256())?;
+
     Ok(HelmRuntime {
         encoder,
         index,
         raw_encoder,
         raw_index,
+        public_words,
         thresholds: config.thresholds,
     })
+}
+
+/// A bundle exported before the file existed has no public words, so every scene name is redacted.
+fn load_public_words(model_dir: &Path) -> Result<PublicWords, String> {
+    let public_words_path = model_dir.join(PUBLIC_WORDS_FILENAME);
+    if !public_words_path.exists() {
+        log_warn!(
+            "{} not found: every scene name is redacted in helm feedback",
+            public_words_path.display()
+        );
+        return Ok(PublicWords::default());
+    }
+
+    let export_json = std::fs::read_to_string(&public_words_path)
+        .map_err(|e| format!("failed to read {}: {}", public_words_path.display(), e))?;
+    PublicWords::from_export(&export_json)
+        .map_err(|e| format!("failed to load {}: {:#}", public_words_path.display(), e))
 }
 
 fn append_raw_label_routes(

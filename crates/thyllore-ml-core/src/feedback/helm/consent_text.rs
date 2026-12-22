@@ -24,11 +24,13 @@ pub const CONSENT_TEXT_JA: ConsentText = ConsentText {
             body:
                 "コマンドバーに入力した文の全てと、helm がそれをどう判定し、あなたがどう応じたか \
                    (確認、取り消し、候補の選択、操作の訂正)。\
-                   シーンにあるオブジェクトの名前は送る前に伏せます。",
+                   シーンにあるオブジェクトの名前は送る前に伏せます。\
+                   helm の例文にある一般の語 (「カメラ」など) と同じ名前は伏せません。",
         },
         ConsentClause {
             heading: "送らないもの",
-            body: "シーン、ファイル、パス、オブジェクト名、操作の中身、アカウントや PC の情報。",
+            body: "シーン、ファイル、パス、一般の語と同じでないオブジェクト名、操作の中身、\
+                   アカウントや PC の情報。",
         },
         ConsentClause {
             heading: "入力する文について",
@@ -69,12 +71,14 @@ pub const CONSENT_TEXT_EN: ConsentText = ConsentText {
             heading: "What is sent",
             body: "Every sentence you type into the command bar, how helm judged it and how you \
                    answered (confirm, cancel, picking a candidate, correcting the operation). \
-                   Names of the objects in the scene are masked before anything is sent.",
+                   Names of the objects in the scene are masked before anything is sent, \
+                   except a name that is a common word of helm's own examples (such as \
+                   \"camera\").",
         },
         ConsentClause {
             heading: "What is not sent",
-            body: "Scenes, files, paths, object names, the content of an operation, and \
-                   information about your account or PC.",
+            body: "Scenes, files, paths, object names that are not such a common word, the \
+                   content of an operation, and information about your account or PC.",
         },
         ConsentClause {
             heading: "About the sentences you type",

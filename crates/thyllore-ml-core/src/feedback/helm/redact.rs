@@ -22,14 +22,14 @@ impl RecordedUtterance {
     }
 }
 
-/// Replaces every object name in the input, then drops inputs that are too long or look like
-/// a path, a URL or an address. Both arguments are in the form the router normalizes to.
+/// Replaces every private object name in the input, then drops inputs that are too long or
+/// look like a path, a URL or an address. Both arguments are in the form the router normalizes to.
 pub fn redact_utterance(
     normalized_utterance: &str,
-    normalized_object_names: &[String],
+    private_object_names: &[String],
     byte_limit: usize,
 ) -> RecordedUtterance {
-    let redacted = replace_object_names(normalized_utterance, normalized_object_names);
+    let redacted = replace_object_names(normalized_utterance, private_object_names);
 
     let looks_like_path_or_address = redacted.contains(PATH_OR_ADDRESS_MARKERS);
     if looks_like_path_or_address || redacted.len() > byte_limit {

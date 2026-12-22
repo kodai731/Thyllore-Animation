@@ -4,6 +4,7 @@ mod consent_text;
 mod day;
 mod id;
 mod limits;
+mod public_words;
 mod queue;
 mod recording;
 mod redact;
@@ -17,6 +18,7 @@ pub use consent_text::{ConsentClause, ConsentText, CONSENT_TEXT_EN, CONSENT_TEXT
 pub use day::EpochDay;
 pub use id::{SessionId, SubmitterId, TurnId};
 pub use limits::{load_limits, HelmFeedbackLimits};
+pub use public_words::{PublicWords, PUBLIC_WORDS_FILENAME};
 pub use queue::{
     append_queued_turn, clear_queue, read_queued_turns, remove_queued_turns, QueuedTurn,
 };

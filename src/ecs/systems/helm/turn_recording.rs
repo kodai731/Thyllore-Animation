@@ -27,7 +27,7 @@ use crate::helm::systems::resolution::ConfirmReason;
 
 /// What a fact is recorded against: the scene's names and the router artifacts, read once.
 pub struct RecordingScene {
-    pub normalized_object_names: Vec<String>,
+    pub private_object_names: Vec<String>,
     pub origin: InputOrigin,
     pub exemplars_sha256: Option<String>,
     pub now: Instant,
@@ -68,17 +68,22 @@ fn write_interaction_log(facts: &[HelmFact]) {
 }
 
 fn read_recording_scene(world: &World) -> RecordingScene {
-    let normalized_object_names = list_entity_names(world)
+    let normalized_object_names: Vec<String> = list_entity_names(world)
         .iter()
         .map(|name| normalize_utterance(name))
         .collect();
-    let exemplars_sha256 = match &world.resource::<HelmState>().runtime {
-        RuntimeSlot::Ready(runtime) => runtime.index.exemplars_sha256().map(str::to_string),
-        RuntimeSlot::Uninitialized | RuntimeSlot::Failed(_) => None,
+    let (private_object_names, exemplars_sha256) = match &world.resource::<HelmState>().runtime {
+        RuntimeSlot::Ready(runtime) => (
+            runtime
+                .public_words
+                .select_private_names(normalized_object_names),
+            runtime.index.exemplars_sha256().map(str::to_string),
+        ),
+        RuntimeSlot::Uninitialized | RuntimeSlot::Failed(_) => (normalized_object_names, None),
     };
 
     RecordingScene {
-        normalized_object_names,
+        private_object_names,
         origin: find_input_origin(&world.resource::<FrameClock>()),
         exemplars_sha256,
         now: Instant::now(),
@@ -175,7 +180,7 @@ fn open_input_turn(
 ) -> OpenTurn {
     let utterance = redact_utterance(
         &judged.normalized_utterance,
-        &scene.normalized_object_names,
+        &scene.private_object_names,
         recorder.limits.utterance_byte_limit,
     );
     let ranking = Ranking {
@@ -502,7 +507,7 @@ mod tests {
 
     fn scene() -> RecordingScene {
         RecordingScene {
-            normalized_object_names: vec!["herosword".to_string()],
+            private_object_names: vec!["herosword".to_string()],
             origin: InputOrigin::Interactive,
             exemplars_sha256: Some("c05b".to_string()),
             now: Instant::now(),

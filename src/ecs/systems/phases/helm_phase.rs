@@ -1,107 +1,29 @@
 //! Helm phase: processes submitted utterances and confirm responses.
 
 use crate::ecs::context::EcsContext;
-use crate::ecs::resource::{ClipLibrary, HelmState, TimelineState};
-use crate::ecs::systems::helm::dispatcher::{dispatch_tool_call, DispatchOutcome};
+use crate::ecs::resource::{
+    apply_compose_thresholds, apply_encoder_thresholds, load_runtime, resolve_router_model_dir,
+    ClipLibrary, CommandFeedback, HelmState, RuntimeSlot, TimelineState,
+};
+use crate::ecs::systems::helm::dispatcher::{dispatch_tool_call, DispatchError, DispatchOutcome};
 use crate::ecs::systems::helm::name_resolver::list_entity_names;
 use crate::ecs::systems::helm::routing::{route_with_runtime, RoutedUtterance, RoutingThresholds};
 use crate::ecs::systems::helm::timeline_context::build_timeline_context;
 use crate::ecs::systems::helm::HelmCommand;
+use crate::ecs::world::World;
 use crate::helm::components::route::Route;
 use crate::helm::components::tool_call::ToolCall;
+use crate::helm::components::turn_fact::{
+    AcceptedFollowup, CallRun, ConfirmAnswer, CorrectedOperation, HelmFact, JudgedInput,
+    JudgingConditions, PickFollowup, ReadingSource, RunFailure, RunOutcome, Verdict,
+};
 use crate::helm::systems::binder::{bind_route, BindOutcome};
 use crate::helm::systems::normalize::normalize_utterance;
 use crate::helm::systems::reading_memory::{settle_with_memory, SettledDecision};
-use crate::helm::systems::resolution::{confirm_reason, resolve_decision, ResolvedAction};
-
-use std::io::Write;
-
-/// Construct a jsonl entry for Reject / Clarify decisions (pure function).
-/// Returns `None` for variants that are not logged (MissingObjectName, AmbiguousObjectName, NoCandidate).
-fn reject_log_entry(
-    normalized_utterance: &str,
-    raw_top_score: f32,
-    feedback: &crate::helm::systems::resolution::HelmFeedback,
-) -> Option<serde_json::Value> {
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-
-    match feedback {
-        crate::helm::systems::resolution::HelmFeedback::Rejected { best, score } => {
-            Some(serde_json::json!({
-                "ts": ts,
-                "utterance": normalized_utterance,
-                "decision": "reject",
-                "raw_top_score": raw_top_score,
-                "details": {
-                    "best": Route::tool_name(*best),
-                    "score": *score,
-                },
-            }))
-        }
-        crate::helm::systems::resolution::HelmFeedback::ClarifyOptions(candidates) => {
-            let items: Vec<serde_json::Value> = candidates
-                .iter()
-                .map(|(route, score)| {
-                    serde_json::json!({
-                        "route": Route::tool_name(*route),
-                        "score": *score,
-                    })
-                })
-                .collect();
-            Some(serde_json::json!({
-                "ts": ts,
-                "utterance": normalized_utterance,
-                "decision": "clarify",
-                "raw_top_score": raw_top_score,
-                "details": items,
-            }))
-        }
-        _ => None, // MissingObjectName, AmbiguousObjectName, NoCandidate — not logged
-    }
-}
-
-/// Append a pre-built jsonl entry to the reject log file (best-effort, errors ignored).
-fn write_reject_log(entry: serde_json::Value) -> std::io::Result<()> {
-    let log_dir = std::path::PathBuf::from("log");
-    let _ = std::fs::create_dir_all(&log_dir);
-    let mut file = std::fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(log_dir.join("helm_rejects.jsonl"))?;
-    let line = format!("{}\n", serde_json::to_string(&entry).unwrap_or_default());
-    file.write_all(line.as_bytes())?;
-    Ok(())
-}
-
-/// Append an interaction log entry to `log/helm_interactions.jsonl` (best-effort, errors ignored).
-fn write_interaction_log(
-    ts: u64,
-    utterance: &str,
-    decision_type: &str,
-    details: serde_json::Value,
-) -> std::io::Result<()> {
-    let log_dir = std::path::PathBuf::from("log");
-    let _ = std::fs::create_dir_all(&log_dir);
-    let mut file = std::fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(log_dir.join("helm_interactions.jsonl"))?;
-    let line = format!(
-        "{}\n",
-        serde_json::to_string(&serde_json::json!({
-            "ts": ts,
-            "utterance": utterance,
-            "decision": decision_type,
-            "details": details,
-        }))
-        .unwrap_or_default()
-    );
-    file.write_all(line.as_bytes())?;
-    Ok(())
-}
+use crate::helm::systems::resolution::{
+    confirm_reason, resolve_decision, ConfirmReason, HelmFeedback, ResolvedAction,
+};
+use crate::helm::systems::router::RouterDecision;
 
 #[derive(Clone, Debug)]
 enum HelmRuntimeKind {
@@ -112,340 +34,311 @@ enum HelmRuntimeKind {
 
 /// Run the helm phase.
 pub fn run_helm_phase(ctx: &mut EcsContext) {
-    // Copy state values before accessing other world resources to avoid borrow conflicts.
-    let (submitted_utterance, confirm_response, clarify_choice, mode, thresholds, confirm_all) = {
+    let (submitted_utterance, confirm_response, clarify_choice, correction_choice, conditions) = {
         let mut state = ctx.world.resource_mut::<HelmState>();
         (
             state.submitted_utterance.take(),
             state.confirm_response.take(),
             state.clarify_choice.take(),
-            state.mode,
-            state.thresholds,
-            state.confirm_all,
+            state.correction_choice.take(),
+            state.judging_conditions(),
         )
     };
 
-    // Handle confirm_response first.
     if let Some(response) = confirm_response {
-        let mut argument_summary = None;
-        let (outcome, tool_name): (Option<DispatchOutcome>, String) = {
-            let mut state = ctx.world.resource_mut::<HelmState>();
-            if let Some((call, _)) = state.pending.take() {
-                let tool_name = call.tool_name().to_string();
-                argument_summary = call.argument_summary();
-                if response {
-                    (Some(execute_call(ctx.world, call)), tool_name)
-                } else {
-                    state.feedback = Some(crate::ecs::resource::CommandFeedback::Report(
-                        "cancelled".to_string(),
-                    ));
-                    (None, tool_name)
-                }
-            } else {
-                (None, String::new())
-            }
-        };
-        let ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        if !tool_name.is_empty() {
-            if let Some(outcome) = outcome {
-                handle_dispatch_outcome(ctx.world, outcome, &tool_name);
-                let mut details = serde_json::json!({ "tool": tool_name });
-                if let Some(args) = argument_summary {
-                    details["args"] = serde_json::json!(args);
-                }
-                let _ = write_interaction_log(ts, "", "confirm_executed", details);
-            } else {
-                let _ = write_interaction_log(
-                    ts,
-                    "",
-                    "confirm_cancelled",
-                    serde_json::json!({ "tool": tool_name }),
-                );
-            }
-        }
+        answer_pending_confirmation(ctx.world, response);
     }
-
     if let Some(route) = clarify_choice {
-        let normalized_utterance = {
-            let state = ctx.world.resource::<HelmState>();
-            state.last_utterance.clone().unwrap_or_default()
-        };
-        ctx.world
-            .resource_mut::<HelmState>()
-            .remember_reading(&normalized_utterance, route);
-        let scene_names = list_entity_names(ctx.world);
-        let outcome = bind_route(route, &normalized_utterance, &scene_names);
+        apply_clarify_choice(ctx.world, route, conditions.confirm_all);
+    }
+    if let Some(route) = correction_choice {
+        apply_correction(ctx.world, route, conditions);
+    }
+    if let Some(utterance) = submitted_utterance {
+        handle_submitted_utterance(ctx.world, utterance, conditions);
+    }
+}
 
-        match outcome {
-            BindOutcome::Call(call) => {
-                let reason = confirm_reason(&call, false, false, confirm_all);
-                if let Some(reason) = reason {
-                    let mut state = ctx.world.resource_mut::<HelmState>();
-                    state.pending = Some((call, reason));
-                    state.feedback = None;
-                } else {
-                    let tool_name = call.tool_name().to_string();
-                    let outcome = execute_call(ctx.world, call);
-                    handle_dispatch_outcome(ctx.world, outcome, &tool_name);
-                }
-            }
-            BindOutcome::MissingSlot { .. } => {
-                let mut state = ctx.world.resource_mut::<HelmState>();
-                state.feedback = Some(crate::ecs::resource::CommandFeedback::Router(
-                    crate::helm::systems::resolution::HelmFeedback::MissingObjectName { route },
-                ));
-            }
-            BindOutcome::AmbiguousSlot {
-                route: _,
-                candidates,
-            } => {
-                let mut state = ctx.world.resource_mut::<HelmState>();
-                state.feedback = Some(crate::ecs::resource::CommandFeedback::Router(
-                    crate::helm::systems::resolution::HelmFeedback::AmbiguousObjectName {
-                        candidates,
-                    },
-                ));
-            }
+fn publish_fact(world: &World, fact: HelmFact) {
+    world.resource_mut::<HelmState>().facts.push(fact);
+}
+
+fn answer_pending_confirmation(world: &World, confirmed: bool) {
+    let pending = world.resource_mut::<HelmState>().pending.take();
+    let Some((call, _)) = pending else {
+        return;
+    };
+
+    let answer = if confirmed {
+        ConfirmAnswer::Confirmed(run_call(world, call))
+    } else {
+        world.resource_mut::<HelmState>().feedback =
+            Some(CommandFeedback::Report("cancelled".to_string()));
+        ConfirmAnswer::Cancelled {
+            tool_name: call.tool_name(),
+        }
+    };
+    publish_fact(world, HelmFact::ConfirmAnswered(answer));
+}
+
+fn apply_clarify_choice(world: &World, route: Route, confirm_all: bool) {
+    let normalized_utterance = world
+        .resource::<HelmState>()
+        .last_utterance
+        .clone()
+        .unwrap_or_default();
+    world
+        .resource_mut::<HelmState>()
+        .remember_reading(&normalized_utterance, route);
+
+    let followup = follow_chosen_route(world, route, &normalized_utterance, confirm_all);
+    publish_fact(world, HelmFact::CandidatePicked { route, followup });
+}
+
+/// Runs the operation the user names for the latest input, under the rules of a typed input.
+fn apply_correction(world: &World, route: Route, conditions: JudgingConditions) {
+    let last_utterance = world.resource::<HelmState>().last_utterance.clone();
+    let Some(normalized_utterance) = last_utterance else {
+        return;
+    };
+    world.resource_mut::<HelmState>().pending = None;
+
+    let followup = follow_chosen_route(world, route, &normalized_utterance, conditions.confirm_all);
+    publish_fact(
+        world,
+        HelmFact::OperationCorrected(CorrectedOperation {
+            route,
+            followup,
+            conditions,
+        }),
+    );
+}
+
+fn follow_chosen_route(
+    world: &World,
+    route: Route,
+    normalized_utterance: &str,
+    confirm_all: bool,
+) -> PickFollowup {
+    let scene_names = list_entity_names(world);
+
+    match bind_route(route, normalized_utterance, &scene_names) {
+        BindOutcome::Call(call) => {
+            let reason = confirm_reason(&call, false, false, confirm_all);
+            PickFollowup::Accepted(follow_accepted_call(world, call, reason))
+        }
+        BindOutcome::MissingSlot { .. } => {
+            show_router_feedback(world, HelmFeedback::MissingObjectName { route });
+            PickFollowup::SlotUnresolved
+        }
+        BindOutcome::AmbiguousSlot { candidates, .. } => {
+            show_router_feedback(world, HelmFeedback::AmbiguousObjectName { candidates });
+            PickFollowup::SlotUnresolved
         }
     }
+}
 
-    // Handle submitted_utterance.
-    if let Some(utterance) = submitted_utterance {
-        let runtime_kind: HelmRuntimeKind = {
-            let state = ctx.world.resource::<HelmState>();
-            match &state.runtime {
-                crate::ecs::resource::RuntimeSlot::Uninitialized => HelmRuntimeKind::Uninitialized,
-                crate::ecs::resource::RuntimeSlot::Ready(_) => HelmRuntimeKind::Ready,
-                crate::ecs::resource::RuntimeSlot::Failed(msg) => {
-                    HelmRuntimeKind::Failed(msg.clone())
-                }
-            }
-        };
+fn show_router_feedback(world: &World, feedback: HelmFeedback) {
+    world.resource_mut::<HelmState>().feedback = Some(CommandFeedback::Router(feedback));
+}
 
-        match runtime_kind {
-            HelmRuntimeKind::Uninitialized => {
-                // Try to load the runtime.
-                let start = std::time::Instant::now();
-                let result = crate::ecs::resource::load_runtime(
-                    &crate::ecs::resource::resolve_router_model_dir(),
-                );
-                let elapsed_ms = start.elapsed().as_secs_f32() * 1000.0;
-                let mut state = ctx.world.resource_mut::<HelmState>();
-                match result {
-                    Ok(runtime) => {
-                        crate::ecs::resource::apply_encoder_thresholds(
-                            &mut state.thresholds,
-                            &runtime.thresholds,
-                        );
-                        crate::ecs::resource::apply_compose_thresholds(
-                            &mut state.compose_thresholds,
-                            &runtime.thresholds,
-                        );
-                        state.runtime = crate::ecs::resource::RuntimeSlot::Ready(Box::new(runtime));
-                        state.last_runtime_load_ms = Some(elapsed_ms);
-                        state.submitted_utterance = Some(utterance);
-                    }
-                    Err(e) => {
-                        state.runtime = crate::ecs::resource::RuntimeSlot::Failed(e.clone());
-                        state.last_runtime_load_ms = Some(elapsed_ms);
-                        state.feedback =
-                            Some(crate::ecs::resource::CommandFeedback::Unavailable(e));
-                        return;
-                    }
-                }
-            }
-            HelmRuntimeKind::Ready => {
-                // Process the utterance: normalize -> encode -> route -> resolve.
-                let start = std::time::Instant::now();
-                let normalized = normalize_utterance(&utterance);
-                {
-                    let mut state = ctx.world.resource_mut::<HelmState>();
-                    state.last_utterance = Some(normalized.clone());
-                }
-                let scene_names = list_entity_names(ctx.world);
+/// Runs the call, or parks it until the user confirms.
+fn follow_accepted_call(
+    world: &World,
+    call: ToolCall,
+    reason: Option<ConfirmReason>,
+) -> AcceptedFollowup {
+    let Some(reason) = reason else {
+        return AcceptedFollowup::Ran(run_call(world, call));
+    };
 
-                let routed = {
-                    let mut state = ctx.world.resource_mut::<HelmState>();
-                    let routing_thresholds = RoutingThresholds {
-                        router: thresholds,
-                        compose: state.compose_thresholds,
-                    };
-                    match &mut state.runtime {
-                        crate::ecs::resource::RuntimeSlot::Ready(rt) => {
-                            route_with_runtime(rt, &normalized, mode, &routing_thresholds)
-                        }
-                        _ => return,
-                    }
-                };
-                let RoutedUtterance {
-                    decision,
-                    raw_top_score,
-                } = match routed {
-                    Ok(routed) => routed,
-                    Err(message) => {
-                        let mut state = ctx.world.resource_mut::<HelmState>();
-                        state.feedback = Some(
-                            crate::ecs::resource::CommandFeedback::DispatchError(message),
-                        );
-                        return;
-                    }
-                };
-                let elapsed_ms = start.elapsed().as_secs_f32() * 1000.0;
+    let tool_name = call.tool_name();
+    let mut state = world.resource_mut::<HelmState>();
+    state.pending = Some((call, reason));
+    state.feedback = None;
+    AcceptedFollowup::AwaitingConfirmation { tool_name, reason }
+}
 
-                let decision = {
-                    let mut state = ctx.world.resource_mut::<HelmState>();
-                    let settled = settle_with_memory(decision, &normalized, &state.reading_memory);
-                    state.answered_from_memory = matches!(settled, SettledDecision::FromMemory(_));
-                    settled.into_decision()
-                };
+fn run_call(world: &World, call: ToolCall) -> CallRun {
+    let tool_name = call.tool_name();
+    let argument_summary = call.argument_summary();
 
-                // Extract last_routed_tool from decision before it's consumed.
-                let last_routed_tool = match &decision {
-                    crate::helm::systems::router::RouterDecision::Accept { route, .. } => {
-                        Some(route.clone().id())
-                    }
-                    _ => None,
-                };
+    let dispatched = execute_call(world, call);
+    let outcome = handle_dispatch_outcome(world, dispatched, tool_name);
 
-                let action = resolve_decision(decision, &normalized, &scene_names, confirm_all);
-                let ts = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs();
-                match action {
-                    ResolvedAction::Dispatch(call) => {
-                        let tool_name = call.tool_name().to_string();
-                        let argument_summary = call.argument_summary();
-                        let outcome = execute_call(ctx.world, call);
-                        handle_dispatch_outcome(ctx.world, outcome.clone(), &tool_name);
-                        let dispatch_result = match &outcome {
-                            DispatchOutcome::Command(_) => "Command",
-                            DispatchOutcome::Report(_) => "Report",
-                            DispatchOutcome::MotionRequest { .. } => "MotionRequest",
-                            DispatchOutcome::CameraDirectionRequest { .. } => {
-                                "CameraDirectionRequest"
-                            }
-                            DispatchOutcome::Rejected(_) => "DispatchError",
-                        };
-                        let response_value = match &outcome {
-                            DispatchOutcome::Report(response) => Some(serde_json::json!(response)),
-                            _ => None,
-                        };
-                        let mut details = serde_json::json!({
-                            "tool": tool_name,
-                            "raw_top_score": raw_top_score.unwrap_or(0.0),
-                            "outcome": dispatch_result,
-                        });
-                        if let Some(resp) = response_value {
-                            details["response"] = resp;
-                        }
-                        if let Some(args) = argument_summary {
-                            details["args"] = serde_json::json!(args);
-                        }
-                        let _ = write_interaction_log(ts, &normalized, "dispatch", details);
-                        let mut state = ctx.world.resource_mut::<HelmState>();
-                        state.last_routed_tool = last_routed_tool;
-                        state.last_route_latency_ms = Some(elapsed_ms);
-                    }
-                    ResolvedAction::AwaitConfirm { call, reason } => {
-                        let tool_name = call.tool_name().to_string();
-                        let reason_str: &str = match reason {
-                            crate::helm::systems::resolution::ConfirmReason::ConfirmAll => {
-                                "confirm_all"
-                            }
-                            crate::helm::systems::resolution::ConfirmReason::NearMiss => {
-                                "near_miss"
-                            }
-                            crate::helm::systems::resolution::ConfirmReason::LowConfidence => {
-                                "low_confidence"
-                            }
-                            crate::helm::systems::resolution::ConfirmReason::Mutating => "mutating",
-                        };
-                        let _ = write_interaction_log(
-                            ts,
-                            &normalized,
-                            "await_confirm",
-                            serde_json::json!({
-                                "tool": tool_name,
-                                "reason": reason_str,
-                            }),
-                        );
-                        let mut state = ctx.world.resource_mut::<HelmState>();
-                        state.pending = Some((call, reason));
-                        state.feedback = None;
-                        state.last_routed_tool = last_routed_tool;
-                        state.last_route_latency_ms = Some(elapsed_ms);
-                    }
-                    ResolvedAction::Feedback(f) => {
-                        if let Some(entry) =
-                            reject_log_entry(&normalized, raw_top_score.unwrap_or(0.0), &f)
-                        {
-                            let _ = write_reject_log(entry);
-                        }
+    CallRun {
+        tool_name,
+        argument_summary,
+        outcome,
+    }
+}
 
-                        let (interaction_decision, interaction_details): (&str, serde_json::Value) = match &f {
-                            crate::helm::systems::resolution::HelmFeedback::Rejected { best, score } => (
-                                "reject",
-                                serde_json::json!({
-                                    "best": Route::tool_name(*best),
-                                    "score": *score,
-                                }),
-                            ),
-                            crate::helm::systems::resolution::HelmFeedback::ClarifyOptions(candidates) => {
-                                let items: Vec<serde_json::Value> = candidates
-                                    .iter()
-                                    .map(|(route, score)| {
-                                        serde_json::json!({
-                                            "route": Route::tool_name(*route),
-                                            "score": *score,
-                                        })
-                                    })
-                                    .collect();
-                                (
-                                    "clarify",
-                                    serde_json::json!(items),
-                                )
-                            }
-                            crate::helm::systems::resolution::HelmFeedback::MissingObjectName { route } => (
-                                "missing_object_name",
-                                serde_json::json!({
-                                    "route": Route::tool_name(*route),
-                                }),
-                            ),
-                            crate::helm::systems::resolution::HelmFeedback::AmbiguousObjectName { candidates } => (
-                                "ambiguous_object_name",
-                                serde_json::json!({
-                                    "candidates": candidates,
-                                }),
-                            ),
-                            crate::helm::systems::resolution::HelmFeedback::NoCandidate => (
-                                "no_candidate",
-                                serde_json::json!({}),
-                            ),
-                        };
+/// A new input withdraws the call that still waited for its confirmation.
+fn handle_submitted_utterance(world: &World, utterance: String, conditions: JudgingConditions) {
+    world.resource_mut::<HelmState>().pending = None;
 
-                        let _ = write_interaction_log(
-                            ts,
-                            &normalized,
-                            interaction_decision,
-                            interaction_details,
-                        );
+    let runtime_kind = match &world.resource::<HelmState>().runtime {
+        RuntimeSlot::Uninitialized => HelmRuntimeKind::Uninitialized,
+        RuntimeSlot::Ready(_) => HelmRuntimeKind::Ready,
+        RuntimeSlot::Failed(message) => HelmRuntimeKind::Failed(message.clone()),
+    };
 
-                        let mut state = ctx.world.resource_mut::<HelmState>();
-                        state.feedback = Some(crate::ecs::resource::CommandFeedback::Router(f));
-                        state.last_routed_tool = last_routed_tool;
-                        state.last_route_latency_ms = Some(elapsed_ms);
-                    }
-                }
-            }
-            HelmRuntimeKind::Failed(e) => {
-                // Don't retry — feedback is already set from the failed load.
-                let mut state = ctx.world.resource_mut::<HelmState>();
-                state.feedback = Some(crate::ecs::resource::CommandFeedback::Unavailable(e));
-            }
+    match runtime_kind {
+        HelmRuntimeKind::Uninitialized => load_runtime_then_resubmit(world, utterance, conditions),
+        HelmRuntimeKind::Ready => judge_utterance(world, &utterance, conditions),
+        HelmRuntimeKind::Failed(message) => {
+            world.resource_mut::<HelmState>().feedback =
+                Some(CommandFeedback::Unavailable(message));
+            publish_unavailable_input(world, &normalize_utterance(&utterance), conditions);
+        }
+    }
+}
+
+/// The utterance is judged on the next frame, once the runtime is in place.
+fn load_runtime_then_resubmit(world: &World, utterance: String, conditions: JudgingConditions) {
+    let start = std::time::Instant::now();
+    let loaded = load_runtime(&resolve_router_model_dir());
+    let elapsed_ms = start.elapsed().as_secs_f32() * 1000.0;
+
+    let mut state = world.resource_mut::<HelmState>();
+    state.last_runtime_load_ms = Some(elapsed_ms);
+    match loaded {
+        Ok(runtime) => {
+            apply_encoder_thresholds(&mut state.thresholds, &runtime.thresholds);
+            apply_compose_thresholds(&mut state.compose_thresholds, &runtime.thresholds);
+            state.runtime = RuntimeSlot::Ready(Box::new(runtime));
+            state.submitted_utterance = Some(utterance);
+        }
+        Err(message) => {
+            state.runtime = RuntimeSlot::Failed(message.clone());
+            state.feedback = Some(CommandFeedback::Unavailable(message));
+            drop(state);
+            publish_unavailable_input(world, &normalize_utterance(&utterance), conditions);
+        }
+    }
+}
+
+fn publish_unavailable_input(world: &World, normalized: &str, conditions: JudgingConditions) {
+    publish_fact(
+        world,
+        HelmFact::InputJudged(JudgedInput {
+            normalized_utterance: normalized.to_string(),
+            conditions,
+            ranked: Vec::new(),
+            raw_top_score: None,
+            verdict: Verdict::Unavailable,
+        }),
+    );
+}
+
+/// Normalize, route, settle with the reading memory, then run, park or explain.
+fn judge_utterance(world: &World, utterance: &str, conditions: JudgingConditions) {
+    let start = std::time::Instant::now();
+    let normalized = normalize_utterance(utterance);
+    world.resource_mut::<HelmState>().last_utterance = Some(normalized.clone());
+    let scene_names = list_entity_names(world);
+
+    let routed = match route_normalized(world, &normalized, conditions) {
+        Ok(routed) => routed,
+        Err(message) => {
+            world.resource_mut::<HelmState>().feedback =
+                Some(CommandFeedback::DispatchError(message));
+            publish_unavailable_input(world, &normalized, conditions);
+            return;
+        }
+    };
+    let elapsed_ms = start.elapsed().as_secs_f32() * 1000.0;
+
+    let (decision, source) = settle_decision(world, routed.decision, &normalized);
+    let accepted_route = match &decision {
+        RouterDecision::Accept { route, .. } => Some(*route),
+        RouterDecision::Reject { .. }
+        | RouterDecision::Clarify { .. }
+        | RouterDecision::NoCandidate => None,
+    };
+
+    let action = resolve_decision(decision, &normalized, &scene_names, conditions.confirm_all);
+    let verdict = match (action, accepted_route) {
+        (ResolvedAction::Dispatch(call), Some(route)) => Verdict::Accepted {
+            route,
+            source,
+            followup: follow_accepted_call(world, call, None),
+        },
+        (ResolvedAction::AwaitConfirm { call, reason }, Some(route)) => Verdict::Accepted {
+            route,
+            source,
+            followup: follow_accepted_call(world, call, Some(reason)),
+        },
+        (ResolvedAction::Feedback(feedback), _) => {
+            let verdict = verdict_of_feedback(&feedback);
+            show_router_feedback(world, feedback);
+            verdict
+        }
+        (ResolvedAction::Dispatch(_) | ResolvedAction::AwaitConfirm { .. }, None) => {
+            unreachable!("only an accepted decision resolves to a call")
+        }
+    };
+
+    {
+        let mut state = world.resource_mut::<HelmState>();
+        state.last_routed_tool = accepted_route.map(Route::id);
+        state.last_route_latency_ms = Some(elapsed_ms);
+    }
+    publish_fact(
+        world,
+        HelmFact::InputJudged(JudgedInput {
+            normalized_utterance: normalized,
+            conditions,
+            ranked: routed.top_candidates,
+            raw_top_score: routed.raw_top_score,
+            verdict,
+        }),
+    );
+}
+
+fn route_normalized(
+    world: &World,
+    normalized: &str,
+    conditions: JudgingConditions,
+) -> Result<RoutedUtterance, String> {
+    let mut state = world.resource_mut::<HelmState>();
+    let routing_thresholds = RoutingThresholds {
+        router: conditions.thresholds,
+        compose: state.compose_thresholds,
+    };
+
+    match &mut state.runtime {
+        RuntimeSlot::Ready(runtime) => {
+            route_with_runtime(runtime, normalized, conditions.mode, &routing_thresholds)
+        }
+        RuntimeSlot::Uninitialized | RuntimeSlot::Failed(_) => {
+            Err("the helm runtime is not loaded".to_string())
+        }
+    }
+}
+
+fn settle_decision(
+    world: &World,
+    decision: RouterDecision,
+    normalized: &str,
+) -> (RouterDecision, ReadingSource) {
+    let mut state = world.resource_mut::<HelmState>();
+    let settled = settle_with_memory(decision, normalized, &state.reading_memory);
+
+    let source = match &settled {
+        SettledDecision::FromRouter(_) => ReadingSource::Router,
+        SettledDecision::FromMemory(_) => ReadingSource::Memory,
+    };
+    state.answered_from_memory = source == ReadingSource::Memory;
+    (settled.into_decision(), source)
+}
+
+fn verdict_of_feedback(feedback: &HelmFeedback) -> Verdict {
+    match feedback {
+        HelmFeedback::ClarifyOptions(_) => Verdict::Clarified,
+        HelmFeedback::Rejected { .. } | HelmFeedback::NoCandidate => Verdict::Rejected,
+        HelmFeedback::MissingObjectName { .. } | HelmFeedback::AmbiguousObjectName { .. } => {
+            Verdict::SlotUnresolved
         }
     }
 }
@@ -463,7 +356,7 @@ fn handle_dispatch_outcome(
     world: &crate::ecs::world::World,
     outcome: DispatchOutcome,
     tool_name: &str,
-) {
+) -> RunOutcome {
     match outcome {
         DispatchOutcome::Command(command) => {
             world.send_command(command);
@@ -471,10 +364,12 @@ fn handle_dispatch_outcome(
             state.feedback = Some(crate::ecs::resource::CommandFeedback::Executed(
                 tool_name.to_string(),
             ));
+            RunOutcome::Executed
         }
         DispatchOutcome::Report(s) => {
             let mut state = world.resource_mut::<HelmState>();
             state.feedback = Some(crate::ecs::resource::CommandFeedback::Report(s));
+            RunOutcome::Reported
         }
         DispatchOutcome::MotionRequest { category, speed } => {
             let speed_mult = speed.to_multiplier();
@@ -486,7 +381,7 @@ fn handle_dispatch_outcome(
                 Err(e) => {
                     let mut state = world.resource_mut::<HelmState>();
                     state.feedback = Some(crate::ecs::resource::CommandFeedback::Unavailable(e));
-                    return;
+                    return RunOutcome::Failed(RunFailure::ResourceUnavailable);
                 }
             };
 
@@ -513,7 +408,7 @@ fn handle_dispatch_outcome(
                     "no loaded clip matches motion category '{}'",
                     category_str
                 )));
-                return;
+                return RunOutcome::Failed(RunFailure::NoMatchingClip);
             }
 
             // (d) Target entity: HierarchyState.selected_entity, else TimelineState.target_entity
@@ -533,7 +428,7 @@ fn handle_dispatch_outcome(
                     state.feedback = Some(crate::ecs::resource::CommandFeedback::Report(
                         "select a target entity first".to_string(),
                     ));
-                    return;
+                    return RunOutcome::Failed(RunFailure::NoTarget);
                 }
             };
 
@@ -553,7 +448,7 @@ fn handle_dispatch_outcome(
                     state.feedback = Some(crate::ecs::resource::CommandFeedback::Report(
                         "no candidate found".to_string(),
                     ));
-                    return;
+                    return RunOutcome::Failed(RunFailure::NoMatchingClip);
                 }
             };
 
@@ -575,6 +470,7 @@ fn handle_dispatch_outcome(
                 "generate_motion {}: {}",
                 category_str, clip_name
             )));
+            RunOutcome::Executed
         }
         DispatchOutcome::CameraDirectionRequest { utterance, target } => {
             world.send_command(HelmCommand::CameraDirection { utterance, target });
@@ -582,13 +478,23 @@ fn handle_dispatch_outcome(
             state.feedback = Some(crate::ecs::resource::CommandFeedback::Executed(
                 "camera_direction".to_string(),
             ));
+            RunOutcome::Executed
         }
         DispatchOutcome::Rejected(e) => {
             let mut state = world.resource_mut::<HelmState>();
             state.feedback = Some(crate::ecs::resource::CommandFeedback::DispatchError(
                 format!("{:?}", e),
             ));
+            RunOutcome::Failed(find_run_failure(&e))
         }
+    }
+}
+
+fn find_run_failure(error: &DispatchError) -> RunFailure {
+    match error {
+        DispatchError::ObjectNotFound(_) => RunFailure::ObjectNotFound,
+        DispatchError::ObjectNameAmbiguous { .. } => RunFailure::ObjectNameAmbiguous,
+        DispatchError::NothingSelected | DispatchError::NoSpringTarget(_) => RunFailure::NoTarget,
     }
 }
 
@@ -1155,7 +1061,9 @@ mod tests {
             ),
         );
 
-        handle_dispatch_outcome(&world, outcome, "generate_motion");
+        let run_outcome = handle_dispatch_outcome(&world, outcome, "generate_motion");
+
+        assert_eq!(run_outcome, RunOutcome::Failed(RunFailure::NoMatchingClip));
 
         // Assert feedback is Report
         {
@@ -1173,526 +1081,240 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_reject_log_entry_rejected() {
-        let feedback = crate::helm::systems::resolution::HelmFeedback::Rejected {
-            best: crate::helm::components::route::Route::GenerateMotion(
-                crate::helm::components::tool_call::MotionCategory::Jump,
-            ),
-            score: 0.35,
-        };
-        let entry = reject_log_entry("test utterance", 0.42, &feedback)
-            .expect("should return Some for Rejected");
-
-        assert_eq!(entry["decision"], "reject");
-        assert_eq!(entry["utterance"], "test utterance");
-        let raw_score: f32 = entry["raw_top_score"].as_f64().unwrap() as f32;
-        assert!(
-            (raw_score - 0.42).abs() < 1e-6,
-            "expected raw_top_score ~0.42, got {}",
-            raw_score
-        );
-        assert_eq!(entry["details"]["best"], "generate_motion");
-        let detail_score: f32 = entry["details"]["score"].as_f64().unwrap() as f32;
-        assert!(
-            (detail_score - 0.35).abs() < 1e-6,
-            "expected score ~0.35, got {}",
-            detail_score
-        );
+    fn published_facts(world: &World) -> Vec<HelmFact> {
+        world.resource::<HelmState>().facts.clone()
     }
 
     #[test]
-    fn test_reject_log_entry_clarify() {
-        let candidates: Vec<(crate::helm::components::route::Route, f32)> = vec![
-            (
-                crate::helm::components::route::Route::GenerateMotion(
-                    crate::helm::components::tool_call::MotionCategory::Jump,
-                ),
-                0.4,
-            ),
-            (crate::helm::components::route::Route::PlayAnimation, 0.3),
-        ];
-        let feedback = crate::helm::systems::resolution::HelmFeedback::ClarifyOptions(candidates);
-        let entry = reject_log_entry("test utterance", 0.45, &feedback)
-            .expect("should return Some for ClarifyOptions");
-
-        assert_eq!(entry["decision"], "clarify");
-        assert_eq!(entry["utterance"], "test utterance");
-        let raw_score: f32 = entry["raw_top_score"].as_f64().unwrap() as f32;
-        assert!(
-            (raw_score - 0.45).abs() < 1e-6,
-            "expected raw_top_score ~0.45, got {}",
-            raw_score
-        );
-        let details = entry["details"].as_array().unwrap();
-        assert_eq!(details.len(), 2);
-        assert_eq!(details[0]["route"], "generate_motion");
-        let score0: f32 = details[0]["score"].as_f64().unwrap() as f32;
-        assert!(
-            (score0 - 0.4).abs() < 1e-6,
-            "expected score ~0.4, got {}",
-            score0
-        );
-        assert_eq!(details[1]["route"], "play_animation");
-        let score1: f32 = details[1]["score"].as_f64().unwrap() as f32;
-        assert!(
-            (score1 - 0.3).abs() < 1e-6,
-            "expected score ~0.3, got {}",
-            score1
-        );
-    }
-
-    #[test]
-    fn test_write_reject_log_appends_json_entry() {
-        let log_path = std::path::PathBuf::from("log/helm_rejects.jsonl");
-        let lines_before = if log_path.exists() {
-            let content = std::fs::read_to_string(&log_path).unwrap_or_default();
-            content.lines().count()
-        } else {
-            0
-        };
-
-        // Build a Rejected feedback entry using reject_log_entry
-        let feedback = crate::helm::systems::resolution::HelmFeedback::Rejected {
-            best: crate::helm::components::route::Route::GenerateMotion(
-                crate::helm::components::tool_call::MotionCategory::Jump,
-            ),
-            score: 0.35,
-        };
-        let entry = reject_log_entry("test utterance", 0.42, &feedback)
-            .expect("should return Some for Rejected");
-
-        // Write the entry via write_reject_log
-        write_reject_log(entry).expect("write_reject_log should succeed");
-
-        // Assert line count increased by at least 1
-        let content =
-            std::fs::read_to_string(&log_path).expect("log file should exist after write");
-        let lines_after = content.lines().count();
-        assert!(
-            lines_after >= lines_before + 1,
-            "expected line count to increase by at least 1: before={}, after={}",
-            lines_before,
-            lines_after
-        );
-
-        // Assert last line is valid JSON containing "decision":"reject"
-        let last_line = content
-            .lines()
-            .last()
-            .expect("log file should have at least one line");
-        let parsed: serde_json::Value =
-            serde_json::from_str(last_line).expect("last line should be valid JSON");
-        assert_eq!(
-            parsed.get("decision").and_then(|v| v.as_str()),
-            Some("reject"),
-            "expected decision to be 'reject', got {:?}",
-            parsed.get("decision")
-        );
-    }
-
-    /// Helper: find a line matching the expected decision AND utterance among all lines.
-    fn find_matching_entry(
-        content: &str,
-        _lines_before: usize,
-        expected_decision: &str,
-        expected_utterance: &str,
-    ) -> serde_json::Value {
-        for line in content.lines() {
-            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(line) {
-                if parsed.get("decision").and_then(|v| v.as_str()) == Some(expected_decision)
-                    && parsed.get("utterance").and_then(|v| v.as_str()) == Some(expected_utterance)
-                {
-                    return parsed;
-                }
-            }
+    fn a_cancelled_confirmation_publishes_one_fact() {
+        let mut world = make_world();
+        {
+            let mut state = world.resource_mut::<HelmState>();
+            state.pending = Some((ToolCall::PlayAnimation, ConfirmReason::ConfirmAll));
+            state.confirm_response = Some(false);
         }
-        panic!(
-            "no line with decision='{}' and utterance='{}' found in file",
-            expected_decision, expected_utterance
+
+        run_phase_once(&mut world);
+
+        assert_eq!(
+            published_facts(&world),
+            [HelmFact::ConfirmAnswered(ConfirmAnswer::Cancelled {
+                tool_name: "play_animation"
+            })]
         );
     }
 
     #[test]
-    fn test_write_interaction_log_dispatch() {
-        let log_path = std::path::PathBuf::from("log/helm_interactions.jsonl");
-        let lines_before = if log_path.exists() {
-            let content = std::fs::read_to_string(&log_path).unwrap_or_default();
-            content.lines().count()
-        } else {
-            0
-        };
+    fn a_confirmed_call_publishes_what_ran() {
+        let mut world = make_world();
+        {
+            let mut state = world.resource_mut::<HelmState>();
+            state.pending = Some((ToolCall::ListObjects, ConfirmReason::ConfirmAll));
+            state.confirm_response = Some(true);
+        }
 
-        let marker = format!(
-            "dispatch_{}",
-            std::time::SystemTime::now()
-                .elapsed()
-                .unwrap()
-                .subsec_nanos()
+        run_phase_once(&mut world);
+
+        assert_eq!(
+            published_facts(&world),
+            [HelmFact::ConfirmAnswered(ConfirmAnswer::Confirmed(
+                CallRun {
+                    tool_name: "list_objects",
+                    argument_summary: None,
+                    outcome: RunOutcome::Reported,
+                }
+            ))]
         );
-        let ts: u64 = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        write_interaction_log(
-            ts,
-            &marker,
-            "dispatch",
-            serde_json::json!({
-                "tool": "generate_motion",
-                "raw_top_score": 0.85,
-                "outcome": "Command",
-            }),
-        )
-        .expect("write_interaction_log should succeed");
-
-        let content =
-            std::fs::read_to_string(&log_path).expect("log file should exist after write");
-        let parsed = find_matching_entry(&content, lines_before, "dispatch", &marker);
-        assert_eq!(parsed["details"]["tool"], "generate_motion");
-        let score: f32 = parsed["details"]["raw_top_score"].as_f64().unwrap() as f32;
-        assert!((score - 0.85).abs() < 1e-6);
-        assert_eq!(parsed["details"]["outcome"], "Command");
     }
 
     #[test]
-    fn test_write_interaction_log_dispatch_report_with_response() {
-        let log_path = std::path::PathBuf::from("log/helm_interactions.jsonl");
-        let lines_before = if log_path.exists() {
-            let content = std::fs::read_to_string(&log_path).unwrap_or_default();
-            content.lines().count()
-        } else {
-            0
-        };
+    fn a_confirm_response_without_a_pending_call_publishes_nothing() {
+        let mut world = make_world();
+        world.resource_mut::<HelmState>().confirm_response = Some(true);
 
-        let marker = format!(
-            "dispatch_report_{}",
-            std::time::SystemTime::now()
-                .elapsed()
-                .unwrap()
-                .subsec_nanos()
-        );
-        let ts: u64 = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        write_interaction_log(
-            ts,
-            &marker,
-            "dispatch",
-            serde_json::json!({
-                "tool": "reference_image",
-                "raw_top_score": 0.9,
-                "outcome": "Report",
-                "response": "image loaded",
-            }),
-        )
-        .expect("write_interaction_log should succeed");
+        run_phase_once(&mut world);
 
-        let content =
-            std::fs::read_to_string(&log_path).expect("log file should exist after write");
-        let parsed = find_matching_entry(&content, lines_before, "dispatch", &marker);
-        assert_eq!(parsed["details"]["outcome"], "Report");
-        assert_eq!(parsed["details"]["response"], "image loaded");
+        assert!(published_facts(&world).is_empty());
     }
 
     #[test]
-    fn test_write_interaction_log_await_confirm() {
-        let log_path = std::path::PathBuf::from("log/helm_interactions.jsonl");
-        let lines_before = if log_path.exists() {
-            let content = std::fs::read_to_string(&log_path).unwrap_or_default();
-            content.lines().count()
-        } else {
-            0
-        };
+    fn a_picked_candidate_publishes_whether_it_ran_or_waits() {
+        let mut world = make_world();
+        {
+            let mut state = world.resource_mut::<HelmState>();
+            state.confirm_all = false;
+            state.clarify_choice = Some(Route::ListObjects);
+        }
+        run_phase_once(&mut world);
+        {
+            let mut state = world.resource_mut::<HelmState>();
+            state.clarify_choice = Some(Route::PlayAnimation);
+        }
+        run_phase_once(&mut world);
 
-        let marker = format!(
-            "await_confirm_{}",
-            std::time::SystemTime::now()
-                .elapsed()
-                .unwrap()
-                .subsec_nanos()
+        assert_eq!(
+            published_facts(&world),
+            [
+                HelmFact::CandidatePicked {
+                    route: Route::ListObjects,
+                    followup: PickFollowup::Accepted(AcceptedFollowup::Ran(CallRun {
+                        tool_name: "list_objects",
+                        argument_summary: None,
+                        outcome: RunOutcome::Reported,
+                    })),
+                },
+                HelmFact::CandidatePicked {
+                    route: Route::PlayAnimation,
+                    followup: PickFollowup::Accepted(AcceptedFollowup::AwaitingConfirmation {
+                        tool_name: "play_animation",
+                        reason: ConfirmReason::Mutating,
+                    }),
+                },
+            ]
         );
-        let ts: u64 = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        write_interaction_log(
-            ts,
-            &marker,
-            "await_confirm",
-            serde_json::json!({
-                "tool": "generate_motion",
-                "reason": "unsafe",
-            }),
-        )
-        .expect("write_interaction_log should succeed");
-
-        let content =
-            std::fs::read_to_string(&log_path).expect("log file should exist after write");
-        let parsed = find_matching_entry(&content, lines_before, "await_confirm", &marker);
-        assert_eq!(parsed["details"]["tool"], "generate_motion");
-        assert_eq!(parsed["details"]["reason"], "unsafe");
     }
 
     #[test]
-    fn test_write_interaction_log_reject() {
-        let log_path = std::path::PathBuf::from("log/helm_interactions.jsonl");
-        let lines_before = if log_path.exists() {
-            let content = std::fs::read_to_string(&log_path).unwrap_or_default();
-            content.lines().count()
-        } else {
-            0
-        };
+    fn a_picked_candidate_without_its_object_publishes_an_unresolved_slot() {
+        let mut world = make_world();
+        {
+            let mut state = world.resource_mut::<HelmState>();
+            state.last_utterance = Some("select it".to_string());
+            state.clarify_choice = Some(Route::SelectObject);
+        }
 
-        let marker = format!(
-            "reject_{}",
-            std::time::SystemTime::now()
-                .elapsed()
-                .unwrap()
-                .subsec_nanos()
+        run_phase_once(&mut world);
+
+        assert_eq!(
+            published_facts(&world),
+            [HelmFact::CandidatePicked {
+                route: Route::SelectObject,
+                followup: PickFollowup::SlotUnresolved,
+            }]
         );
-        let ts: u64 = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        write_interaction_log(
-            ts,
-            &marker,
-            "reject",
-            serde_json::json!({
-                "best": "generate_motion",
-                "score": 0.35,
-            }),
-        )
-        .expect("write_interaction_log should succeed");
-
-        let content =
-            std::fs::read_to_string(&log_path).expect("log file should exist after write");
-        let parsed = find_matching_entry(&content, lines_before, "reject", &marker);
-        assert_eq!(parsed["details"]["best"], "generate_motion");
     }
 
     #[test]
-    fn test_write_interaction_log_clarify() {
-        let log_path = std::path::PathBuf::from("log/helm_interactions.jsonl");
-        let lines_before = if log_path.exists() {
-            let content = std::fs::read_to_string(&log_path).unwrap_or_default();
-            content.lines().count()
-        } else {
-            0
-        };
+    fn a_correction_runs_the_named_operation_for_the_latest_input() {
+        let mut world = make_world();
+        {
+            let mut state = world.resource_mut::<HelmState>();
+            state.confirm_all = false;
+            state.last_utterance = Some("what is here".to_string());
+            state.correction_choice = Some(Route::ListObjects);
+        }
 
-        let marker = format!(
-            "clarify_{}",
-            std::time::SystemTime::now()
-                .elapsed()
-                .unwrap()
-                .subsec_nanos()
+        run_phase_once(&mut world);
+
+        let conditions = world.resource::<HelmState>().judging_conditions();
+        assert_eq!(
+            published_facts(&world),
+            [HelmFact::OperationCorrected(CorrectedOperation {
+                route: Route::ListObjects,
+                followup: PickFollowup::Accepted(AcceptedFollowup::Ran(CallRun {
+                    tool_name: "list_objects",
+                    argument_summary: None,
+                    outcome: RunOutcome::Reported,
+                })),
+                conditions,
+            })]
         );
-        let ts: u64 = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        write_interaction_log(
-            ts,
-            &marker,
-            "clarify",
-            serde_json::json!([
-                { "route": "generate_motion", "score": 0.4 },
-                { "route": "play_animation", "score": 0.3 },
-            ]),
-        )
-        .expect("write_interaction_log should succeed");
-
-        let content =
-            std::fs::read_to_string(&log_path).expect("log file should exist after write");
-        let parsed = find_matching_entry(&content, lines_before, "clarify", &marker);
-        let details = parsed["details"].as_array().unwrap();
-        assert_eq!(details.len(), 2);
-        assert_eq!(details[0]["route"], "generate_motion");
-        assert_eq!(details[1]["route"], "play_animation");
+        assert!(world.resource::<HelmState>().reading_memory.is_empty());
     }
 
     #[test]
-    fn test_write_interaction_log_missing_object_name() {
-        let log_path = std::path::PathBuf::from("log/helm_interactions.jsonl");
-        let lines_before = if log_path.exists() {
-            let content = std::fs::read_to_string(&log_path).unwrap_or_default();
-            content.lines().count()
-        } else {
-            0
+    fn a_correction_to_a_mutating_operation_waits_for_its_confirmation() {
+        let mut world = make_world();
+        {
+            let mut state = world.resource_mut::<HelmState>();
+            state.confirm_all = false;
+            state.last_utterance = Some("go".to_string());
+            state.correction_choice = Some(Route::PlayAnimation);
+        }
+
+        run_phase_once(&mut world);
+
+        let facts = published_facts(&world);
+        let [HelmFact::OperationCorrected(corrected)] = facts.as_slice() else {
+            panic!("expected one correction, got {facts:?}");
         };
-
-        let marker = format!(
-            "missing_{}",
-            std::time::SystemTime::now()
-                .elapsed()
-                .unwrap()
-                .subsec_nanos()
+        assert_eq!(corrected.route, Route::PlayAnimation);
+        assert_eq!(
+            corrected.followup,
+            PickFollowup::Accepted(AcceptedFollowup::AwaitingConfirmation {
+                tool_name: "play_animation",
+                reason: ConfirmReason::Mutating,
+            })
         );
-        let ts: u64 = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        write_interaction_log(
-            ts,
-            &marker,
-            "missing_object_name",
-            serde_json::json!({
-                "route": "generate_motion",
-            }),
-        )
-        .expect("write_interaction_log should succeed");
-
-        let content =
-            std::fs::read_to_string(&log_path).expect("log file should exist after write");
-        let parsed = find_matching_entry(&content, lines_before, "missing_object_name", &marker);
-        assert_eq!(parsed["details"]["route"], "generate_motion");
+        assert!(world.resource::<HelmState>().pending.is_some());
     }
 
     #[test]
-    fn test_write_interaction_log_ambiguous_object_name() {
-        let log_path = std::path::PathBuf::from("log/helm_interactions.jsonl");
-        let lines_before = if log_path.exists() {
-            let content = std::fs::read_to_string(&log_path).unwrap_or_default();
-            content.lines().count()
-        } else {
-            0
-        };
+    fn a_correction_withdraws_the_call_that_waited_for_its_confirmation() {
+        let mut world = make_world();
+        {
+            let mut state = world.resource_mut::<HelmState>();
+            state.confirm_all = false;
+            state.last_utterance = Some("what is here".to_string());
+            state.pending = Some((ToolCall::PlayAnimation, ConfirmReason::Mutating));
+            state.correction_choice = Some(Route::ListObjects);
+        }
+        run_phase_once(&mut world);
+        let facts_of_the_correction = published_facts(&world).len();
 
-        let marker = format!(
-            "ambiguous_{}",
-            std::time::SystemTime::now()
-                .elapsed()
-                .unwrap()
-                .subsec_nanos()
-        );
-        let ts: u64 = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        write_interaction_log(
-            ts,
-            &marker,
-            "ambiguous_object_name",
-            serde_json::json!({
-                "candidates": ["cube", "sphere"],
-            }),
-        )
-        .expect("write_interaction_log should succeed");
+        world.resource_mut::<HelmState>().confirm_response = Some(true);
+        run_phase_once(&mut world);
 
-        let content =
-            std::fs::read_to_string(&log_path).expect("log file should exist after write");
-        let parsed = find_matching_entry(&content, lines_before, "ambiguous_object_name", &marker);
-        let candidates = parsed["details"]["candidates"].as_array().unwrap();
-        assert_eq!(candidates.len(), 2);
-        assert_eq!(candidates[0].as_str().unwrap(), "cube");
-        assert_eq!(candidates[1].as_str().unwrap(), "sphere");
+        assert!(world.resource::<HelmState>().pending.is_none());
+        assert_eq!(published_facts(&world).len(), facts_of_the_correction);
     }
 
     #[test]
-    fn test_write_interaction_log_no_candidate() {
-        let log_path = std::path::PathBuf::from("log/helm_interactions.jsonl");
-        let lines_before = if log_path.exists() {
-            let content = std::fs::read_to_string(&log_path).unwrap_or_default();
-            content.lines().count()
-        } else {
-            0
-        };
+    fn a_new_input_withdraws_the_call_that_waited_for_its_confirmation() {
+        let mut world = make_world();
+        {
+            let mut state = world.resource_mut::<HelmState>();
+            state.runtime = RuntimeSlot::Failed("no model".to_string());
+            state.pending = Some((ToolCall::PlayAnimation, ConfirmReason::Mutating));
+            state.submitted_utterance = Some("what is here".to_string());
+        }
+        run_phase_once(&mut world);
+        let facts_of_the_input = published_facts(&world).len();
 
-        let marker = format!(
-            "no_candidate_{}",
-            std::time::SystemTime::now()
-                .elapsed()
-                .unwrap()
-                .subsec_nanos()
-        );
-        let ts: u64 = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        write_interaction_log(ts, &marker, "no_candidate", serde_json::json!({}))
-            .expect("write_interaction_log should succeed");
+        world.resource_mut::<HelmState>().confirm_response = Some(true);
+        run_phase_once(&mut world);
 
-        let content =
-            std::fs::read_to_string(&log_path).expect("log file should exist after write");
-        let parsed = find_matching_entry(&content, lines_before, "no_candidate", &marker);
-        assert_eq!(parsed["decision"], "no_candidate");
+        assert!(world.resource::<HelmState>().pending.is_none());
+        assert_eq!(published_facts(&world).len(), facts_of_the_input);
     }
 
     #[test]
-    fn test_write_interaction_log_confirm_executed() {
-        let log_path = std::path::PathBuf::from("log/helm_interactions.jsonl");
-        let lines_before = if log_path.exists() {
-            let content = std::fs::read_to_string(&log_path).unwrap_or_default();
-            content.lines().count()
-        } else {
-            0
-        };
+    fn a_correction_without_an_input_to_correct_publishes_nothing() {
+        let mut world = make_world();
+        world.resource_mut::<HelmState>().correction_choice = Some(Route::ListObjects);
 
-        let marker = format!(
-            "confirm_exec_{}",
-            std::time::SystemTime::now()
-                .elapsed()
-                .unwrap()
-                .subsec_nanos()
-        );
-        let ts: u64 = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        write_interaction_log(
-            ts,
-            &marker,
-            "confirm_executed",
-            serde_json::json!({
-                "tool": "generate_motion",
-            }),
-        )
-        .expect("write_interaction_log should succeed");
+        run_phase_once(&mut world);
 
-        let content =
-            std::fs::read_to_string(&log_path).expect("log file should exist after write");
-        let parsed = find_matching_entry(&content, lines_before, "confirm_executed", &marker);
-        assert_eq!(parsed["details"]["tool"], "generate_motion");
+        assert!(published_facts(&world).is_empty());
     }
 
     #[test]
-    fn test_write_interaction_log_confirm_cancelled() {
-        let log_path = std::path::PathBuf::from("log/helm_interactions.jsonl");
-        let lines_before = if log_path.exists() {
-            let content = std::fs::read_to_string(&log_path).unwrap_or_default();
-            content.lines().count()
-        } else {
-            0
+    fn an_input_to_a_failed_runtime_publishes_an_unavailable_judgement() {
+        let mut world = make_world();
+        {
+            let mut state = world.resource_mut::<HelmState>();
+            state.runtime = RuntimeSlot::Failed("no model".to_string());
+            state.submitted_utterance = Some("Play  It".to_string());
+        }
+
+        run_phase_once(&mut world);
+
+        let facts = published_facts(&world);
+        let [HelmFact::InputJudged(judged)] = facts.as_slice() else {
+            panic!("expected one judged input, got {facts:?}");
         };
-
-        let marker = format!(
-            "confirm_cancel_{}",
-            std::time::SystemTime::now()
-                .elapsed()
-                .unwrap()
-                .subsec_nanos()
-        );
-        let ts: u64 = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        write_interaction_log(
-            ts,
-            &marker,
-            "confirm_cancelled",
-            serde_json::json!({
-                "tool": "generate_motion",
-            }),
-        )
-        .expect("write_interaction_log should succeed");
-
-        let content =
-            std::fs::read_to_string(&log_path).expect("log file should exist after write");
-        let parsed = find_matching_entry(&content, lines_before, "confirm_cancelled", &marker);
-
-        assert_eq!(parsed["details"]["tool"], "generate_motion");
+        assert_eq!(judged.normalized_utterance, "play it");
+        assert_eq!(judged.verdict, Verdict::Unavailable);
+        assert!(judged.ranked.is_empty());
     }
 }

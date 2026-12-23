@@ -1,0 +1,29 @@
+{
+  "speed": {
+    "slow": ["slowly", "slower", "slow", "遅く", "ゆっくり", "スロー", "低速", "半分の速さ"],
+    "fast": ["faster", "fast", "quickly", "速く", "高速", "倍速", "早送り"],
+    "normal": ["normal speed", "standard", "default speed", "標準", "等速", "通常速度", "普通"]
+  },
+  "side": {
+    "left": { "word": "left", "mark": "左" },
+    "right": { "word": "right", "mark": "右" },
+    "particles": ["の", "で", "を", "に"]
+  },
+  "count": {
+    "words": [
+      { "word": "twice", "count": 2 },
+      { "word": "two times", "count": 2 },
+      { "word": "three times", "count": 3 },
+      { "word": "四回", "count": 4 },
+      { "word": "三回", "count": 3 },
+      { "word": "二回", "count": 2 },
+      { "word": "2度", "count": 2 },
+      { "word": "3度", "count": 3 },
+      { "word": "二度", "count": 2 },
+      { "word": "三度", "count": 3 }
+    ],
+    "units": ["回", " times"],
+    "digit_units": ["回", "度", " times", "times"]
+  },
+  "degree": ["してください", "ください", "もう一度", "大きく", "深く", "高く", "低く", "deeply", "high", "low", "please"]
+}

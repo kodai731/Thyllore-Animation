@@ -1,13 +1,14 @@
 #![cfg(feature = "ml")]
 
 use crate::asset::AssetStorage;
-use crate::ecs::resource::{CommandFeedback, HelmState, ViewportInput};
+use crate::ecs::resource::{CommandFeedback, HelmFeedbackRecorder, HelmState, ViewportInput};
 use crate::ecs::systems::phases::event_dispatch::helm::HelmInput;
 use crate::ecs::world::World;
-use crate::helm::components::route::{HelmMode, Route};
+use crate::helm::components::route::{routes_for_mode, HelmMode, Route};
 use crate::helm::systems::resolution::{ConfirmReason, HelmFeedback};
 use crate::hooks::ui_window::init_window_state;
 use crate::platform::ui::form_window::{rows_section, FormPlacement, FormWindow};
+use crate::platform::ui::helm_feedback::{build_consent_notice_section, FeedbackWindowState};
 use crate::platform::ui::scene_overlay::{OVERLAY_MARGIN, TOOLBAR_HEIGHT};
 use crate::platform::ui::ui_rows::{ChoiceOption, UiRow};
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -32,11 +33,15 @@ struct CommandBarView {
     feedback: Option<String>,
     clarify_options: Vec<(Route, f32)>,
     clarify_choice: Option<Route>,
+    correction_routes: Vec<Route>,
+    correction_choice: Option<Route>,
     pending: Option<PendingConfirmation>,
     confirm_response: Option<bool>,
     answered_from_memory: bool,
     ask_again_next_time: bool,
     allow_edit: bool,
+    records_feedback: bool,
+    opens_feedback_settings: bool,
 }
 
 fn feedback_text(feedback: &CommandFeedback) -> String {
@@ -90,6 +95,13 @@ fn read_command_bar_view(helm_state: &HelmState, input: &str) -> CommandBarView 
             tool_name: call.tool_name(),
             reason: confirm_reason_text(reason),
         });
+    let settled_input_can_be_corrected =
+        helm_state.last_utterance.is_some() && pending.is_none() && clarify_options.is_empty();
+    let correction_routes = if settled_input_can_be_corrected {
+        routes_for_mode(helm_state.mode)
+    } else {
+        Vec::new()
+    };
 
     CommandBarView {
         input: input.to_owned(),
@@ -97,11 +109,15 @@ fn read_command_bar_view(helm_state: &HelmState, input: &str) -> CommandBarView 
         feedback: helm_state.feedback.as_ref().map(feedback_text),
         clarify_options,
         clarify_choice: None,
+        correction_routes,
+        correction_choice: None,
         pending,
         confirm_response: None,
         answered_from_memory: helm_state.answered_from_memory,
         ask_again_next_time: false,
         allow_edit: matches!(helm_state.mode, HelmMode::AllowEdit),
+        records_feedback: false,
+        opens_feedback_settings: false,
     }
 }
 
@@ -111,13 +127,25 @@ fn submit_input(view: &mut CommandBarView) {
     }
 }
 
+fn operation_option(route: Route) -> ChoiceOption {
+    ChoiceOption {
+        label: route.operation_name(),
+        selected: false,
+    }
+}
+
 fn clarify_choice_options(_: &World, view: &CommandBarView) -> Vec<ChoiceOption> {
     view.clarify_options
         .iter()
-        .map(|(route, _)| ChoiceOption {
-            label: route.operation_name(),
-            selected: false,
-        })
+        .map(|(route, _)| operation_option(*route))
+        .collect()
+}
+
+fn correction_options(_: &World, view: &CommandBarView) -> Vec<ChoiceOption> {
+    view.correction_routes
+        .iter()
+        .copied()
+        .map(operation_option)
         .collect()
 }
 
@@ -164,6 +192,14 @@ fn command_bar_rows(view: &CommandBarView) -> Vec<UiRow<CommandBarView>> {
         });
     }
 
+    if !view.correction_routes.is_empty() {
+        rows.push(UiRow::Choice {
+            label: "Different Operation",
+            options: correction_options,
+            pick: |view, index| view.correction_choice = Some(view.correction_routes[index]),
+        });
+    }
+
     if view.answered_from_memory {
         rows.push(UiRow::Canvas(|ui, _, _: &CommandBarView| {
             ui.text_wrapped("前回選んだ候補で進めました")
@@ -180,6 +216,14 @@ fn command_bar_rows(view: &CommandBarView) -> Vec<UiRow<CommandBarView>> {
         get: |view| view.allow_edit,
         set: |view, allow_edit| view.allow_edit = allow_edit,
     });
+
+    if view.records_feedback {
+        rows.push(UiRow::Apply {
+            label: "Feedback Settings",
+            enabled: |_, _| true,
+            apply: |view| view.opens_feedback_settings = true,
+        });
+    }
     rows
 }
 
@@ -194,11 +238,17 @@ fn commit_command_bar(world: &World, shown: &CommandBarView, view: &CommandBarVi
     if let Some(route) = view.clarify_choice {
         world.send_command(HelmInput::Clarify(route));
     }
+    if let Some(route) = view.correction_choice {
+        world.send_command(HelmInput::Correct(route));
+    }
     if let Some(response) = view.confirm_response {
         world.send_command(HelmInput::Confirm(response));
     }
     if view.ask_again_next_time {
         world.send_command(HelmInput::AskAgainNextTime);
+    }
+    if view.opens_feedback_settings {
+        world.resource_mut::<FeedbackWindowState>().is_open = true;
     }
     if view.allow_edit != shown.allow_edit {
         world.send_command(HelmInput::SetMode(if view.allow_edit {
@@ -213,7 +263,10 @@ fn command_bar_form(world: &World, _: &AssetStorage, _: &GraphicsResources) -> O
     let view = {
         let helm_state = world.get_resource::<HelmState>()?;
         let input = &world.resource::<CommandBarState>().input_buffer;
-        read_command_bar_view(&helm_state, input)
+        CommandBarView {
+            records_feedback: world.contains_resource::<HelmFeedbackRecorder>(),
+            ..read_command_bar_view(&helm_state, input)
+        }
     };
 
     let viewport = world.resource::<ViewportInput>();
@@ -230,11 +283,13 @@ fn command_bar_form(world: &World, _: &AssetStorage, _: &GraphicsResources) -> O
             width: COMMAND_BAR_WIDTH,
             max_height,
         },
-        sections: vec![rows_section(
+        sections: std::iter::once(rows_section(
             command_bar_rows(&view),
             view,
             commit_command_bar,
-        )],
+        ))
+        .chain(build_consent_notice_section(world))
+        .collect(),
     })
 }
 
@@ -317,6 +372,55 @@ mod tests {
         assert!(find_duplicate_labels(&rows).is_empty());
     }
 
+    fn settled_state() -> HelmState {
+        HelmState {
+            last_utterance: Some("stop".to_string()),
+            ..HelmState::default()
+        }
+    }
+
+    #[test]
+    fn a_settled_input_offers_the_operations_of_the_mode_as_a_correction() {
+        let helm_state = HelmState {
+            mode: HelmMode::AllowEdit,
+            ..settled_state()
+        };
+        let view = read_command_bar_view(&helm_state, "");
+
+        assert_eq!(
+            visible_labels(&command_bar_rows(&view)),
+            ["Send", "Different Operation", "Allow Edit"]
+        );
+        assert_eq!(view.correction_routes, routes_for_mode(HelmMode::AllowEdit));
+        assert_eq!(
+            read_command_bar_view(&settled_state(), "").correction_routes,
+            routes_for_mode(HelmMode::ReadOnly)
+        );
+    }
+
+    #[test]
+    fn no_correction_is_offered_while_an_answer_is_awaited() {
+        let awaiting_confirmation = HelmState {
+            pending: Some((
+                crate::helm::components::tool_call::ToolCall::PlayAnimation,
+                ConfirmReason::Mutating,
+            )),
+            ..settled_state()
+        };
+        let awaiting_pick = HelmState {
+            feedback: Some(CommandFeedback::Router(HelmFeedback::ClarifyOptions(vec![
+                (Route::PauseAnimation, 0.9),
+                (Route::StopAnimation, 0.1),
+            ]))),
+            ..settled_state()
+        };
+
+        for helm_state in [awaiting_confirmation, awaiting_pick] {
+            let view = read_command_bar_view(&helm_state, "");
+            assert!(view.correction_routes.is_empty());
+        }
+    }
+
     #[test]
     fn candidates_are_listed_by_operation_name() {
         let view = CommandBarView {
@@ -330,6 +434,30 @@ mod tests {
             .collect();
 
         assert_eq!(labels, ["Pause Animation", "Stop Animation"]);
+    }
+
+    #[test]
+    fn a_recording_run_offers_the_feedback_settings_and_opens_them_without_a_command() {
+        let shown = CommandBarView {
+            records_feedback: true,
+            ..idle_view()
+        };
+        let view = CommandBarView {
+            opens_feedback_settings: true,
+            ..shown.clone()
+        };
+        let mut world = World::new();
+        world.insert_resource(UiCommandQueue::default());
+        world.insert_resource(FeedbackWindowState::default());
+
+        commit_command_bar(&world, &shown, &view);
+
+        assert_eq!(
+            visible_labels(&command_bar_rows(&shown)),
+            ["Send", "Allow Edit", "Feedback Settings"]
+        );
+        assert!(world.resource::<FeedbackWindowState>().is_open);
+        assert_eq!(world.resource_mut::<UiCommandQueue>().drain().count(), 0);
     }
 
     #[test]
@@ -362,6 +490,10 @@ mod tests {
             },
             CommandBarView {
                 clarify_choice: Some(Route::PlayAnimation),
+                ..shown.clone()
+            },
+            CommandBarView {
+                correction_choice: Some(Route::PlayAnimation),
                 ..shown.clone()
             },
             CommandBarView {

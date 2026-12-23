@@ -8,6 +8,7 @@ mod curve_editor;
 mod debug_window;
 mod effect;
 pub(crate) mod form_window;
+mod helm_feedback;
 mod hierarchy_window;
 mod inspector;
 mod key_modifier;

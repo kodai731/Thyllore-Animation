@@ -1,14 +1,11 @@
-use std::io::Write;
-use std::time::Duration;
-
 use anyhow::Context;
-use flate2::write::GzEncoder;
-use flate2::Compression;
 use serde::Serialize;
 
 use super::record::FEEDBACK_SCHEMA_VERSION;
+use super::transport::{
+    ensure_encrypted_endpoint, post_gzip_jsonl, GzipJsonlPost, REQUEST_TIMEOUT,
+};
 
-pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 pub const USER_AGENT: &str = "ThylloreCurveCopilot/1.0";
 
 pub struct FeedbackEndpoint {
@@ -40,26 +37,18 @@ pub fn send_feedback_batch<T: Serialize>(
     let lines = records
         .iter()
         .map(|record| serde_json::to_string(record).context("failed to serialize record"))
-        .collect::<anyhow::Result<Vec<_>>>()?
-        .join("\n");
+        .collect::<anyhow::Result<Vec<_>>>()?;
 
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-    encoder.write_all(lines.as_bytes())?;
-    let body = encoder.finish()?;
-
-    let response = ureq::post(&endpoint.url)
-        .timeout(REQUEST_TIMEOUT)
-        .set(
-            "Authorization",
-            &format!("Bearer {}", endpoint.ingest_token),
-        )
-        .set("Content-Type", "application/x-ndjson")
-        .set("Content-Encoding", "gzip")
-        .set("X-Schema-Version", FEEDBACK_SCHEMA_VERSION)
-        .set("X-Anon-Id", &endpoint.anon_id)
-        .set("User-Agent", USER_AGENT)
-        .send_bytes(&body)
-        .context("feedback batch POST failed")?;
+    let response = post_gzip_jsonl(&GzipJsonlPost {
+        url: &endpoint.url,
+        bearer_token: &endpoint.ingest_token,
+        user_agent: USER_AGENT,
+        extra_headers: &[
+            ("X-Schema-Version", FEEDBACK_SCHEMA_VERSION),
+            ("X-Anon-Id", &endpoint.anon_id),
+        ],
+        lines: &lines,
+    })?;
 
     let payload: serde_json::Value = response
         .into_json()
@@ -80,6 +69,9 @@ pub fn send_message(
     addon_version: &str,
     ts: u64,
 ) -> anyhow::Result<()> {
+    let message_url = message_endpoint_from_feedback(&endpoint.url);
+    ensure_encrypted_endpoint(&message_url)?;
+
     let body = serde_json::json!({
         "text": text,
         "addon_version": addon_version,
@@ -87,7 +79,7 @@ pub fn send_message(
         "ts": ts,
     });
 
-    ureq::post(&message_endpoint_from_feedback(&endpoint.url))
+    ureq::post(&message_url)
         .timeout(REQUEST_TIMEOUT)
         .set(
             "Authorization",
@@ -121,5 +113,18 @@ mod tests {
         };
         let records: Vec<serde_json::Value> = Vec::new();
         assert!(send_feedback_batch(&endpoint, &records).is_err());
+    }
+
+    #[test]
+    fn a_message_is_not_sent_to_a_remote_http_endpoint() {
+        let endpoint = FeedbackEndpoint {
+            url: "http://example.invalid/v1/feedback".to_string(),
+            ingest_token: "token".to_string(),
+            anon_id: "anon".to_string(),
+        };
+
+        let error = send_message(&endpoint, "text", "0.0.1", 0).expect_err("refused");
+
+        assert!(error.to_string().contains("not loopback"));
     }
 }

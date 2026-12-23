@@ -1,5 +1,6 @@
 use crate::ecs::context::EcsContext;
 use crate::ecs::systems::helm::batch_driver::{run_after_helm, run_before_helm};
+use crate::ecs::systems::helm::turn_recording::record_helm_facts;
 use crate::ecs::systems::phases::run_helm_phase;
 use crate::ecs::FrameContext;
 
@@ -14,6 +15,7 @@ fn helm_frame_prep(ctx: &mut FrameContext) {
     };
     run_before_helm(&mut ecs_ctx);
     run_helm_phase(&mut ecs_ctx);
+    record_helm_facts(ecs_ctx.world);
     run_after_helm(&mut ecs_ctx);
 }
 

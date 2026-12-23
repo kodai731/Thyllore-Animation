@@ -14,9 +14,21 @@ pub struct RoutingThresholds {
     pub compose: ComposeThresholds,
 }
 
+const RECORDED_CANDIDATE_COUNT: usize = 3;
+
 pub struct RoutedUtterance {
     pub decision: RouterDecision,
     pub raw_top_score: Option<f32>,
+    /// The best routes of the ranking the decision was taken from.
+    pub top_candidates: Vec<(Route, f32)>,
+}
+
+fn take_top_candidates(ranked: &[(Route, f32)]) -> Vec<(Route, f32)> {
+    ranked
+        .iter()
+        .take(RECORDED_CANDIDATE_COUNT)
+        .copied()
+        .collect()
 }
 
 /// What the motions are scored on: the utterance without its slot words, or the whole utterance
@@ -66,6 +78,7 @@ pub fn route_with_runtime(
         return Ok(RoutedUtterance {
             decision,
             raw_top_score,
+            top_candidates: take_top_candidates(&motion_ranked),
         });
     }
 
@@ -83,9 +96,11 @@ pub fn route_with_runtime(
         &runtime.index,
         thresholds.router,
     );
+    let top_candidates = take_top_candidates(&rank_routes(&runtime.index, &vector, mode));
     Ok(RoutedUtterance {
         decision,
         raw_top_score,
+        top_candidates,
     })
 }
 

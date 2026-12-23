@@ -1,0 +1,28 @@
+name = "helm-feedback"
+main = "src/index.mjs"
+compatibility_date = "2026-07-01"
+
+[[r2_buckets]]
+binding = "TURN_BUCKET"
+bucket_name = "helm-feedback"
+
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "3531"
+
+[ratelimits.simple]
+limit = 10
+period = 60
+
+[vars]
+MAX_BODY_BYTES = "65536"
+MAX_DECODED_BYTES = "262144"
+MAX_LINES = "200"
+MAX_UTTERANCE_BYTES = "512"
+MAX_FIELD_BYTES = "256"
+
+# This file is the config source of truth. Deploy with ../deploy.sh helm (curl
+# only, no npm / wrangler).
+#
+# Secret (supplied to deploy.sh via the environment, never committed):
+#   INGEST_TOKEN  <- THYLLORE_HELM_INGEST_TOKEN

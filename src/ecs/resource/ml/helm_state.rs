@@ -3,6 +3,7 @@
 use std::env;
 use std::path::{Path, PathBuf};
 
+use thyllore_ml_core::feedback::helm::{PublicWords, PUBLIC_WORDS_FILENAME};
 use thyllore_ml_core::model_path::{EXPORTS_SUBDIR, SHARED_DATA_ENV_VAR};
 use thyllore_ml_core::sentence_encoder::{
     model_fingerprint, read_encoder_config, EncoderThresholds, SentenceEncoder,
@@ -11,6 +12,7 @@ use thyllore_ml_core::sentence_encoder::{
 use thyllore_avatar_core::motion::seed::PoseTable;
 
 use crate::helm::components::route::{HelmMode, Route};
+use crate::helm::components::turn_fact::{HelmFact, JudgingConditions};
 use crate::helm::systems::compose_decision::ComposeThresholds;
 use crate::helm::systems::label_routes::{
     append_label_routes_cached, motion_label_blocks, spring_label_blocks, LabelVectorCache,
@@ -60,6 +62,15 @@ pub fn resolve_router_model_dir() -> std::path::PathBuf {
     select_router_model_dir(shared_data_dir.as_deref())
 }
 
+/// The name feedback records give the router artifacts in use.
+pub fn resolve_router_bundle_name() -> &'static str {
+    if resolve_router_model_dir() == Path::new(ROUTER_MODEL_DIR) {
+        ROUTER_MODEL_NAME
+    } else {
+        EXPORTS_BUNDLE_DIR
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum CommandFeedback {
     Router(crate::helm::systems::resolution::HelmFeedback),
@@ -75,6 +86,7 @@ pub struct HelmRuntime {
     pub index: ExemplarIndex,
     pub raw_encoder: SentenceEncoder,
     pub raw_index: ExemplarIndex,
+    pub public_words: PublicWords,
     pub thresholds: EncoderThresholds,
 }
 
@@ -91,6 +103,7 @@ pub struct HelmState {
     pub submitted_utterance: Option<String>,
     pub confirm_response: Option<bool>,
     pub clarify_choice: Option<Route>,
+    pub correction_choice: Option<Route>,
     pub last_utterance: Option<String>,
     pub pending: Option<(
         crate::helm::components::tool_call::ToolCall,
@@ -110,6 +123,8 @@ pub struct HelmState {
     /// Where `reading_memory` is kept between sessions; `None` keeps it for this run only.
     pub reading_memory_path: Option<std::path::PathBuf>,
     pub answered_from_memory: bool,
+    /// What the phase reported since the facts were last recorded.
+    pub facts: Vec<HelmFact>,
 }
 
 impl Default for HelmState {
@@ -119,6 +134,7 @@ impl Default for HelmState {
             submitted_utterance: None,
             confirm_response: None,
             clarify_choice: None,
+            correction_choice: None,
             last_utterance: None,
             pending: None,
             feedback: None,
@@ -139,11 +155,20 @@ impl Default for HelmState {
             reading_memory: ReadingMemory::default(),
             reading_memory_path: None,
             answered_from_memory: false,
+            facts: Vec::new(),
         }
     }
 }
 
 impl HelmState {
+    pub fn judging_conditions(&self) -> JudgingConditions {
+        JudgingConditions {
+            mode: self.mode,
+            confirm_all: self.confirm_all,
+            thresholds: self.thresholds,
+        }
+    }
+
     pub fn remember_reading(&mut self, normalized: &str, route: Route) {
         self.reading_memory.remember(normalized, route);
         self.persist_reading_memory();
@@ -164,20 +189,36 @@ impl HelmState {
     }
 }
 
-/// Validate that the router index and polarity table were generated from the same exemplars.jsonl.
-///
-/// Returns Ok(()) if both hashes match or if either is None (old artifact compatibility).
-/// Returns Err with a message if both are Some but differ.
+/// An artifact of the bundle whose exemplars hash must equal the router index's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndexCompanion {
+    PolarityTable,
+    RawIndex,
+    PublicWords,
+}
+
+impl IndexCompanion {
+    fn label(self) -> &'static str {
+        match self {
+            IndexCompanion::PolarityTable => "polarity table",
+            IndexCompanion::RawIndex => "raw exemplar index",
+            IndexCompanion::PublicWords => "public words",
+        }
+    }
+}
+
+/// An artifact without a hash passes: bundles older than the hash do not carry one.
 pub fn validate_artifact_consistency(
     index_hash: Option<&str>,
-    table_hash: Option<&str>,
+    companion: IndexCompanion,
+    companion_hash: Option<&str>,
 ) -> Result<(), String> {
-    match (index_hash, table_hash) {
-        (Some(ih), Some(th)) if ih != th => Err(
-            "router index and polarity table were generated from different exemplars.jsonl \
-            — re-run AnimationModelTraining scripts/helm_router/export_router_index.py"
-                .to_string(),
-        ),
+    match (index_hash, companion_hash) {
+        (Some(ih), Some(ch)) if ih != ch => Err(format!(
+            "router index and {} were generated from different exemplars.jsonl \
+            — re-run AnimationModelTraining scripts/helm_router/export_router_index.py",
+            companion.label()
+        )),
         _ => Ok(()),
     }
 }
@@ -205,6 +246,7 @@ pub fn load_runtime(model_dir: &Path) -> Result<HelmRuntime, String> {
     // they must match — otherwise one artifact is stale.
     validate_artifact_consistency(
         index.exemplars_sha256(),
+        IndexCompanion::PolarityTable,
         embedded_exemplars_sha256().as_deref(),
     )?;
 
@@ -225,15 +267,43 @@ pub fn load_runtime(model_dir: &Path) -> Result<HelmRuntime, String> {
         .map_err(|e| format!("failed to load raw exemplar index: {}", e))?;
     append_raw_label_routes(&mut raw_index, &mut raw_encoder, &raw_encoder_path)?;
 
-    // Validate that raw_index exemplars_sha256 matches setfit index
-    validate_artifact_consistency(raw_index.exemplars_sha256(), index.exemplars_sha256())?;
+    validate_artifact_consistency(
+        index.exemplars_sha256(),
+        IndexCompanion::RawIndex,
+        raw_index.exemplars_sha256(),
+    )?;
+
+    let public_words = load_public_words(model_dir);
+    validate_artifact_consistency(
+        index.exemplars_sha256(),
+        IndexCompanion::PublicWords,
+        public_words.exemplars_sha256(),
+    )?;
 
     Ok(HelmRuntime {
         encoder,
         index,
         raw_encoder,
         raw_index,
+        public_words,
         thresholds: config.thresholds,
+    })
+}
+
+/// A list that is missing or unreadable leaves no public word, so every scene name is redacted.
+fn load_public_words(model_dir: &Path) -> PublicWords {
+    let public_words_path = model_dir.join(PUBLIC_WORDS_FILENAME);
+    let loaded = std::fs::read_to_string(&public_words_path)
+        .map_err(anyhow::Error::from)
+        .and_then(|export_json| PublicWords::from_export(&export_json));
+
+    loaded.unwrap_or_else(|e| {
+        log_warn!(
+            "{} not loaded ({:#}): every scene name is redacted in helm feedback",
+            public_words_path.display(),
+            e
+        );
+        PublicWords::default()
     })
 }
 
@@ -326,30 +396,42 @@ mod tests {
 
     #[test]
     fn test_validate_artifact_consistency_both_some_match() {
-        let result = validate_artifact_consistency(Some("abc123"), Some("abc123"));
+        let result = validate_artifact_consistency(
+            Some("abc123"),
+            IndexCompanion::PolarityTable,
+            Some("abc123"),
+        );
         assert!(result.is_ok(), "matching hashes should be Ok");
     }
 
     #[test]
     fn test_validate_artifact_consistency_both_some_mismatch() {
-        let result = validate_artifact_consistency(Some("abc123"), Some("def456"));
+        let result = validate_artifact_consistency(
+            Some("abc123"),
+            IndexCompanion::PublicWords,
+            Some("def456"),
+        );
         assert!(result.is_err(), "mismatching hashes should be Err");
         let err = result.unwrap_err();
         assert!(
             err.contains("different exemplars.jsonl"),
             "error message should mention different exemplars.jsonl"
         );
+        assert!(
+            err.contains("public words"),
+            "error message should name the artifact that differs"
+        );
     }
 
     #[test]
     fn test_validate_artifact_consistency_one_none() {
-        let result1 = validate_artifact_consistency(Some("abc123"), None);
+        let result1 = validate_artifact_consistency(Some("abc123"), IndexCompanion::RawIndex, None);
         assert!(
             result1.is_ok(),
             "one None should be Ok (old artifact compatibility)"
         );
 
-        let result2 = validate_artifact_consistency(None, Some("abc123"));
+        let result2 = validate_artifact_consistency(None, IndexCompanion::RawIndex, Some("abc123"));
         assert!(
             result2.is_ok(),
             "one None should be Ok (old artifact compatibility)"
@@ -358,7 +440,7 @@ mod tests {
 
     #[test]
     fn test_validate_artifact_consistency_both_none() {
-        let result = validate_artifact_consistency(None, None);
+        let result = validate_artifact_consistency(None, IndexCompanion::RawIndex, None);
         assert!(
             result.is_ok(),
             "both None should be Ok (old artifact compatibility)"

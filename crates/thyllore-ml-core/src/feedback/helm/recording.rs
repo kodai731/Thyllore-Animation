@@ -60,15 +60,17 @@ pub fn refresh_stored_submitter(
     Ok(submitter)
 }
 
-/// Declines, and removes every turn that was not sent yet.
+/// Declines, and removes every turn that was not sent yet even when the answer cannot be stored.
 pub fn withdraw_consent(
     consent: &mut HelmConsent,
     consent_path: &Path,
     queue_path: &Path,
 ) -> anyhow::Result<()> {
+    let queue_cleared = clear_queue(queue_path);
+
     consent.decline();
     save_consent(consent_path, consent)?;
-    clear_queue(queue_path)
+    queue_cleared
 }
 
 #[cfg(test)]
@@ -239,6 +241,32 @@ mod tests {
             load_consent(&consent_path).expect("load").state(),
             ConsentState::Declined
         );
+        assert!(!queue_path.exists());
+    }
+
+    #[test]
+    fn withdrawing_removes_the_unsent_turns_when_the_answer_cannot_be_stored() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        let blocking_file = dir.path().join("not_a_directory");
+        std::fs::write(&blocking_file, "").expect("write");
+        let mut consent = granted();
+        record_turn(
+            &consent,
+            &queue_path,
+            &record(),
+            &HelmFeedbackLimits::default(),
+        )
+        .expect("record");
+
+        let withdrawn = withdraw_consent(
+            &mut consent,
+            &blocking_file.join("consent.json"),
+            &queue_path,
+        );
+
+        assert!(withdrawn.is_err());
+        assert_eq!(consent.state(), ConsentState::Declined);
         assert!(!queue_path.exists());
     }
 }

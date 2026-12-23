@@ -58,19 +58,12 @@ pub enum SendOutcome {
     },
 }
 
-/// An answer that sending the same turns again cannot change.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PermanentRefusal {
-    Malformed,
-    TooLarge,
-}
-
 pub fn count_queued_turns(queue_path: &Path) -> anyhow::Result<usize> {
     Ok(read_queued_turns(queue_path)?.len())
 }
 
-/// Sends the oldest turns. They leave the queue once the endpoint accepted them, or once it
-/// refused them for good: a batch that is too large is halved first, down to a single turn.
+/// Sends the oldest turns. They leave the queue once the endpoint accepted them; a batch it
+/// refused for good is halved down to a single turn, and only that turn leaves unsent.
 pub fn send_oldest_queued_turns(
     queue_path: &Path,
     batch: &TurnBatch,
@@ -82,23 +75,18 @@ pub fn send_oldest_queued_turns(
     }
 
     loop {
-        let refusal = match post_turns(&oldest, batch) {
+        match post_turns(&oldest, batch) {
             Ok(()) => {
                 let turn_count = remove_turns_from_queue(queue_path, oldest)?;
                 return Ok(SendOutcome::Sent { turn_count });
             }
-            Err(e) => match find_permanent_refusal(&e) {
-                Some(refusal) => refusal,
-                None => return Err(e),
-            },
-        };
-
-        if refusal == PermanentRefusal::TooLarge && oldest.len() > 1 {
-            oldest.truncate(oldest.len() / 2);
-            continue;
+            Err(e) if !is_refused_for_good(&e) => return Err(e),
+            Err(_) if oldest.len() > 1 => oldest.truncate(oldest.len() / 2),
+            Err(_) => {
+                let turn_count = remove_turns_from_queue(queue_path, oldest)?;
+                return Ok(SendOutcome::Discarded { turn_count });
+            }
         }
-        let turn_count = remove_turns_from_queue(queue_path, oldest)?;
-        return Ok(SendOutcome::Discarded { turn_count });
     }
 }
 
@@ -118,11 +106,11 @@ fn post_turns(turns: &[QueuedTurn], batch: &TurnBatch) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn find_permanent_refusal(error: &anyhow::Error) -> Option<PermanentRefusal> {
+/// Whether the answer stays the same however often the same turns are sent.
+fn is_refused_for_good(error: &anyhow::Error) -> bool {
     match error.downcast_ref::<ureq::Error>() {
-        Some(ureq::Error::Status(400, _)) => Some(PermanentRefusal::Malformed),
-        Some(ureq::Error::Status(413, _)) => Some(PermanentRefusal::TooLarge),
-        Some(ureq::Error::Status(..) | ureq::Error::Transport(_)) | None => None,
+        Some(ureq::Error::Status(400 | 413, _)) => true,
+        Some(ureq::Error::Status(..) | ureq::Error::Transport(_)) | None => false,
     }
 }
 
@@ -377,21 +365,41 @@ mod tests {
     }
 
     #[test]
-    fn a_malformed_batch_is_discarded_and_the_turns_behind_it_stay() {
+    fn a_refused_batch_loses_only_the_turn_that_is_refused_alone() {
         let dir = tempfile::tempdir().expect("tempdir");
         let queue_path = dir.path().join("queue.jsonl");
-        for utterance in ["first", "second", "third"] {
+        for utterance in ["malformed", "second", "third"] {
             queue_turn(&queue_path, utterance);
         }
         let submitter = SubmitterId::generate();
-        let (endpoint, server) = serve_requests(&["400 Bad Request"]);
+        let (endpoint, server) = serve_requests(&["400 Bad Request", "400 Bad Request"]);
+
+        let outcome =
+            send_oldest_queued_turns(&queue_path, &batch(&endpoint, &submitter, 2)).expect("send");
+
+        let received = server.join().expect("server");
+        assert_eq!(outcome, SendOutcome::Discarded { turn_count: 1 });
+        assert_eq!(received[0].lines.len(), 2);
+        assert_eq!(received[1].lines.len(), 1);
+        assert_eq!(queued_utterances(&queue_path), ["second", "third"]);
+    }
+
+    #[test]
+    fn the_older_half_of_a_refused_batch_is_sent_when_the_endpoint_takes_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        for utterance in ["first", "malformed", "third"] {
+            queue_turn(&queue_path, utterance);
+        }
+        let submitter = SubmitterId::generate();
+        let (endpoint, server) = serve_requests(&["400 Bad Request", "204 No Content"]);
 
         let outcome =
             send_oldest_queued_turns(&queue_path, &batch(&endpoint, &submitter, 2)).expect("send");
 
         server.join().expect("server");
-        assert_eq!(outcome, SendOutcome::Discarded { turn_count: 2 });
-        assert_eq!(queued_utterances(&queue_path), ["third"]);
+        assert_eq!(outcome, SendOutcome::Sent { turn_count: 1 });
+        assert_eq!(queued_utterances(&queue_path), ["malformed", "third"]);
     }
 
     #[test]

@@ -101,6 +101,7 @@ fn apply_correction(world: &World, route: Route, conditions: JudgingConditions) 
     let Some(normalized_utterance) = last_utterance else {
         return;
     };
+    world.resource_mut::<HelmState>().pending = None;
 
     let followup = follow_chosen_route(world, route, &normalized_utterance, conditions.confirm_all);
     publish_fact(
@@ -1235,6 +1236,26 @@ mod tests {
             })
         );
         assert!(world.resource::<HelmState>().pending.is_some());
+    }
+
+    #[test]
+    fn a_correction_withdraws_the_call_that_waited_for_its_confirmation() {
+        let mut world = make_world();
+        {
+            let mut state = world.resource_mut::<HelmState>();
+            state.confirm_all = false;
+            state.last_utterance = Some("what is here".to_string());
+            state.pending = Some((ToolCall::PlayAnimation, ConfirmReason::Mutating));
+            state.correction_choice = Some(Route::ListObjects);
+        }
+        run_phase_once(&mut world);
+        let facts_of_the_correction = published_facts(&world).len();
+
+        world.resource_mut::<HelmState>().confirm_response = Some(true);
+        run_phase_once(&mut world);
+
+        assert!(world.resource::<HelmState>().pending.is_none());
+        assert_eq!(published_facts(&world).len(), facts_of_the_correction);
     }
 
     #[test]

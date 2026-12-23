@@ -5,7 +5,7 @@ use crate::ecs::resource::{
     apply_compose_thresholds, apply_encoder_thresholds, load_runtime, resolve_router_model_dir,
     ClipLibrary, CommandFeedback, HelmState, RuntimeSlot, TimelineState,
 };
-use crate::ecs::systems::helm::dispatcher::{dispatch_tool_call, DispatchOutcome};
+use crate::ecs::systems::helm::dispatcher::{dispatch_tool_call, DispatchError, DispatchOutcome};
 use crate::ecs::systems::helm::name_resolver::list_entity_names;
 use crate::ecs::systems::helm::routing::{route_with_runtime, RoutedUtterance, RoutingThresholds};
 use crate::ecs::systems::helm::timeline_context::build_timeline_context;
@@ -15,7 +15,7 @@ use crate::helm::components::route::Route;
 use crate::helm::components::tool_call::ToolCall;
 use crate::helm::components::turn_fact::{
     AcceptedFollowup, CallRun, ConfirmAnswer, CorrectedOperation, HelmFact, JudgedInput,
-    JudgingConditions, PickFollowup, ReadingSource, RunOutcome, Verdict,
+    JudgingConditions, PickFollowup, ReadingSource, RunFailure, RunOutcome, Verdict,
 };
 use crate::helm::systems::binder::{bind_route, BindOutcome};
 use crate::helm::systems::normalize::normalize_utterance;
@@ -381,7 +381,7 @@ fn handle_dispatch_outcome(
                 Err(e) => {
                     let mut state = world.resource_mut::<HelmState>();
                     state.feedback = Some(crate::ecs::resource::CommandFeedback::Unavailable(e));
-                    return RunOutcome::Failed;
+                    return RunOutcome::Failed(RunFailure::ResourceUnavailable);
                 }
             };
 
@@ -408,7 +408,7 @@ fn handle_dispatch_outcome(
                     "no loaded clip matches motion category '{}'",
                     category_str
                 )));
-                return RunOutcome::Failed;
+                return RunOutcome::Failed(RunFailure::NoMatchingClip);
             }
 
             // (d) Target entity: HierarchyState.selected_entity, else TimelineState.target_entity
@@ -428,7 +428,7 @@ fn handle_dispatch_outcome(
                     state.feedback = Some(crate::ecs::resource::CommandFeedback::Report(
                         "select a target entity first".to_string(),
                     ));
-                    return RunOutcome::Failed;
+                    return RunOutcome::Failed(RunFailure::NoTarget);
                 }
             };
 
@@ -448,7 +448,7 @@ fn handle_dispatch_outcome(
                     state.feedback = Some(crate::ecs::resource::CommandFeedback::Report(
                         "no candidate found".to_string(),
                     ));
-                    return RunOutcome::Failed;
+                    return RunOutcome::Failed(RunFailure::NoMatchingClip);
                 }
             };
 
@@ -485,8 +485,16 @@ fn handle_dispatch_outcome(
             state.feedback = Some(crate::ecs::resource::CommandFeedback::DispatchError(
                 format!("{:?}", e),
             ));
-            RunOutcome::Failed
+            RunOutcome::Failed(find_run_failure(&e))
         }
+    }
+}
+
+fn find_run_failure(error: &DispatchError) -> RunFailure {
+    match error {
+        DispatchError::ObjectNotFound(_) => RunFailure::ObjectNotFound,
+        DispatchError::ObjectNameAmbiguous { .. } => RunFailure::ObjectNameAmbiguous,
+        DispatchError::NothingSelected | DispatchError::NoSpringTarget(_) => RunFailure::NoTarget,
     }
 }
 
@@ -1055,7 +1063,7 @@ mod tests {
 
         let run_outcome = handle_dispatch_outcome(&world, outcome, "generate_motion");
 
-        assert_eq!(run_outcome, RunOutcome::Failed);
+        assert_eq!(run_outcome, RunOutcome::Failed(RunFailure::NoMatchingClip));
 
         // Assert feedback is Report
         {

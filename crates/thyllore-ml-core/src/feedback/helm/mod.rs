@@ -34,6 +34,6 @@ pub use sending::{
 };
 pub use turn::{
     AcceptedCourse, Candidate, ClarifyReply, ConfirmReason, ConfirmReply, DecisionSource,
-    InputOrigin, InputTurn, Judgement, Ranking, RecordedMode, RouteId, RunResult, SessionContext,
-    TurnEvent, TurnPosition, TurnRecord, TurnSettings, HELM_FEEDBACK_SCHEMA,
+    FailureReason, InputOrigin, InputTurn, Judgement, Ranking, RecordedMode, RouteId, RunResult,
+    SessionContext, TurnEvent, TurnPosition, TurnRecord, TurnSettings, HELM_FEEDBACK_SCHEMA,
 };

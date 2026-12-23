@@ -22,7 +22,7 @@ use crate::ecs::world::World;
 use crate::helm::components::route::{HelmMode, Route};
 use crate::helm::components::turn_fact::{
     AcceptedFollowup, ConfirmAnswer, CorrectedOperation, HelmFact, JudgedInput, JudgingConditions,
-    PickFollowup, ReadingSource, RunOutcome, Verdict,
+    PickFollowup, ReadingSource, RunFailure, RunOutcome, Verdict,
 };
 use crate::helm::systems::normalize::normalize_utterance;
 use crate::helm::systems::resolution::ConfirmReason;
@@ -113,7 +113,7 @@ pub fn record_fact(recorder: &mut HelmFeedbackRecorder, fact: HelmFact, scene: &
 
     match fact {
         HelmFact::InputJudged(judged) => {
-            settle_open_turn(recorder);
+            supersede_open_turn(recorder);
             let position = take_next_position(recorder, scene);
             let turn = open_input_turn(recorder, judged, position, scene);
             keep_open_or_settle(recorder, turn);
@@ -136,7 +136,7 @@ pub fn record_fact(recorder: &mut HelmFeedbackRecorder, fact: HelmFact, scene: &
             keep_open_or_settle(recorder, turn);
         }
         HelmFact::OperationCorrected(corrected) => {
-            settle_open_turn(recorder);
+            supersede_open_turn(recorder);
             let Some(turn) = open_correction(recorder, &corrected, scene) else {
                 return;
             };
@@ -174,6 +174,40 @@ fn find_forgotten_turn(recorder: &mut HelmFeedbackRecorder) -> Option<TurnId> {
 pub fn settle_open_turn(recorder: &mut HelmFeedbackRecorder) {
     if let Some(turn) = recorder.open_turn.take() {
         write_turn(recorder, turn);
+    }
+}
+
+/// Settles the open turn as one the user left for another input or operation.
+fn supersede_open_turn(recorder: &mut HelmFeedbackRecorder) {
+    if let Some(turn) = &mut recorder.open_turn {
+        mark_unanswered_reply_superseded(&mut turn.event);
+    }
+    settle_open_turn(recorder);
+}
+
+fn mark_unanswered_reply_superseded(event: &mut TurnEvent) {
+    let TurnEvent::Input(input) = event else {
+        return;
+    };
+
+    match &mut input.judgement {
+        Judgement::Accepted {
+            course:
+                feedback::AcceptedCourse::Confirmation {
+                    reply: reply @ feedback::ConfirmReply::Unanswered,
+                    ..
+                },
+            ..
+        } => *reply = feedback::ConfirmReply::Superseded,
+        Judgement::Clarified {
+            reply: reply @ feedback::ClarifyReply::Unanswered,
+            ..
+        } => *reply = feedback::ClarifyReply::Superseded,
+        Judgement::Accepted { .. }
+        | Judgement::Clarified { .. }
+        | Judgement::Rejected { .. }
+        | Judgement::SlotUnresolved { .. }
+        | Judgement::Unavailable => {}
     }
 }
 
@@ -484,7 +518,20 @@ fn to_run_result(route_id: RouteId, outcome: RunOutcome) -> RunResult {
     match outcome {
         RunOutcome::Executed => RunResult::Executed(route_id),
         RunOutcome::Reported => RunResult::Reported(route_id),
-        RunOutcome::Failed => RunResult::Failed,
+        RunOutcome::Failed(failure) => RunResult::Failed {
+            route: route_id,
+            reason: to_failure_reason(failure),
+        },
+    }
+}
+
+fn to_failure_reason(failure: RunFailure) -> feedback::FailureReason {
+    match failure {
+        RunFailure::NoTarget => feedback::FailureReason::NoTarget,
+        RunFailure::ObjectNotFound => feedback::FailureReason::ObjectNotFound,
+        RunFailure::ObjectNameAmbiguous => feedback::FailureReason::ObjectAmbiguous,
+        RunFailure::NoMatchingClip => feedback::FailureReason::NoMatchingClip,
+        RunFailure::ResourceUnavailable => feedback::FailureReason::ResourceUnavailable,
     }
 }
 
@@ -672,6 +719,26 @@ mod tests {
     }
 
     #[test]
+    fn an_input_that_could_not_run_names_its_route_and_what_was_missing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        let mut recorder = granted_recorder(&queue_path);
+        let failed = RunOutcome::Failed(RunFailure::NoTarget);
+        let verdict = Verdict::Accepted {
+            route: Route::PlayAnimation,
+            source: ReadingSource::Router,
+            followup: AcceptedFollowup::Ran(ran("play_animation", failed)),
+        };
+
+        record_fact(&mut recorder, judged("play", verdict), &scene());
+
+        let lines = queued_lines(&queue_path);
+        assert_eq!(lines[0]["result"], "failed");
+        assert_eq!(lines[0]["failure"]["route"], Route::PlayAnimation.id());
+        assert_eq!(lines[0]["failure"]["reason"], "no_target");
+    }
+
+    #[test]
     fn a_rejected_input_is_written_without_the_object_name() {
         let dir = tempfile::tempdir().expect("tempdir");
         let queue_path = dir.path().join("queue.jsonl");
@@ -804,7 +871,7 @@ mod tests {
         let lines = queued_lines(&queue_path);
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0]["utterance"], "play");
-        assert_eq!(lines[0]["response"], "none");
+        assert_eq!(lines[0]["response"], "superseded");
         assert_eq!(lines[0]["result"], "not_executed");
         assert_eq!(lines[0]["seq"], 0);
         assert!(lines[0].get("gap_ms").is_none());
@@ -939,7 +1006,7 @@ mod tests {
 
         let lines = queued_lines(&queue_path);
         assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0]["response"], "none");
+        assert_eq!(lines[0]["response"], "superseded");
         assert_eq!(lines[1]["target_turn"], lines[0]["turn_id"]);
     }
 

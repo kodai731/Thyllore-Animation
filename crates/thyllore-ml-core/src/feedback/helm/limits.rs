@@ -26,7 +26,7 @@ impl Default for HelmFeedbackLimits {
             send_batch_size: 50,
             send_retry_first_seconds: 60,
             send_retry_longest_seconds: 3600,
-            send_exit_wait_seconds: 3,
+            send_exit_wait_seconds: 2,
         }
     }
 }

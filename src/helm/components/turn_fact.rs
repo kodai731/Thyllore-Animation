@@ -4,11 +4,21 @@ use super::route::{HelmMode, Route};
 use crate::helm::systems::resolution::ConfirmReason;
 use crate::helm::systems::router::RouterThresholds;
 
+/// What an accepted operation lacked when it could not run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunFailure {
+    NoTarget,
+    ObjectNotFound,
+    ObjectNameAmbiguous,
+    NoMatchingClip,
+    ResourceUnavailable,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunOutcome {
     Executed,
     Reported,
-    Failed,
+    Failed(RunFailure),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

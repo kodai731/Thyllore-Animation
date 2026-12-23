@@ -46,16 +46,32 @@ pub enum DecisionSource {
     ReadingMemory,
 }
 
+/// Why an accepted operation did not run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureReason {
+    NoTarget,
+    ObjectNotFound,
+    ObjectAmbiguous,
+    NoMatchingClip,
+    ResourceUnavailable,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunResult {
     Executed(RouteId),
     Reported(RouteId),
-    Failed,
+    Failed {
+        route: RouteId,
+        reason: FailureReason,
+    },
 }
 
+/// `Superseded` is a question the user left for another input; `Unanswered` one the run ended on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConfirmReply {
     Unanswered,
+    Superseded,
     Cancelled,
     Confirmed(RunResult),
 }
@@ -73,6 +89,7 @@ pub enum AcceptedCourse {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ClarifyReply {
     Unanswered,
+    Superseded,
     Dismissed,
     Picked {
         route: RouteId,

@@ -24,6 +24,7 @@ pub const CONSENT_TEXT_JA: ConsentText = ConsentText {
             body:
                 "コマンドバーに入力した文の全てと、helm がそれをどう判定し、あなたがどう応じたか \
                    (確認、取り消し、候補の選択、操作の訂正)。\
+                   操作を実行できなかった時は、その理由の種類 (対象が選ばれていない、など)。\
                    シーンにあるオブジェクトの名前は送る前に伏せます。\
                    helm の例文にある一般の語 (「カメラ」など) と同じ名前は伏せません。",
         },
@@ -71,6 +72,8 @@ pub const CONSENT_TEXT_EN: ConsentText = ConsentText {
             heading: "What is sent",
             body: "Every sentence you type into the command bar, how helm judged it and how you \
                    answered (confirm, cancel, picking a candidate, correcting the operation). \
+                   When an operation could not run, the kind of reason (such as no target \
+                   selected). \
                    Names of the objects in the scene are masked before anything is sent, \
                    except a name that is a common word of helm's own examples (such as \
                    \"camera\").",

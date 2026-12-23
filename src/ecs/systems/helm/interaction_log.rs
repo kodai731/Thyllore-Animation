@@ -108,7 +108,7 @@ fn build_run_fields(run: &CallRun) -> Value {
     let outcome = match run.outcome {
         RunOutcome::Executed => "executed",
         RunOutcome::Reported => "reported",
-        RunOutcome::Failed => "failed",
+        RunOutcome::Failed(_) => "failed",
     };
     json!({"tool": run.tool_name, "args": run.argument_summary, "outcome": outcome})
 }

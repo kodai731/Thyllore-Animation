@@ -3,12 +3,13 @@ use serde::{Serialize, Serializer};
 use super::id::{SessionId, TurnId};
 use super::turn::{
     AcceptedCourse, Candidate, ClarifyReply, ConfirmReason, ConfirmReply, DecisionSource,
-    InputOrigin, InputTurn, Judgement, Ranking, RouteId, RunResult, TurnEvent, TurnRecord,
-    TurnSettings, HELM_FEEDBACK_SCHEMA,
+    FailureReason, InputOrigin, InputTurn, Judgement, Ranking, RouteId, RunResult, TurnEvent,
+    TurnRecord, TurnSettings, HELM_FEEDBACK_SCHEMA,
 };
 
 const DROPPED_MARK: &str = "dropped";
 const NO_RESPONSE: &str = "none";
+const SUPERSEDED: &str = "superseded";
 const NOT_EXECUTED: &str = "not_executed";
 
 impl Serialize for TurnRecord {
@@ -63,17 +64,27 @@ enum EventFields<'a> {
         decision: DecisionFields<'a>,
         response: String,
         result: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        failure: Option<FailureFields<'a>>,
     },
     Correction {
         kind: &'static str,
         target_turn: &'a TurnId,
         route: &'a RouteId,
         result: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        failure: Option<FailureFields<'a>>,
     },
     ForgetReading {
         kind: &'static str,
         target_turn: &'a TurnId,
     },
+}
+
+#[derive(Serialize)]
+struct FailureFields<'a> {
+    route: &'a RouteId,
+    reason: FailureReason,
 }
 
 #[derive(Serialize)]
@@ -103,6 +114,7 @@ fn build_event_fields(event: &TurnEvent) -> EventFields<'_> {
             target_turn,
             route,
             result: format_result(result.as_ref()),
+            failure: build_failure_fields(result.as_ref()),
         },
         TurnEvent::ForgetReading { target_turn } => EventFields::ForgetReading {
             kind: "forget_reading",
@@ -113,13 +125,15 @@ fn build_event_fields(event: &TurnEvent) -> EventFields<'_> {
 
 fn build_input_fields(input: &InputTurn) -> EventFields<'_> {
     let recorded_text = input.utterance.text();
+    let run_result = find_run_result(&input.judgement);
 
     EventFields::Input {
         utterance: recorded_text.unwrap_or_default(),
         redacted: recorded_text.is_none().then_some(DROPPED_MARK),
         decision: build_decision_fields(&input.judgement),
         response: format_response(&input.judgement),
-        result: format_result(find_run_result(&input.judgement)),
+        result: format_result(run_result),
+        failure: build_failure_fields(run_result),
     }
 }
 
@@ -176,11 +190,13 @@ fn format_response(judgement: &Judgement) -> String {
             ..
         } => match reply {
             ConfirmReply::Unanswered => NO_RESPONSE.to_string(),
+            ConfirmReply::Superseded => SUPERSEDED.to_string(),
             ConfirmReply::Cancelled => "cancelled".to_string(),
             ConfirmReply::Confirmed(_) => "confirmed".to_string(),
         },
         Judgement::Clarified { reply, .. } => match reply {
             ClarifyReply::Unanswered => NO_RESPONSE.to_string(),
+            ClarifyReply::Superseded => SUPERSEDED.to_string(),
             ClarifyReply::Dismissed => "dismissed".to_string(),
             ClarifyReply::Picked { route, .. } => format!("picked:{}", route.as_str()),
         },
@@ -200,12 +216,14 @@ fn find_run_result(judgement: &Judgement) -> Option<&RunResult> {
             AcceptedCourse::Direct(result) => Some(result),
             AcceptedCourse::Confirmation { reply, .. } => match reply {
                 ConfirmReply::Confirmed(result) => Some(result),
-                ConfirmReply::Unanswered | ConfirmReply::Cancelled => None,
+                ConfirmReply::Unanswered | ConfirmReply::Superseded | ConfirmReply::Cancelled => {
+                    None
+                }
             },
         },
         Judgement::Clarified { reply, .. } => match reply {
             ClarifyReply::Picked { result, .. } => result.as_ref(),
-            ClarifyReply::Unanswered | ClarifyReply::Dismissed => None,
+            ClarifyReply::Unanswered | ClarifyReply::Superseded | ClarifyReply::Dismissed => None,
         },
         Judgement::Rejected { .. } | Judgement::SlotUnresolved { .. } | Judgement::Unavailable => {
             None
@@ -217,8 +235,18 @@ fn format_result(result: Option<&RunResult>) -> String {
     match result {
         Some(RunResult::Executed(route)) => format!("executed:{}", route.as_str()),
         Some(RunResult::Reported(route)) => format!("reported:{}", route.as_str()),
-        Some(RunResult::Failed) => "failed".to_string(),
+        Some(RunResult::Failed { .. }) => "failed".to_string(),
         None => NOT_EXECUTED.to_string(),
+    }
+}
+
+fn build_failure_fields(result: Option<&RunResult>) -> Option<FailureFields<'_>> {
+    match result {
+        Some(RunResult::Failed { route, reason }) => Some(FailureFields {
+            route,
+            reason: *reason,
+        }),
+        Some(RunResult::Executed(_) | RunResult::Reported(_)) | None => None,
     }
 }
 
@@ -357,16 +385,12 @@ mod tests {
     fn a_confirmation_records_its_reason_and_each_reply() {
         let replies = [
             (ConfirmReply::Unanswered, "none", "not_executed"),
+            (ConfirmReply::Superseded, "superseded", "not_executed"),
             (ConfirmReply::Cancelled, "cancelled", "not_executed"),
             (
                 ConfirmReply::Confirmed(RunResult::Executed(RouteId::new("play_animation"))),
                 "confirmed",
                 "executed:play_animation",
-            ),
-            (
-                ConfirmReply::Confirmed(RunResult::Failed),
-                "confirmed",
-                "failed",
             ),
         ];
 
@@ -389,6 +413,35 @@ mod tests {
             assert_eq!(line["decision"]["from_memory"], true);
             assert_eq!(line["response"], response);
             assert_eq!(line["result"], result);
+            assert!(line.get("failure").is_none());
+        }
+    }
+
+    #[test]
+    fn a_failed_run_names_its_route_and_the_reason() {
+        let failed = RunResult::Failed {
+            route: RouteId::new("generate_motion"),
+            reason: FailureReason::NoTarget,
+        };
+        let expected_failure = json!({"route": "generate_motion", "reason": "no_target"});
+
+        let input = input_line(
+            "walk",
+            Judgement::Accepted {
+                ranking: ranking(),
+                source: DecisionSource::Router,
+                course: AcceptedCourse::Direct(failed.clone()),
+            },
+        );
+        let correction = line_of(TurnEvent::Correction {
+            target_turn: TurnId::generate(),
+            route: RouteId::new("generate_motion"),
+            result: Some(failed),
+        });
+
+        for line in [input, correction] {
+            assert_eq!(line["result"], "failed");
+            assert_eq!(line["failure"], expected_failure);
         }
     }
 
@@ -397,6 +450,7 @@ mod tests {
         let picked = RouteId::new("camera_direction");
         let replies = [
             (ClarifyReply::Unanswered, "none", "not_executed"),
+            (ClarifyReply::Superseded, "superseded", "not_executed"),
             (ClarifyReply::Dismissed, "dismissed", "not_executed"),
             (
                 ClarifyReply::Picked {

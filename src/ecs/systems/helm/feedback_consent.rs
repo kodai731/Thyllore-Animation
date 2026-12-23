@@ -1,7 +1,8 @@
 //! The answers to the helm feedback request and the edits of the unsent queue.
 
 use thyllore_ml_core::feedback::helm::{
-    clear_queue, grant_consent, remove_queued_turns, withdraw_consent, TurnId,
+    clear_queue, follow_stored_consent, grant_consent, remove_queued_turns, withdraw_consent,
+    ConsentState, SessionId, TurnId,
 };
 
 use crate::ecs::resource::HelmFeedbackRecorder;
@@ -11,18 +12,45 @@ pub fn grant_feedback_consent(recorder: &mut HelmFeedbackRecorder) -> anyhow::Re
     grant_consent(&mut recorder.consent, &recorder.paths.consent)?;
 
     recorder.unrecorded_sample = None;
+    recorder.withdrawal_failure = None;
     Ok(())
 }
 
+/// A withdrawal that left a stored grant behind is kept for the settings window.
 pub fn withdraw_feedback_consent(recorder: &mut HelmFeedbackRecorder) -> anyhow::Result<()> {
     recorder.open_turn = None;
-    recorder.last_input_turn = None;
+    start_new_feedback_session(recorder);
 
-    withdraw_consent(
+    let withdrawn = withdraw_consent(
         &mut recorder.consent,
         &recorder.paths.consent,
         &recorder.paths.queue,
-    )
+    );
+    recorder.withdrawal_failure = withdrawn.as_ref().err().map(|e| format!("{e:#}"));
+    withdrawn
+}
+
+/// Nothing recorded from here on can be joined with what was recorded before: the turns of a
+/// submitter that was replaced or withdrawn share no session, sequence or target with the next.
+pub fn start_new_feedback_session(recorder: &mut HelmFeedbackRecorder) {
+    recorder.session_id = SessionId::generate();
+    recorder.next_seq = 0;
+    recorder.last_turn_at = None;
+    recorder.last_input_turn = None;
+}
+
+/// Another engine working from the same files may have withdrawn the consent this one holds.
+pub fn follow_stored_feedback_consent(recorder: &mut HelmFeedbackRecorder) {
+    let held_before = recorder.consent.clone();
+    follow_stored_consent(&mut recorder.consent, &recorder.paths.consent);
+    if recorder.consent == held_before {
+        return;
+    }
+
+    start_new_feedback_session(recorder);
+    if recorder.consent.state() != ConsentState::Granted {
+        recorder.open_turn = None;
+    }
 }
 
 pub fn remove_queued_feedback_turn(
@@ -134,6 +162,23 @@ mod tests {
         drop(recorder);
 
         assert!(!queue_path.exists());
+    }
+
+    #[test]
+    fn granting_again_after_a_withdrawal_shares_nothing_with_the_earlier_session() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut recorder = recorder_in(dir.path());
+        grant_feedback_consent(&mut recorder).expect("grant");
+        record_input(&mut recorder, "before", Verdict::Rejected);
+        let session_before = recorder.session_id.clone();
+
+        withdraw_feedback_consent(&mut recorder).expect("withdraw");
+        grant_feedback_consent(&mut recorder).expect("grant");
+
+        assert_ne!(recorder.session_id, session_before);
+        assert_eq!(recorder.next_seq, 0);
+        assert!(recorder.last_turn_at.is_none());
+        assert!(recorder.last_input_turn.is_none());
     }
 
     #[test]

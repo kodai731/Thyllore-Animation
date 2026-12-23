@@ -86,6 +86,8 @@ struct DecisionFields<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     confirm_reason: Option<ConfirmReason>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    confirm_route: Option<&'a RouteId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     from_memory: Option<bool>,
 }
 
@@ -132,6 +134,10 @@ fn build_decision_fields(judgement: &Judgement) -> DecisionFields<'_> {
                 AcceptedCourse::Direct(_) => None,
                 AcceptedCourse::Confirmation { reason, .. } => Some(*reason),
             },
+            confirm_route: match course {
+                AcceptedCourse::Direct(_) => None,
+                AcceptedCourse::Confirmation { route, .. } => Some(route),
+            },
             from_memory: match source {
                 DecisionSource::Router => None,
                 DecisionSource::ReadingMemory => Some(true),
@@ -146,6 +152,7 @@ fn build_decision_fields(judgement: &Judgement) -> DecisionFields<'_> {
             candidates: None,
             raw_top_score: None,
             confirm_reason: None,
+            confirm_route: None,
             from_memory: None,
         },
     }
@@ -157,6 +164,7 @@ fn build_ranked_decision<'a>(kind: &'static str, ranking: &'a Ranking) -> Decisi
         candidates: Some(&ranking.candidates),
         raw_top_score: ranking.raw_top_score,
         confirm_reason: None,
+        confirm_route: None,
         from_memory: None,
     }
 }
@@ -369,6 +377,7 @@ mod tests {
                     ranking: ranking(),
                     source: DecisionSource::ReadingMemory,
                     course: AcceptedCourse::Confirmation {
+                        route: RouteId::new("camera_direction"),
                         reason: ConfirmReason::NearMiss,
                         reply,
                     },
@@ -376,6 +385,7 @@ mod tests {
             );
 
             assert_eq!(line["decision"]["confirm_reason"], "near_miss");
+            assert_eq!(line["decision"]["confirm_route"], "camera_direction");
             assert_eq!(line["decision"]["from_memory"], true);
             assert_eq!(line["response"], response);
             assert_eq!(line["result"], result);

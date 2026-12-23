@@ -1,7 +1,6 @@
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
 
 use anyhow::Context;
 use serde::Deserialize;
@@ -9,7 +8,8 @@ use serde::Deserialize;
 use super::id::TurnId;
 use super::turn::TurnRecord;
 
-static QUEUE_FILE_LOCK: Mutex<()> = Mutex::new(());
+const LOCK_SUFFIX: &str = ".lock";
+const STAGING_SUFFIX: &str = ".tmp";
 
 /// One queued line with the fields the editor lists.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,7 +32,8 @@ pub fn append_queued_turn(
     turn_limit: usize,
 ) -> anyhow::Result<()> {
     let line = serde_json::to_string(record).context("failed to serialize a helm turn")?;
-    let _lock = lock_queue_file();
+    create_parent_directory(queue_path)?;
+    let _lock = lock_queue_file(queue_path)?;
 
     let mut queued = read_parsable_lines(queue_path)?;
     queued.push(line);
@@ -45,7 +46,10 @@ pub fn append_queued_turn(
 }
 
 pub fn read_queued_turns(queue_path: &Path) -> anyhow::Result<Vec<QueuedTurn>> {
-    let _lock = lock_queue_file();
+    if !queue_path.exists() {
+        return Ok(Vec::new());
+    }
+    let _lock = lock_queue_file(queue_path)?;
 
     let queued = read_parsable_lines(queue_path)?
         .into_iter()
@@ -56,10 +60,10 @@ pub fn read_queued_turns(queue_path: &Path) -> anyhow::Result<Vec<QueuedTurn>> {
 
 /// Removes the named turns and leaves every other line as it is.
 pub fn remove_queued_turns(queue_path: &Path, removed: &[TurnId]) -> anyhow::Result<()> {
-    let _lock = lock_queue_file();
     if !queue_path.exists() {
         return Ok(());
     }
+    let _lock = lock_queue_file(queue_path)?;
 
     let kept: Vec<String> = read_parsable_lines(queue_path)?
         .into_iter()
@@ -71,19 +75,37 @@ pub fn remove_queued_turns(queue_path: &Path, removed: &[TurnId]) -> anyhow::Res
 }
 
 pub fn clear_queue(queue_path: &Path) -> anyhow::Result<()> {
-    let _lock = lock_queue_file();
     if !queue_path.exists() {
         return Ok(());
     }
+    let _lock = lock_queue_file(queue_path)?;
 
-    fs::remove_file(queue_path)
-        .with_context(|| format!("failed to remove {}", queue_path.display()))
+    match fs::remove_file(queue_path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("failed to remove {}", queue_path.display()))
+        }
+        Ok(()) | Err(_) => Ok(()),
+    }
 }
 
-fn lock_queue_file() -> MutexGuard<'static, ()> {
-    QUEUE_FILE_LOCK
+/// The file beside the queue that an engine locks; `suffix` names what the lock is for.
+pub(super) fn open_lock_file(queue_path: &Path, suffix: &str) -> anyhow::Result<File> {
+    let lock_path = sibling_path_of(queue_path, suffix);
+    OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)
+        .with_context(|| format!("failed to open {}", lock_path.display()))
+}
+
+/// The lock every engine working from the same queue file takes; it ends when the file is dropped.
+fn lock_queue_file(queue_path: &Path) -> anyhow::Result<File> {
+    let lock_file = open_lock_file(queue_path, LOCK_SUFFIX)?;
+    lock_file
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .with_context(|| format!("failed to lock {}", queue_path.display()))?;
+    Ok(lock_file)
 }
 
 fn parse_queued_turn(line: String) -> Option<QueuedTurn> {
@@ -95,16 +117,17 @@ fn parse_queued_turn(line: String) -> Option<QueuedTurn> {
     })
 }
 
-/// A line cut short by a crash does not parse and is left out.
+/// A line cut short by a crash, inside a character included, does not parse and is left out.
 fn read_parsable_lines(queue_path: &Path) -> anyhow::Result<Vec<String>> {
     if !queue_path.exists() {
         return Ok(Vec::new());
     }
 
-    let text = fs::read_to_string(queue_path)
-        .with_context(|| format!("failed to read {}", queue_path.display()))?;
-    let lines = text
-        .lines()
+    let bytes =
+        fs::read(queue_path).with_context(|| format!("failed to read {}", queue_path.display()))?;
+    let lines = bytes
+        .split(|&byte| byte == b'\n')
+        .filter_map(|line| std::str::from_utf8(line).ok())
         .filter(|line| serde_json::from_str::<QueuedLineHead>(line).is_ok())
         .map(str::to_string)
         .collect();
@@ -119,7 +142,6 @@ fn append_last_line(queue_path: &Path, queued: &[String]) -> anyhow::Result<()> 
         return replace_queue_file(queue_path, queued);
     }
 
-    create_parent_directory(queue_path)?;
     let mut file = OpenOptions::new()
         .append(true)
         .create(true)
@@ -140,24 +162,22 @@ fn ends_with_partial_line(queue_path: &Path) -> anyhow::Result<bool> {
 }
 
 fn replace_queue_file(queue_path: &Path, lines: &[String]) -> anyhow::Result<()> {
-    create_parent_directory(queue_path)?;
-
     let mut content = lines.join("\n");
     if !content.is_empty() {
         content.push('\n');
     }
 
-    let staging_path = staging_path_of(queue_path);
+    let staging_path = sibling_path_of(queue_path, STAGING_SUFFIX);
     fs::write(&staging_path, content)
         .with_context(|| format!("failed to write {}", staging_path.display()))?;
     fs::rename(&staging_path, queue_path)
         .with_context(|| format!("failed to replace {}", queue_path.display()))
 }
 
-fn staging_path_of(queue_path: &Path) -> PathBuf {
-    let mut staging_name = queue_path.as_os_str().to_os_string();
-    staging_name.push(".tmp");
-    PathBuf::from(staging_name)
+fn sibling_path_of(queue_path: &Path, suffix: &str) -> PathBuf {
+    let mut sibling_name = queue_path.as_os_str().to_os_string();
+    sibling_name.push(suffix);
+    PathBuf::from(sibling_name)
 }
 
 fn create_parent_directory(queue_path: &Path) -> anyhow::Result<()> {
@@ -277,6 +297,47 @@ mod tests {
         append_queued_turn(&queue_path, &record_of("after"), TURN_LIMIT).expect("append");
 
         assert_eq!(queued_utterances(&queue_path), ["before", "after"]);
+    }
+
+    #[test]
+    fn a_line_cut_inside_a_character_leaves_the_queue_usable() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        append_queued_turn(&queue_path, &record_of("before"), TURN_LIMIT).expect("append");
+        let cut_line = r#"{"turn_id":"cut","utterance":"再"#.as_bytes();
+        let mut file = OpenOptions::new()
+            .append(true)
+            .open(&queue_path)
+            .expect("open");
+        file.write_all(&cut_line[..cut_line.len() - 1])
+            .expect("write");
+        drop(file);
+
+        assert_eq!(queued_utterances(&queue_path), ["before"]);
+        append_queued_turn(&queue_path, &record_of("after"), TURN_LIMIT).expect("append");
+
+        assert_eq!(queued_utterances(&queue_path), ["before", "after"]);
+    }
+
+    #[test]
+    fn a_queue_locked_by_another_engine_is_read_once_the_lock_ends() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        append_queued_turn(&queue_path, &record_of("queued"), TURN_LIMIT).expect("append");
+        let other_engine_lock = lock_queue_file(&queue_path).expect("lock");
+        let (read_sender, read_receiver) = std::sync::mpsc::channel();
+
+        let reader_path = queue_path.clone();
+        let reader = std::thread::spawn(move || {
+            let _ = read_sender.send(queued_utterances(&reader_path));
+        });
+
+        assert!(read_receiver
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .is_err());
+        drop(other_engine_lock);
+        assert_eq!(read_receiver.recv().expect("read"), ["queued"]);
+        reader.join().expect("reader");
     }
 
     #[test]

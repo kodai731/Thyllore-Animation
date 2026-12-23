@@ -13,7 +13,7 @@ use crate::ecs::resource::{HelmFeedbackRecorder, HelmFeedbackTransport, SendDest
 use crate::ecs::systems::phases::event_dispatch::ml::helm_feedback::HelmFeedbackEdit;
 use crate::ecs::world::World;
 use crate::hooks::ui_window::init_window_state;
-use crate::ml::{SendReport, SentTurns};
+use crate::ml::{SendFailure, SendReport, SentTurns};
 use crate::platform::ui::form_window::{rows_section, FormPlacement, FormWindow};
 use crate::platform::ui::ui_rows::UiRow;
 
@@ -39,6 +39,7 @@ enum SendStatus {
 #[derive(Clone, Debug)]
 struct FeedbackSettingsView {
     cooperates: bool,
+    withdrawal_failure: Option<String>,
     send_status: SendStatus,
     queued: Rc<Vec<QueuedTurn>>,
     deletes_all: bool,
@@ -92,14 +93,36 @@ fn describe_send_status(status: &SendStatus) -> Vec<String> {
     let last_sent = report
         .last_sent
         .map_or_else(|| NOTHING_SENT_YET_NOTE.to_string(), describe_sent_turns);
-    let failure = report.last_failure.as_ref().map(|reason| {
-        format!("送信できませんでした ({reason})。記録は残り、後でもう一度送ります。")
-    });
+    let failure = report.last_failure.as_ref().map(describe_send_failure);
     std::iter::once(last_sent).chain(failure).collect()
 }
 
+fn describe_send_failure(failure: &SendFailure) -> String {
+    match failure {
+        SendFailure::RetryPending { reason } => {
+            format!("送信できませんでした ({reason})。記録は残り、後でもう一度送ります。")
+        }
+        SendFailure::Discarded { turn_count } => {
+            format!("送り先が受け付けない記録 {turn_count} 件を、送らずにこの PC から消しました。")
+        }
+    }
+}
+
+fn describe_withdrawal_failure(reason: &str) -> String {
+    format!(
+        "協力の取り消しを保存できませんでした ({reason})。このままでは次の起動で記録と送信が再開されます。"
+    )
+}
+
 fn draw_queue_summary(ui: &imgui::Ui, _: &World, view: &FeedbackSettingsView) {
-    for note in describe_send_status(&view.send_status) {
+    let withdrawal_failure = view
+        .withdrawal_failure
+        .as_deref()
+        .map(describe_withdrawal_failure);
+    for note in withdrawal_failure
+        .into_iter()
+        .chain(describe_send_status(&view.send_status))
+    {
         ui.text_wrapped(note);
     }
     ui.text(format!("未送信の記録: {} 件", view.queued.len()));
@@ -171,6 +194,7 @@ fn feedback_window_form(
 
         FeedbackSettingsView {
             cooperates: recorder.consent.state() == ConsentState::Granted,
+            withdrawal_failure: recorder.withdrawal_failure.clone(),
             send_status: read_send_status(world.get_resource::<HelmFeedbackTransport>().as_deref()),
             queued: read_current_queue(&mut window_state.queue, &recorder.paths.queue),
             deletes_all: false,
@@ -219,6 +243,7 @@ mod tests {
 
         FeedbackSettingsView {
             cooperates: true,
+            withdrawal_failure: None,
             send_status: SendStatus::NoDestination,
             queued: Rc::new(queued),
             deletes_all: false,
@@ -279,7 +304,9 @@ mod tests {
                 day: EpochDay::from_unix_seconds(0),
                 turn_count: 53,
             }),
-            last_failure: Some("HTTP 429".to_string()),
+            last_failure: Some(SendFailure::RetryPending {
+                reason: "HTTP 429".to_string(),
+            }),
         });
 
         let notes = describe_send_status(&failed_after_a_send);
@@ -287,6 +314,18 @@ mod tests {
         assert_eq!(describe_send_status(&nothing_yet), [NOTHING_SENT_YET_NOTE]);
         assert_eq!(notes[0], "最後の送信: 1970-01-01 に 53 件");
         assert!(notes[1].contains("HTTP 429"));
+    }
+
+    #[test]
+    fn only_a_send_that_is_tried_again_promises_that_the_turns_stay() {
+        let retried = describe_send_failure(&SendFailure::RetryPending {
+            reason: "HTTP 429".to_string(),
+        });
+        let discarded = describe_send_failure(&SendFailure::Discarded { turn_count: 1 });
+
+        assert!(retried.contains("記録は残り"));
+        assert!(!discarded.contains("記録は残り"));
+        assert!(discarded.contains("1 件"));
     }
 
     #[test]

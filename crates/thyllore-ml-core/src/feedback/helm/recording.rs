@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use super::consent::{save_consent, ConsentState, HelmConsent};
+use anyhow::Context;
+
+use super::consent::{load_consent, save_consent, ConsentState, HelmConsent};
 use super::day::EpochDay;
 use super::id::SubmitterId;
 use super::limits::HelmFeedbackLimits;
@@ -39,14 +41,30 @@ pub fn grant_consent(consent: &mut HelmConsent, consent_path: &Path) -> anyhow::
     Ok(())
 }
 
+/// Takes over the stored answer while this engine holds a grant: another engine working from
+/// the same file may have withdrawn it or replaced the submitter. An unreadable answer reads
+/// as not asked.
+pub fn follow_stored_consent(consent: &mut HelmConsent, consent_path: &Path) {
+    if consent.state() != ConsentState::Granted {
+        return;
+    }
+    *consent = load_consent(consent_path).unwrap_or_default();
+}
+
+pub fn is_consent_stored_as_granted(consent_path: &Path) -> bool {
+    load_consent(consent_path).is_ok_and(|stored| stored.state() == ConsentState::Granted)
+}
+
 /// The submitter a batch sent today carries; a new id is stored before it is used.
-/// `None` without consent.
+/// `None` without consent, in this engine or in the stored answer.
 pub fn refresh_stored_submitter(
     consent: &mut HelmConsent,
     consent_path: &Path,
     today: EpochDay,
     limits: &HelmFeedbackLimits,
 ) -> anyhow::Result<Option<SubmitterId>> {
+    follow_stored_consent(consent, consent_path);
+
     let mut refreshed = consent.clone();
     let submitter = refreshed
         .refresh_submitter(today, limits.submitter_rotation_days)
@@ -61,6 +79,7 @@ pub fn refresh_stored_submitter(
 }
 
 /// Declines, and removes every turn that was not sent yet even when the answer cannot be stored.
+/// An answer that cannot be stored is removed instead, so that the next start asks again.
 pub fn withdraw_consent(
     consent: &mut HelmConsent,
     consent_path: &Path,
@@ -69,8 +88,18 @@ pub fn withdraw_consent(
     let queue_cleared = clear_queue(queue_path);
 
     consent.decline();
-    save_consent(consent_path, consent)?;
+    if let Err(save_error) = save_consent(consent_path, consent) {
+        remove_stored_consent(consent_path).context(save_error)?;
+    }
     queue_cleared
+}
+
+fn remove_stored_consent(consent_path: &Path) -> anyhow::Result<()> {
+    if !consent_path.exists() {
+        return Ok(());
+    }
+    std::fs::remove_file(consent_path)
+        .with_context(|| format!("the stored grant at {} stays", consent_path.display()))
 }
 
 #[cfg(test)]
@@ -190,7 +219,8 @@ mod tests {
         let consent_path = dir.path().join("consent.json");
         let today = EpochDay::from_unix_seconds(0);
         let limits = HelmFeedbackLimits::default();
-        let mut consent = granted();
+        let mut consent = HelmConsent::default();
+        grant_consent(&mut consent, &consent_path).expect("grant");
 
         let first =
             refresh_stored_submitter(&mut consent, &consent_path, today, &limits).expect("refresh");
@@ -219,6 +249,69 @@ mod tests {
 
         assert!(submitter.is_none());
         assert!(!consent_path.exists());
+    }
+
+    #[test]
+    fn a_withdrawal_stored_by_another_engine_ends_the_grant_and_is_not_overwritten() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let consent_path = dir.path().join("consent.json");
+        let queue_path = dir.path().join("queue.jsonl");
+        let mut this_engine = HelmConsent::default();
+        grant_consent(&mut this_engine, &consent_path).expect("grant");
+        let mut other_engine = this_engine.clone();
+        withdraw_consent(&mut other_engine, &consent_path, &queue_path).expect("withdraw");
+
+        let submitter = refresh_stored_submitter(
+            &mut this_engine,
+            &consent_path,
+            EpochDay::from_unix_seconds(0),
+            &HelmFeedbackLimits::default(),
+        )
+        .expect("refresh");
+
+        assert!(submitter.is_none());
+        assert_eq!(this_engine.state(), ConsentState::Declined);
+        assert!(!is_consent_stored_as_granted(&consent_path));
+    }
+
+    #[test]
+    fn a_submitter_replaced_by_another_engine_is_taken_over() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let consent_path = dir.path().join("consent.json");
+        let today = EpochDay::from_unix_seconds(0);
+        let limits = HelmFeedbackLimits::default();
+        let mut this_engine = HelmConsent::default();
+        grant_consent(&mut this_engine, &consent_path).expect("grant");
+        let mut other_engine = this_engine.clone();
+        let stored_by_other =
+            refresh_stored_submitter(&mut other_engine, &consent_path, today, &limits)
+                .expect("refresh");
+
+        let taken_over = refresh_stored_submitter(&mut this_engine, &consent_path, today, &limits)
+            .expect("refresh");
+
+        assert!(stored_by_other.is_some());
+        assert_eq!(taken_over, stored_by_other);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_withdrawal_that_cannot_be_stored_removes_the_stored_grant() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let consent_path = dir.path().join("consent.json");
+        let queue_path = dir.path().join("queue.jsonl");
+        let mut consent = HelmConsent::default();
+        grant_consent(&mut consent, &consent_path).expect("grant");
+        let mut read_only = std::fs::metadata(&consent_path)
+            .expect("metadata")
+            .permissions();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&consent_path, read_only).expect("read only");
+
+        withdraw_consent(&mut consent, &consent_path, &queue_path).expect("withdraw");
+
+        assert_eq!(consent.state(), ConsentState::Declined);
+        assert!(!is_consent_stored_as_granted(&consent_path));
     }
 
     #[test]
@@ -265,7 +358,7 @@ mod tests {
             &queue_path,
         );
 
-        assert!(withdrawn.is_err());
+        assert!(withdrawn.is_ok());
         assert_eq!(consent.state(), ConsentState::Declined);
         assert!(!queue_path.exists());
     }

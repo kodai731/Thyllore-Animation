@@ -35,7 +35,7 @@ pub fn ensure_encrypted_endpoint(endpoint_url: &str) -> anyhow::Result<()> {
     }
 }
 
-/// The response of a 2xx answer; any other status is an error.
+/// The response of a 2xx answer; any other status is an error, a redirect included.
 pub fn post_gzip_jsonl(post: &GzipJsonlPost) -> anyhow::Result<ureq::Response> {
     ensure_encrypted_endpoint(post.url)?;
 
@@ -43,7 +43,9 @@ pub fn post_gzip_jsonl(post: &GzipJsonlPost) -> anyhow::Result<ureq::Response> {
     encoder.write_all(post.lines.join("\n").as_bytes())?;
     let body = encoder.finish()?;
 
-    let mut request = ureq::post(post.url)
+    let agent = ureq::AgentBuilder::new().redirects(0).build();
+    let mut request = agent
+        .post(post.url)
         .timeout(REQUEST_TIMEOUT)
         .set("Authorization", &format!("Bearer {}", post.bearer_token))
         .set("Content-Type", "application/x-ndjson")
@@ -52,9 +54,16 @@ pub fn post_gzip_jsonl(post: &GzipJsonlPost) -> anyhow::Result<ureq::Response> {
     for (name, value) in post.extra_headers {
         request = request.set(name, value);
     }
-    request
+    let response = request
         .send_bytes(&body)
-        .context("gzip JSONL batch POST failed")
+        .context("gzip JSONL batch POST failed")?;
+
+    let status = response.status();
+    anyhow::ensure!(
+        (200..300).contains(&status),
+        "the endpoint answered HTTP {status} instead of accepting the batch"
+    );
+    Ok(response)
 }
 
 /// Why a send failed, without the address it was sent to.
@@ -68,6 +77,9 @@ pub fn describe_send_failure(error: &anyhow::Error) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read;
+    use std::net::TcpListener;
+
     use super::*;
 
     #[test]
@@ -83,6 +95,47 @@ mod tests {
         let error = post_gzip_jsonl(&post).expect_err("unreachable");
 
         assert!(!describe_send_failure(&error).contains("127.0.0.1"));
+    }
+
+    fn answer_one_post(status_line: &'static str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let url = format!(
+            "http://{}/v1/turns",
+            listener.local_addr().expect("address")
+        );
+
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut received = [0; 1024];
+            let _ = stream.read(&mut received);
+            let response = format!(
+                "HTTP/1.1 {status_line}\r\nLocation: /elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            let _ = stream.write_all(response.as_bytes());
+        });
+        url
+    }
+
+    #[test]
+    fn a_redirect_is_not_an_accepted_batch() {
+        for status_line in [
+            "302 Found",
+            "307 Temporary Redirect",
+            "308 Permanent Redirect",
+        ] {
+            let url = answer_one_post(status_line);
+            let post = GzipJsonlPost {
+                url: &url,
+                bearer_token: "token",
+                user_agent: "test",
+                extra_headers: &[],
+                lines: &[],
+            };
+
+            let error = post_gzip_jsonl(&post).expect_err(status_line);
+
+            assert!(error.to_string().contains("HTTP 30"), "{status_line}");
+        }
     }
 
     #[test]

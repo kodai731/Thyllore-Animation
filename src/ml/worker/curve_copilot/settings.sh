@@ -45,7 +45,7 @@ worker_secret_bindings() {
         exit 2
     fi
     local private_key
-    private_key="$(resolve_private_key)"
+    private_key="$(resolve_private_key)" || exit 2
 
     jq -nc --arg ingest "$THYLLORE_INGEST_TOKEN" --arg privkey "$private_key" '[
         {type: "secret_text", name: "INGEST_TOKEN", text: $ingest},

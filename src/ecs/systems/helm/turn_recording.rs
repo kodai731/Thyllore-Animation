@@ -4,13 +4,15 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use thyllore_ml_core::feedback::helm as feedback;
 use thyllore_ml_core::feedback::helm::{
-    record_turn, redact_utterance, ConsentState, EpochDay, InputOrigin, InputTurn, Judgement,
-    Ranking, RouteId, RunResult, SessionContext, TurnEvent, TurnPosition, TurnRecord, TurnSettings,
+    list_name_parts, record_turn, redact_utterance, ConsentState, EpochDay, InputOrigin, InputTurn,
+    Judgement, Ranking, RouteId, RunResult, SessionContext, TurnEvent, TurnId, TurnPosition,
+    TurnRecord, TurnSettings,
 };
 
 use crate::ecs::resource::{
     FrameClock, HelmFeedbackRecorder, HelmFeedbackTransport, HelmState, OpenTurn, RuntimeSlot,
 };
+use crate::ecs::systems::helm::feedback_consent::follow_stored_feedback_consent;
 use crate::ecs::systems::helm::feedback_sending::notify_feedback_sender;
 use crate::ecs::systems::helm::interaction_log::{
     append_interaction_entry, build_interaction_entry,
@@ -44,6 +46,7 @@ pub fn record_helm_facts(world: &World) {
     let Some(mut recorder) = world.get_resource_mut::<HelmFeedbackRecorder>() else {
         return;
     };
+    follow_stored_feedback_consent(&mut recorder);
     let scene = read_recording_scene(world);
     for fact in facts {
         record_fact(&mut recorder, fact, &scene);
@@ -70,7 +73,8 @@ fn write_interaction_log(facts: &[HelmFact]) {
 fn read_recording_scene(world: &World) -> RecordingScene {
     let normalized_object_names: Vec<String> = list_entity_names(world)
         .iter()
-        .map(|name| normalize_utterance(name))
+        .flat_map(|name| list_name_parts(name))
+        .map(|name_part| normalize_utterance(&name_part))
         .collect();
     let (private_object_names, exemplars_sha256) = match &world.resource::<HelmState>().runtime {
         RuntimeSlot::Ready(runtime) => (
@@ -139,10 +143,32 @@ pub fn record_fact(recorder: &mut HelmFeedbackRecorder, fact: HelmFact, scene: &
             keep_open_or_settle(recorder, turn);
         }
         HelmFact::ReadingForgotten { conditions } => {
-            settle_open_turn(recorder);
-            write_forgotten_reading(recorder, &conditions, scene);
+            let Some(target_turn) = find_forgotten_turn(recorder) else {
+                return;
+            };
+            write_forgotten_reading(recorder, target_turn, &conditions, scene);
         }
     }
+}
+
+/// The input whose reading is forgotten. One that still awaits its confirmation stays open, so
+/// that the answer reaches it; any other open turn is settled first.
+fn find_forgotten_turn(recorder: &mut HelmFeedbackRecorder) -> Option<TurnId> {
+    let input_awaiting_confirmation = recorder.open_turn.as_ref().filter(|turn| {
+        turn.route_awaiting_confirmation.is_some() && matches!(turn.event, TurnEvent::Input(_))
+    });
+    if let Some(turn) = input_awaiting_confirmation {
+        return Some(turn.turn_id.clone());
+    }
+
+    let correction_awaits_confirmation = recorder
+        .open_turn
+        .as_ref()
+        .is_some_and(|turn| turn.route_awaiting_confirmation.is_some());
+    if !correction_awaits_confirmation {
+        settle_open_turn(recorder);
+    }
+    recorder.last_input_turn.clone()
 }
 
 pub fn settle_open_turn(recorder: &mut HelmFeedbackRecorder) {
@@ -197,6 +223,7 @@ fn open_input_turn(
     let (judgement, route_awaiting_confirmation) = build_judgement(judged.verdict, ranking);
 
     OpenTurn {
+        turn_id: TurnId::generate(),
         session: build_session_context(recorder, scene),
         position,
         settings: to_turn_settings(&judged.conditions),
@@ -219,6 +246,7 @@ fn open_correction(
     let (result, route_awaiting_confirmation) = resolve_pick_followup(&route, &corrected.followup);
 
     Some(OpenTurn {
+        turn_id: TurnId::generate(),
         session: build_session_context(recorder, scene),
         position: take_next_position(recorder, scene),
         settings: to_turn_settings(&corrected.conditions),
@@ -262,6 +290,7 @@ fn build_judgement(verdict: Verdict, ranking: Ranking) -> (Judgement, Option<Rou
                 ),
                 AcceptedFollowup::AwaitingConfirmation { reason, .. } => (
                     feedback::AcceptedCourse::Confirmation {
+                        route: route_id.clone(),
                         reason: to_recorded_reason(reason),
                         reply: feedback::ConfirmReply::Unanswered,
                     },
@@ -379,6 +408,7 @@ fn keep_open_or_settle(recorder: &mut HelmFeedbackRecorder, turn: OpenTurn) {
 
 fn to_record(turn: OpenTurn) -> TurnRecord {
     TurnRecord::new(turn.session, turn.position, turn.settings, turn.event)
+        .with_turn_id(turn.turn_id)
 }
 
 fn write_turn(recorder: &mut HelmFeedbackRecorder, turn: OpenTurn) {
@@ -392,13 +422,10 @@ fn write_turn(recorder: &mut HelmFeedbackRecorder, turn: OpenTurn) {
 
 fn write_forgotten_reading(
     recorder: &mut HelmFeedbackRecorder,
+    target_turn: TurnId,
     conditions: &JudgingConditions,
     scene: &RecordingScene,
 ) {
-    let Some(target_turn) = recorder.last_input_turn.clone() else {
-        return;
-    };
-
     let record = TurnRecord::new(
         build_session_context(recorder, scene),
         take_next_position(recorder, scene),
@@ -487,7 +514,9 @@ mod tests {
     use std::path::Path;
 
     use serde_json::Value;
-    use thyllore_ml_core::feedback::helm::{read_queued_turns, HelmConsent, HelmFeedbackLimits};
+    use thyllore_ml_core::feedback::helm::{
+        grant_consent, read_queued_turns, withdraw_consent, HelmConsent, HelmFeedbackLimits,
+    };
 
     use super::*;
     use crate::ecs::resource::HelmFeedbackPaths;
@@ -531,9 +560,9 @@ mod tests {
     }
 
     fn granted_recorder(queue_path: &Path) -> HelmFeedbackRecorder {
-        let mut consent = HelmConsent::default();
-        consent.grant();
-        recorder_with(consent, queue_path)
+        let mut recorder = recorder_with(HelmConsent::default(), queue_path);
+        grant_consent(&mut recorder.consent, &recorder.paths.consent).expect("grant");
+        recorder
     }
 
     fn judged(utterance: &str, verdict: Verdict) -> HelmFact {
@@ -713,6 +742,46 @@ mod tests {
         let lines = queued_lines(&queue_path);
         assert_eq!(lines[0]["response"], "cancelled");
         assert_eq!(lines[0]["result"], "not_executed");
+    }
+
+    #[test]
+    fn a_cancelled_confirmation_names_the_route_that_was_offered() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        let mut recorder = granted_recorder(&queue_path);
+        let offered_below_the_top_candidate = Verdict::Accepted {
+            route: Route::PauseAnimation,
+            source: ReadingSource::Memory,
+            followup: AcceptedFollowup::AwaitingConfirmation {
+                tool_name: "pause_animation",
+                reason: ConfirmReason::ConfirmAll,
+            },
+        };
+
+        record_fact(
+            &mut recorder,
+            judged("hold it", offered_below_the_top_candidate),
+            &scene(),
+        );
+        let cancelled = ConfirmAnswer::Cancelled {
+            tool_name: "pause_animation",
+        };
+        record_fact(
+            &mut recorder,
+            HelmFact::ConfirmAnswered(cancelled),
+            &scene(),
+        );
+
+        let lines = queued_lines(&queue_path);
+        assert_eq!(
+            lines[0]["decision"]["confirm_route"],
+            Route::PauseAnimation.id()
+        );
+        assert_ne!(
+            lines[0]["decision"]["candidates"][0][0],
+            lines[0]["decision"]["confirm_route"]
+        );
+        assert_eq!(lines[0]["response"], "cancelled");
     }
 
     #[test]
@@ -967,6 +1036,65 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[1]["kind"], "forget_reading");
         assert_eq!(lines[1]["target_turn"], lines[0]["turn_id"]);
+    }
+
+    #[test]
+    fn a_reading_forgotten_while_its_confirmation_is_pending_still_takes_the_answer() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        let mut recorder = granted_recorder(&queue_path);
+
+        record_fact(
+            &mut recorder,
+            judged("play", awaiting_play_confirmation()),
+            &scene(),
+        );
+        let forgotten = HelmFact::ReadingForgotten {
+            conditions: conditions(),
+        };
+        record_fact(&mut recorder, forgotten, &scene());
+        let confirmed = ConfirmAnswer::Confirmed(ran("play_animation", RunOutcome::Executed));
+        record_fact(
+            &mut recorder,
+            HelmFact::ConfirmAnswered(confirmed),
+            &scene(),
+        );
+
+        let lines = queued_lines(&queue_path);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["kind"], "forget_reading");
+        assert_eq!(lines[1]["response"], "confirmed");
+        assert_eq!(lines[1]["result"], "executed:play_animation");
+        assert_eq!(lines[0]["target_turn"], lines[1]["turn_id"]);
+    }
+
+    #[test]
+    fn a_withdrawal_stored_by_another_engine_ends_the_recording() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        let recorder = granted_recorder(&queue_path);
+        let session_before = recorder.session_id.clone();
+        let mut consent_of_another_engine = recorder.consent.clone();
+        withdraw_consent(
+            &mut consent_of_another_engine,
+            &recorder.paths.consent,
+            &queue_path,
+        )
+        .expect("withdraw");
+        let mut world = World::new();
+        world.insert_resource(recorder);
+        world.insert_resource(FrameClock::fixed(FrameClock::BATCH_DELTA_SECONDS));
+        world.insert_resource(HelmState {
+            facts: vec![judged("play", Verdict::Rejected)],
+            ..HelmState::default()
+        });
+
+        record_helm_facts(&world);
+
+        let recorder = world.resource::<HelmFeedbackRecorder>();
+        assert!(queued_lines(&queue_path).is_empty());
+        assert_ne!(recorder.consent.state(), ConsentState::Granted);
+        assert_ne!(recorder.session_id, session_before);
     }
 
     #[test]

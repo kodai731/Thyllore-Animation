@@ -64,6 +64,7 @@ pub enum ConfirmReply {
 pub enum AcceptedCourse {
     Direct(RunResult),
     Confirmation {
+        route: RouteId,
         reason: ConfirmReason,
         reply: ConfirmReply,
     },
@@ -184,6 +185,12 @@ impl TurnRecord {
             settings,
             event,
         }
+    }
+
+    /// For a turn that was named before it was complete.
+    pub fn with_turn_id(mut self, turn_id: TurnId) -> Self {
+        self.turn_id = turn_id;
+        self
     }
 
     pub fn turn_id(&self) -> &TurnId {

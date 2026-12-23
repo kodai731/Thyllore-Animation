@@ -12,6 +12,7 @@ pub const HELM_QUEUE_PATH: &str = ".config/helm_feedback_queue.jsonl";
 
 /// An input or a correction whose confirmation or candidate pick is still to come.
 pub struct OpenTurn {
+    pub turn_id: TurnId,
     pub session: SessionContext,
     pub position: TurnPosition,
     pub settings: TurnSettings,
@@ -37,6 +38,8 @@ pub struct HelmFeedbackRecorder {
     pub last_input_turn: Option<TurnId>,
     /// The line the latest input would be queued as, kept in memory until consent is granted.
     pub unrecorded_sample: Option<String>,
+    /// Why the latest withdrawal left a stored grant behind.
+    pub withdrawal_failure: Option<String>,
 }
 
 impl HelmFeedbackRecorder {
@@ -57,6 +60,7 @@ impl HelmFeedbackRecorder {
             open_turn: None,
             last_input_turn: None,
             unrecorded_sample: None,
+            withdrawal_failure: None,
         }
     }
 }

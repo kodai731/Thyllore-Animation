@@ -1,15 +1,17 @@
+use std::fs::{File, TryLockError};
 use std::path::Path;
 
 use anyhow::Context;
 use serde_json::Value;
 
 use super::id::SubmitterId;
-use super::queue::{read_queued_turns, remove_queued_turns, QueuedTurn};
+use super::queue::{open_lock_file, read_queued_turns, remove_queued_turns, QueuedTurn};
 use super::send_gate::SendGate;
 use crate::feedback::transport::{post_gzip_jsonl, GzipJsonlPost};
 
 const TURNS_PATH: &str = "/v1/turns";
 const SUBMITTER_FIELD: &str = "submitter_id";
+const SENDING_LOCK_SUFFIX: &str = ".sending";
 
 /// Where the helm turns are sent and the key that lets them in.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +61,8 @@ pub enum SendOutcome {
     },
     /// A stop was requested before the next request.
     Stopped,
+    /// Another sender, of this engine or of one working from the same queue file, is sending it.
+    SentByAnotherSender,
 }
 
 pub fn count_queued_turns(queue_path: &Path) -> anyhow::Result<usize> {
@@ -73,12 +77,18 @@ pub fn send_oldest_queued_turns(
     batch: &TurnBatch,
     gate: &SendGate,
 ) -> anyhow::Result<SendOutcome> {
+    if !queue_path.exists() {
+        return Ok(SendOutcome::NothingQueued);
+    }
+    let Some(_sending_lock) = try_lock_sending(queue_path)? else {
+        return Ok(SendOutcome::SentByAnotherSender);
+    };
     let mut turn_limit = batch.turn_limit;
 
     loop {
-        let Some(_request_on_its_way) = gate.begin_request() else {
+        if gate.is_stop_requested() {
             return Ok(SendOutcome::Stopped);
-        };
+        }
         let mut oldest = read_queued_turns(queue_path)?;
         oldest.truncate(turn_limit);
         if oldest.is_empty() {
@@ -97,6 +107,18 @@ pub fn send_oldest_queued_turns(
                 return Ok(SendOutcome::Discarded { turn_count });
             }
         }
+    }
+}
+
+/// `None` while another sender holds the lock; it ends when the file is dropped.
+fn try_lock_sending(queue_path: &Path) -> anyhow::Result<Option<File>> {
+    let lock_file = open_lock_file(queue_path, SENDING_LOCK_SUFFIX)?;
+
+    match lock_file.try_lock() {
+        Ok(()) => Ok(Some(lock_file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(e)
+            .with_context(|| format!("failed to lock the sending of {}", queue_path.display())),
     }
 }
 
@@ -314,6 +336,46 @@ mod tests {
         .expect("send");
 
         assert_eq!(outcome, SendOutcome::NothingQueued);
+    }
+
+    #[test]
+    fn a_queue_another_sender_is_sending_is_left_to_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        queue_turn(&queue_path, "queued");
+        let endpoint = TurnEndpoint::new("http://127.0.0.1:1", "key");
+        let submitter = SubmitterId::generate();
+        let other_sender_lock = try_lock_sending(&queue_path).expect("lock");
+
+        let outcome = send_oldest_queued_turns(
+            &queue_path,
+            &batch(&endpoint, &submitter, 50),
+            &SendGate::default(),
+        )
+        .expect("send");
+
+        assert!(other_sender_lock.is_some());
+        assert_eq!(outcome, SendOutcome::SentByAnotherSender);
+        assert_eq!(queued_utterances(&queue_path), ["queued"]);
+    }
+
+    #[test]
+    fn a_redirect_keeps_the_turns_in_the_queue() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        queue_turn(&queue_path, "kept");
+        let submitter = SubmitterId::generate();
+        let (endpoint, server) = serve_requests(&["308 Permanent Redirect"]);
+
+        let sent = send_oldest_queued_turns(
+            &queue_path,
+            &batch(&endpoint, &submitter, 50),
+            &SendGate::default(),
+        );
+
+        server.join().expect("server");
+        assert!(sent.is_err());
+        assert_eq!(queued_utterances(&queue_path), ["kept"]);
     }
 
     #[test]

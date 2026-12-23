@@ -1,6 +1,7 @@
 pub const OBJECT_PLACEHOLDER: &str = "<object>";
 
 const PATH_OR_ADDRESS_MARKERS: [char; 3] = ['/', '\\', '@'];
+const SHORTEST_NAME_PART_CHARS: usize = 2;
 
 /// What a turn keeps of its input; built only by `redact_utterance`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +37,36 @@ pub fn redact_utterance(
         return RecordedUtterance(Recorded::Dropped);
     }
     RecordedUtterance(Recorded::Text(redacted))
+}
+
+/// The name and the words it is made of, split at separators and at a capital after a small
+/// letter, so that a name typed in part or with other separators is still found. A part that
+/// is a single character or only digits says nothing about the scene and is left out.
+pub fn list_name_parts(object_name: &str) -> Vec<String> {
+    let mut parts = vec![object_name.to_string()];
+    let mut current_part = String::new();
+    let mut previous_is_lowercase = false;
+
+    for character in object_name.chars() {
+        let starts_new_word = character.is_uppercase() && previous_is_lowercase;
+        if !character.is_alphanumeric() || starts_new_word {
+            parts.push(std::mem::take(&mut current_part));
+        }
+        if character.is_alphanumeric() {
+            current_part.push(character);
+        }
+        previous_is_lowercase = character.is_lowercase();
+    }
+    parts.push(current_part);
+
+    parts.retain(|part| is_telling_name_part(part));
+    parts.dedup();
+    parts
+}
+
+fn is_telling_name_part(part: &str) -> bool {
+    let is_only_digits = part.chars().all(|character| character.is_ascii_digit());
+    part.chars().count() >= SHORTEST_NAME_PART_CHARS && !is_only_digits
 }
 
 fn replace_object_names(utterance: &str, object_names: &[String]) -> String {
@@ -111,6 +142,41 @@ mod tests {
     fn a_japanese_name_inside_a_sentence_is_replaced() {
         let recorded = redact("信濃を映して", &["信濃"]);
         assert_eq!(recorded.text(), Some("<object>を映して"));
+    }
+
+    fn redact_with_parts_of(utterance: &str, object_name: &str) -> RecordedUtterance {
+        let parts: Vec<String> = list_name_parts(object_name)
+            .iter()
+            .map(|part| part.to_lowercase())
+            .collect();
+        redact_utterance(utterance, &parts, BYTE_LIMIT)
+    }
+
+    #[test]
+    fn a_name_is_split_at_separators_and_capitals() {
+        assert_eq!(
+            list_name_parts("Tanaka_Hero_v2"),
+            ["Tanaka_Hero_v2", "Tanaka", "Hero", "v2"]
+        );
+        assert_eq!(
+            list_name_parts("heroSword.001"),
+            ["heroSword.001", "hero", "Sword"]
+        );
+        assert_eq!(list_name_parts("信濃 髪"), ["信濃 髪", "信濃"]);
+        assert_eq!(list_name_parts("herosword"), ["herosword"]);
+    }
+
+    #[test]
+    fn a_name_typed_in_part_or_with_other_separators_is_replaced() {
+        for (utterance, redacted) in [
+            ("show me tanaka hero", "show me <object> <object>"),
+            ("show me tanaka_hero_v2", "show me <object>"),
+            ("show me tanakahero", "show me <object><object>"),
+            ("hide tanaka", "hide <object>"),
+        ] {
+            let recorded = redact_with_parts_of(utterance, "Tanaka_Hero_v2");
+            assert_eq!(recorded.text(), Some(redacted), "{utterance}");
+        }
     }
 
     #[test]

@@ -24,10 +24,11 @@ pub use queue::{
     append_queued_turn, clear_queue, read_queued_turns, remove_queued_turns, QueuedTurn,
 };
 pub use recording::{
-    grant_consent, record_turn, refresh_stored_submitter, withdraw_consent, RecordOutcome,
+    follow_stored_consent, grant_consent, is_consent_stored_as_granted, record_turn,
+    refresh_stored_submitter, withdraw_consent, RecordOutcome,
 };
-pub use redact::{redact_utterance, RecordedUtterance, OBJECT_PLACEHOLDER};
-pub use send_gate::{HeldRequests, RequestOnItsWay, SendGate};
+pub use redact::{list_name_parts, redact_utterance, RecordedUtterance, OBJECT_PLACEHOLDER};
+pub use send_gate::SendGate;
 pub use sending::{
     count_queued_turns, send_oldest_queued_turns, SendOutcome, TurnBatch, TurnEndpoint,
 };

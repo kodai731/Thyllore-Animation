@@ -115,7 +115,10 @@ pub fn record_fact(recorder: &mut HelmFeedbackRecorder, fact: HelmFact, scene: &
             keep_open_or_settle(recorder, turn);
         }
         HelmFact::ConfirmAnswered(answer) => {
-            let Some(mut turn) = recorder.open_turn.take() else {
+            let awaiting_confirmation = recorder
+                .open_turn
+                .take_if(|turn| turn.route_awaiting_confirmation.is_some());
+            let Some(mut turn) = awaiting_confirmation else {
                 return;
             };
             apply_confirm_answer(&mut turn, &answer);
@@ -791,6 +794,35 @@ mod tests {
         let lines = queued_lines(&queue_path);
         assert_eq!(lines[0]["response"], "picked:pause_animation");
         assert_eq!(lines[0]["result"], "executed:pause_animation");
+    }
+
+    #[test]
+    fn a_confirmation_answer_leaves_a_turn_that_waits_for_its_pick_open() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        let mut recorder = granted_recorder(&queue_path);
+
+        record_fact(&mut recorder, judged("stop", Verdict::Clarified), &scene());
+        let confirmed = ConfirmAnswer::Confirmed(ran("play_animation", RunOutcome::Executed));
+        record_fact(
+            &mut recorder,
+            HelmFact::ConfirmAnswered(confirmed),
+            &scene(),
+        );
+        assert!(queued_lines(&queue_path).is_empty());
+
+        let picked = HelmFact::CandidatePicked {
+            route: Route::ListObjects,
+            followup: PickFollowup::Accepted(AcceptedFollowup::Ran(ran(
+                "list_objects",
+                RunOutcome::Reported,
+            ))),
+        };
+        record_fact(&mut recorder, picked, &scene());
+
+        let lines = queued_lines(&queue_path);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["response"], "picked:list_objects");
     }
 
     fn corrected(route: Route, followup: AcceptedFollowup) -> HelmFact {

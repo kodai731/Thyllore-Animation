@@ -123,8 +123,12 @@ fn read_rss_kb() -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::path::Path;
+
+    use thyllore_ml_core::feedback::helm::{HelmConsent, HelmFeedbackLimits};
+
+    use super::*;
+    use crate::ecs::resource::HelmFeedbackPaths;
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -205,7 +209,17 @@ mod tests {
 
     #[test]
     fn apply_without_flags_inserts_default_helm_state() {
+        let dir = tempfile::tempdir().expect("tempdir");
         let mut world = World::new();
+        world.insert_resource(HelmFeedbackRecorder::new(
+            HelmConsent::default(),
+            HelmFeedbackLimits::default(),
+            HelmFeedbackPaths {
+                consent: dir.path().join("consent.json"),
+                queue: dir.path().join("queue.jsonl"),
+            },
+            "bundle".to_string(),
+        ));
         let mut assets = AssetStorage::new();
         let overrides = HelmOverrides::resolve(&args(&["bin"])).unwrap();
         overrides.apply(&mut world, &mut assets).unwrap();

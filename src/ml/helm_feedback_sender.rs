@@ -1,13 +1,12 @@
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use thyllore_ml_core::feedback::helm::{
-    count_queued_turns, send_oldest_queued_turns, EpochDay, HelmFeedbackLimits, RetryBackoff,
-    SendOutcome, SubmitterId, TurnBatch, TurnEndpoint,
+    count_queued_turns, send_oldest_queued_turns, EpochDay, HeldRequests, HelmFeedbackLimits,
+    RetryBackoff, SendGate, SendOutcome, SubmitterId, TurnBatch, TurnEndpoint,
 };
 use thyllore_ml_core::feedback::{describe_send_failure, mask_text, unmask_text};
 
@@ -102,32 +101,41 @@ enum Wake {
 pub struct HelmFeedbackSenderHandle {
     wake_sender: Option<mpsc::Sender<Wake>>,
     join_handle: Option<thread::JoinHandle<()>>,
+    thread_ended: mpsc::Receiver<()>,
+    exit_wait: Duration,
     report: Arc<Mutex<SendReport>>,
-    stop_requested: Arc<AtomicBool>,
+    gate: Arc<SendGate>,
 }
 
 impl HelmFeedbackSenderHandle {
     pub fn spawn(start: HelmFeedbackSenderStart) -> std::io::Result<Self> {
         let report = Arc::new(Mutex::new(SendReport::default()));
-        let stop_requested = Arc::new(AtomicBool::new(false));
+        let gate = Arc::new(SendGate::default());
+        let exit_wait = Duration::from_secs(start.limits.send_exit_wait_seconds);
         let (wake_sender, wake_receiver) = mpsc::channel();
+        let (thread_end_sender, thread_ended) = mpsc::channel();
 
         let sender_loop = SenderLoop {
             schedule: RetrySchedule::new(&start.limits),
             submitter: start.submitter.clone(),
             start,
             report: Arc::clone(&report),
-            stop_requested: Arc::clone(&stop_requested),
+            gate: Arc::clone(&gate),
         };
         let join_handle = thread::Builder::new()
             .name("helm-feedback".to_string())
-            .spawn(move || sender_loop.run(&wake_receiver))?;
+            .spawn(move || {
+                sender_loop.run(&wake_receiver);
+                drop(thread_end_sender);
+            })?;
 
         Ok(Self {
             wake_sender: Some(wake_sender),
             join_handle: Some(join_handle),
+            thread_ended,
+            exit_wait,
             report,
-            stop_requested,
+            gate,
         })
     }
 
@@ -141,9 +149,14 @@ impl HelmFeedbackSenderHandle {
         lock_report(&self.report).clone()
     }
 
+    /// Waits for the request on its way; the queue can be edited while the hold lives.
+    pub fn hold_requests(&self) -> HeldRequests<'_> {
+        self.gate.hold_requests()
+    }
+
     /// Ends the thread without sending what is still queued; a request already on its way ends first.
     pub fn stop_without_sending(mut self) {
-        self.stop_requested.store(true, Ordering::Relaxed);
+        self.gate.request_stop();
         self.wake_sender.take();
         self.join_thread();
     }
@@ -155,12 +168,18 @@ impl HelmFeedbackSenderHandle {
     }
 }
 
+/// The queued turns get `exit_wait` to leave; what is still queued then goes out at the next start.
 impl Drop for HelmFeedbackSenderHandle {
     fn drop(&mut self) {
-        if let Some(wake_sender) = self.wake_sender.take() {
-            let _ = wake_sender.send(Wake::FlushAndStop);
+        let Some(wake_sender) = self.wake_sender.take() else {
+            return;
+        };
+        let _ = wake_sender.send(Wake::FlushAndStop);
+
+        match self.thread_ended.recv_timeout(self.exit_wait) {
+            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => self.join_thread(),
+            Err(mpsc::RecvTimeoutError::Timeout) => self.gate.request_stop(),
         }
-        self.join_thread();
     }
 }
 
@@ -233,14 +252,14 @@ struct SenderLoop {
     submitter: SubmitterId,
     schedule: RetrySchedule,
     report: Arc<Mutex<SendReport>>,
-    stop_requested: Arc<AtomicBool>,
+    gate: Arc<SendGate>,
 }
 
 impl SenderLoop {
     fn run(mut self, wake_receiver: &mpsc::Receiver<Wake>) {
         self.send_every_queued_turn();
 
-        while !self.is_stop_requested() {
+        while !self.gate.is_stop_requested() {
             match await_wake_or_retry(wake_receiver, self.schedule.not_before) {
                 Awaited::Wake(Wake::TurnQueued(current_submitter)) => {
                     self.submitter = current_submitter;
@@ -258,10 +277,6 @@ impl SenderLoop {
         }
     }
 
-    fn is_stop_requested(&self) -> bool {
-        self.stop_requested.load(Ordering::Relaxed)
-    }
-
     fn has_full_batch(&self) -> bool {
         count_queued_turns(&self.start.queue_path)
             .is_ok_and(|queued| queued >= self.start.limits.send_batch_size)
@@ -273,7 +288,7 @@ impl SenderLoop {
         }
         self.schedule.record_attempt();
 
-        while !self.is_stop_requested() {
+        loop {
             let batch = TurnBatch {
                 endpoint: &self.start.endpoint,
                 submitter: &self.submitter,
@@ -281,8 +296,8 @@ impl SenderLoop {
                 turn_limit: self.start.limits.send_batch_size,
             };
 
-            match send_oldest_queued_turns(&self.start.queue_path, &batch) {
-                Ok(SendOutcome::NothingQueued) => return,
+            match send_oldest_queued_turns(&self.start.queue_path, &batch, &self.gate) {
+                Ok(SendOutcome::NothingQueued | SendOutcome::Stopped) => return,
                 Ok(SendOutcome::Sent { turn_count }) => {
                     self.schedule.record_success();
                     record_sent_turns(&self.report, turn_count);
@@ -324,11 +339,12 @@ mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::path::Path;
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use thyllore_ml_core::feedback::helm::{
-        append_queued_turn, read_queued_turns, redact_utterance, InputOrigin, InputTurn, Judgement,
-        RecordedMode, SessionContext, SessionId, TurnEvent, TurnPosition, TurnRecord, TurnSettings,
+        append_queued_turn, clear_queue, read_queued_turns, redact_utterance, InputOrigin,
+        InputTurn, Judgement, RecordedMode, SessionContext, SessionId, TurnEvent, TurnPosition,
+        TurnRecord, TurnSettings,
     };
 
     use super::*;
@@ -457,6 +473,75 @@ mod tests {
 
         assert_eq!(received_count.load(Ordering::SeqCst), 1);
         assert_eq!(count_turns(&queue_path), 2);
+    }
+
+    #[test]
+    fn a_stop_ends_a_refused_batch_before_its_older_half_is_sent() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        for _ in 0..4 {
+            queue_turn(&queue_path);
+        }
+        let (endpoint, received_count, received) =
+            serve_delayed_answers(&["400 Bad Request", "400 Bad Request", "400 Bad Request"]);
+        let sender = HelmFeedbackSenderHandle::spawn(sender_start(
+            endpoint,
+            &queue_path,
+            HelmFeedbackLimits::default(),
+        ))
+        .expect("spawn");
+
+        received.recv_timeout(WAIT_LIMIT).expect("first request");
+        sender.stop_without_sending();
+
+        assert_eq!(received_count.load(Ordering::SeqCst), 1);
+        assert_eq!(count_turns(&queue_path), 4);
+    }
+
+    #[test]
+    fn a_turn_removed_while_a_request_is_on_its_way_is_not_in_the_next_request() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        for _ in 0..4 {
+            queue_turn(&queue_path);
+        }
+        let (endpoint, received_count, received) =
+            serve_delayed_answers(&["400 Bad Request", "204 No Content"]);
+        let sender = HelmFeedbackSenderHandle::spawn(sender_start(
+            endpoint,
+            &queue_path,
+            HelmFeedbackLimits::default(),
+        ))
+        .expect("spawn");
+
+        received.recv_timeout(WAIT_LIMIT).expect("first request");
+        {
+            let _held = sender.hold_requests();
+            assert_eq!(received_count.load(Ordering::SeqCst), 1);
+            clear_queue(&queue_path).expect("clear");
+        }
+        sender.stop_without_sending();
+
+        assert_eq!(received_count.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn the_exit_does_not_wait_for_a_request_beyond_its_limit() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        queue_turn(&queue_path);
+        let limits = HelmFeedbackLimits {
+            send_exit_wait_seconds: 0,
+            ..HelmFeedbackLimits::default()
+        };
+        let (endpoint, _, received) = serve_delayed_answers(&["204 No Content"]);
+        let sender = HelmFeedbackSenderHandle::spawn(sender_start(endpoint, &queue_path, limits))
+            .expect("spawn");
+
+        received.recv_timeout(WAIT_LIMIT).expect("first request");
+        drop(sender);
+
+        assert_eq!(count_turns(&queue_path), 1);
     }
 
     #[test]

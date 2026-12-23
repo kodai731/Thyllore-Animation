@@ -10,7 +10,9 @@ use crate::ecs::systems::helm::feedback_consent::{
     clear_feedback_queue, grant_feedback_consent, remove_queued_feedback_turn,
     withdraw_feedback_consent,
 };
-use crate::ecs::systems::helm::feedback_sending::{start_feedback_sender, stop_feedback_sender};
+use crate::ecs::systems::helm::feedback_sending::{
+    hold_feedback_requests, start_feedback_sender, stop_feedback_sender,
+};
 use crate::ecs::world::World;
 
 #[derive(Clone, Debug)]
@@ -42,9 +44,13 @@ impl UiCommand for HelmFeedbackEdit {
                 withdraw_feedback_consent(&mut recorder)
             }
             HelmFeedbackEdit::RemoveQueuedTurn(turn_id) => {
+                let _held_requests = transport.as_deref().and_then(hold_feedback_requests);
                 remove_queued_feedback_turn(&recorder, turn_id)
             }
-            HelmFeedbackEdit::ClearQueue => clear_feedback_queue(&recorder),
+            HelmFeedbackEdit::ClearQueue => {
+                let _held_requests = transport.as_deref().and_then(hold_feedback_requests);
+                clear_feedback_queue(&recorder)
+            }
         };
         if let Err(e) = applied {
             log_warn!("helm feedback: edit not applied: {:#}", e);

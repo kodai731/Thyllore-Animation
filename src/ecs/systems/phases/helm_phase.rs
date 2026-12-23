@@ -164,14 +164,7 @@ fn run_call(world: &World, call: ToolCall) -> CallRun {
     let argument_summary = call.argument_summary();
 
     let dispatched = execute_call(world, call);
-    let outcome = match &dispatched {
-        DispatchOutcome::Command(_)
-        | DispatchOutcome::MotionRequest { .. }
-        | DispatchOutcome::CameraDirectionRequest { .. } => RunOutcome::Executed,
-        DispatchOutcome::Report(_) => RunOutcome::Reported,
-        DispatchOutcome::Rejected(_) => RunOutcome::Failed,
-    };
-    handle_dispatch_outcome(world, dispatched, tool_name);
+    let outcome = handle_dispatch_outcome(world, dispatched, tool_name);
 
     CallRun {
         tool_name,
@@ -180,7 +173,10 @@ fn run_call(world: &World, call: ToolCall) -> CallRun {
     }
 }
 
+/// A new input withdraws the call that still waited for its confirmation.
 fn handle_submitted_utterance(world: &World, utterance: String, conditions: JudgingConditions) {
+    world.resource_mut::<HelmState>().pending = None;
+
     let runtime_kind = match &world.resource::<HelmState>().runtime {
         RuntimeSlot::Uninitialized => HelmRuntimeKind::Uninitialized,
         RuntimeSlot::Ready(_) => HelmRuntimeKind::Ready,
@@ -360,7 +356,7 @@ fn handle_dispatch_outcome(
     world: &crate::ecs::world::World,
     outcome: DispatchOutcome,
     tool_name: &str,
-) {
+) -> RunOutcome {
     match outcome {
         DispatchOutcome::Command(command) => {
             world.send_command(command);
@@ -368,10 +364,12 @@ fn handle_dispatch_outcome(
             state.feedback = Some(crate::ecs::resource::CommandFeedback::Executed(
                 tool_name.to_string(),
             ));
+            RunOutcome::Executed
         }
         DispatchOutcome::Report(s) => {
             let mut state = world.resource_mut::<HelmState>();
             state.feedback = Some(crate::ecs::resource::CommandFeedback::Report(s));
+            RunOutcome::Reported
         }
         DispatchOutcome::MotionRequest { category, speed } => {
             let speed_mult = speed.to_multiplier();
@@ -383,7 +381,7 @@ fn handle_dispatch_outcome(
                 Err(e) => {
                     let mut state = world.resource_mut::<HelmState>();
                     state.feedback = Some(crate::ecs::resource::CommandFeedback::Unavailable(e));
-                    return;
+                    return RunOutcome::Failed;
                 }
             };
 
@@ -410,7 +408,7 @@ fn handle_dispatch_outcome(
                     "no loaded clip matches motion category '{}'",
                     category_str
                 )));
-                return;
+                return RunOutcome::Failed;
             }
 
             // (d) Target entity: HierarchyState.selected_entity, else TimelineState.target_entity
@@ -430,7 +428,7 @@ fn handle_dispatch_outcome(
                     state.feedback = Some(crate::ecs::resource::CommandFeedback::Report(
                         "select a target entity first".to_string(),
                     ));
-                    return;
+                    return RunOutcome::Failed;
                 }
             };
 
@@ -450,7 +448,7 @@ fn handle_dispatch_outcome(
                     state.feedback = Some(crate::ecs::resource::CommandFeedback::Report(
                         "no candidate found".to_string(),
                     ));
-                    return;
+                    return RunOutcome::Failed;
                 }
             };
 
@@ -472,6 +470,7 @@ fn handle_dispatch_outcome(
                 "generate_motion {}: {}",
                 category_str, clip_name
             )));
+            RunOutcome::Executed
         }
         DispatchOutcome::CameraDirectionRequest { utterance, target } => {
             world.send_command(HelmCommand::CameraDirection { utterance, target });
@@ -479,12 +478,14 @@ fn handle_dispatch_outcome(
             state.feedback = Some(crate::ecs::resource::CommandFeedback::Executed(
                 "camera_direction".to_string(),
             ));
+            RunOutcome::Executed
         }
         DispatchOutcome::Rejected(e) => {
             let mut state = world.resource_mut::<HelmState>();
             state.feedback = Some(crate::ecs::resource::CommandFeedback::DispatchError(
                 format!("{:?}", e),
             ));
+            RunOutcome::Failed
         }
     }
 }
@@ -1052,7 +1053,9 @@ mod tests {
             ),
         );
 
-        handle_dispatch_outcome(&world, outcome, "generate_motion");
+        let run_outcome = handle_dispatch_outcome(&world, outcome, "generate_motion");
+
+        assert_eq!(run_outcome, RunOutcome::Failed);
 
         // Assert feedback is Report
         {
@@ -1256,6 +1259,25 @@ mod tests {
 
         assert!(world.resource::<HelmState>().pending.is_none());
         assert_eq!(published_facts(&world).len(), facts_of_the_correction);
+    }
+
+    #[test]
+    fn a_new_input_withdraws_the_call_that_waited_for_its_confirmation() {
+        let mut world = make_world();
+        {
+            let mut state = world.resource_mut::<HelmState>();
+            state.runtime = RuntimeSlot::Failed("no model".to_string());
+            state.pending = Some((ToolCall::PlayAnimation, ConfirmReason::Mutating));
+            state.submitted_utterance = Some("what is here".to_string());
+        }
+        run_phase_once(&mut world);
+        let facts_of_the_input = published_facts(&world).len();
+
+        world.resource_mut::<HelmState>().confirm_response = Some(true);
+        run_phase_once(&mut world);
+
+        assert!(world.resource::<HelmState>().pending.is_none());
+        assert_eq!(published_facts(&world).len(), facts_of_the_input);
     }
 
     #[test]

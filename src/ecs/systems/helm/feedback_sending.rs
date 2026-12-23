@@ -1,6 +1,8 @@
 //! Starts, wakes and stops the thread that sends the feedback queue.
 
-use thyllore_ml_core::feedback::helm::{refresh_stored_submitter, EpochDay, SubmitterId};
+use thyllore_ml_core::feedback::helm::{
+    refresh_stored_submitter, EpochDay, HeldRequests, SubmitterId,
+};
 
 use crate::ecs::resource::{HelmFeedbackRecorder, HelmFeedbackTransport, SendDestination};
 use crate::ml::{HelmFeedbackSenderHandle, HelmFeedbackSenderStart};
@@ -38,6 +40,14 @@ pub fn stop_feedback_sender(transport: &mut HelmFeedbackTransport) {
     if let Some(sender) = transport.sender.take() {
         sender.stop_without_sending();
     }
+}
+
+/// A queue edit made while the hold lives cannot meet a request that already read the queue.
+pub fn hold_feedback_requests(transport: &HelmFeedbackTransport) -> Option<HeldRequests<'_>> {
+    transport
+        .sender
+        .as_ref()
+        .map(HelmFeedbackSenderHandle::hold_requests)
 }
 
 pub fn notify_feedback_sender(

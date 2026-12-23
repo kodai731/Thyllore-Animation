@@ -8,6 +8,7 @@ mod public_words;
 mod queue;
 mod recording;
 mod redact;
+mod send_gate;
 mod sending;
 mod turn;
 mod wire;
@@ -26,6 +27,7 @@ pub use recording::{
     grant_consent, record_turn, refresh_stored_submitter, withdraw_consent, RecordOutcome,
 };
 pub use redact::{redact_utterance, RecordedUtterance, OBJECT_PLACEHOLDER};
+pub use send_gate::{HeldRequests, RequestOnItsWay, SendGate};
 pub use sending::{
     count_queued_turns, send_oldest_queued_turns, SendOutcome, TurnBatch, TurnEndpoint,
 };

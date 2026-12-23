@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use super::id::SubmitterId;
 use super::queue::{read_queued_turns, remove_queued_turns, QueuedTurn};
+use super::send_gate::SendGate;
 use crate::feedback::transport::{post_gzip_jsonl, GzipJsonlPost};
 
 const TURNS_PATH: &str = "/v1/turns";
@@ -56,6 +57,8 @@ pub enum SendOutcome {
     Discarded {
         turn_count: usize,
     },
+    /// A stop was requested before the next request.
+    Stopped,
 }
 
 pub fn count_queued_turns(queue_path: &Path) -> anyhow::Result<usize> {
@@ -63,25 +66,32 @@ pub fn count_queued_turns(queue_path: &Path) -> anyhow::Result<usize> {
 }
 
 /// Sends the oldest turns. They leave the queue once the endpoint accepted them; a batch it
-/// refused for good is halved down to a single turn, and only that turn leaves unsent.
+/// refused for good is halved down to a single turn, and only that turn leaves unsent. Every
+/// request reads the queue anew, so a turn removed in between is not sent.
 pub fn send_oldest_queued_turns(
     queue_path: &Path,
     batch: &TurnBatch,
+    gate: &SendGate,
 ) -> anyhow::Result<SendOutcome> {
-    let mut oldest = read_queued_turns(queue_path)?;
-    oldest.truncate(batch.turn_limit);
-    if oldest.is_empty() {
-        return Ok(SendOutcome::NothingQueued);
-    }
+    let mut turn_limit = batch.turn_limit;
 
     loop {
+        let Some(_request_on_its_way) = gate.begin_request() else {
+            return Ok(SendOutcome::Stopped);
+        };
+        let mut oldest = read_queued_turns(queue_path)?;
+        oldest.truncate(turn_limit);
+        if oldest.is_empty() {
+            return Ok(SendOutcome::NothingQueued);
+        }
+
         match post_turns(&oldest, batch) {
             Ok(()) => {
                 let turn_count = remove_turns_from_queue(queue_path, oldest)?;
                 return Ok(SendOutcome::Sent { turn_count });
             }
             Err(e) if !is_refused_for_good(&e) => return Err(e),
-            Err(_) if oldest.len() > 1 => oldest.truncate(oldest.len() / 2),
+            Err(_) if oldest.len() > 1 => turn_limit = oldest.len() / 2,
             Err(_) => {
                 let turn_count = remove_turns_from_queue(queue_path, oldest)?;
                 return Ok(SendOutcome::Discarded { turn_count });
@@ -138,7 +148,8 @@ fn add_submitter(queued: &QueuedTurn, submitter: &SubmitterId) -> anyhow::Result
 #[cfg(test)]
 mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::Arc;
     use std::thread::JoinHandle;
 
     use flate2::read::GzDecoder;
@@ -216,6 +227,10 @@ mod tests {
 
     fn answer_one_request(listener: &TcpListener, status_line: &str) -> ReceivedRequest {
         let (stream, _) = listener.accept().expect("accept");
+        answer_accepted_request(stream, status_line)
+    }
+
+    fn answer_accepted_request(stream: TcpStream, status_line: &str) -> ReceivedRequest {
         let mut reader = BufReader::new(stream);
 
         let mut head = String::new();
@@ -294,10 +309,41 @@ mod tests {
         let outcome = send_oldest_queued_turns(
             &dir.path().join("queue.jsonl"),
             &batch(&endpoint, &submitter, 50),
+            &SendGate::default(),
         )
         .expect("send");
 
         assert_eq!(outcome, SendOutcome::NothingQueued);
+    }
+
+    #[test]
+    fn a_stop_ends_the_halving_before_the_next_request() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let queue_path = dir.path().join("queue.jsonl");
+        for utterance in ["first", "second"] {
+            queue_turn(&queue_path, utterance);
+        }
+        let submitter = SubmitterId::generate();
+        let gate = Arc::new(SendGate::default());
+        let server_gate = Arc::clone(&gate);
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let endpoint = TurnEndpoint::new(
+            &format!("http://{}", listener.local_addr().expect("address")),
+            "ingest-key",
+        );
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("accept");
+            server_gate.request_stop();
+            answer_accepted_request(stream, "400 Bad Request")
+        });
+
+        let outcome =
+            send_oldest_queued_turns(&queue_path, &batch(&endpoint, &submitter, 2), &gate)
+                .expect("send");
+
+        server.join().expect("server");
+        assert_eq!(outcome, SendOutcome::Stopped);
+        assert_eq!(queued_utterances(&queue_path), ["first", "second"]);
     }
 
     #[test]
@@ -311,8 +357,12 @@ mod tests {
         let submitter = SubmitterId::generate();
         let (endpoint, server) = serve_requests(&["204 No Content"]);
 
-        let outcome =
-            send_oldest_queued_turns(&queue_path, &batch(&endpoint, &submitter, 2)).expect("send");
+        let outcome = send_oldest_queued_turns(
+            &queue_path,
+            &batch(&endpoint, &submitter, 2),
+            &SendGate::default(),
+        )
+        .expect("send");
 
         let received = server.join().expect("server").pop().expect("request");
         assert_eq!(outcome, SendOutcome::Sent { turn_count: 2 });
@@ -342,8 +392,12 @@ mod tests {
         queue_turn(&queue_path, "stop");
         let submitter = SubmitterId::generate();
 
-        let outcome =
-            send_oldest_queued_turns(&queue_path, &batch(&endpoint, &submitter, 50)).expect("send");
+        let outcome = send_oldest_queued_turns(
+            &queue_path,
+            &batch(&endpoint, &submitter, 50),
+            &SendGate::default(),
+        )
+        .expect("send");
 
         assert_eq!(outcome, SendOutcome::Sent { turn_count: 2 });
         assert!(queued_utterances(&queue_path).is_empty());
@@ -357,7 +411,11 @@ mod tests {
         let submitter = SubmitterId::generate();
         let (endpoint, server) = serve_requests(&["429 Too Many Requests"]);
 
-        let sent = send_oldest_queued_turns(&queue_path, &batch(&endpoint, &submitter, 50));
+        let sent = send_oldest_queued_turns(
+            &queue_path,
+            &batch(&endpoint, &submitter, 50),
+            &SendGate::default(),
+        );
 
         server.join().expect("server");
         assert!(sent.is_err());
@@ -374,8 +432,12 @@ mod tests {
         let submitter = SubmitterId::generate();
         let (endpoint, server) = serve_requests(&["400 Bad Request", "400 Bad Request"]);
 
-        let outcome =
-            send_oldest_queued_turns(&queue_path, &batch(&endpoint, &submitter, 2)).expect("send");
+        let outcome = send_oldest_queued_turns(
+            &queue_path,
+            &batch(&endpoint, &submitter, 2),
+            &SendGate::default(),
+        )
+        .expect("send");
 
         let received = server.join().expect("server");
         assert_eq!(outcome, SendOutcome::Discarded { turn_count: 1 });
@@ -394,8 +456,12 @@ mod tests {
         let submitter = SubmitterId::generate();
         let (endpoint, server) = serve_requests(&["400 Bad Request", "204 No Content"]);
 
-        let outcome =
-            send_oldest_queued_turns(&queue_path, &batch(&endpoint, &submitter, 2)).expect("send");
+        let outcome = send_oldest_queued_turns(
+            &queue_path,
+            &batch(&endpoint, &submitter, 2),
+            &SendGate::default(),
+        )
+        .expect("send");
 
         server.join().expect("server");
         assert_eq!(outcome, SendOutcome::Sent { turn_count: 1 });
@@ -412,8 +478,12 @@ mod tests {
         let submitter = SubmitterId::generate();
         let (endpoint, server) = serve_requests(&["413 Payload Too Large", "204 No Content"]);
 
-        let outcome =
-            send_oldest_queued_turns(&queue_path, &batch(&endpoint, &submitter, 4)).expect("send");
+        let outcome = send_oldest_queued_turns(
+            &queue_path,
+            &batch(&endpoint, &submitter, 4),
+            &SendGate::default(),
+        )
+        .expect("send");
 
         let received = server.join().expect("server");
         assert_eq!(outcome, SendOutcome::Sent { turn_count: 2 });
@@ -432,8 +502,12 @@ mod tests {
         let submitter = SubmitterId::generate();
         let (endpoint, server) = serve_requests(&["413 Payload Too Large"]);
 
-        let outcome =
-            send_oldest_queued_turns(&queue_path, &batch(&endpoint, &submitter, 1)).expect("send");
+        let outcome = send_oldest_queued_turns(
+            &queue_path,
+            &batch(&endpoint, &submitter, 1),
+            &SendGate::default(),
+        )
+        .expect("send");
 
         server.join().expect("server");
         assert_eq!(outcome, SendOutcome::Discarded { turn_count: 1 });
@@ -448,7 +522,11 @@ mod tests {
         let endpoint = TurnEndpoint::new("http://example.invalid", "key");
         let submitter = SubmitterId::generate();
 
-        let sent = send_oldest_queued_turns(&queue_path, &batch(&endpoint, &submitter, 50));
+        let sent = send_oldest_queued_turns(
+            &queue_path,
+            &batch(&endpoint, &submitter, 50),
+            &SendGate::default(),
+        );
 
         assert!(sent
             .expect_err("refused")

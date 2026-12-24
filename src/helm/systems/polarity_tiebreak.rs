@@ -279,7 +279,7 @@ mod tests {
     /// first thing to lose if the undo exemplars are rewritten.
     #[test]
     fn edit_history_direction_is_recovered() {
-        assert_promotes("変更を一つ巻き戻して", Route::Redo, Route::Undo);
+        assert_promotes("操作を取り消して", Route::Redo, Route::Undo);
     }
 
     /// The encoder's ordering is the default. Without a term for either pole there

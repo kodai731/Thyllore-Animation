@@ -11,8 +11,8 @@
 //! raw encoder + raw index gives raw_top_score (top-1 cosine similarity).
 //!
 //! Metrics match `AnimationModelTraining scripts/helm_router/eval_router.py` summarize()
-//! with tau1=0.82, tau2=0.89: routed = expected != escape, correct = predicted == expected,
-//! escape_rejected = escape cases where NOT(top_score >= 0.82 && raw_top_score >= 0.89),
+//! with tau1=0.84, tau2=0.89: routed = expected != escape, correct = predicted == expected,
+//! escape_rejected = escape cases where NOT(top_score >= 0.84 && raw_top_score >= 0.89),
 //! retained = correct among routed, post_gate_accuracy = correct / retained.
 //!
 //! Requires `THYLLORE_ROUTER_MODEL_DIR` and `THYLLORE_HELM_HELDOUT`. Skips if either env
@@ -282,8 +282,8 @@ fn helm_heldout_evaluation() {
     println!("  post-gate acc:   {:.4}", post_gate_accuracy);
     println!("  nearmiss rescued: {}/{}", nearmiss_rescued, routed_count);
 
-    // Assertions (measured on triplet-soup6-ruri310m-idx, 36 routes with the trained reject and
-    // ask classes, 2026-12-19, at tau_reject 0.82). `correct` also counts the escape samples the
+    // Assertions (measured on triplet-soup6-ruri310m-wide, 36 routes with the trained reject and
+    // ask classes, 2026-12-25, at tau_reject 0.84). `correct` also counts the escape samples the
     // reject class ranks first.
     assert_eq!(
         routed_count, 116,
@@ -297,8 +297,8 @@ fn helm_heldout_evaluation() {
         escape_rejected
     );
     assert_eq!(
-        retained_correct, 89,
-        "expected 89 retained correct, got {}",
+        retained_correct, 95,
+        "expected 95 retained correct, got {}",
         retained_correct
     );
 }

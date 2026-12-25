@@ -10,6 +10,7 @@ from blender_addon.common.spring_properties import (
     configure_force_params,
     chain_with_joint,
     generated_chain_bones,
+    record_chain_attachment,
     remove_chains_generated_on,
     copy_joint_values,
     humanoid_overrides_to_dict,
@@ -578,3 +579,21 @@ def test_active_chain_follows_the_list_index():
     assert active_chain(settings) is None
     settings.active_chain_index = 4
     assert active_chain(settings) is None
+
+
+def test_record_chain_attachment_updates_only_the_named_chains():
+    settings = _make_settings(
+        chains_data=[
+            {"name": "chain_a", "origin": {"mesh": "Hair", "material": "Skin"}, "joints": []},
+            {"name": "chain_b", "origin": {"mesh": "Hair", "material": "Skin"}, "joints": []},
+        ],
+        colliders_data=[],
+        groups_data=[],
+    )
+    settings.chains[0].origin_attachment = "cap"
+    settings.chains[1].origin_attachment = "cap"
+
+    record_chain_attachment(settings, {"chain_b"}, "ring")
+
+    assert settings.chains[0].origin_attachment == "cap"
+    assert settings.chains[1].origin_attachment == "ring"

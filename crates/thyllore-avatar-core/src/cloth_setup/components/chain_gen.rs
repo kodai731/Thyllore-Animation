@@ -171,6 +171,8 @@ fn selector_has_non_ascii_alphanumeric(target: &SubmeshSelector) -> bool {
         .any(|ch| ch.is_alphanumeric() && !ch.is_ascii())
 }
 
+/// The submesh part of a generated bone name: lower case, one `_` between runs of other characters; a
+/// name with non-ASCII letters ends with a digest of the full name, which keeps such submeshes apart.
 pub fn submesh_label(target: &SubmeshSelector) -> String {
     let folded = ascii_folded_label(target);
     if selector_has_non_ascii_alphanumeric(target) {
@@ -274,6 +276,8 @@ pub fn chain_column(target: &SubmeshSelector, name: &str) -> Option<usize> {
     name.strip_prefix(&chain_name_prefix(target))?.parse().ok()
 }
 
+/// The column of a name generated before non-ASCII submesh names got a digest; `None` for the submeshes
+/// whose label did not change.
 pub fn ascii_folded_chain_column(target: &SubmeshSelector, name: &str) -> Option<usize> {
     let folded = ascii_folded_label(target);
     if folded == submesh_label(target) {

@@ -101,6 +101,8 @@ pub(super) fn legacy_chain_renames(
     legacy_chain_renames_of(target, &candidates).map_err(anyhow_to_pyerr)
 }
 
+/// `(old name, new name)` for the candidates named for the submesh `target` before non-ASCII names got a
+/// digest. Such a name (`_00`) can fit several submeshes: pass only chains known to belong to `target`.
 #[pyfunction]
 pub(super) fn ascii_folded_chain_renames(
     target: &str,

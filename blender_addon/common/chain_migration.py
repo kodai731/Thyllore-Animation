@@ -1,5 +1,6 @@
-"""Rename the chains an older addon generated under ``<role>_<label>_<column>`` to the names the wheel gives
-them now, so a regenerate or a reset reads their assignment and bones back instead of replacing them."""
+"""Rename the chains an older addon generated under ``<role>_<label>_<column>`` or the pre-digest
+``_00`` style for non-ASCII submeshes to the names the wheel gives them now, so a regenerate or a reset
+reads their assignment and bones back instead of replacing them."""
 from __future__ import annotations
 
 try:
@@ -19,6 +20,8 @@ def rename_legacy_chains(arm, obj, settings, origin: dict, target: str) -> int:
     membership = _membership_groups(obj, names)
     candidates = sorted(set(registered) | set(membership))
     renames = dict(avatar_api.legacy_chain_renames(target, candidates))
+    # A membership group named _00 fits any non-ASCII submesh of the object; a registered chain has an origin.
+    renames.update(avatar_api.ascii_folded_chain_renames(target, sorted(registered)))
 
     for old_name, new_name in renames.items():
         bone_renames = {bone: new_name + bone[len(old_name) :] for bone in registered.get(old_name, [])}

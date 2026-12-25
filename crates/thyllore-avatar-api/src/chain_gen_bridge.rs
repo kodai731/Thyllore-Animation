@@ -348,6 +348,8 @@ pub fn legacy_chain_renames(
         .collect())
 }
 
+/// `(old name, new name)` for the candidates named for the submesh `target` before non-ASCII names got a
+/// digest. Such a name (`_00`) can fit several submeshes: pass only chains known to belong to `target`.
 pub fn ascii_folded_chain_renames(
     target: &str,
     candidates: &[String],

@@ -2,9 +2,9 @@ pub(crate) mod components;
 pub(crate) mod systems;
 
 pub use components::chain_gen::{
-    attachment_or_default, chain_column, chain_name, default_attachment, default_root_of_submesh,
-    end_bone_name, joint_name, submesh_label, AzimuthStrandSettings, BodyCollider,
-    CardStrandSettings, ChainGenInput, ChainGenOwner, ChainGenParams, ChainGenReport,
+    ascii_folded_chain_column, attachment_or_default, chain_column, chain_name, default_attachment,
+    default_root_of_submesh, end_bone_name, joint_name, submesh_label, AzimuthStrandSettings,
+    BodyCollider, CardStrandSettings, ChainGenInput, ChainGenOwner, ChainGenParams, ChainGenReport,
     ChainGenRequest, ChainGenSettings, ChainPlacement, ChainWeightRecord, CoveredVertex,
     GarmentSupport, GarmentSupportSettings, GeneratedBoneRecord, GeneratedChain, GeneratedJoint,
     GivenChain, HeadCapsuleRecord, InfluenceTarget, RootAttachment, RootBandRecord, SkinSurface,

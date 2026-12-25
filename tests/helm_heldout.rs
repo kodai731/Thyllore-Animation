@@ -7,7 +7,7 @@
 //! route accuracy against expected routes derived from the index.
 //!
 //! Scoring matches `src/helm/systems/router.rs` exactly: pre-threshold ranking
-//! (`rank_routes` + polarity tie-break) gives predicted_route and top_score;
+//! (`rank_routes`) gives predicted_route and top_score;
 //! raw encoder + raw index gives raw_top_score (top-1 cosine similarity).
 //!
 //! Metrics match `AnimationModelTraining scripts/helm_router/eval_router.py` summarize()
@@ -26,7 +26,6 @@ use thyllore_animation::ecs::resource::{
     apply_encoder_thresholds, load_runtime, HelmRuntime, HelmState,
 };
 use thyllore_animation::helm::components::route::HelmMode;
-use thyllore_animation::helm::systems::normalize::normalize_utterance;
 use thyllore_animation::helm::systems::router::{
     rank_routes, route_utterance, RouterDecision, RoutingRequest,
 };
@@ -184,8 +183,6 @@ fn helm_heldout_evaluation() {
             routed_count += 1;
         }
 
-        // Normalize and encode
-        let normalized = normalize_utterance(&row.utterance);
         let query = runtime
             .encoder
             .encode(&row.utterance)
@@ -201,7 +198,6 @@ fn helm_heldout_evaluation() {
         // Route with pre-threshold ranking (same as route_utterance)
         let decision = route_utterance(
             RoutingRequest {
-                utterance: &normalized,
                 query_vector: &query,
                 mode: HelmMode::AllowEdit,
                 raw_top_score: Some(raw_top_score),
@@ -291,15 +287,15 @@ fn helm_heldout_evaluation() {
         "expected 116 routed samples, got {}",
         routed_count
     );
-    assert_eq!(correct, 125, "expected 125 correct routes, got {}", correct);
+    assert_eq!(correct, 126, "expected 126 correct routes, got {}", correct);
     assert_eq!(
         escape_rejected, 12,
         "expected 12 escape rejected, got {}",
         escape_rejected
     );
     assert_eq!(
-        retained_correct, 108,
-        "expected 108 retained correct, got {}",
+        retained_correct, 109,
+        "expected 109 retained correct, got {}",
         retained_correct
     );
 }

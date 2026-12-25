@@ -18,7 +18,6 @@ use crate::helm::systems::label_routes::{
     append_label_routes_cached, motion_label_blocks, spring_label_blocks, LabelVectorCache,
     LABEL_CACHE_FILENAME,
 };
-use crate::helm::systems::polarity_tiebreak::embedded_exemplars_sha256;
 use crate::helm::systems::reading_memory::ReadingMemory;
 use crate::helm::systems::router::{ExemplarIndex, RouterThresholds};
 
@@ -192,7 +191,6 @@ impl HelmState {
 /// An artifact of the bundle whose exemplars hash must equal the router index's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IndexCompanion {
-    PolarityTable,
     RawIndex,
     PublicWords,
 }
@@ -200,7 +198,6 @@ pub enum IndexCompanion {
 impl IndexCompanion {
     fn label(self) -> &'static str {
         match self {
-            IndexCompanion::PolarityTable => "polarity table",
             IndexCompanion::RawIndex => "raw exemplar index",
             IndexCompanion::PublicWords => "public words",
         }
@@ -241,14 +238,6 @@ pub fn load_runtime(model_dir: &Path) -> Result<HelmRuntime, String> {
 
     let index = ExemplarIndex::from_export(&manifest_json, &vector_bytes)
         .map_err(|e| format!("failed to load exemplar index: {}", e))?;
-
-    // Staleness check: if both index and embedded polarity table carry exemplars_sha256,
-    // they must match — otherwise one artifact is stale.
-    validate_artifact_consistency(
-        index.exemplars_sha256(),
-        IndexCompanion::PolarityTable,
-        embedded_exemplars_sha256().as_deref(),
-    )?;
 
     let raw_encoder_path = select_raw_encoder_dir(model_dir, config.raw_encoder.as_deref())?;
     let mut raw_encoder = SentenceEncoder::from_model_dir(&raw_encoder_path)
@@ -396,11 +385,8 @@ mod tests {
 
     #[test]
     fn test_validate_artifact_consistency_both_some_match() {
-        let result = validate_artifact_consistency(
-            Some("abc123"),
-            IndexCompanion::PolarityTable,
-            Some("abc123"),
-        );
+        let result =
+            validate_artifact_consistency(Some("abc123"), IndexCompanion::RawIndex, Some("abc123"));
         assert!(result.is_ok(), "matching hashes should be Ok");
     }
 

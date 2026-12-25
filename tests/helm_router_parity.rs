@@ -42,7 +42,6 @@ const SCORE_TOLERANCE: f32 = 1e-3;
 
 #[derive(Deserialize)]
 struct ParityFixture {
-    stage_a: String,
     exemplars: usize,
     cases: Vec<ParityCase>,
 }
@@ -126,7 +125,6 @@ fn decide(encoder: &mut SentenceEncoder, index: &ExemplarIndex, utterance: &str)
 
     let decision = route_utterance(
         RoutingRequest {
-            utterance,
             query_vector: &query,
             mode: HelmMode::AllowEdit,
             raw_top_score: None,
@@ -185,10 +183,6 @@ fn the_rust_router_reaches_the_evaluated_decision_for_every_labelled_utterance()
     let Some(mut harness) = load_harness() else {
         return;
     };
-    assert_eq!(
-        harness.fixture.stage_a, "polarity",
-        "the fixture must be exported with the tie-break the engine runs"
-    );
     assert!(!harness.fixture.cases.is_empty());
 
     // Re-exporting one file and not the other would otherwise pass: the decisions

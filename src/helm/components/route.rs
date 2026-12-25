@@ -30,6 +30,20 @@ pub enum SlotKind {
     ObjectName,
 }
 
+/// A scale whose ends are separate routes. Two ends of one axis that both pass the
+/// threshold are asked about, whatever the gap between their scores.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PoleAxis {
+    SeekBound,
+    SeekKeyDirection,
+    PlaybackHalt,
+    PlaybackDegree,
+    EditHistory,
+    Visibility,
+    CameraDolly,
+    CameraCrane,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HelmMode {
     ReadOnly,
@@ -257,6 +271,45 @@ impl Route {
                 HelmMode::ReadOnly => self.kind() == RouteKind::ReadOnly,
                 HelmMode::AllowEdit => true,
             },
+        }
+    }
+
+    pub fn pole_axis(self) -> Option<PoleAxis> {
+        match self {
+            Route::SeekTime(SeekPosition::Start | SeekPosition::End) => Some(PoleAxis::SeekBound),
+            Route::SeekTime(SeekPosition::NextKey | SeekPosition::PrevKey) => {
+                Some(PoleAxis::SeekKeyDirection)
+            }
+            Route::PauseAnimation | Route::StopAnimation => Some(PoleAxis::PlaybackHalt),
+            Route::SetPlaybackSpeed(
+                SpeedPreset::Slow | SpeedPreset::Normal | SpeedPreset::Fast,
+            ) => Some(PoleAxis::PlaybackDegree),
+            Route::Undo | Route::Redo => Some(PoleAxis::EditHistory),
+            Route::SetObjectVisibility(VisibilityState::Show | VisibilityState::Hide) => {
+                Some(PoleAxis::Visibility)
+            }
+            Route::CameraShot(ShotPreset::DollyIn | ShotPreset::DollyOut) => {
+                Some(PoleAxis::CameraDolly)
+            }
+            Route::CameraShot(ShotPreset::CraneUp | ShotPreset::CraneDown) => {
+                Some(PoleAxis::CameraCrane)
+            }
+            Route::CameraShot(ShotPreset::LookAtSelection | ShotPreset::OrbitAroundSelection)
+            | Route::ListObjects
+            | Route::DescribeSelection
+            | Route::GetPlaybackState
+            | Route::TakeScreenshot
+            | Route::PlayAnimation
+            | Route::ToggleLoop
+            | Route::SelectObject
+            | Route::FocusCamera(_)
+            | Route::SaveScene
+            | Route::GenerateMotion(_)
+            | Route::ComposeMotion(_)
+            | Route::CameraDirection
+            | Route::GenerateSprings(_)
+            | Route::OpenRequest(_)
+            | Route::EscapeAnchor => None,
         }
     }
 

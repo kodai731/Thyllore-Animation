@@ -7,8 +7,7 @@
 //! is where the accuracy of that claim is measured, and this file must rank the
 //! same way or the measurement stops describing the engine — per-route score is
 //! the single best exemplar, ties keep the route table's order, and the score the
-//! threshold sees is the winner's, including after the polarity tie-break has
-//! promoted a runner-up.
+//! threshold sees is the leader's.
 //!
 //! Deliberately free of both the encoder and the filesystem. The vectors arrive
 //! already computed, which keeps this layer pure enough to test the ranking on
@@ -22,8 +21,6 @@ use thiserror::Error;
 
 use crate::helm::components::open_request::OpenRequest;
 use crate::helm::components::route::{HelmMode, Route};
-use crate::helm::systems::normalize::normalize_utterance;
-use crate::helm::systems::polarity_tiebreak::{break_polarity_tie, TieBreakOutcome};
 
 /// Chosen on `devset` as the lowest threshold that executes no wrong route there:
 /// it rejects 7 of 9 escape utterances and keeps 62 of 63 correct routes. Raising
@@ -248,7 +245,6 @@ pub fn rank_routes(index: &ExemplarIndex, query: &[f32], mode: HelmMode) -> Vec<
 }
 
 pub struct RoutingRequest<'a> {
-    pub utterance: &'a str,
     pub query_vector: &'a [f32],
     pub mode: HelmMode,
     pub raw_top_score: Option<f32>,
@@ -295,7 +291,7 @@ pub fn route_utterance(
 ) -> RouterDecision {
     let ranked = rank_routes(index, request.query_vector, request.mode);
 
-    // If top-1 is EscapeAnchor, reject immediately — bypass threshold gate and polarity tie-break.
+    // If top-1 is EscapeAnchor, reject immediately — bypass the threshold gate.
     if let Some((Route::EscapeAnchor, score)) = ranked.first() {
         return RouterDecision::Reject {
             best: Route::EscapeAnchor,
@@ -323,68 +319,30 @@ pub fn route_utterance(
         .into_iter()
         .filter(|(route, _)| !matches!(route, Route::OpenRequest(_)))
         .collect();
-    let normalized = normalize_utterance(request.utterance);
 
-    let Some(outcome) = break_polarity_tie(&normalized, &ranked) else {
+    let Some(&(leader, leader_score)) = ranked.first() else {
         return RouterDecision::NoCandidate;
     };
-
-    fn score_of(ranked: &[(Route, f32)], route: Route) -> f32 {
-        ranked
+    let contenders = contenders_for_the_lead(&ranked, thresholds.delta);
+    let (winner, score) = if contenders > 1 {
+        let candidates: Vec<(Route, f32)> = ranked
             .iter()
-            .find(|(r, _)| *r == route)
-            .map_or(f32::NEG_INFINITY, |(_, s)| *s)
-    }
-
-    let (winner, score) = match outcome {
-        TieBreakOutcome::Decided(r) => (r, score_of(&ranked, r)),
-        TieBreakOutcome::NotApplicable(r) => {
-            if thresholds.delta > 0.0
-                && ranked.len() >= 2
-                && ranked[0].1 - ranked[1].1 < thresholds.delta
-            {
-                let candidates: Vec<(Route, f32)> = ranked
-                    .iter()
-                    .take(3)
-                    .filter(|(_, s)| *s >= thresholds.tau_reject)
-                    .copied()
-                    .collect();
-                match candidates[..] {
-                    [] => {
-                        return RouterDecision::Reject {
-                            best: ranked[0].0,
-                            score: ranked[0].1,
-                        }
-                    }
-                    [single] => single,
-                    _ => return RouterDecision::Clarify { candidates },
+            .take(contenders)
+            .filter(|(_, candidate_score)| *candidate_score >= thresholds.tau_reject)
+            .copied()
+            .collect();
+        match candidates[..] {
+            [] => {
+                return RouterDecision::Reject {
+                    best: leader,
+                    score: leader_score,
                 }
-            } else {
-                (r, score_of(&ranked, r))
             }
+            [single] => single,
+            _ => return RouterDecision::Clarify { candidates },
         }
-        TieBreakOutcome::Undecided(r) => {
-            if thresholds.delta > 0.0 && ranked.len() >= 2 {
-                let candidates: Vec<(Route, f32)> = ranked
-                    .iter()
-                    .take(2)
-                    .filter(|(_, s)| *s >= thresholds.tau_reject)
-                    .copied()
-                    .collect();
-                match candidates[..] {
-                    [] => {
-                        return RouterDecision::Reject {
-                            best: ranked[0].0,
-                            score: ranked[0].1,
-                        }
-                    }
-                    [single] => single,
-                    _ => return RouterDecision::Clarify { candidates },
-                }
-            } else {
-                (r, score_of(&ranked, r))
-            }
-        }
+    } else {
+        (leader, leader_score)
     };
 
     if score >= thresholds.tau_reject {
@@ -401,6 +359,27 @@ pub fn route_utterance(
             score,
         }
     }
+}
+
+/// How many of the best routes dispute the lead: both ends of one pole axis, or the
+/// best three when the runner-up is within `delta`. One means the leader stands alone.
+fn contenders_for_the_lead(ranked: &[(Route, f32)], delta: f32) -> usize {
+    const POLE_PAIR: usize = 2;
+    const NEAR_TIE: usize = 3;
+
+    let [(leader, leader_score), (runner_up, runner_up_score), ..] = ranked else {
+        return 1;
+    };
+    if delta <= 0.0 {
+        return 1;
+    }
+    if leader.pole_axis().is_some() && leader.pole_axis() == runner_up.pole_axis() {
+        return POLE_PAIR;
+    }
+    if leader_score - runner_up_score < delta {
+        return NEAR_TIE;
+    }
+    1
 }
 
 /// The readings the mode allows, best score first; fewer than two leave nothing to ask.
@@ -449,7 +428,7 @@ fn reject_or_fall_back_to_camera_direction(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::helm::components::tool_call::{SeekPosition, VisibilityState};
+    use crate::helm::components::tool_call::SeekPosition;
 
     const DIMENSIONS: usize = 4;
 
@@ -596,7 +575,6 @@ mod tests {
         let index = load(&[("play_animation", vec![unit([1.0, 0.0, 0.0, 0.0])])]);
         let decision = route_utterance(
             RoutingRequest {
-                utterance: "play it",
                 query_vector: &unit([1.0, 0.0, 0.0, 0.0]),
                 mode: HelmMode::ReadOnly,
                 raw_top_score: None,
@@ -629,7 +607,6 @@ mod tests {
         };
         fn request(query: &[f32; DIMENSIONS]) -> RoutingRequest<'_> {
             RoutingRequest {
-                utterance: "slowly bring the camera closer",
                 query_vector: query,
                 mode: HelmMode::AllowEdit,
                 raw_top_score: Some(0.5),
@@ -673,7 +650,6 @@ mod tests {
         ]);
         let decision = route_utterance(
             RoutingRequest {
-                utterance: "add a flame effect",
                 query_vector: &unit([0.9, 0.0, 0.42, 0.0]),
                 mode: HelmMode::AllowEdit,
                 raw_top_score: None,
@@ -699,7 +675,6 @@ mod tests {
         let index = two_route_index();
         let decision = route_utterance(
             RoutingRequest {
-                utterance: "what is the weather",
                 query_vector: &unit([0.0, 0.0, 1.0, 0.0]),
                 mode: HelmMode::AllowEdit,
                 raw_top_score: None,
@@ -717,83 +692,6 @@ mod tests {
         assert!(
             matches!(decision, RouterDecision::Reject { .. }),
             "got {decision:?}"
-        );
-    }
-
-    /// The threshold must see the promoted route's own score. Reading the leader's
-    /// instead would let a swap smuggle a route past a threshold it never met.
-    #[test]
-    fn a_promoted_runner_up_is_thresholded_on_its_own_score() {
-        let index = load(&[
-            ("seek_time:next_key", vec![unit([1.0, 0.0, 0.0, 0.0])]),
-            ("seek_time:prev_key", vec![unit([0.0, 1.0, 0.0, 0.0])]),
-        ]);
-        let query = unit([0.995, 0.1, 0.0, 0.0]);
-        let request = RoutingRequest {
-            utterance: "hop to the key prior to this one",
-            query_vector: &query,
-            mode: HelmMode::AllowEdit,
-            raw_top_score: None,
-        };
-        let ranked = rank_routes(&index, &query, HelmMode::AllowEdit);
-        let runner_up_score = ranked[1].1;
-
-        assert_eq!(ranked[0].0, Route::SeekTime(SeekPosition::NextKey));
-        assert_eq!(
-            route_utterance(
-                request,
-                &index,
-                RouterThresholds {
-                    tau_reject: 0.0,
-                    delta: 0.0,
-                    tau_confirm: 0.0,
-                    tau_raw: 0.0,
-                    tau_raw_nearmiss: 0.0
-                }
-            ),
-            RouterDecision::Accept {
-                route: Route::SeekTime(SeekPosition::PrevKey),
-                score: runner_up_score,
-                needs_confirm: false,
-                raw_near_miss: false,
-            }
-        );
-    }
-    #[test]
-    fn a_promoted_runner_up_below_the_threshold_is_still_rejected() {
-        let index = load(&[
-            (
-                "set_object_visibility:show",
-                vec![unit([1.0, 0.0, 0.0, 0.0])],
-            ),
-            (
-                "set_object_visibility:hide",
-                vec![unit([0.0, 1.0, 0.0, 0.0])],
-            ),
-        ]);
-        let query = unit([0.9, 0.3, 0.0, 0.0]);
-
-        assert_eq!(
-            route_utterance(
-                RoutingRequest {
-                    utterance: "make the cube invisible",
-                    query_vector: &query,
-                    mode: HelmMode::AllowEdit,
-                    raw_top_score: None,
-                },
-                &index,
-                RouterThresholds {
-                    tau_reject: DEFAULT_REJECTION_THRESHOLD,
-                    delta: 0.0,
-                    tau_confirm: 0.0,
-                    tau_raw: 0.0,
-                    tau_raw_nearmiss: 0.0,
-                },
-            ),
-            RouterDecision::Reject {
-                best: Route::SetObjectVisibility(VisibilityState::Hide),
-                score: rank_routes(&index, &query, HelmMode::AllowEdit)[1].1,
-            }
         );
     }
 
@@ -856,182 +754,118 @@ mod tests {
         ));
     }
 
-    /// Undecided axis pair where only 1 is >= tau_reject -> Accept (the surviving one).
+    fn contention_thresholds(tau_reject: f32) -> RouterThresholds {
+        RouterThresholds {
+            tau_reject,
+            delta: 0.1,
+            tau_confirm: 0.0,
+            tau_raw: 0.0,
+            tau_raw_nearmiss: 0.0,
+        }
+    }
+
+    fn route_in_allow_edit(
+        index: &ExemplarIndex,
+        query: &[f32; DIMENSIONS],
+        thresholds: RouterThresholds,
+    ) -> RouterDecision {
+        route_utterance(
+            RoutingRequest {
+                query_vector: query,
+                mode: HelmMode::AllowEdit,
+                raw_top_score: None,
+            },
+            index,
+            thresholds,
+        )
+    }
+
     #[test]
-    fn undecided_axis_pair_only_one_above_tau_reject_is_accepted() {
+    fn a_pole_pair_with_one_end_above_the_threshold_accepts_that_end() {
         let index = load(&[
             ("seek_time:start", vec![unit([1.0, 0.0, 0.0, 0.0])]),
             ("seek_time:end", vec![unit([0.0, 1.0, 0.0, 0.0])]),
         ]);
-        // Query very close to start, far from end
-        let query = unit([0.995, 0.1, 0.0, 0.0]);
+        let near_start = unit([0.995, 0.1, 0.0, 0.0]);
+        let start_score = rank_routes(&index, &near_start, HelmMode::AllowEdit)[0].1;
 
-        let decision = route_utterance(
-            RoutingRequest {
-                utterance: "go to the last",
-                query_vector: &query,
-                mode: HelmMode::AllowEdit,
-                raw_top_score: None,
-            },
-            &index,
-            RouterThresholds {
-                tau_reject: 0.95,
-                delta: 0.1,
-                tau_confirm: 0.0,
-                tau_raw: 0.0,
-                tau_raw_nearmiss: 0.0,
-            },
-        );
-
-        // start score = 0.995*1.0 + 0.1*0.0 = 0.995
-        // end score = 0.995*0.0 + 0.1*1.0 = 0.1
-        // ranked: [start(0.995), end(0.1)]
-        // "last" -> polarity swap to end, so Undecided(end)
-        // axis pair candidates from top 2: [start, end] (both share_axis with end)
-        // filtered by tau_reject=0.95: start(0.995)>=0.95 yes, end(0.1)>=0.95 no -> 1 candidate
-        // single survivor = start -> Accept with start's score
-
-        match decision {
+        assert_eq!(
+            route_in_allow_edit(&index, &near_start, contention_thresholds(0.95)),
             RouterDecision::Accept {
-                route,
-                score,
-                needs_confirm,
-                ..
-            } => {
-                assert_eq!(route, Route::SeekTime(SeekPosition::Start));
-                assert!((score - 0.995).abs() < 1e-4, "score = {}", score);
-                assert!(!needs_confirm);
+                route: Route::SeekTime(SeekPosition::Start),
+                score: start_score,
+                needs_confirm: false,
+                raw_near_miss: false,
             }
-            other => panic!("expected Accept, got {:?}", other),
-        }
+        );
     }
 
-    /// Undecided axis pair where both are < tau_reject -> Reject.
     #[test]
-    fn undecided_axis_pair_both_below_tau_reject_is_rejected() {
+    fn a_pole_pair_with_both_ends_below_the_threshold_is_rejected() {
         let index = load(&[
             ("seek_time:start", vec![unit([1.0, 0.0, 0.0, 0.0])]),
             ("seek_time:end", vec![unit([0.98, 0.1, 0.0, 0.0])]),
         ]);
-        // Query far from both
-        let query = unit([0.5, 0.5, 0.5, 0.5]);
+        let far_from_both = unit([0.5, 0.5, 0.5, 0.5]);
 
-        let decision = route_utterance(
-            RoutingRequest {
-                utterance: "go to the last",
-                query_vector: &query,
-                mode: HelmMode::AllowEdit,
-                raw_top_score: None,
-            },
-            &index,
-            RouterThresholds {
-                tau_reject: 0.95,
-                delta: 0.1,
-                tau_confirm: 0.0,
-                tau_raw: 0.0,
-                tau_raw_nearmiss: 0.0,
-            },
-        );
+        let decision = route_in_allow_edit(&index, &far_from_both, contention_thresholds(0.95));
 
         assert!(
             matches!(decision, RouterDecision::Reject { .. }),
-            "expected Reject, got {:?}",
-            decision
+            "got {decision:?}"
         );
     }
 
-    /// Undecided (same axis, no polarity word) with large score difference (> delta) still returns Clarify.
     #[test]
-    fn undecided_large_score_difference_still_clarifies() {
+    fn a_pole_pair_with_both_ends_above_the_threshold_is_asked_about_whatever_the_gap() {
         let index = load(&[
             ("seek_time:start", vec![unit([1.0, 0.0, 0.0, 0.0])]),
-            // [0.7, sqrt(1-0.49), 0, 0] = [0.7, 0.714, 0, 0]
             ("seek_time:end", vec![unit([0.7, 0.714, 0.0, 0.0])]),
         ]);
-        // Query very close to seek_time:start
-        let query = unit([1.0, 0.0, 0.0, 0.0]);
+        let on_start = unit([1.0, 0.0, 0.0, 0.0]);
+        let ranked = rank_routes(&index, &on_start, HelmMode::AllowEdit);
 
-        let decision = route_utterance(
-            RoutingRequest {
-                utterance: "seek",
-                query_vector: &query,
-                mode: HelmMode::AllowEdit,
-                raw_top_score: None,
-            },
-            &index,
-            RouterThresholds {
-                tau_reject: 0.5,
-                delta: 0.1,
-                tau_confirm: 0.8,
-                tau_raw: 0.0,
-                tau_raw_nearmiss: 0.0,
-            },
-        );
-
-        // seek_time:start score = 1.0, seek_time:end score ~ 0.7
-        // difference = 0.3 > delta(0.1), but Undecided is same-axis antonym with no polarity word
-        // so it should still return Clarify with 2 candidates (both >= tau_reject=0.5)
-
-        match decision {
-            RouterDecision::Clarify { candidates } => {
-                assert_eq!(
-                    candidates.len(),
-                    2,
-                    "expected 2 candidates, got {:?}",
-                    candidates
-                );
-                assert_eq!(candidates[0].0, Route::SeekTime(SeekPosition::Start));
-                assert!(
-                    (candidates[0].1 - 1.0).abs() < 1e-6,
-                    "expected score ~1.0, got {}",
-                    candidates[0].1
-                );
-                assert_eq!(candidates[1].0, Route::SeekTime(SeekPosition::End));
-                assert!(
-                    (candidates[1].1 - 0.7).abs() < 1e-2,
-                    "expected score ~0.7, got {}",
-                    candidates[1].1
-                );
+        assert!(ranked[0].1 - ranked[1].1 > contention_thresholds(0.5).delta);
+        assert_eq!(
+            route_in_allow_edit(&index, &on_start, contention_thresholds(0.5)),
+            RouterDecision::Clarify {
+                candidates: vec![
+                    (Route::SeekTime(SeekPosition::Start), ranked[0].1),
+                    (Route::SeekTime(SeekPosition::End), ranked[1].1),
+                ],
             }
-            other => panic!("expected Clarify, got {:?}", other),
-        }
+        );
     }
 
-    /// NotApplicable margin where only top1 is >= tau_reject -> Accept (not Clarify).
     #[test]
-    fn not_applicable_margin_only_top1_above_tau_reject_is_accepted() {
+    fn routes_on_different_axes_far_apart_accept_the_leader() {
         let index = load(&[
-            ("play_animation", vec![unit([1.0, 0.0, 0.0, 0.0])]),
-            // exemplar [0.92, 0.387, 0.0, 0.0] normalized: length = sqrt(0.92^2 + 0.387^2) = sqrt(0.8464 + 0.1498) = sqrt(0.9962) ~ 0.998
-            // Actually let me compute: [0.92, sqrt(1-0.92^2), 0, 0] = [0.92, 0.392, 0, 0]
-            ("pause_animation", vec![unit([0.92, 0.392, 0.0, 0.0])]),
+            ("seek_time:start", vec![unit([1.0, 0.0, 0.0, 0.0])]),
+            ("undo", vec![unit([0.7, 0.714, 0.0, 0.0])]),
         ]);
-        // Query very close to play_animation
-        let query = unit([1.0, 0.0, 0.0, 0.0]);
-
-        let decision = route_utterance(
-            RoutingRequest {
-                utterance: "play it",
-                query_vector: &query,
-                mode: HelmMode::AllowEdit,
-                raw_top_score: None,
-            },
-            &index,
-            RouterThresholds {
-                tau_reject: 0.95,
-                delta: 0.1,
-                tau_confirm: 0.0,
-                tau_raw: 0.0,
-                tau_raw_nearmiss: 0.0,
-            },
-        );
-        // play_animation score = 1.0, pause_animation score ~ 0.92
-        // margin = 1.0 - 0.92 = 0.08 < delta(0.1) -> margin path triggers
-        // candidates from top 3 filtered by tau_reject=0.95: play(1.0)>=0.95 yes, pause(~0.92)>=0.95 no
-        // 1 candidate -> single survivor = play -> Accept
+        let on_start = unit([1.0, 0.0, 0.0, 0.0]);
 
         assert_eq!(
-            decision,
+            route_in_allow_edit(&index, &on_start, contention_thresholds(0.5)),
+            RouterDecision::Accept {
+                route: Route::SeekTime(SeekPosition::Start),
+                score: 1.0,
+                needs_confirm: false,
+                raw_near_miss: false,
+            }
+        );
+    }
+
+    #[test]
+    fn a_near_tie_with_only_the_leader_above_the_threshold_accepts_the_leader() {
+        let index = load(&[
+            ("play_animation", vec![unit([1.0, 0.0, 0.0, 0.0])]),
+            ("pause_animation", vec![unit([0.92, 0.392, 0.0, 0.0])]),
+        ]);
+        let on_play = unit([1.0, 0.0, 0.0, 0.0]);
+
+        assert_eq!(
+            route_in_allow_edit(&index, &on_play, contention_thresholds(0.95)),
             RouterDecision::Accept {
                 route: Route::PlayAnimation,
                 score: 1.0,
@@ -1056,7 +890,6 @@ mod tests {
 
         route_utterance(
             RoutingRequest {
-                utterance: "止めて",
                 query_vector: &unit(query),
                 mode,
                 raw_top_score: None,

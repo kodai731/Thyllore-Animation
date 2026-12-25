@@ -96,24 +96,15 @@ pub(super) fn build_track_list(
         let is_selected = editor_state.selected_bone_id() == Some(bone_id);
         let is_spring_bone = spring_baked_bone_ids.contains(&bone_id);
         let role = find_bone_role(bone_roles, bone_id);
-        let label = if role.is_some() {
-            let role_label = format_bone_label(bone_name, role);
+        let label = if let Some(role) = role {
+            let role_label = format_bone_label(bone_name, Some(role));
             if is_spring_bone {
                 format!("[SB] {}", role_label)
             } else {
                 role_label
             }
-        } else if is_spring_bone {
-            let name = if bone_name.len() > 13 {
-                &bone_name[..10]
-            } else {
-                bone_name
-            };
-            format!("[SB] {}", name)
-        } else if bone_name.len() > 18 {
-            format!("{}...", &bone_name[..15])
         } else {
-            bone_name.clone()
+            bone_track_label(bone_name, is_spring_bone)
         };
 
         if ui.selectable_config(&label).selected(is_selected).build() {
@@ -268,6 +259,16 @@ pub(super) fn build_curve_selector_inline(
     ui.unindent();
     ui.spacing();
 }
+fn bone_track_label(bone_name: &str, is_spring_bone: bool) -> String {
+    let truncated = crate::platform::ui::theme::truncate_label(bone_name, 12);
+    if is_spring_bone {
+        format!("[SB] {}", truncated)
+    } else {
+        let truncated = crate::platform::ui::theme::truncate_label(bone_name, 17);
+        truncated.into_owned()
+    }
+}
+
 pub(super) fn format_morph_track_name(source_mesh: &str, channel: &str) -> String {
     let label = format!("{}/{}", source_mesh, channel);
     if label.chars().count() > 20 {
@@ -414,5 +415,24 @@ mod tests {
 
         assert!(is_curve_listed(&clip, &[], 0, PropertyType::RotationX));
         assert!(!is_curve_listed(&clip, &[], 0, PropertyType::RotationY));
+    }
+
+    #[test]
+    fn a_multibyte_bone_name_is_cut_between_characters() {
+        let bone_name = "あいうえおかきくけこさしすせそたちつてと";
+        assert_eq!(bone_name.chars().count(), 20);
+
+        for is_spring_bone in [false, true] {
+            let label = bone_track_label(bone_name, is_spring_bone);
+            let reference_len = 5 + bone_name.chars().count();
+            assert!(
+                label.chars().count() < reference_len,
+                "label '{}' ({} chars) is not shorter than '[SB] ' + full name ({} chars) for is_spring_bone={}",
+                label,
+                label.chars().count(),
+                reference_len,
+                is_spring_bone
+            );
+        }
     }
 }

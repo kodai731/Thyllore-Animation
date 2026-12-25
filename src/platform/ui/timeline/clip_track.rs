@@ -1,6 +1,6 @@
 use super::clip_block::{
     compute_block_color, compute_border_color, draw_clip_block, handle_clip_mute_button,
-    is_point_in_rect, truncate_label,
+    is_point_in_rect,
 };
 use super::clip_drag::{
     begin_clip_drag, clip_block_display_times, clip_block_display_track, handle_clip_drag_release,
@@ -154,7 +154,10 @@ fn build_clip_track_row(
     build_group_headers(ui, world, entry);
 
     let cursor_pos = ui.cursor_screen_pos();
-    ui.text(&truncate_label(&entry.entity_name, 15));
+    ui.text(&crate::platform::ui::theme::truncate_label(
+        &entry.entity_name,
+        15,
+    ));
     ui.same_line_with_pos(TRACK_LABEL_WIDTH);
 
     let track_origin = [cursor_pos[0] + TRACK_LABEL_WIDTH, cursor_pos[1]];

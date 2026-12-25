@@ -18,6 +18,7 @@ pub(crate) use widgets::segmented_control;
 pub(crate) use widgets::toggle_switch;
 pub(crate) use widgets::toolbar_divider;
 pub(crate) use widgets::tree_row;
+pub(crate) use widgets::truncate_label;
 pub(crate) use widgets::vector3_field;
 pub(crate) use widgets::ButtonState;
 pub(crate) use widgets::SectionDefault;

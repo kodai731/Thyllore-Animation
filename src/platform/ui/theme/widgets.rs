@@ -74,7 +74,7 @@ pub(crate) fn icon_button(ui: &Ui, icon: Icon, tooltip: &str, state: ButtonState
 const ELLIPSIS: char = '…';
 const AXIS_LABEL_GAP: f32 = 2.0;
 
-pub(super) fn truncate_label(text: &str, max_chars: usize) -> Cow<'_, str> {
+pub(crate) fn truncate_label(text: &str, max_chars: usize) -> Cow<'_, str> {
     if text.chars().count() <= max_chars {
         return Cow::Borrowed(text);
     }

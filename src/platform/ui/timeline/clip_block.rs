@@ -2,13 +2,14 @@ use super::layout::{CLIP_ADDITIVE_STRIPE_COLOR, CLIP_ADDITIVE_STRIPE_SPACING};
 use crate::ecs::component::ClipInstanceSnapshot;
 use crate::ecs::resource::{TimelineInteractionState, TimelineState};
 use crate::ecs::systems::phases::event_dispatch::clip_instance::ClipInstanceEvent;
-use crate::ecs::world::World;
+use crate::ecs::world::{Entity, World};
+use crate::platform::ui::theme::truncate_label;
 use thyllore_anim_core::editable::BlendMode;
 
 pub(super) fn handle_clip_mute_button(
     ui: &imgui::Ui,
     world: &World,
-    entity: crate::ecs::world::Entity,
+    entity: Entity,
     inst: &ClipInstanceSnapshot,
     inst_idx: usize,
     entry_idx: usize,
@@ -121,7 +122,7 @@ pub(super) fn compute_block_color(
     base_color: [f32; 4],
     inst: &ClipInstanceSnapshot,
     interaction: &TimelineInteractionState,
-    entity: crate::ecs::world::Entity,
+    entity: Entity,
 ) -> [f32; 4] {
     let alpha = if inst.muted { 0.4 } else { base_color[3] };
 
@@ -144,7 +145,7 @@ pub(super) fn compute_block_color(
 pub(super) fn compute_border_color(
     inst: &ClipInstanceSnapshot,
     state: &TimelineState,
-    entity: crate::ecs::world::Entity,
+    entity: Entity,
 ) -> [f32; 4] {
     let is_selected = state
         .selected_clip_instance
@@ -158,18 +159,10 @@ pub(super) fn compute_border_color(
     }
 }
 
-pub(super) fn truncate_label(name: &str, max_chars: usize) -> String {
-    if name.len() > max_chars {
-        format!("{}...", &name[..max_chars.saturating_sub(3)])
-    } else {
-        name.to_string()
-    }
-}
-
 pub(super) fn truncate_label_by_width(name: &str, available_width: f32) -> String {
     let approx_char_width = 7.0;
     let max_chars = (available_width / approx_char_width) as usize;
-    truncate_label(name, max_chars)
+    truncate_label(name, max_chars.saturating_sub(1)).into_owned()
 }
 
 pub(super) fn is_point_in_rect(point: [f32; 2], rect_min: [f32; 2], rect_max: [f32; 2]) -> bool {
@@ -204,5 +197,14 @@ mod tests {
     #[test]
     fn a_block_outside_the_view_gets_no_stripe() {
         assert!(find_visible_stripes(2000.0, 16.0, 2000.0, 800.0).is_empty());
+    }
+
+    #[test]
+    fn a_multibyte_label_is_cut_between_characters() {
+        let input = "歩き [1.00]";
+        let result = truncate_label_by_width(input, 60.0);
+
+        assert!(result.starts_with("歩き"));
+        assert!(result.chars().count() < input.chars().count());
     }
 }

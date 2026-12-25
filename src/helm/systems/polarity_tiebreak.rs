@@ -227,18 +227,17 @@ mod tests {
         )
     }
 
-    /// Both are held-out utterances the encoder ranked the wrong way round by 0.005
-    /// cosine, which is a coin flip. They are the clearest case for the mechanism, so
-    /// they are asserted against the generated table rather than described in a comment.
+    /// A 0.005 cosine lead between the two directions is a coin flip. These wordings are the
+    /// clearest case for the mechanism, so they are asserted against the generated table.
     #[test]
     fn keyframe_direction_is_recovered_from_a_coin_flip() {
         assert_promotes(
-            "hop to the key before this one",
+            "hop to the key prior to this one",
             Route::SeekTime(SeekPosition::NextKey),
             Route::SeekTime(SeekPosition::PrevKey),
         );
         assert_promotes(
-            "キーフレームを一つ先に進めて",
+            "一つ先のキーフレームへ進んで",
             Route::SeekTime(SeekPosition::PrevKey),
             Route::SeekTime(SeekPosition::NextKey),
         );
@@ -313,7 +312,7 @@ mod tests {
             (Route::SeekTime(SeekPosition::PrevKey), 0.1),
         ];
         assert_eq!(
-            resolve("hop to the key before this one", &ranked),
+            resolve("hop to the key prior to this one", &ranked),
             Route::SeekTime(SeekPosition::NextKey)
         );
     }

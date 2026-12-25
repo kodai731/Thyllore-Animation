@@ -11,8 +11,9 @@
 //! raw encoder + raw index gives raw_top_score (top-1 cosine similarity).
 //!
 //! Metrics match `AnimationModelTraining scripts/helm_router/eval_router.py` summarize()
-//! with tau1=0.84, tau2=0.89: routed = expected != escape, correct = predicted == expected,
-//! escape_rejected = escape cases where NOT(top_score >= 0.84 && raw_top_score >= 0.89),
+//! with tau1=0.80, tau2=0.89: routed = expected != escape, correct = predicted == expected,
+//! escape_rejected = escape cases where the reject class ranks first or
+//! NOT(top_score >= 0.80 && raw_top_score >= 0.89),
 //! retained = correct among routed, post_gate_accuracy = correct / retained.
 //!
 //! Requires `THYLLORE_ROUTER_MODEL_DIR` and `THYLLORE_HELM_HELDOUT`. Skips if either env
@@ -229,11 +230,11 @@ fn helm_heldout_evaluation() {
                 nearmiss_rescued += 1;
             }
         }
-        // Escape rejection: expected == escape AND NOT(top_score >= tau_reject && raw_top_score >= tau_raw)
         if is_escape {
-            let gate_passed =
-                top_score >= thresholds.tau_reject && raw_top_score >= thresholds.tau_raw;
-            if !gate_passed {
+            let executes_a_route = predicted_route != "__escape__"
+                && top_score >= thresholds.tau_reject
+                && raw_top_score >= thresholds.tau_raw;
+            if !executes_a_route {
                 escape_rejected += 1;
             }
         }
@@ -282,23 +283,23 @@ fn helm_heldout_evaluation() {
     println!("  post-gate acc:   {:.4}", post_gate_accuracy);
     println!("  nearmiss rescued: {}/{}", nearmiss_rescued, routed_count);
 
-    // Assertions (measured on triplet-soup6-ruri310m-wide, 36 routes with the trained reject and
-    // ask classes, 2026-12-25, at tau_reject 0.84). `correct` also counts the escape samples the
+    // Assertions (measured on triplet-soup6-ruri310m-pn, 36 routes with the trained reject and
+    // ask classes, 2026-12-26, at tau_reject 0.80). `correct` also counts the escape samples the
     // reject class ranks first.
     assert_eq!(
         routed_count, 116,
         "expected 116 routed samples, got {}",
         routed_count
     );
-    assert_eq!(correct, 112, "expected 112 correct routes, got {}", correct);
+    assert_eq!(correct, 125, "expected 125 correct routes, got {}", correct);
     assert_eq!(
         escape_rejected, 12,
         "expected 12 escape rejected, got {}",
         escape_rejected
     );
     assert_eq!(
-        retained_correct, 95,
-        "expected 95 retained correct, got {}",
+        retained_correct, 108,
+        "expected 108 retained correct, got {}",
         retained_correct
     );
 }

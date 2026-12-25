@@ -730,7 +730,7 @@ mod tests {
         ]);
         let query = unit([0.995, 0.1, 0.0, 0.0]);
         let request = RoutingRequest {
-            utterance: "hop to the key before this one",
+            utterance: "hop to the key prior to this one",
             query_vector: &query,
             mode: HelmMode::AllowEdit,
             raw_top_score: None,

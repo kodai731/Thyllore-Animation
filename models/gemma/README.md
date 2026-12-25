@@ -7,7 +7,7 @@ AnimationModelTraining's `scripts/helm_router/`; its README holds the training, 
 
 | Directory | Role |
 |---|---|
-| `triplet-soup6-ruri310m-wide/` | The router model the engine loads (`ROUTER_MODEL_NAME` in `src/ecs/resource/ml/helm_state.rs`). Ruri-v3-310m trained with a batch-hard triplet loss on the exemplars widened with colloquial and indirect wordings (2603 rows), weights averaged over seeds 1-6. Bundle `helm_router_20261225_triplet_soup6_wide`. |
+| `triplet-soup6-ruri310m-pn/` | The router model the engine loads (`ROUTER_MODEL_NAME` in `src/ecs/resource/ml/helm_state.rs`). Ruri-v3-310m trained with a batch-hard triplet loss on 3329 exemplar rows: the widened wordings plus minimal pairs for every pole axis and out-of-scope requests for the reject class (the "pn" of the name), weights averaged over seeds 1-6. Bundle `helm_router_20261226_triplet_soup6_pn`. |
 | `triplet-soup6-ruri310m-idx/` | The previous router model (trained on 1698 rows, wordings added to the index only), kept as the rollback target. Bundle `helm_router_20261219_triplet_soup6_idx`. |
 | `ruri-v3-310m-raw/` | The untrained encoder the raw gate and the label routes use; named by `raw_encoder` in a model's `encoder.json`. |
 | `e5-raw/` | The raw encoder used when `encoder.json` names none. |

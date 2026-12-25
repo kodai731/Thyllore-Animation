@@ -112,6 +112,7 @@ pub enum AssetEditCommand {
         edit: ModelScaleEdit,
         history: ScaleHistory,
     },
+    RebuildSceneAcceleration,
 }
 
 /// A skeleton edit as the batch command line names it.

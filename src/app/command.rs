@@ -213,6 +213,18 @@ unsafe fn apply_asset_edit_command(app: &mut App, command: AssetEditCommand) {
                 Some(&path),
             );
         }
+        AssetEditCommand::RebuildSceneAcceleration => {
+            let pool = app
+                .resource::<thyllore_vulkan_core::core::CommandState>()
+                .pool
+                .clone();
+            let (mut gpu, world, assets) =
+                app.data.scene_parts(&app.instance, &app.rrdevice, &pool);
+            if let Err(e) = crate::ecs::systems::rebuild_scene_acceleration(&mut gpu, world, assets)
+            {
+                msg_error!("Failed to rebuild scene acceleration: {:?}", e);
+            }
+        }
     }
 }
 

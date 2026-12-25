@@ -142,12 +142,8 @@ pub fn attachment_or_default(
     attachment.unwrap_or_else(|| root.map_or(RootAttachment::Ring, default_attachment))
 }
 
-/// The submesh part of a generated bone name: lower case, one `_` between runs of other characters.
 fn ascii_folded_label(target: &SubmeshSelector) -> String {
-    let text = match target.material() {
-        Some(material) => format!("{} {}", target.mesh(), material),
-        None => target.mesh().to_string(),
-    };
+    let text = selector_text(target);
     let mut label = String::with_capacity(text.len());
     for ch in text.chars() {
         let lowered = ch.to_ascii_lowercase();
@@ -161,7 +157,7 @@ fn ascii_folded_label(target: &SubmeshSelector) -> String {
 }
 
 fn fnv1a_digest(bytes: &[u8]) -> u32 {
-    let mut hash: u32 = 0xcbf29ce4;
+    let mut hash: u32 = 0x811c9dc5;
     for &byte in bytes {
         hash ^= byte as u32;
         hash = hash.wrapping_mul(0x01000193);
@@ -170,21 +166,15 @@ fn fnv1a_digest(bytes: &[u8]) -> u32 {
 }
 
 fn selector_has_non_ascii_alphanumeric(target: &SubmeshSelector) -> bool {
-    let text = match target.material() {
-        Some(material) => format!("{} {}", target.mesh(), material),
-        None => target.mesh().to_string(),
-    };
-    text.chars()
+    selector_text(target)
+        .chars()
         .any(|ch| ch.is_alphanumeric() && !ch.is_ascii())
 }
 
 pub fn submesh_label(target: &SubmeshSelector) -> String {
     let folded = ascii_folded_label(target);
     if selector_has_non_ascii_alphanumeric(target) {
-        let text = match target.material() {
-            Some(material) => format!("{} {}", target.mesh(), material),
-            None => target.mesh().to_string(),
-        };
+        let text = selector_text(target);
         let digest = fnv1a_digest(text.as_bytes());
         if folded.is_empty() {
             format!("x{:08x}", digest)
@@ -193,6 +183,13 @@ pub fn submesh_label(target: &SubmeshSelector) -> String {
         }
     } else {
         folded
+    }
+}
+
+fn selector_text(target: &SubmeshSelector) -> String {
+    match target.material() {
+        Some(material) => format!("{} {}", target.mesh(), material),
+        None => target.mesh().to_string(),
     }
 }
 
@@ -290,6 +287,8 @@ pub fn joint_name(params: &ChainGenParams, column: usize, joint: usize) -> Strin
     format!("{}_{:02}", chain_name(params, column), joint)
 }
 
+/// The bone placed at the chain's end point under its last joint, so the last joint swings towards a
+/// measured tail instead of an extrapolated one (the VRM 1.0 terminal joint).
 pub fn end_bone_name(last_joint_name: &str) -> String {
     format!("{last_joint_name}_end")
 }
@@ -542,5 +541,12 @@ mod tests {
             ascii_folded_chain_column(&ascii_selector, "hair_side_03"),
             None
         );
+    }
+
+    #[test]
+    fn fnv1a_digest_matches_the_published_vectors() {
+        assert_eq!(fnv1a_digest(b""), 0x811c9dc5);
+        assert_eq!(fnv1a_digest(b"a"), 0xe40c292c);
+        assert_eq!(fnv1a_digest(b"foobar"), 0xbf9cf968);
     }
 }

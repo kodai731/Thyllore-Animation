@@ -5,7 +5,8 @@ use thyllore_avatar_core::cloth_setup::joint_half_thicknesses;
 use thyllore_avatar_core::cloth_setup::root_head_capsule;
 use thyllore_avatar_core::cloth_setup::SubmeshSelector;
 use thyllore_avatar_core::cloth_setup::{
-    apply_setting_assignments, compute_chain_weights, place_chains_with_strands,
+    apply_setting_assignments, ascii_folded_chain_column, compute_chain_weights,
+    place_chains_with_strands,
 };
 use thyllore_avatar_core::cloth_setup::{
     attachment_or_default, chain_column, chain_name, end_bone_name, BodyCollider, ChainGenInput,
@@ -317,6 +318,15 @@ pub fn submesh_chain_names(target: &str, candidates: &[String]) -> anyhow::Resul
 /// submesh label alone.
 const LEGACY_CHAIN_NAME_ROLES: [&str; 2] = ["hair", "garment"];
 
+fn chain_gen_params_for_renames(target: SubmeshSelector) -> ChainGenParams {
+    ChainGenParams {
+        root: None,
+        attachment: RootAttachment::Ring,
+        target,
+        settings: ChainGenSettings::default(),
+    }
+}
+
 /// `(old name, new name)` for every candidate named for the submesh `target` under the legacy
 /// `<role>_<label>_<column>` scheme; the new name is the one `generate_chains` gives that column now.
 pub fn legacy_chain_renames(
@@ -324,19 +334,30 @@ pub fn legacy_chain_renames(
     candidates: &[String],
 ) -> anyhow::Result<Vec<(String, String)>> {
     let target: SubmeshSelector = target.parse().map_err(anyhow::Error::msg)?;
-    let params = ChainGenParams {
-        root: None,
-        attachment: RootAttachment::Ring,
-        target,
-        settings: ChainGenSettings::default(),
-    };
+    let params = chain_gen_params_for_renames(target);
     Ok(candidates
         .iter()
         .filter_map(|name| {
             let column = LEGACY_CHAIN_NAME_ROLES.iter().find_map(|role| {
                 let unprefixed = name.strip_prefix(role)?.strip_prefix('_')?;
                 chain_column(&params.target, unprefixed)
+                    .or_else(|| ascii_folded_chain_column(&params.target, unprefixed))
             })?;
+            Some((name.clone(), chain_name(&params, column)))
+        })
+        .collect())
+}
+
+pub fn ascii_folded_chain_renames(
+    target: &str,
+    candidates: &[String],
+) -> anyhow::Result<Vec<(String, String)>> {
+    let target: SubmeshSelector = target.parse().map_err(anyhow::Error::msg)?;
+    let params = chain_gen_params_for_renames(target);
+    Ok(candidates
+        .iter()
+        .filter_map(|name| {
+            let column = ascii_folded_chain_column(&params.target, name)?;
             Some((name.clone(), chain_name(&params, column)))
         })
         .collect())
@@ -610,6 +631,28 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn ascii_folded_chain_renames_point_at_the_digest_names() {
+        let names: Vec<String> = ["_03", "other_03"].map(String::from).to_vec();
+
+        let renames = ascii_folded_chain_renames("前髪/髪", &names).unwrap();
+        assert_eq!(renames.len(), 1);
+        assert_eq!(renames[0].0, "_03");
+        let expected = chain_name(&chain_gen_params_for_renames("前髪/髪".parse().unwrap()), 3);
+        assert_eq!(renames[0].1, expected);
+
+        let names: Vec<String> = ["strip_hair_03"].map(String::from).to_vec();
+        assert!(ascii_folded_chain_renames("strip/hair", &names)
+            .unwrap()
+            .is_empty());
+
+        let names: Vec<String> = ["hair__03"].map(String::from).to_vec();
+        let legacy = legacy_chain_renames("前髪/髪", &names).unwrap();
+        assert_eq!(legacy.len(), 1);
+        assert_eq!(legacy[0].0, "hair__03");
+        assert_eq!(legacy[0].1, expected);
     }
 
     #[test]

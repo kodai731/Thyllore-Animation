@@ -8,6 +8,7 @@ use crate::ecs::systems::find_active_model_rig;
 use crate::ecs::systems::model_load_systems::find_active_model_component;
 use crate::ecs::systems::phases::event_dispatch::scalar_curve::ScalarCurveEvent;
 use crate::ecs::world::World;
+use crate::platform::ui::theme::truncate_label;
 use thyllore_anim_core::editable::{EditableAnimationClip, PropertyType};
 use thyllore_anim_core::BoneId;
 
@@ -259,13 +260,12 @@ pub(super) fn build_curve_selector_inline(
     ui.unindent();
     ui.spacing();
 }
+
 fn bone_track_label(bone_name: &str, is_spring_bone: bool) -> String {
-    let truncated = crate::platform::ui::theme::truncate_label(bone_name, 12);
     if is_spring_bone {
-        format!("[SB] {}", truncated)
+        format!("[SB] {}", truncate_label(bone_name, 12))
     } else {
-        let truncated = crate::platform::ui::theme::truncate_label(bone_name, 17);
-        truncated.into_owned()
+        truncate_label(bone_name, 17).into_owned()
     }
 }
 

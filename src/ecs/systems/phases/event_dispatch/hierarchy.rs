@@ -15,11 +15,11 @@ use crate::ecs::systems::{
     collapse_entity, deselect_bones, displayed_bone_entity, displayed_bone_id,
     displayed_skeleton_id, displayed_skeleton_root, expand_entity, hierarchy_deselect_all,
     hierarchy_reveal_bone, hierarchy_select, hierarchy_toggle_selection, navigate_hierarchy,
-    rename_entity, resolve_mesh_bone_id, resolve_transform_entity, update_entity_scale,
+    rename_entity, resolve_mesh_bone_id, update_entity_rotation, update_entity_scale,
     update_entity_translation, update_entity_visible, TreeNavigation,
 };
 use crate::ecs::world::Visibility;
-use crate::ecs::world::{Children, Entity, Parent, Transform, World};
+use crate::ecs::world::{Children, Entity, Parent, World};
 use glam::Quat;
 use thyllore_anim_core::BoneId;
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -191,10 +191,7 @@ fn dispatch_hierarchy_entity_events(events: &[HierarchyEvent], world: &mut World
             }
 
             HierarchyEvent::SetEntityRotation(entity, rotation) => {
-                let target = resolve_transform_entity(world, *entity);
-                if let Some(transform) = world.get_component_mut::<Transform>(target) {
-                    transform.rotation = *rotation;
-                }
+                update_entity_rotation(world, *entity, *rotation);
             }
 
             HierarchyEvent::SetEntityScale(entity, scale) => {
@@ -726,5 +723,39 @@ mod tests {
         assert_eq!(entities, &vec![parent, child]);
         assert!(removed_bones(&world).is_empty());
         assert_eq!(world.resource::<HierarchyState>().selected_entity, None);
+    }
+
+    #[test]
+    fn rotating_a_bone_from_the_inspector_leaves_a_pending_edit() {
+        use crate::ecs::component::PendingTransformEdit;
+        use crate::ecs::world::Transform;
+
+        let mut world = world_with_queues();
+        let bone = spawn_bone(&mut world, "Arm", 0, None);
+        world.insert_component(
+            bone,
+            Transform {
+                translation: Vec3::ZERO,
+                rotation: Quat::IDENTITY,
+                scale: Vec3::ONE,
+            },
+        );
+
+        let new_rotation = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+        dispatch_hierarchy_entity_events(
+            &[HierarchyEvent::SetEntityRotation(bone, new_rotation)],
+            &mut world,
+        );
+
+        assert!(
+            world.has_component::<PendingTransformEdit>(bone),
+            "expected PendingTransformEdit on the bone"
+        );
+        let transform = world.get_component::<Transform>(bone).unwrap();
+        assert_eq!(
+            transform.rotation,
+            Quat::IDENTITY,
+            "Transform.rotation must keep its old value"
+        );
     }
 }

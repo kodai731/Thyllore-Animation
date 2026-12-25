@@ -28,6 +28,7 @@ from ..common.rig_snapshot import RigSnapshot, read_bones, read_rig
 from ..common.spring_properties import (
     generated_chain_bones,
     generated_chain_joints,
+    record_chain_attachment,
     remove_chains_named,
     spring_settings_to_edit,
     write_sidecar_spring,
@@ -94,6 +95,25 @@ def _migrate_legacy_chains(arm, obj, material: str) -> None:
     """Runs before the rig is read so the snapshot holds the renamed bones and collider references."""
     origin, target = _submesh_origin(obj, material)
     rename_legacy_chains(arm, obj, arm.data.thyllore_spring, origin, target)
+
+
+def _spring_snapshot(rig: RigSnapshot, settings) -> dict:
+    """Current spring sidecar as a dict, built from the rig's bones and the spring settings."""
+    spring = avatar_api.spring_colliders_to_model({"spring": spring_settings_to_edit(settings), "bones": rig.bones})
+    return avatar_api.spring_colliders_to_local({"spring": spring, "bones": rig.bones})
+
+
+def _plan_generation(rig: RigSnapshot, obj, submesh_row, material: str, material_index: int) -> tuple[GenerationRun, dict]:
+    """Plan a generation run with rollback: capture the spring sidecar before the wheel runs,
+    and restore it on failure so a failed Generate leaves no auto-fitted body colliders behind."""
+    settings = rig.arm.data.thyllore_spring
+    before = _spring_snapshot(rig, settings)
+    try:
+        run = _read_run(rig, obj, submesh_row, material)
+        return run, _generate(rig.arm, run, material_index)
+    except (RuntimeError, ValueError):
+        write_sidecar_spring(settings, before)
+        raise
 
 
 def _read_run(rig: RigSnapshot, obj, submesh_row, material: str) -> GenerationRun:
@@ -198,6 +218,7 @@ def _apply_output(context, arm, run: GenerationRun, output: dict) -> dict:
     write_weights(obj, groups, rewritten, {bone.name for bone in arm.data.bones})
     write_membership_groups(obj, output["chains"], run.given)
     rethickened = update_hit_radii(settings, output["chains"], run.read_back)
+    record_chain_attachment(settings, run.read_back, output["attachment"])
     if output["covered"] is not None:
         write_covered_group(obj, output["covered"], run.marked)
     for chain in output["chains"]:
@@ -244,13 +265,12 @@ class THYLLORE_OT_GenerateChainBones(bpy.types.Operator):
         try:
             obj, submesh_row, material_index = resolve_submesh(arm, self.mesh, self.material)
             _migrate_legacy_chains(arm, obj, self.material)
-            run = _read_run(read_rig(context, arm), obj, submesh_row, self.material)
-            output = _generate(arm, run, material_index)
+            run, output = _plan_generation(read_rig(context, arm), obj, submesh_row, self.material, material_index)
             support = output.get("support")
             if support is not None and not arm.data.thyllore_spring.chain_generation.root_bone.strip():
                 run.root_name = arm.data.bones[support["bone"]].name
             counts = _apply_output(context, arm, run, output)
-        except ValueError as e:
+        except (RuntimeError, ValueError) as e:
             self.report({"ERROR"}, str(e))
             return {"CANCELLED"}
 

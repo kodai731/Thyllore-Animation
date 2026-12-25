@@ -327,3 +327,10 @@ def remove_chains_generated_on(settings, origin: dict) -> list[str]:
         bone_names.extend(joint.bone for joint in chain.joints)
         settings.chains.remove(index)
     return bone_names
+
+
+def record_chain_attachment(settings, chain_names: set[str], attachment: str) -> None:
+    """Set origin_attachment on every chain whose name is in chain_names."""
+    for chain in settings.chains:
+        if chain.name in chain_names:
+            chain.origin_attachment = attachment

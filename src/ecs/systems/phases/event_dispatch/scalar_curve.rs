@@ -1,6 +1,8 @@
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
-use crate::ecs::resource::{ClipLibrary, CurveEditorState, EditHistory, TimelineState};
+use crate::ecs::resource::{
+    AssetEditCommand, AssetEditQueue, ClipLibrary, CurveEditorState, EditHistory, TimelineState,
+};
 use crate::ecs::systems::{
     clip_schedule_settle_instance_track, ensure_entity_clip, resolve_selected_scalar_entity,
     scalar_clip_clear_keys, scalar_clip_insert_debug_keys, scalar_clip_insert_key,
@@ -49,7 +51,13 @@ pub fn dispatch_scalar_clip_events(
     for event in events {
         match event {
             ScalarCurveEvent::AddEffect(key) => {
+                let before = crate::hooks::gpu_primitive::collect_all(world).len();
                 spawn_effect_instance(world, assets, key);
+                if crate::hooks::gpu_primitive::collect_all(world).len() != before {
+                    world
+                        .resource_mut::<AssetEditQueue>()
+                        .push(AssetEditCommand::RebuildSceneAcceleration);
+                }
             }
             ScalarCurveEvent::InsertScalarKey {
                 property_type,
@@ -440,5 +448,33 @@ mod tests {
         let clip_a = find_entity_clip_id(&world, a).unwrap();
         let clip_b = find_entity_clip_id(&world, b).unwrap();
         assert_ne!(clip_a, clip_b, "each entity owns its own clip");
+    }
+
+    #[test]
+    fn adding_a_water_requests_an_acceleration_rebuild() {
+        let mut world = World::new();
+        world.insert_resource(ClipLibrary::new());
+        world.insert_resource(TimelineState::new());
+        world.insert_resource(EditHistory::new(10));
+        world.insert_resource(crate::ecs::resource::UiToast::default());
+        world.insert_resource(EffectSpawnHooks::collect().expect("spawn hooks"));
+        world.insert_resource(
+            crate::hooks::object_pick::ObjectPickHooks::collect().expect("pick hooks"),
+        );
+        world.insert_resource(AssetEditQueue::default());
+        let mut assets = AssetStorage::new();
+
+        dispatch_scalar_clip_events(
+            &[ScalarCurveEvent::AddEffect("water")],
+            &mut world,
+            &mut assets,
+        );
+
+        let queued = world.resource_mut::<AssetEditQueue>().take();
+        assert_eq!(queued.len(), 1);
+        assert!(matches!(
+            queued[0],
+            AssetEditCommand::RebuildSceneAcceleration
+        ));
     }
 }

@@ -67,8 +67,13 @@ pub fn move_clip_instance(
         .iter_mut()
         .find(|instance| instance.instance_id == instance_id)
     {
+        let current_track = instance.track;
         instance.start_time = new_start_time;
-        instance.track = new_track.min(first_empty_track);
+        instance.track = if new_track == current_track {
+            current_track
+        } else {
+            new_track.min(first_empty_track)
+        };
     }
     clip_schedule_settle_instance_track(schedule, instance_id);
 }
@@ -243,5 +248,36 @@ mod tests {
         hierarchy_select(&mut world.resource_mut::<HierarchyState>(), second);
 
         assert_eq!(find_inspected_clip_instance(&world), None);
+    }
+
+    #[test]
+    fn clicking_an_instance_above_an_empty_track_keeps_its_track() {
+        let mut world = World::new();
+        world.insert_resource(TimelineState::default());
+        world.insert_resource(ClipLibrary::new());
+        world.insert_resource(HierarchyState::default());
+
+        let entity = world.spawn();
+        let mut schedule = ClipSchedule::new();
+
+        let _a_id: ClipInstanceId = clip_schedule_place_instance(&mut schedule, 1, 0.0, 1.0);
+        let b_id: ClipInstanceId = clip_schedule_place_instance(&mut schedule, 2, 0.0, 1.0);
+        let c_id: ClipInstanceId = clip_schedule_place_instance(&mut schedule, 3, 0.0, 1.0);
+
+        clip_schedule_remove_instance(&mut schedule, b_id);
+
+        world.insert_component(entity, schedule);
+
+        move_clip_instance(&mut world, entity, c_id, 0.0, 2);
+
+        let schedule = world.get_component::<ClipSchedule>(entity).unwrap();
+        let instance = schedule
+            .instances
+            .iter()
+            .find(|i| i.instance_id == c_id)
+            .unwrap();
+
+        assert_eq!(instance.track, 2);
+        assert_eq!(instance.start_time, 0.0);
     }
 }

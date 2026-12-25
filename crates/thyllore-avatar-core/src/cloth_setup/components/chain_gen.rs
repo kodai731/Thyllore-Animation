@@ -142,12 +142,8 @@ pub fn attachment_or_default(
     attachment.unwrap_or_else(|| root.map_or(RootAttachment::Ring, default_attachment))
 }
 
-/// The submesh part of a generated bone name: lower case, one `_` between runs of other characters.
-pub fn submesh_label(target: &SubmeshSelector) -> String {
-    let text = match target.material() {
-        Some(material) => format!("{} {}", target.mesh(), material),
-        None => target.mesh().to_string(),
-    };
+fn ascii_folded_label(target: &SubmeshSelector) -> String {
+    let text = selector_text(target);
     let mut label = String::with_capacity(text.len());
     for ch in text.chars() {
         let lowered = ch.to_ascii_lowercase();
@@ -158,6 +154,45 @@ pub fn submesh_label(target: &SubmeshSelector) -> String {
         }
     }
     label.trim_end_matches('_').to_string()
+}
+
+fn fnv1a_digest(bytes: &[u8]) -> u32 {
+    let mut hash: u32 = 0x811c9dc5;
+    for &byte in bytes {
+        hash ^= byte as u32;
+        hash = hash.wrapping_mul(0x01000193);
+    }
+    hash
+}
+
+fn selector_has_non_ascii_alphanumeric(target: &SubmeshSelector) -> bool {
+    selector_text(target)
+        .chars()
+        .any(|ch| ch.is_alphanumeric() && !ch.is_ascii())
+}
+
+/// The submesh part of a generated bone name: lower case, one `_` between runs of other characters; a
+/// name with non-ASCII letters ends with a digest of the full name, which keeps such submeshes apart.
+pub fn submesh_label(target: &SubmeshSelector) -> String {
+    let folded = ascii_folded_label(target);
+    if selector_has_non_ascii_alphanumeric(target) {
+        let text = selector_text(target);
+        let digest = fnv1a_digest(text.as_bytes());
+        if folded.is_empty() {
+            format!("x{:08x}", digest)
+        } else {
+            format!("{}_x{:08x}", folded, digest)
+        }
+    } else {
+        folded
+    }
+}
+
+fn selector_text(target: &SubmeshSelector) -> String {
+    match target.material() {
+        Some(material) => format!("{} {}", target.mesh(), material),
+        None => target.mesh().to_string(),
+    }
 }
 
 /// A body collider in the same space as the target; a sphere has `tail == head`.
@@ -239,6 +274,17 @@ pub fn chain_name(params: &ChainGenParams, column: usize) -> String {
 /// The column of a chain name of this submesh; `None` for a name of another submesh.
 pub fn chain_column(target: &SubmeshSelector, name: &str) -> Option<usize> {
     name.strip_prefix(&chain_name_prefix(target))?.parse().ok()
+}
+
+/// The column of a name generated before non-ASCII submesh names got a digest; `None` for the submeshes
+/// whose label did not change.
+pub fn ascii_folded_chain_column(target: &SubmeshSelector, name: &str) -> Option<usize> {
+    let folded = ascii_folded_label(target);
+    if folded == submesh_label(target) {
+        return None;
+    }
+    let old_prefix = format!("{}_", folded);
+    name.strip_prefix(&old_prefix)?.parse().ok()
 }
 
 pub fn joint_name(params: &ChainGenParams, column: usize, joint: usize) -> String {
@@ -442,5 +488,69 @@ mod tests {
         (joint_count.set)(&mut settings, 7.0);
         assert_eq!(settings.joint_count, 7);
         assert_eq!((joint_count.get)(&settings), 7.0);
+    }
+
+    #[test]
+    fn non_ascii_submeshes_get_different_chain_names() {
+        let params_mae = ChainGenParams {
+            root: Some(HumanoidRole::Head),
+            attachment: RootAttachment::Cap,
+            target: "前髪/髪".parse().unwrap(),
+            settings: ChainGenSettings::default(),
+        };
+        let params_atare = ChainGenParams {
+            root: Some(HumanoidRole::Head),
+            attachment: RootAttachment::Cap,
+            target: "後髪/毛".parse().unwrap(),
+            settings: ChainGenSettings::default(),
+        };
+
+        let label_mae = submesh_label(&params_mae.target);
+        let label_atare = submesh_label(&params_atare.target);
+
+        assert_ne!(label_mae, label_atare);
+
+        for ch in label_mae.chars() {
+            assert!(
+                ch.is_ascii_alphanumeric() || ch == '_',
+                "label_mae contains non-allowed char: {}",
+                ch
+            );
+        }
+        for ch in label_atare.chars() {
+            assert!(
+                ch.is_ascii_alphanumeric() || ch == '_',
+                "label_atare contains non-allowed char: {}",
+                ch
+            );
+        }
+
+        let chain_mae = chain_name(&params_mae, 3);
+        let chain_atare = chain_name(&params_atare, 3);
+        assert_eq!(chain_column(&params_mae.target, &chain_mae), Some(3));
+        assert_eq!(chain_column(&params_atare.target, &chain_atare), Some(3));
+
+        assert_eq!(chain_column(&params_mae.target, &chain_atare), None);
+        assert_eq!(chain_column(&params_atare.target, &chain_mae), None);
+    }
+
+    #[test]
+    fn ascii_folded_chain_column_reads_only_names_of_non_ascii_submeshes() {
+        let non_ascii: SubmeshSelector = "前髪/髪".parse().unwrap();
+        let ascii_selector: SubmeshSelector = "Hair_side".parse().unwrap();
+
+        assert_eq!(ascii_folded_chain_column(&non_ascii, "_03"), Some(3));
+
+        assert_eq!(
+            ascii_folded_chain_column(&ascii_selector, "hair_side_03"),
+            None
+        );
+    }
+
+    #[test]
+    fn fnv1a_digest_matches_the_published_vectors() {
+        assert_eq!(fnv1a_digest(b""), 0x811c9dc5);
+        assert_eq!(fnv1a_digest(b"a"), 0xe40c292c);
+        assert_eq!(fnv1a_digest(b"foobar"), 0xbf9cf968);
     }
 }

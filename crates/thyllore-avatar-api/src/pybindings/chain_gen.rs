@@ -8,7 +8,8 @@ use crate::chain_display::{
     root_attachments as root_attachments_of,
 };
 use crate::chain_gen_bridge::{
-    chain_gen_params, chain_of_vertex_group as chain_of_vertex_group_of,
+    ascii_folded_chain_renames as ascii_folded_chain_renames_of, chain_gen_params,
+    chain_of_vertex_group as chain_of_vertex_group_of,
     generate_chains as generate_chains_from_request,
     legacy_chain_renames as legacy_chain_renames_of,
     membership_vertex_group as membership_vertex_group_of,
@@ -98,6 +99,16 @@ pub(super) fn legacy_chain_renames(
     candidates: Vec<String>,
 ) -> PyResult<Vec<(String, String)>> {
     legacy_chain_renames_of(target, &candidates).map_err(anyhow_to_pyerr)
+}
+
+/// `(old name, new name)` for the candidates named for the submesh `target` before non-ASCII names got a
+/// digest. Such a name (`_00`) can fit several submeshes: pass only chains known to belong to `target`.
+#[pyfunction]
+pub(super) fn ascii_folded_chain_renames(
+    target: &str,
+    candidates: Vec<String>,
+) -> PyResult<Vec<(String, String)>> {
+    ascii_folded_chain_renames_of(target, &candidates).map_err(anyhow_to_pyerr)
 }
 
 /// Positions, the root position and the skins are engine coordinates (Y-up, metres); `skins` are the

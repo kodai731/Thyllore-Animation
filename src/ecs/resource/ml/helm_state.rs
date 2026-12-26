@@ -22,10 +22,10 @@ use crate::helm::systems::reading_memory::ReadingMemory;
 use crate::helm::systems::router::{ExemplarIndex, RouterThresholds};
 
 /// Router model bundle subdirectory name (shared by the repo-local fallback and the exports bundle).
-pub const ROUTER_MODEL_NAME: &str = "triplet-soup6-ruri310m-pn";
+pub const ROUTER_MODEL_NAME: &str = "triplet-soup6-ruri310m-pn2";
 
 /// Default model directory for the helm runtime.
-pub const ROUTER_MODEL_DIR: &str = "models/gemma/triplet-soup6-ruri310m-pn";
+pub const ROUTER_MODEL_DIR: &str = "models/gemma/triplet-soup6-ruri310m-pn2";
 
 /// Raw encoder model directory (for escape detection).
 pub const RAW_ENCODER_DIR: &str = "models/gemma/e5-raw";
@@ -33,7 +33,7 @@ pub const RAW_ENCODER_DIR: &str = "models/gemma/e5-raw";
 pub const DEFAULT_RAW_ENCODER_NAME: &str = "e5-raw";
 
 /// Exports bundle directory name inside SharedData/exports.
-pub const EXPORTS_BUNDLE_DIR: &str = "helm_router_20261226_triplet_soup6_pn";
+pub const EXPORTS_BUNDLE_DIR: &str = "helm_router_20261226_triplet_soup6_pn2";
 
 /// Select the router model directory based on shared data availability.
 ///

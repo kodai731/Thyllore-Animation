@@ -12,8 +12,8 @@ pub use clip_io::{load_animation_clip, parse_animation_clip, save_animation_clip
 #[cfg(test)]
 pub(crate) use entities::world_with_scene_hooks;
 pub use entities::{
-    add_scene_entities, apply_scene_entities, capture_scene_entities, capture_scheduled_clips,
-    find_scene_owner_entities, SceneEntity,
+    add_scene_entities, apply_scene_entities, capture_owned_scene_entities, capture_scene_entities,
+    capture_scheduled_clips, find_scene_owner_entities, SceneEntity,
 };
 pub use error::{SceneError, SceneResult};
 pub use file::{AnimationClipRef, SceneFile, SceneMetadata, SCENE_FORMAT_VERSION};

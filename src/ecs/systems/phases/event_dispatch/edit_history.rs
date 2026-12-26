@@ -6,7 +6,9 @@ use crate::ecs::resource::{
     EditCommandAfter, EditEntry, EditHistory, ModelScaleEdit, RemovedClip, ScaleHistory,
     SkeletonSnapshot, ToastMessage, UiToast,
 };
-use crate::ecs::systems::{delete_library_clip, restore_deleted_clip};
+use crate::ecs::systems::{
+    delete_library_clip, redo_entity_removal, restore_deleted_clip, undo_entity_removal,
+};
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::{EditableAnimationClip, SourceClip};
 use thyllore_model_core::BoneRemap;
@@ -21,13 +23,13 @@ pub enum EditHistoryEvent {
 impl UiCommand for EditHistoryEvent {
     fn apply(self: Box<Self>, world: &mut World, assets: &mut AssetStorage, _: &GraphicsResources) {
         match *self {
-            EditHistoryEvent::Undo => dispatch_undo(world),
+            EditHistoryEvent::Undo => dispatch_undo(world, assets),
             EditHistoryEvent::Redo => dispatch_redo(world, assets),
         }
     }
 }
 
-fn dispatch_undo(world: &mut World) {
+fn dispatch_undo(world: &mut World, assets: &mut AssetStorage) {
     let entry = {
         let mut edit_history = world.resource_mut::<EditHistory>();
         if !edit_history.can_undo() {
@@ -161,6 +163,14 @@ fn dispatch_undo(world: &mut World) {
                 .push_to_redo(entry.clone());
             log!("Undo: {}", description);
         }
+
+        EditCommand::EntitiesRemoved {
+            removed,
+            description,
+        } => {
+            undo_entity_removal(world, assets, removed, description);
+            log!("Undo: {}", description);
+        }
     }
 
     show_history_toast(world, "Undo", entry.command.description());
@@ -243,6 +253,14 @@ fn dispatch_redo(world: &mut World, assets: &mut AssetStorage) {
             world
                 .resource_mut::<EditHistory>()
                 .push_to_undo(entry.clone());
+            log!("Redo: {}", description);
+        }
+
+        (
+            EditCommand::EntitiesRemoved { description, .. },
+            EditCommandAfter::RestoredEntities(restored),
+        ) => {
+            redo_entity_removal(world, restored, description);
             log!("Redo: {}", description);
         }
 
@@ -428,7 +446,7 @@ mod tests {
         let entity_scale = Vec3::new(0.01, 0.01, 0.01);
         let (mut world, recorded) = world_with_a_recorded_scale(entity_scale);
 
-        dispatch_undo(&mut world);
+        dispatch_undo(&mut world, &mut AssetStorage::default());
 
         let (edit, history) = take_queued_model_scale(&world);
         assert_eq!(edit.model, recorded.model);
@@ -458,7 +476,7 @@ mod tests {
             .resource_mut::<EditHistory>()
             .push_clip_edit(clip_id, before, after, "set duration");
 
-        dispatch_undo(&mut world);
+        dispatch_undo(&mut world, &mut assets);
         let is_model_clip_after_undo = world.resource::<ClipLibrary>().is_model_clip(clip_id);
         dispatch_redo(&mut world, &mut assets);
 
@@ -471,7 +489,7 @@ mod tests {
     #[test]
     fn redo_of_a_model_scale_replays_the_bake_on_the_same_model() {
         let (mut world, recorded) = world_with_a_recorded_scale(Vec3::new(0.01, 0.01, 0.01));
-        dispatch_undo(&mut world);
+        dispatch_undo(&mut world, &mut AssetStorage::default());
         world.resource_mut::<AssetEditQueue>().take();
 
         dispatch_redo(&mut world, &mut AssetStorage::default());

@@ -7,19 +7,18 @@ use crate::ecs::resource::BoneGizmoData;
 use crate::ecs::resource::CurveEditorState;
 use crate::ecs::resource::HierarchyDisplayMode;
 use crate::ecs::resource::{
-    AssetEditCommand, AssetEditQueue, ClipLibrary, EntityRemovalCommand, EntityRemovalQueue,
-    HierarchyState, TimelineState,
+    AssetEditCommand, AssetEditQueue, ClipLibrary, HierarchyState, TimelineState,
 };
 use crate::ecs::resource::{BoneDisplayStyle, BoneDrawMode};
 use crate::ecs::systems::{
     collapse_entity, deselect_bones, displayed_bone_entity, displayed_bone_id,
     displayed_skeleton_id, displayed_skeleton_root, expand_entity, hierarchy_deselect_all,
     hierarchy_reveal_bone, hierarchy_select, hierarchy_toggle_selection, navigate_hierarchy,
-    rename_entity, resolve_mesh_bone_id, resolve_transform_entity, update_entity_scale,
-    update_entity_translation, update_entity_visible, TreeNavigation,
+    remove_entity_trees, rename_entity, resolve_mesh_bone_id, resolve_transform_entity,
+    update_entity_scale, update_entity_translation, update_entity_visible, TreeNavigation,
 };
 use crate::ecs::world::Visibility;
-use crate::ecs::world::{Children, Entity, Parent, Transform, World};
+use crate::ecs::world::{Entity, Parent, Transform, World};
 use glam::Quat;
 use thyllore_anim_core::BoneId;
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -238,17 +237,7 @@ fn delete_selected_entities(world: &mut World) {
         );
     }
 
-    let mut entities = Vec::new();
-    for entity in removable {
-        collect_entity_tree(world, entity, &mut entities);
-    }
-    if entities.is_empty() {
-        return;
-    }
-    hierarchy_deselect_all(&mut world.resource_mut::<HierarchyState>());
-    world
-        .resource_mut::<EntityRemovalQueue>()
-        .push(EntityRemovalCommand::DeleteEntities { entities });
+    remove_entity_trees(world, &removable);
 }
 
 fn queue_bone_removal(world: &mut World, bone_entities: &[Entity]) {
@@ -470,26 +459,11 @@ fn resolve_selected_mesh_bone(
     resolve_mesh_bone_id(world, entity, assets, &clip_library, source_id)
 }
 
-fn collect_entity_tree(world: &World, entity: Entity, out: &mut Vec<Entity>) {
-    if out.contains(&entity) {
-        return;
-    }
-    out.push(entity);
-
-    let children = world
-        .get_component::<Children>(entity)
-        .map(|c| c.0.clone())
-        .unwrap_or_default();
-
-    for child in children {
-        collect_entity_tree(world, child, out);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ecs::component::BoneEntity;
+    use crate::ecs::resource::{EntityRemovalCommand, EntityRemovalQueue};
     use crate::ecs::world::Name;
     use thyllore_anim_core::SkeletonId;
 

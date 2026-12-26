@@ -5,6 +5,7 @@ use crate::ecs::resource::{
     ClipRevision, ModelScaleEdit, RemovedClip, RemovedPose, SkeletonSnapshot,
 };
 use crate::ecs::world::Entity;
+use crate::scene::SceneEntity;
 use thyllore_anim_core::editable::{EditableAnimationClip, SourceClip, SourceClipId};
 use thyllore_anim_core::SkeletonId;
 use thyllore_model_core::BoneRemap;
@@ -52,6 +53,11 @@ pub enum EditCommand {
         entity_scale: Vec3,
         description: &'static str,
     },
+    /// `removed` is what the scene holds of the entities, enough to add them again.
+    EntitiesRemoved {
+        removed: Vec<SceneEntity>,
+        description: &'static str,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -60,6 +66,8 @@ pub enum EditCommandAfter {
     Schedule(ClipSchedule),
     ClipCreated(SourceClip),
     Skeleton(SkeletonSnapshot),
+    /// The entities an undone removal added again, which its redo removes.
+    RestoredEntities(Vec<Entity>),
     Empty,
 }
 
@@ -198,7 +206,8 @@ impl EditHistory {
             | EditCommand::ScheduleModified { .. }
             | EditCommand::ClipAdded { .. }
             | EditCommand::ClipRemoved { .. }
-            | EditCommand::ModelScaled { .. } => false,
+            | EditCommand::ModelScaled { .. }
+            | EditCommand::EntitiesRemoved { .. } => false,
         };
 
         for stack in [&mut self.undo_stack, &mut self.redo_stack] {
@@ -216,6 +225,16 @@ impl EditHistory {
             command: EditCommand::ModelScaled {
                 edit,
                 entity_scale,
+                description,
+            },
+            after: EditCommandAfter::Empty,
+        });
+    }
+
+    pub fn push_entities_removed(&mut self, removed: Vec<SceneEntity>, description: &'static str) {
+        self.push_entry(EditEntry {
+            command: EditCommand::EntitiesRemoved {
+                removed,
                 description,
             },
             after: EditCommandAfter::Empty,
@@ -290,7 +309,8 @@ fn forget_model_scales_in(stack: &mut Vec<EditEntry>, released_model: Entity) {
             | EditCommand::ScheduleModified { .. }
             | EditCommand::ClipAdded { .. }
             | EditCommand::ClipRemoved { .. }
-            | EditCommand::SkeletonModified { .. } => kept_from_top.push(entry),
+            | EditCommand::SkeletonModified { .. }
+            | EditCommand::EntitiesRemoved { .. } => kept_from_top.push(entry),
         }
     }
 
@@ -307,6 +327,7 @@ impl EditCommand {
             EditCommand::ClipRemoved { description, .. } => description,
             EditCommand::SkeletonModified { description, .. } => description,
             EditCommand::ModelScaled { description, .. } => description,
+            EditCommand::EntitiesRemoved { description, .. } => description,
         }
     }
 }

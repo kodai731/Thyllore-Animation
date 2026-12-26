@@ -23,6 +23,18 @@ pub fn remove_entity_trees(world: &mut World, roots: &[Entity]) {
         .push_entities_removed(removed, REMOVAL_DESCRIPTION);
 }
 
+/// Removes those of `roots` the scene holds, so that undo brings back everything the removal took.
+pub fn remove_scene_held_entity_trees(world: &mut World, roots: &[Entity]) {
+    let scene_owners = find_scene_owner_entities(world);
+    let scene_held: Vec<Entity> = roots
+        .iter()
+        .copied()
+        .filter(|root| scene_owners.contains(root))
+        .collect();
+
+    remove_entity_trees(world, &scene_held);
+}
+
 /// Adds the removed entities again and leaves the redo that removes them.
 pub fn undo_entity_removal(
     world: &mut World,
@@ -210,6 +222,28 @@ mod tests {
         remove_entity_trees(&mut world, &[prop]);
 
         assert_eq!(apply_queued_removals(&mut world), vec![prop]);
+        assert!(!world.resource::<EditHistory>().can_undo());
+    }
+
+    #[test]
+    fn a_scene_held_removal_leaves_an_entity_the_scene_does_not_hold() {
+        let (mut world, probe) = world_with_a_probe(0.5);
+        let prop = world.spawn();
+
+        remove_scene_held_entity_trees(&mut world, &[prop, probe]);
+
+        assert_eq!(apply_queued_removals(&mut world), vec![probe]);
+        assert!(world.resource::<EditHistory>().can_undo());
+    }
+
+    #[test]
+    fn a_scene_held_removal_of_nothing_the_scene_holds_queues_nothing() {
+        let (mut world, _) = world_with_a_probe(0.5);
+        let prop = world.spawn();
+
+        remove_scene_held_entity_trees(&mut world, &[prop]);
+
+        assert!(apply_queued_removals(&mut world).is_empty());
         assert!(!world.resource::<EditHistory>().can_undo());
     }
 

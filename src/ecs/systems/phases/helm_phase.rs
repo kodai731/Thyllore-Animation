@@ -494,7 +494,9 @@ fn find_run_failure(error: &DispatchError) -> RunFailure {
     match error {
         DispatchError::ObjectNotFound(_) => RunFailure::ObjectNotFound,
         DispatchError::ObjectNameAmbiguous { .. } => RunFailure::ObjectNameAmbiguous,
-        DispatchError::NothingSelected | DispatchError::NoSpringTarget(_) => RunFailure::NoTarget,
+        DispatchError::NothingSelected
+        | DispatchError::NoSpringTarget(_)
+        | DispatchError::ObjectNotHeldByScene(_) => RunFailure::NoTarget,
     }
 }
 

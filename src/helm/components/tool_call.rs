@@ -200,6 +200,7 @@ pub enum ToolCall {
     ToggleLoop,
     SelectObject(ObjectName),
     SetObjectVisibility(ObjectName, VisibilityState),
+    DeleteObject(ObjectName),
     FocusCamera(FocusTarget),
     Undo,
     Redo,
@@ -246,6 +247,7 @@ impl ToolCall {
             | ToolCall::Redo => RiskLevel::Mutating,
 
             ToolCall::SaveScene
+            | ToolCall::DeleteObject(_)
             | ToolCall::GenerateMotion(_, _)
             | ToolCall::ComposeMotion(_)
             | ToolCall::CameraDirection(_)
@@ -269,6 +271,7 @@ impl ToolCall {
             | ToolCall::ToggleLoop
             | ToolCall::SelectObject(_)
             | ToolCall::SetObjectVisibility(_, _)
+            | ToolCall::DeleteObject(_)
             | ToolCall::FocusCamera(_)
             | ToolCall::Undo
             | ToolCall::Redo
@@ -294,6 +297,7 @@ impl ToolCall {
             ToolCall::ToggleLoop => "toggle_loop",
             ToolCall::SelectObject(_) => "select_object",
             ToolCall::SetObjectVisibility(_, _) => "set_object_visibility",
+            ToolCall::DeleteObject(_) => "delete_object",
             ToolCall::FocusCamera(_) => "focus_camera",
             ToolCall::Undo => "undo",
             ToolCall::Redo => "redo",
@@ -343,6 +347,9 @@ mod tests {
                 .risk_level()
                 .requires_confirmation()
         );
+        assert!(ToolCall::DeleteObject(ObjectName("Chair".to_string()))
+            .risk_level()
+            .requires_confirmation());
         assert!(!ToolCall::PlayAnimation.risk_level().requires_confirmation());
     }
 

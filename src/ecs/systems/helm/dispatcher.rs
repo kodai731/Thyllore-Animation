@@ -13,6 +13,7 @@ use crate::helm::components::tool_call::{
     ToolCall, VisibilityState,
 };
 use crate::helm::systems::seek::{resolve_seek_time, TimelineContext};
+use crate::scene::find_scene_owner_entities;
 
 use super::name_resolver::{
     list_entity_names, read_entity_name, resolve_entity_by_name, NameResolution,
@@ -42,6 +43,7 @@ pub enum DispatchError {
     },
     NothingSelected,
     NoSpringTarget(SpringTarget),
+    ObjectNotHeldByScene(String),
 }
 
 pub fn dispatch_tool_call(
@@ -73,6 +75,8 @@ pub fn dispatch_tool_call(
         ToolCall::SetObjectVisibility(name, state) => {
             dispatch_visibility_change(world, name, *state)
         }
+
+        ToolCall::DeleteObject(name) => dispatch_scene_held_removal(world, name),
 
         ToolCall::FocusCamera(target) => dispatch_camera_focus(world, *target),
 
@@ -125,6 +129,18 @@ fn dispatch_visibility_change(
     dispatch_for_named_object(world, name, move |entity| {
         HelmCommand::SetEntityVisible(entity, visibility)
     })
+}
+
+fn dispatch_scene_held_removal(world: &World, name: &ObjectName) -> DispatchOutcome {
+    let scene_owners = find_scene_owner_entities(world);
+    match dispatch_for_named_object(world, name, HelmCommand::RemoveSceneHeldEntity) {
+        DispatchOutcome::Command(HelmCommand::RemoveSceneHeldEntity(entity))
+            if !scene_owners.contains(&entity) =>
+        {
+            DispatchOutcome::Rejected(DispatchError::ObjectNotHeldByScene(name.0.clone()))
+        }
+        outcome => outcome,
+    }
 }
 
 fn dispatch_compose_motion(
@@ -431,6 +447,37 @@ mod tests {
             expect_command(outcome),
             HelmCommand::SetEntityVisible(entity, Visibility::Hidden) if entity == floor
         ));
+    }
+
+    #[test]
+    fn deleting_an_object_the_scene_holds_removes_that_entity() {
+        let mut world = crate::scene::world_with_scene_hooks();
+        let probe = crate::hooks::scene::spawn_scene_owner(
+            &mut world,
+            "Probe",
+            crate::scene::test_support::ProbeOwner {
+                position: [0.0, 0.0, 0.0],
+                level: 1.0,
+            },
+        );
+
+        let outcome = dispatch(&world, ToolCall::DeleteObject(ObjectName("Probe".into())));
+        assert!(matches!(
+            expect_command(outcome),
+            HelmCommand::RemoveSceneHeldEntity(entity) if entity == probe
+        ));
+    }
+
+    #[test]
+    fn deleting_an_object_the_scene_does_not_hold_is_rejected() {
+        let mut world = crate::scene::world_with_scene_hooks();
+        spawn_named(&mut world, "Prop");
+
+        let outcome = dispatch(&world, ToolCall::DeleteObject(ObjectName("Prop".into())));
+        assert_eq!(
+            expect_rejection(outcome),
+            DispatchError::ObjectNotHeldByScene("Prop".into())
+        );
     }
 
     #[test]

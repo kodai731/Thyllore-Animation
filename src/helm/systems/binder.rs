@@ -1,7 +1,7 @@
 //! Deterministic slot-filling binder: turns a chosen `Route` into a `ToolCall`.
 //!
 //! For routes with no slot (e.g. `SetPlaybackSpeed`) the mapping is direct.
-//! For routes carrying an `ObjectName` slot (`SelectObject`, `SetObjectVisibility`)
+//! For routes carrying an `ObjectName` slot (`SelectObject`, `SetObjectVisibility`, `DeleteObject`)
 //! the scene names are matched by normalized substring inclusion with longest-match
 //! tiebreaking.
 
@@ -67,7 +67,7 @@ fn direct_call(route: Route, normalized_utterance: &str) -> BindOutcome {
         Route::CameraDirection => ToolCall::CameraDirection(normalized_utterance.to_string()),
         Route::GenerateSprings(target) => ToolCall::GenerateSprings(target),
         // ObjectName slot routes are handled by resolve_object_name
-        Route::SelectObject | Route::SetObjectVisibility(_) => unreachable!(
+        Route::SelectObject | Route::SetObjectVisibility(_) | Route::DeleteObject => unreachable!(
             "slot() returned None for {:?}, but it has an ObjectName slot",
             route
         ),
@@ -127,6 +127,7 @@ fn make_object_tool_call(route: Route, name: &str) -> ToolCall {
         Route::SetObjectVisibility(state) => {
             ToolCall::SetObjectVisibility(ObjectName(name.to_string()), state)
         }
+        Route::DeleteObject => ToolCall::DeleteObject(ObjectName(name.to_string())),
         _ => unreachable!(
             "make_object_tool_call called for non-object route {:?}",
             route
@@ -264,6 +265,16 @@ mod tests {
                 ObjectName("Hero".to_string()),
                 VisibilityState::Hide
             ))
+        );
+    }
+
+    #[test]
+    fn delete_object_with_match() {
+        let scene_names: &[&str] = &["Hero", "Floor"];
+        let outcome = bind(Route::DeleteObject, "delete the floor", scene_names);
+        assert_eq!(
+            outcome,
+            BindOutcome::Call(ToolCall::DeleteObject(ObjectName("Floor".to_string())))
         );
     }
 

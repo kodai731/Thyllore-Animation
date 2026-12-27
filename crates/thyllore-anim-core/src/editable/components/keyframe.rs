@@ -39,7 +39,7 @@ pub enum TangentContinuity {
     Broken,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Debug, Default, Serialize, Deserialize)]
 pub struct BezierHandle {
     pub time_offset: f32,
     pub value_offset: f32,
@@ -61,7 +61,7 @@ impl BezierHandle {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Debug, Serialize, Deserialize)]
 pub struct EditableKeyframe {
     pub id: KeyframeId,
     pub time: f32,

@@ -19,7 +19,8 @@ pub(super) struct QueueSnapshot {
     turns: Rc<Vec<QueuedTurn>>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub(crate) struct FeedbackWindowState {
     pub is_open: bool,
     pub shows_sample: bool,

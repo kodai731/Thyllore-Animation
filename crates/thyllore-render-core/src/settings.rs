@@ -1,4 +1,4 @@
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::Recorded)]
 pub struct BloomSettings {
     pub enabled: bool,
     pub intensity: f32,
@@ -19,7 +19,7 @@ impl Default for BloomSettings {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::Recorded)]
 pub struct DepthOfField {
     pub enabled: bool,
     pub focus_distance: f32,
@@ -44,7 +44,7 @@ pub enum ToneMapOperator {
     Reinhard = 2,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::Recorded)]
 pub struct ToneMapping {
     pub enabled: bool,
     pub operator: ToneMapOperator,
@@ -61,7 +61,7 @@ impl Default for ToneMapping {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::Recorded)]
 pub struct Exposure {
     pub ev100: f32,
     pub exposure_value: f32,
@@ -87,7 +87,7 @@ impl Default for Exposure {
 }
 
 /// Brightness of the whole Scene View in EV, applied on top of the exposure; positive brightens.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, thyllore_history_core::Recorded)]
 pub struct SceneBrightness {
     pub ev: f32,
 }
@@ -105,7 +105,7 @@ impl Exposure {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::Recorded)]
 pub struct LensEffects {
     pub vignette_enabled: bool,
     pub vignette_intensity: f32,
@@ -159,7 +159,7 @@ impl ExposureMetering {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::Recorded)]
 pub struct AutoExposure {
     pub enabled: bool,
     pub metering: ExposureMetering,
@@ -213,7 +213,7 @@ impl AutoExposure {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::Recorded)]
 pub struct PhysicalCameraParameters {
     pub focal_length_mm: f32,
     pub sensor_height_mm: f32,

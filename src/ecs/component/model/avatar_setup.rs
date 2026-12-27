@@ -12,7 +12,7 @@ use thyllore_avatar_core::stats::AvatarStats;
 use thyllore_avatar_core::vrchat::{Platform, RankReport};
 
 /// The avatar setup of the model entity that carries it: what the user edits and what is derived from it.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, thyllore_history_core::Recorded)]
 pub struct AvatarSetupState {
     pub bones: Vec<BoneInput>,
     pub mapping: HumanoidMapping,

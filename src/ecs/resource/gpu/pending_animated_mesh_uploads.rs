@@ -10,7 +10,8 @@ pub enum InstanceTransforms {
 }
 
 /// What the next submitted command buffer owes the device; cleared only once it is submitted.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct PendingAnimatedMeshUploads {
     uploads: Vec<AnimatedMeshUpload>,
     pub instance_transforms: InstanceTransforms,

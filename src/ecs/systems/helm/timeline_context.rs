@@ -116,7 +116,7 @@ mod tests {
         tracks.insert(2, track_b);
 
         let clip = make_clip(source_id, 10.0, tracks);
-        clips.source_clips.insert(
+        clips.insert_source(
             source_id,
             thyllore_anim_core::editable::SourceClip::new(source_id, clip),
         );
@@ -137,7 +137,7 @@ mod tests {
         let source_id: thyllore_anim_core::editable::SourceClipId = 1;
 
         let clip = make_clip(source_id, 7.5, HashMap::new());
-        clips.source_clips.insert(
+        clips.insert_source(
             source_id,
             thyllore_anim_core::editable::SourceClip::new(source_id, clip),
         );

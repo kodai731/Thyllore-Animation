@@ -1,9 +1,11 @@
 use std::any::Any;
 
+use thyllore_history_core::HistoryPolicy;
+
 use crate::ecs::world::Entity;
 
-pub trait Component: Any + 'static {}
-impl<T: Any + 'static> Component for T {}
+pub trait Component: HistoryPolicy + Any {}
+impl<T: HistoryPolicy + Any> Component for T {}
 
 pub trait ComponentStorage: Any {
     fn as_any(&self) -> &dyn Any;

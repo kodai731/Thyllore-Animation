@@ -5,7 +5,7 @@ pub const REFRACTIVITY_AIR: f32 = 2.77e-4;
 /// Ambient temperature in Kelvin.
 pub const AMBIENT_TEMPERATURE_K: f32 = 293.0;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, thyllore_history_core::Recorded)]
 pub struct HeatPlume {
     pub plume_temperature: f32,
     pub plume_height: f32,

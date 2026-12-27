@@ -1,6 +1,6 @@
 use super::role::HumanoidRole;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum GeometryWarning {
     Asymmetric {
         left: HumanoidRole,

@@ -210,7 +210,9 @@ pub(crate) mod test_support {
     use thyllore_scene_core::SceneComponent;
 
     /// Test-only owner so scene tests never depend on a concrete effect.
-    #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+    #[derive(
+        Clone, Debug, Default, Serialize, Deserialize, PartialEq, thyllore_history_core::Recorded,
+    )]
     pub(crate) struct ProbeOwner {
         pub position: [f32; 3],
         pub level: f32,
@@ -227,7 +229,7 @@ pub(crate) mod test_support {
     });
 
     /// Test-only attachment restored by insertion.
-    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, thyllore_history_core::Recorded)]
     pub(crate) struct ProbeLabel {
         pub label: String,
     }

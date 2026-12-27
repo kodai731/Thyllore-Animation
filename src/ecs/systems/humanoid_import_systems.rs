@@ -333,7 +333,7 @@ mod tests {
         let clip_id: thyllore_anim_core::editable::SourceClipId = 1;
         let clip = EditableAnimationClip::new(clip_id, "test".to_string());
         let source = thyllore_anim_core::editable::SourceClip::new(clip_id, clip);
-        clip_library.source_clips.insert(clip_id, source);
+        clip_library.insert_source(clip_id, source);
 
         let mut timeline_state = crate::ecs::resource::TimelineState::new();
         timeline_state.current_clip_id = Some(clip_id);

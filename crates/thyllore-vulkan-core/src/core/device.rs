@@ -1,4 +1,5 @@
 use super::descriptor_allocator::{DescriptorAllocator, PoolSignature};
+use super::memory_budget::{find_memory_budget_support, MemoryBudgetSupport};
 use super::swapchain::*;
 use crate::types::{Entry, Instance};
 use crate::vulkan::*;
@@ -53,6 +54,7 @@ impl Deref for Device {
 pub struct RRDevice {
     device: Device,
     pub(crate) physical_device: vk::PhysicalDevice,
+    pub(crate) memory_budget_support: MemoryBudgetSupport,
     pub(crate) graphics_queue: vk::Queue,
     pub(crate) present_queue: vk::Queue,
     pub graphics_queue_family_index: u32,
@@ -130,6 +132,7 @@ impl RRDevice {
         Ok(Self {
             device,
             physical_device,
+            memory_budget_support: find_memory_budget_support(instance, physical_device),
             graphics_queue,
             present_queue,
             graphics_queue_family_index: graphics_index.0,
@@ -177,6 +180,7 @@ impl RRDevice {
         Ok(Self {
             device,
             physical_device,
+            memory_budget_support: find_memory_budget_support(instance, physical_device),
             graphics_queue,
             present_queue: vk::Queue::null(),
             graphics_queue_family_index: graphics_index.0,
@@ -300,6 +304,12 @@ unsafe fn create_device_common(
     let mut extensions: Vec<*const i8> = device_extensions.iter().map(|n| n.as_ptr()).collect();
     if cfg!(target_os = "macos") && entry.raw().version()? >= portability_macro_version {
         extensions.push(vk::KHR_PORTABILITY_SUBSET_EXTENSION.name.as_ptr());
+    }
+    match find_memory_budget_support(instance, *physical_device) {
+        MemoryBudgetSupport::Reported => {
+            extensions.push(vk::EXT_MEMORY_BUDGET_EXTENSION.name.as_ptr());
+        }
+        MemoryBudgetSupport::NotReported => {}
     }
 
     let features = vk::PhysicalDeviceFeatures::builder()

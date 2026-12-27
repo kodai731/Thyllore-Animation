@@ -9,7 +9,8 @@ pub enum UiPointerOwnerId {
 
 /// Which raw-io UI handler is dragging the pointer; held from the press that started the drag until every
 /// mouse button is up, so no other handler starts a drag underneath it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct UiPointerOwner {
     owner: Option<UiPointerOwnerId>,
 }

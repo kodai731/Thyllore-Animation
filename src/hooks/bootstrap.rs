@@ -212,6 +212,8 @@ mod tests {
         tags: Vec<String>,
     }
 
+    #[derive(thyllore_history_core::Unrecorded)]
+    #[unrecorded(transient)]
     struct ProbeApplied(String);
 
     impl BootstrapOverrides for ProbeOverrides {

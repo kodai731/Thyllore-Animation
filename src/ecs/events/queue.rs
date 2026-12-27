@@ -1,5 +1,6 @@
 /// A FIFO of one event type: the UI command queue and the dialog requests the platform drains.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct EventQueue<E> {
     events: Vec<E>,
 }

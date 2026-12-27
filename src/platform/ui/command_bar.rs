@@ -15,7 +15,8 @@ use thyllore_vulkan_core::resource::GraphicsResources;
 
 const COMMAND_BAR_WIDTH: f32 = 420.0;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub(crate) struct CommandBarState {
     pub input_buffer: String,
 }

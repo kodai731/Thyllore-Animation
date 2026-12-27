@@ -1,5 +1,5 @@
 use crate::asset::AssetStorage;
-use crate::ecs::world::World;
+use crate::ecs::world::{Resource, World};
 use thyllore_vulkan_core::resource::GraphicsResources;
 
 /// Draw order of the editor: side panels, the viewport, its overlay, the bottom row, then floating windows.
@@ -41,7 +41,7 @@ inventory::collect!(UiWindowHook);
 
 pub fn no_window_state(_: &mut World) {}
 
-pub fn init_window_state<T: Default + 'static>(world: &mut World) {
+pub fn init_window_state<T: Default + Resource>(world: &mut World) {
     if !world.contains_resource::<T>() {
         world.insert_resource(T::default());
     }
@@ -93,6 +93,8 @@ macro_rules! ui_window {
 }
 
 /// Every window submitted at link time, sorted by panel, order, then name.
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct UiWindows {
     entries: Vec<UiWindowHook>,
 }
@@ -158,7 +160,8 @@ mod tests {
 
     #[test]
     fn test_init_window_state_inserts_once() {
-        #[derive(Default)]
+        #[derive(Default, thyllore_history_core::Unrecorded)]
+        #[unrecorded(transient)]
         struct ProbeWindowState(u32);
 
         let mut world = World::new();

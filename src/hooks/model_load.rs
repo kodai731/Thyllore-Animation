@@ -42,6 +42,8 @@ macro_rules! model_load_hook {
 }
 
 /// Every model load hook submitted at link time, sorted by stage then name.
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct ModelLoadHooks {
     entries: Vec<ModelLoadHook>,
 }

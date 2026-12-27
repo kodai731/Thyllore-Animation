@@ -1,4 +1,5 @@
 use super::*;
+use crate::ecs::resource::EditHistory;
 use crate::ecs::systems::humanoid_rig_systems::{find_active_skeleton_id, sync_humanoid_rig};
 use glam::{Mat4, UVec4};
 
@@ -242,7 +243,7 @@ fn renumbered_clip_tracks_mark_their_source_dirty_for_the_playback_asset() {
     let mut clips = ClipLibrary::new();
     let mut clip = EditableAnimationClip::new(7, "walk".to_string());
     clip.add_track(3, "side".to_string());
-    clips.source_clips.insert(7, SourceClip::new(7, clip));
+    clips.insert_source(7, SourceClip::new(7, clip));
     clips.mark_clean(7);
     world.insert_resource(clips);
 
@@ -264,7 +265,7 @@ fn renumbering_leaves_the_user_clip_another_model_plays() {
     let mut clips = ClipLibrary::new();
     let mut clip = EditableAnimationClip::new(7, "walk".to_string());
     clip.add_track(3, "side".to_string());
-    clips.source_clips.insert(7, SourceClip::new(7, clip));
+    clips.insert_source(7, SourceClip::new(7, clip));
     clips.mark_clean(7);
     world.insert_resource(clips);
     let other_model = world.spawn();
@@ -616,8 +617,7 @@ fn a_reparented_bone_keeps_its_keyed_motion_in_skeleton_space() {
     }
     world
         .resource_mut::<ClipLibrary>()
-        .source_clips
-        .insert(7, SourceClip::new(7, clip));
+        .insert_source(7, SourceClip::new(7, clip));
 
     let tip_in_skeleton_space = |world: &World, assets: &AssetStorage| {
         let skeleton = assets.get_skeleton_by_skeleton_id(EDITED_SKELETON).unwrap();
@@ -832,8 +832,7 @@ fn key_tip_translation(world: &mut World, translation: Vec3) {
     }
     world
         .resource_mut::<ClipLibrary>()
-        .source_clips
-        .insert(7, SourceClip::new(7, clip));
+        .insert_source(7, SourceClip::new(7, clip));
 }
 
 fn keyed_translation(world: &World, bone_id: BoneId) -> Vec3 {

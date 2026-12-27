@@ -13,7 +13,8 @@ impl PipelineRef {
     }
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct PipelineManager {
     count: usize,
 }

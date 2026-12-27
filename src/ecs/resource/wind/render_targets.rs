@@ -10,7 +10,8 @@ use crate::gpu_resource;
 
 /// Pipelines, descriptor sets and the per-instance UBO of the wind passes.
 #[must_use]
-#[derive(Debug, Default, GpuResource)]
+#[derive(Debug, Default, GpuResource, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct WindGpuState {
     pub ubo: Option<UniformBuffer<WindUBO>>,
     pub resolve_pipeline: Option<RRPipeline>,

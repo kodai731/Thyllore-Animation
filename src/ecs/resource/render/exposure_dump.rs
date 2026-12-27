@@ -1,4 +1,5 @@
-#[derive(Clone)]
+#[derive(Clone, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct ExposureDumpSink {
     pub path: String,
 }

@@ -1,31 +1,7 @@
-use std::any::Any;
-
-use crate::ecs::resource::{
-    ClipEdit, ClipRevision, EditHistory, HistoryCommand, HistoryQueue, ToastMessage, UiToast,
-};
+use crate::ecs::resource::{EditHistory, HistoryCommand, HistoryQueue, ToastMessage, UiToast};
 use crate::ecs::systems::model_load_systems::is_model_load_pending;
 use crate::ecs::world::World;
 use crate::ecs::SceneEdit;
-use thyllore_anim_core::editable::SourceClipId;
-use thyllore_history_core::HistoryEntry;
-
-/// Steps of one continued edit of a clip stay one entry, which holds the clip before the first step.
-pub fn record_clip_edit_mergeable(
-    history: &mut EditHistory,
-    clip_id: SourceClipId,
-    before: ClipRevision,
-    description: &'static str,
-) {
-    let continues_last_edit = history
-        .next_undo()
-        .and_then(|entry| (entry as &dyn Any).downcast_ref::<ClipEdit>())
-        .is_some_and(|last| last.clip_id() == clip_id && last.description() == description);
-    if continues_last_edit {
-        return;
-    }
-
-    history.record(ClipEdit::new(clip_id, before, description));
-}
 
 /// A model that waits for its load is in the scene the frame after it was added; undo and redo wait for
 /// it, so every entry finds the scene its edit left.
@@ -97,10 +73,12 @@ mod tests {
     use super::*;
     use crate::asset::AssetStorage;
     use crate::ecs::component::ModelSource;
+    use crate::ecs::resource::{ClipEdit, ClipRevision};
     use crate::ecs::resource::{ClipLibrary, ClipOrigin};
     use crate::ecs::systems::clip_library_register_and_activate;
     use crate::ecs::world::Children;
     use thyllore_anim_core::editable::EditableAnimationClip;
+    use thyllore_anim_core::editable::SourceClipId;
 
     fn history_world() -> (World, AssetStorage) {
         let mut world = World::new();
@@ -124,55 +102,6 @@ mod tests {
             clip: EditableAnimationClip::new(1, name.to_string()),
             origin: ClipOrigin::User,
         }
-    }
-
-    #[test]
-    fn steps_of_one_continued_clip_edit_stay_one_entry_holding_the_clip_before_the_first() {
-        let (mut world, mut assets) = history_world();
-        let clip_id = register_clip(&world, &mut assets, "original");
-        for step_name in ["mid", "final"] {
-            let mut library = world.resource_mut::<ClipLibrary>();
-            let before = library.revision(clip_id).expect("revision");
-            library.get_mut(clip_id).expect("clip").name = step_name.to_string();
-            record_clip_edit_mergeable(
-                &mut world.resource_mut::<EditHistory>(),
-                clip_id,
-                before,
-                "drag keyframe",
-            );
-        }
-
-        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
-        let name_after_undo = world
-            .resource::<ClipLibrary>()
-            .get(clip_id)
-            .map(|c| c.name.clone());
-        let is_undo_left = world.resource::<EditHistory>().can_undo();
-        apply_history(&mut world, &mut assets, HistoryCommand::Redo);
-
-        assert_eq!(name_after_undo.as_deref(), Some("original"));
-        assert!(!is_undo_left);
-        assert_eq!(
-            world
-                .resource::<ClipLibrary>()
-                .get(clip_id)
-                .map(|c| c.name.as_str()),
-            Some("final")
-        );
-    }
-
-    #[test]
-    fn a_clip_edit_with_another_description_is_a_new_entry() {
-        let mut history = EditHistory::default();
-
-        record_clip_edit_mergeable(&mut history, 1, dummy_revision("a"), "drag keyframe");
-        record_clip_edit_mergeable(&mut history, 1, dummy_revision("b"), "move tangent");
-        record_clip_edit_mergeable(&mut history, 2, dummy_revision("c"), "move tangent");
-
-        assert_eq!(
-            history.undo_descriptions(),
-            ["move tangent", "move tangent", "drag keyframe"]
-        );
     }
 
     #[test]

@@ -1,5 +1,6 @@
 /// Set by any system that wants the event loop to stop after the current frame.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct AppExit {
     requested: bool,
 }

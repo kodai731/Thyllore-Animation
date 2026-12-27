@@ -3,7 +3,7 @@ use std::fmt;
 use super::role::HumanoidRole;
 
 /// A reason `validate_mapping` rejects a humanoid mapping; a mapping with no issue is exportable as is.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum MappingIssue {
     /// A role marked `required` in `humanoid_rig.toml` has no bone.
     MissingRequired(HumanoidRole),

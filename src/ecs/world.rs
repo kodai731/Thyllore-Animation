@@ -3,6 +3,7 @@ use std::cell::{Ref, RefCell, RefMut};
 use std::collections::HashMap;
 
 use glam::{Mat4, Quat, Vec3};
+use thyllore_history_core::{HistoryPolicy, Recording};
 
 use crate::asset::AssetId;
 use crate::ecs::component::{
@@ -12,9 +13,22 @@ use crate::ecs::component::{
 #[cfg(feature = "ml")]
 use crate::ecs::component::{InferenceActorSetup, WithInferenceActor};
 use crate::ecs::events::{UiCommand, UiCommandQueue};
+use crate::ecs::{EditJournal, SceneEntry};
 
-pub trait Resource: Any + 'static {}
-impl<T: Any + 'static> Resource for T {}
+pub trait Resource: Any + 'static {
+    /// Keeps the value in the journal of the open edit scope when its type is recorded.
+    fn capture_before_write(&self, journal: &mut EditJournal)
+    where
+        Self: Sized;
+}
+
+impl<T: HistoryPolicy + Any> Resource for T {
+    fn capture_before_write(&self, journal: &mut EditJournal) {
+        if matches!(T::RECORDING, Recording::Recorded) {
+            journal.capture_resource(self);
+        }
+    }
+}
 
 pub struct Resources {
     data: HashMap<TypeId, RefCell<Box<dyn Any>>>,
@@ -35,7 +49,11 @@ impl Default for Resources {
 }
 
 pub struct ResRef<'a, T: 'static>(Ref<'a, Box<dyn Any>>, std::marker::PhantomData<T>);
-pub struct ResMut<'a, T: 'static>(RefMut<'a, Box<dyn Any>>, std::marker::PhantomData<T>);
+pub struct ResMut<'a, T: 'static> {
+    value: RefMut<'a, Box<dyn Any>>,
+    journal: &'a RefCell<Option<EditJournal>>,
+    resource_type: std::marker::PhantomData<T>,
+}
 
 impl<'a, T: 'static> std::ops::Deref for ResRef<'a, T> {
     type Target = T;
@@ -49,17 +67,30 @@ impl<'a, T: 'static> std::ops::Deref for ResRef<'a, T> {
 impl<'a, T: 'static> std::ops::Deref for ResMut<'a, T> {
     type Target = T;
     fn deref(&self) -> &Self::Target {
-        self.0
+        self.value
             .downcast_ref::<T>()
             .expect("type mismatch in ResMut: TypeId guarantees correct type")
     }
 }
 
-impl<'a, T: 'static> std::ops::DerefMut for ResMut<'a, T> {
+impl<'a, T: Resource> std::ops::DerefMut for ResMut<'a, T> {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        self.0
+        let resource = self
+            .value
             .downcast_mut::<T>()
-            .expect("type mismatch in ResMut: TypeId guarantees correct type")
+            .expect("type mismatch in ResMut: TypeId guarantees correct type");
+        capture_resource_before_write(self.journal, resource);
+
+        resource
+    }
+}
+
+fn capture_resource_before_write<R: Resource>(
+    journal: &RefCell<Option<EditJournal>>,
+    resource: &R,
+) {
+    if let Some(journal) = journal.borrow_mut().as_mut().filter(|j| j.is_capturing()) {
+        resource.capture_before_write(journal);
     }
 }
 
@@ -82,11 +113,10 @@ impl Resources {
             .map(|cell| ResRef(cell.borrow(), std::marker::PhantomData))
     }
 
-    pub fn get_mut<R: Resource>(&self) -> Option<ResMut<'_, R>> {
-        let type_id = TypeId::of::<R>();
+    fn borrow_mut<R: Resource>(&self) -> Option<RefMut<'_, Box<dyn Any>>> {
         self.data
-            .get(&type_id)
-            .map(|cell| ResMut(cell.borrow_mut(), std::marker::PhantomData))
+            .get(&TypeId::of::<R>())
+            .map(|cell| cell.borrow_mut())
     }
 
     pub fn remove<R: Resource>(&mut self) -> Option<R> {
@@ -105,10 +135,10 @@ impl Resources {
 
 pub type Entity = u64;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::Recorded)]
 pub struct Name(pub String);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::Recorded)]
 pub struct Transform {
     pub translation: Vec3,
     pub rotation: Quat,
@@ -131,7 +161,8 @@ impl Transform {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct GlobalTransform(pub Mat4);
 
 impl Default for GlobalTransform {
@@ -168,7 +199,7 @@ impl From<bool> for Visibility {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::Recorded)]
 pub struct Visible(pub Visibility);
 
 impl Default for Visible {
@@ -177,25 +208,31 @@ impl Default for Visible {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(structure)]
 pub struct Parent(pub Entity);
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(structure)]
 pub struct Children(pub Vec<Entity>);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct MeshRef {
     pub mesh_asset_id: AssetId,
     pub object_index: usize,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct MaterialRef(pub AssetId);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct SkeletonRef(pub AssetId);
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct Animator {
     pub time: f32,
     pub speed: f32,
@@ -214,7 +251,8 @@ impl Animator {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct LineRendering {
     pub line_width: f32,
 }
@@ -225,7 +263,8 @@ impl LineRendering {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct BillboardBehavior {
     pub always_face_camera: bool,
 }
@@ -236,10 +275,12 @@ impl BillboardBehavior {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct NodeRef(pub AssetId);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct SkinRef {
     pub skeleton_asset_id: AssetId,
     pub joint_indices: Vec<u32>,
@@ -251,6 +292,7 @@ pub struct World {
     resources: Resources,
     components: crate::ecs::storage::Components,
     component_registry: crate::ecs::registry::ComponentRegistry,
+    journal: RefCell<Option<EditJournal>>,
 }
 
 impl std::fmt::Debug for World {
@@ -276,6 +318,77 @@ impl World {
             resources: Resources::new(),
             components: crate::ecs::storage::Components::new(),
             component_registry: crate::ecs::registry::ComponentRegistry::new(),
+            journal: RefCell::new(None),
+        }
+    }
+
+    /// Starts an edit scope: until it is closed, the first write of every recorded value keeps the value
+    /// it replaces.
+    pub fn open_edit_journal(&mut self) {
+        *self.journal.get_mut() = Some(EditJournal::default());
+    }
+
+    pub fn close_edit_journal(&mut self) -> Option<EditJournal> {
+        self.journal.get_mut().take()
+    }
+
+    pub(crate) fn pause_edit_journal(&mut self) {
+        if let Some(journal) = self.journal.get_mut() {
+            journal.pause();
+        }
+    }
+
+    pub(crate) fn resume_edit_journal(&mut self) {
+        if let Some(journal) = self.journal.get_mut() {
+            journal.resume();
+        }
+    }
+
+    /// Hands an entry an edit made by itself to the open scope; without one the entry is given back.
+    pub fn note_edit_entry(&self, entry: SceneEntry) -> Option<SceneEntry> {
+        match self.journal.borrow_mut().as_mut() {
+            Some(journal) => {
+                journal.note_entry(entry);
+                None
+            }
+            None => Some(entry),
+        }
+    }
+
+    fn capture_component_before_write<T: crate::ecs::storage::Component>(&self, entity: Entity) {
+        if !matches!(T::RECORDING, Recording::Recorded) {
+            return;
+        }
+
+        if let Some(journal) = self
+            .journal
+            .borrow_mut()
+            .as_mut()
+            .filter(|j| j.is_capturing())
+        {
+            journal.capture_component(entity, || {
+                self.components
+                    .get::<T>(entity)
+                    .and_then(T::snapshot_for_history)
+            });
+        }
+    }
+
+    fn capture_components_before_write<T: crate::ecs::storage::Component>(&self) {
+        if !matches!(T::RECORDING, Recording::Recorded) {
+            return;
+        }
+        if !self
+            .journal
+            .borrow()
+            .as_ref()
+            .is_some_and(|j| j.is_capturing())
+        {
+            return;
+        }
+
+        for entity in self.components.entities::<T>() {
+            self.capture_component_before_write::<T>(entity);
         }
     }
 
@@ -287,6 +400,7 @@ impl World {
         &mut self,
         entity: Entity,
     ) -> Option<&mut T> {
+        self.capture_component_before_write::<T>(entity);
         self.components.get_mut::<T>(entity)
     }
 
@@ -301,6 +415,7 @@ impl World {
         &mut self,
         entity: Entity,
     ) -> Option<&mut T> {
+        self.capture_component_before_write::<T>(entity);
         self.components.get_mut::<T>(entity)
     }
 
@@ -309,6 +424,7 @@ impl World {
         entity: Entity,
         component: T,
     ) {
+        self.capture_component_before_write::<T>(entity);
         self.component_registry.register::<T>();
         self.components.insert(entity, component);
     }
@@ -318,7 +434,15 @@ impl World {
     }
 
     pub fn remove_component<T: crate::ecs::storage::Component>(&mut self, entity: Entity) {
-        self.components.remove::<T>(entity);
+        self.take_component::<T>(entity);
+    }
+
+    pub fn take_component<T: crate::ecs::storage::Component>(
+        &mut self,
+        entity: Entity,
+    ) -> Option<T> {
+        self.capture_component_before_write::<T>(entity);
+        self.components.storage_mut::<T>()?.remove(entity)
     }
 
     pub fn component_entities<T: crate::ecs::storage::Component>(&self) -> Vec<Entity> {
@@ -346,6 +470,7 @@ impl World {
     pub fn storage_mut<T: crate::ecs::storage::Component>(
         &mut self,
     ) -> Option<&mut crate::ecs::storage::TypedStorage<T>> {
+        self.capture_components_before_write::<T>();
         self.components.storage_mut::<T>()
     }
 
@@ -361,6 +486,7 @@ impl World {
     pub fn iter_components_mut<T: crate::ecs::storage::Component>(
         &mut self,
     ) -> impl Iterator<Item = (Entity, &mut T)> {
+        self.capture_components_before_write::<T>();
         self.components
             .storage_mut::<T>()
             .into_iter()
@@ -368,6 +494,9 @@ impl World {
     }
 
     pub fn insert_resource<R: Resource>(&mut self, resource: R) {
+        if let Some(replaced) = self.resources.get::<R>() {
+            capture_resource_before_write(&self.journal, &*replaced);
+        }
         self.resources.insert(resource);
     }
 
@@ -379,7 +508,7 @@ impl World {
     }
 
     pub fn resource_mut<R: Resource>(&self) -> ResMut<'_, R> {
-        self.resources.get_mut::<R>().expect(&format!(
+        self.get_resource_mut::<R>().expect(&format!(
             "resource_mut<{}> not found: call insert_resource() first",
             std::any::type_name::<R>()
         ))
@@ -390,7 +519,11 @@ impl World {
     }
 
     pub fn get_resource_mut<R: Resource>(&self) -> Option<ResMut<'_, R>> {
-        self.resources.get_mut::<R>()
+        self.resources.borrow_mut::<R>().map(|value| ResMut {
+            value,
+            journal: &self.journal,
+            resource_type: std::marker::PhantomData,
+        })
     }
 
     pub fn remove_resource<R: Resource>(&mut self) -> Option<R> {
@@ -413,6 +546,9 @@ impl World {
     pub fn spawn(&mut self) -> Entity {
         let entity = self.next_entity;
         self.next_entity += 1;
+        if let Some(journal) = self.journal.get_mut().as_mut().filter(|j| j.is_capturing()) {
+            journal.note_spawned(entity);
+        }
         entity
     }
 

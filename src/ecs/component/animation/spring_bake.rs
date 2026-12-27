@@ -14,7 +14,7 @@ pub enum SpringBakeSource {
 }
 
 /// The spring motion of the model entity that carries it, baked into a clip; its springs do not simulate.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::Recorded)]
 pub struct SpringBake {
     pub baked_clip_id: SourceClipId,
     pub source: SpringBakeSource,

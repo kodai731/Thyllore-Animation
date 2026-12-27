@@ -2,7 +2,9 @@ use serde::{Deserialize, Serialize};
 use thyllore_anim_core::editable::SourceClipId;
 
 /// A clip schedule as a scene file holds it; on an entity it is the schedule that waits for its clips.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Serialize, Deserialize, thyllore_history_core::Recorded,
+)]
 pub struct ClipScheduleRecord {
     pub instances: Vec<ClipInstanceRecord>,
     #[serde(default)]

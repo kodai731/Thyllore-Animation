@@ -378,9 +378,7 @@ mod tests {
         curve_add_keyframe(curve, 0.5, 2.0);
         assert_eq!(curve.pre_extrapolation, CurveExtrapolation::Constant);
         assert_eq!(curve.post_extrapolation, CurveExtrapolation::Constant);
-        clip_library
-            .source_clips
-            .insert(1, SourceClip::new(1, clip));
+        clip_library.insert_source(1, SourceClip::new(1, clip));
         timeline_state.current_clip_id = Some(1);
 
         let events = vec![TimelineEvent::SetCurveExtrapolation {

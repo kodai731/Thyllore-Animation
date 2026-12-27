@@ -1,6 +1,6 @@
 use thyllore_model_core::MeshMorph;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::Recorded)]
 pub struct MorphWeights {
     pub weights: Vec<f32>,
 }
@@ -13,7 +13,8 @@ impl MorphWeights {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct AppliedMorphWeights {
     pub weights: Vec<f32>,
 }

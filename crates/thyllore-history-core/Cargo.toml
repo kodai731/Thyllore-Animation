@@ -13,3 +13,4 @@ workspace = true
 
 [dependencies]
 anyhow = "1"
+thyllore-history-derive = { path = "derive" }

@@ -4,7 +4,8 @@ use crate::asset::AssetId;
 use crate::ecs::resource::ClipPreview;
 use thyllore_anim_core::editable::{EditableAnimationClip, SourceClipId};
 
-#[derive(Default)]
+#[derive(Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct BakedHumanoidClips {
     pub by_key: HashMap<(SourceClipId, crate::ecs::world::Entity), BakedHumanoidClip>,
     pub failed: HashSet<(SourceClipId, crate::ecs::world::Entity)>,

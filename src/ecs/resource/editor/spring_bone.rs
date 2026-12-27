@@ -28,7 +28,8 @@ pub struct AddColliderForm {
     pub capsule: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct SpringBoneInspectorState {
     pub add_chain: AddChainForm,
     pub add_collider: AddColliderForm,

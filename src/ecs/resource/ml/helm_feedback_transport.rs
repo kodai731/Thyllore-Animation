@@ -11,6 +11,8 @@ pub enum SendDestination {
 }
 
 /// The way from the feedback queue to the ingest worker; the sender exists only with consent.
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct HelmFeedbackTransport {
     pub destination: SendDestination,
     pub sender: Option<HelmFeedbackSenderHandle>,

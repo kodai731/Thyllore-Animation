@@ -2,7 +2,7 @@ use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
 use crate::ecs::resource::HierarchyState;
 use crate::ecs::storage::Component;
-use crate::ecs::world::{Entity, Transform, World};
+use crate::ecs::world::{Entity, Resource, Transform, World};
 use crate::hooks::scene::SceneOwner;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
@@ -58,7 +58,7 @@ pub enum EffectEdit<E, R> {
     UpdateRenderSettings(R),
 }
 
-impl<E: EffectPreset + 'static + std::fmt::Debug, R: 'static + Clone + std::fmt::Debug> UiCommand
+impl<E: EffectPreset + 'static + std::fmt::Debug, R: Resource + Clone + std::fmt::Debug> UiCommand
     for EffectEdit<E, R>
 {
     fn apply(self: Box<Self>, world: &mut World, _: &mut AssetStorage, _: &GraphicsResources) {
@@ -135,7 +135,8 @@ mod tests {
         assert_eq!(resolve_selected_effect::<ProbeOwner>(&world), Some(first));
     }
 
-    #[derive(Debug, PartialEq)]
+    #[derive(Debug, PartialEq, thyllore_history_core::Unrecorded)]
+    #[unrecorded(transient)]
     pub(crate) struct AppliedProbePreset(String);
 
     impl EffectPreset for ProbeOwner {
@@ -151,7 +152,8 @@ mod tests {
         }
     }
 
-    #[derive(Clone, Debug, PartialEq)]
+    #[derive(Clone, Debug, PartialEq, thyllore_history_core::Unrecorded)]
+    #[unrecorded(transient)]
     struct ProbeRenderSettings {
         exposure: f32,
     }

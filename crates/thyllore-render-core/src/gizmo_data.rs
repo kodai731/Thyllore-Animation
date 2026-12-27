@@ -5,7 +5,8 @@ use crate::{
     MeshScale, RenderInfo, StaticLineMesh,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct BoneGizmoData {
     pub visible: bool,
     pub display_style: BoneDisplayStyle,
@@ -63,7 +64,8 @@ impl BoneGizmoData {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct GridMeshData {
     pub mesh: StaticLineMesh,
     pub render_info: RenderInfo,
@@ -72,7 +74,8 @@ pub struct GridMeshData {
     pub xz_only_index_count: u32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct ConstraintGizmoData {
     pub visible: bool,
     pub wire_mesh: LineMesh,
@@ -89,7 +92,8 @@ impl Default for ConstraintGizmoData {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct LightGizmoData {
     pub mesh: LineMesh,
     pub render_info: RenderInfo,

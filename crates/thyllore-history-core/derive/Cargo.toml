@@ -1,0 +1,20 @@
+[package]
+publish = false
+name = "thyllore-history-derive"
+version = "0.0.1"
+edition = "2021"
+license = "Apache-2.0"
+authors = ["kodai731"]
+description = "Proc-macro half of thyllore-history-core (a separate crate only because Rust requires proc-macro = true): #[derive(Recorded)] / #[derive(Unrecorded)] state whether undo covers a type. Re-exported by thyllore-history-core; nothing depends on it directly."
+repository = "https://github.com/kodai731/Thyllore-Animation"
+
+[lints]
+workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["derive"] }

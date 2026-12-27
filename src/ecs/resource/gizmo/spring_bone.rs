@@ -2,7 +2,8 @@ pub use thyllore_anim_core::spring_bone::SpringChainGizmoMode;
 
 use crate::ecs::component::{LineMesh, RenderInfo};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct SpringBoneGizmoData {
     pub colliders_visible: bool,
     pub chain_mode: SpringChainGizmoMode,

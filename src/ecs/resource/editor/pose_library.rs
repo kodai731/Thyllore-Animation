@@ -20,7 +20,8 @@ pub struct RemovedPose {
     pub selection: PoseSelection,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(asset)]
 pub struct PoseLibrary {
     pub poses: Vec<PoseEntry>,
     pub selected_pose_id: Option<SourceClipId>,

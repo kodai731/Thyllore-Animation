@@ -7,7 +7,7 @@ use crate::ecs::component::{
     WithSpringBone,
 };
 use crate::ecs::resource::{
-    BoneGizmoData, ClipLibrary, CurveEditorState, CurveEditorTarget, EditHistory, SkeletonSnapshot,
+    BoneGizmoData, ClipLibrary, CurveEditorState, CurveEditorTarget, SkeletonSnapshot,
     SkinSnapshot, TimelineState,
 };
 use crate::ecs::storage::Component;
@@ -20,6 +20,7 @@ use crate::ecs::systems::{
     find_bone_entity, find_clip_scheduler, find_skeleton_owner, pending_edit_change_parent_frame,
     rebuild_model_bone_entities, renumber_bone_state, restore_bone_state, take_bone_state,
 };
+use crate::ecs::systems::{note_edit, pause_history, resume_history};
 use crate::ecs::world::{Entity, World};
 use crate::ecs::{SceneEdit, SceneEditFamily};
 use thyllore_anim_core::editable::{track_change_parent_frame, ParentFrameChange, SourceClipId};
@@ -56,11 +57,12 @@ pub(crate) struct SkeletonEdit {
 }
 
 pub(crate) fn begin_skeleton_edit(
-    world: &World,
+    world: &mut World,
     assets: &AssetStorage,
     graphics: &GraphicsResources,
     skeleton_id: SkeletonId,
 ) -> anyhow::Result<SkeletonEdit> {
+    pause_history(world);
     let before = capture_skeleton_snapshot(world, assets, graphics, skeleton_id)
         .ok_or_else(|| anyhow::anyhow!("skeleton {skeleton_id} is not loaded"))?;
     let remap = BoneRemap::identity(before.skeleton.bone_count());
@@ -83,13 +85,15 @@ pub(crate) fn record_skeleton_edit(
     };
     let bones_before_edit = edit.remap.inverse(skeleton.bone_count());
 
-    if let Some(mut history) = world.get_resource_mut::<EditHistory>() {
-        history.record(RecordedSkeletonEdit {
+    note_edit(
+        world,
+        RecordedSkeletonEdit {
             other: edit.before,
             bones_in_other: bones_before_edit,
             description,
-        });
-    }
+        },
+    );
+    resume_history(world);
 }
 
 /// A finished skeleton edit: holds the skeleton on the other side of the edit.

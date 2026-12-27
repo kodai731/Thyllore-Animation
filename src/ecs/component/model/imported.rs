@@ -4,7 +4,8 @@ use thyllore_file_format_core::fbx::FbxModel;
 use thyllore_vulkan_core::resource::NodeData;
 
 /// What a model's file holds beside its meshes; the loader attaches it and it leaves with the meshes.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct ImportedModel {
     pub nodes: Vec<NodeData>,
     pub skeleton_ids: Vec<SkeletonId>,
@@ -13,6 +14,8 @@ pub struct ImportedModel {
 }
 
 /// The FBX scene a model was read from, kept for export and for writing edited skins back.
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct ImportedFbx {
     pub fbx_model: FbxModel,
     graphics_mesh_indices: Vec<usize>,

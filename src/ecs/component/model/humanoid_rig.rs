@@ -14,7 +14,8 @@ pub struct HumanoidRig {
 }
 
 /// The humanoid rig of the model entity that carries it, built from the file at `source_model_path`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct ModelHumanoidRig {
     pub source_model_path: String,
     pub revision: u64,

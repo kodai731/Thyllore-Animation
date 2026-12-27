@@ -1,5 +1,6 @@
 /// The scene viewport as the UI sees it: the image the engine renders into and the window imgui draws it in.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct ViewportInput {
     pub texture_id: u64,
     pub image_size: [u32; 2],

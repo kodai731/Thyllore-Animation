@@ -1,5 +1,6 @@
 use crate::asset::AssetStorage;
 use crate::ecs::events::EventQueue;
+use crate::ecs::systems::run_edit_scope;
 use crate::ecs::world::World;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
@@ -11,6 +12,21 @@ pub trait UiCommand: std::fmt::Debug {
         assets: &mut AssetStorage,
         graphics: &GraphicsResources,
     );
+
+    /// What the history calls the edit this command makes.
+    fn edit_label(&self) -> &'static str {
+        short_type_name::<Self>()
+    }
+}
+
+fn short_type_name<T: ?Sized>() -> &'static str {
+    let full_name = std::any::type_name::<T>();
+    let without_parameters = full_name.split('<').next().unwrap_or(full_name);
+
+    without_parameters
+        .rsplit("::")
+        .next()
+        .unwrap_or(without_parameters)
 }
 
 pub type UiCommandQueue = EventQueue<Box<dyn UiCommand>>;
@@ -27,7 +43,10 @@ pub fn apply_queued_ui_commands(
         None => return,
     };
     for command in commands {
-        command.apply(world, assets, graphics);
+        let edit_label = command.edit_label();
+        run_edit_scope(world, edit_label, |world| {
+            command.apply(world, assets, graphics)
+        });
     }
 }
 
@@ -38,7 +57,8 @@ mod tests {
     #[derive(Debug)]
     struct ProbeCommand(u32);
 
-    #[derive(Default)]
+    #[derive(Default, thyllore_history_core::Unrecorded)]
+    #[unrecorded(transient)]
     struct AppliedProbes(Vec<u32>);
 
     impl UiCommand for ProbeCommand {

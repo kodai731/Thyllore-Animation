@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use thyllore_scene_core::SceneComponent;
 
 /// The model file an entity is loaded from; its mesh entities are the entity's children.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thyllore_history_core::Recorded)]
 pub struct ModelSource {
     pub path: String,
 }

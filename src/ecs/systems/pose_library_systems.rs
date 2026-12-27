@@ -171,7 +171,7 @@ mod tests {
         registered.id = id;
 
         let source = thyllore_anim_core::editable::SourceClip::new(id, registered);
-        clip_library.source_clips.insert(id, source);
+        clip_library.insert_source(id, source);
         id
     }
 

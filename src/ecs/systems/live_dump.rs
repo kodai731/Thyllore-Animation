@@ -59,7 +59,8 @@ pub enum LiveDumpRequest {
 }
 
 /// Collects one `timings_json` per frame until `until`, then answers the waiting client.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct FrameTimingRecorder {
     active: Option<ActiveRecording>,
 }

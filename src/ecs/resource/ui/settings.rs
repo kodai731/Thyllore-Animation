@@ -21,7 +21,16 @@ pub enum UiDensity {
     Default,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    thyllore_history_core::Unrecorded,
+)]
+#[unrecorded(view)]
 pub struct UiSettings {
     #[serde(default = "default_scale")]
     pub scale: f32,

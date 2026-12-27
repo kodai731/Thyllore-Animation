@@ -5,7 +5,8 @@ use thyllore_vulkan_core::resource::GraphicsResources;
 use thyllore_vulkan_core::resource::{GpuResource, RRGBuffer};
 
 #[must_use]
-#[derive(GpuResource)]
+#[derive(GpuResource, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct SwapchainState {
     pub swapchain: RRSwapchain,
     #[gpu_resource(skip)]
@@ -30,7 +31,8 @@ impl SwapchainState {
 }
 
 #[must_use]
-#[derive(GpuResource)]
+#[derive(GpuResource, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct RenderTargets {
     pub render: RRRender,
     pub gbuffer: Option<RRGBuffer>,
@@ -49,6 +51,8 @@ impl RenderTargets {
     }
 }
 
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct PipelineState {
     pub model_pipeline: RRPipeline,
     pub skinning_pipeline: RRPipeline,
@@ -140,6 +144,8 @@ impl Default for ImGuiState {
     }
 }
 
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct RenderConfig {
     pub msaa_samples: SampleCount,
 }

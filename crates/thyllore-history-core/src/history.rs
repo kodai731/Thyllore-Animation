@@ -61,6 +61,10 @@ impl<Family: SceneFamily> History<Family> {
         released
     }
 
+    pub fn budget(&self) -> HistoryBudget {
+        self.budget
+    }
+
     #[must_use]
     pub fn set_budget(&mut self, budget: HistoryBudget) -> Vec<BoxedEntry<Family>> {
         self.budget = budget;

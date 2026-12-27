@@ -19,6 +19,16 @@ impl DetachedMesh {
     pub fn mesh_index(&self) -> usize {
         self.mesh_index
     }
+
+    /// The vertex and index buffers; the texture image is not counted.
+    pub fn gpu_bytes(&self) -> u64 {
+        self.buffer.vertex_and_index_bytes()
+    }
+
+    pub fn cpu_bytes(&self) -> u64 {
+        self.buffer.vertex_and_index_bytes()
+            + std::mem::size_of_val(self.buffer.base_vertices.as_slice()) as u64
+    }
 }
 
 impl GpuResource for DetachedMesh {

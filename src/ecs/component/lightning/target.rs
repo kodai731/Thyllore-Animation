@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use thyllore_scene_core::SceneComponent;
 
 /// Names the locator whose Transform the bolt ends at; while attached it drives `end_offset`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, thyllore_history_core::Recorded)]
 pub struct LightningTarget {
     pub entity_name: String,
 }

@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::curve::PropertyCurve;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Debug, Serialize, Deserialize)]
 pub struct MorphTrack {
     pub source_mesh: String,
     pub channel: String,

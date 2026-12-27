@@ -116,7 +116,8 @@ pub enum CurveEditorPlacement {
     Window,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct CurveEditorState {
     pub is_open: bool,
     pub placement: CurveEditorPlacement,

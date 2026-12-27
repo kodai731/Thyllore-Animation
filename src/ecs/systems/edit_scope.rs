@@ -1,0 +1,435 @@
+use std::any::TypeId;
+
+use crate::ecs::resource::{
+    ClipEdit, ClipLibrary, ClipPresence, ClipRevision, EditGesture, EditHistory, MouseInput,
+    RemovedClip,
+};
+use crate::ecs::systems::EntityPresence;
+use crate::ecs::world::{Entity, Parent, World};
+use crate::ecs::{SceneEdit, SceneEditFamily, SceneEntry};
+use thyllore_anim_core::editable::{SourceClip, SourceClipId};
+use thyllore_history_core::{EditTarget, GestureId, GestureKey, HistoryEntry, HistoryGroup};
+
+/// Runs one edit and records what it wrote as one history entry named `description`.
+pub fn run_edit_scope<T>(
+    world: &mut World,
+    description: &'static str,
+    edit: impl FnOnce(&mut World) -> T,
+) -> T {
+    open_edit_scope(world);
+    let outcome = edit(world);
+    close_edit_scope(world, description);
+
+    outcome
+}
+
+pub fn open_edit_scope(world: &mut World) {
+    world.open_edit_journal();
+    if let Some(mut clip_library) = world.get_resource_mut::<ClipLibrary>() {
+        clip_library.open_journal();
+    }
+}
+
+/// Turns what the scope wrote into one entry; a scope that changed nothing leaves the history as it is.
+pub fn close_edit_scope(world: &mut World, description: &'static str) {
+    let Some(journal) = world.close_edit_journal() else {
+        return;
+    };
+    let closed = journal.close(world, description);
+    let clips_before = world
+        .get_resource_mut::<ClipLibrary>()
+        .map(|mut clip_library| clip_library.close_journal())
+        .unwrap_or_default();
+
+    let spawned_roots = find_spawned_roots(world, &closed.spawned);
+    let is_gesture_step = !closed.has_noted_entries && spawned_roots.is_empty();
+    let mut targets = closed.targets;
+    let mut entries: Vec<SceneEntry> = Vec::new();
+
+    if !spawned_roots.is_empty() {
+        entries.push(Box::new(EntityPresence::attached(
+            spawned_roots,
+            description,
+        )));
+    }
+    entries.extend(closed.entries);
+    for (clip_id, clip_before) in clips_before {
+        let Some(entry) = build_clip_entry(world, clip_id, clip_before, description) else {
+            continue;
+        };
+        entries.push(entry);
+        targets.insert(EditTarget {
+            owner: clip_id,
+            kind: TypeId::of::<SourceClip>(),
+        });
+    }
+
+    let entry = match entries.len() {
+        0 => return,
+        1 if closed.has_noted_entries => entries.remove(0),
+        _ => {
+            let group = HistoryGroup::of_entries(description, entries);
+            match take_gesture_id(world).filter(|_| is_gesture_step) {
+                Some(gesture) => Box::new(group.with_gesture(GestureKey { gesture, targets })),
+                None => Box::new(group),
+            }
+        }
+    };
+    record_entry(world, entry);
+}
+
+/// Hands the entry an edit made by itself to the open scope, or to the history when no scope is open.
+pub fn note_edit(world: &World, entry: impl HistoryEntry<SceneEditFamily>) {
+    if let Some(unscoped_entry) = world.note_edit_entry(Box::new(entry)) {
+        record_entry(world, unscoped_entry);
+    }
+}
+
+fn record_entry(world: &World, entry: SceneEntry) {
+    log!("History entry: {}", entry.description());
+    if let Some(mut history) = world.get_resource_mut::<EditHistory>() {
+        history.record_boxed(entry);
+    }
+}
+
+/// Runs `edit` without capturing what it writes: for state another entry of the scope already covers,
+/// and for writes that are not the user's (opening a scene, mirroring an asset).
+pub fn without_history<T>(world: &mut World, edit: impl FnOnce(&mut World) -> T) -> T {
+    pause_history(world);
+    let outcome = edit(world);
+    resume_history(world);
+
+    outcome
+}
+
+pub fn scene_without_history<T>(
+    scene: &mut SceneEdit,
+    edit: impl FnOnce(&mut SceneEdit) -> T,
+) -> T {
+    pause_history(scene.world);
+    let outcome = edit(scene);
+    resume_history(scene.world);
+
+    outcome
+}
+
+pub(crate) fn pause_history(world: &mut World) {
+    world.pause_edit_journal();
+    if let Some(mut clip_library) = world.get_resource_mut::<ClipLibrary>() {
+        clip_library.pause_journal();
+    }
+}
+
+pub(crate) fn resume_history(world: &mut World) {
+    world.resume_edit_journal();
+    if let Some(mut clip_library) = world.get_resource_mut::<ClipLibrary>() {
+        clip_library.resume_journal();
+    }
+}
+
+/// Once per frame, before the edits of the frame: a gesture lasts while the pointer stays pressed and through
+/// the frame after its release, whose commands the last pressed frame sent.
+pub fn advance_edit_gesture(world: &World) {
+    let Some(mut gesture) = world.get_resource_mut::<EditGesture>() else {
+        return;
+    };
+    let is_pointer_held = world
+        .get_resource::<MouseInput>()
+        .is_some_and(|mouse| mouse.left_pressed);
+
+    let continues = is_pointer_held || gesture.was_pointer_held;
+    if continues && !gesture.is_continuing {
+        gesture.current = GestureId(gesture.current.0 + 1);
+    }
+    gesture.is_continuing = continues;
+    gesture.was_pointer_held = is_pointer_held;
+}
+
+fn take_gesture_id(world: &World) -> Option<GestureId> {
+    let mut gesture = world.get_resource_mut::<EditGesture>()?;
+    if !gesture.is_continuing {
+        gesture.current = GestureId(gesture.current.0 + 1);
+    }
+
+    Some(gesture.current)
+}
+
+fn find_spawned_roots(world: &World, spawned: &[Entity]) -> Vec<Entity> {
+    spawned
+        .iter()
+        .copied()
+        .filter(|entity| {
+            world
+                .get_component::<Parent>(*entity)
+                .is_none_or(|parent| spawned.binary_search(&parent.0).is_err())
+        })
+        .collect()
+}
+
+fn build_clip_entry(
+    world: &World,
+    clip_id: SourceClipId,
+    clip_before: Option<RemovedClip>,
+    description: &'static str,
+) -> Option<SceneEntry> {
+    let clip_library = world.get_resource::<ClipLibrary>()?;
+    let clip_now = clip_library.get(clip_id);
+
+    match (clip_before, clip_now) {
+        (None, None) => None,
+        (None, Some(_)) => Some(Box::new(ClipPresence::added(clip_id, description))),
+        (Some(removed), None) => Some(Box::new(ClipPresence::removed(
+            clip_id,
+            removed,
+            description,
+        ))),
+        (Some(before), Some(now)) => {
+            let is_unchanged = *now == before.source.editable_clip
+                && clip_library.origin(clip_id) == before.origin;
+            if is_unchanged {
+                return None;
+            }
+
+            let revision_before = ClipRevision {
+                clip: before.source.editable_clip,
+                origin: before.origin,
+            };
+            Some(Box::new(ClipEdit::new(
+                clip_id,
+                revision_before,
+                description,
+            )))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::asset::AssetStorage;
+    use crate::ecs::resource::{HistoryCommand, HistoryQueue, UiToast};
+    use crate::ecs::systems::clip_library_register_and_activate;
+    use crate::ecs::systems::edit_history_systems::test_support::apply_history;
+    use crate::ecs::world::{GlobalTransform, Name};
+    use thyllore_anim_core::editable::EditableAnimationClip;
+
+    #[derive(Clone, Debug, PartialEq, thyllore_history_core::Recorded)]
+    struct ProbeSetting(u32);
+
+    #[derive(Clone, Debug, PartialEq, thyllore_history_core::Unrecorded)]
+    #[unrecorded(view)]
+    struct ProbeSelection(u32);
+
+    fn scope_world() -> (World, AssetStorage) {
+        let mut world = World::new();
+        world.insert_resource(EditHistory::new(8));
+        world.insert_resource(HistoryQueue::default());
+        world.insert_resource(UiToast::default());
+        world.insert_resource(ClipLibrary::new());
+        world.insert_resource(EditGesture::default());
+        world.insert_resource(ProbeSetting(1));
+        world.insert_resource(ProbeSelection(1));
+        (world, AssetStorage::default())
+    }
+
+    fn spawn_named(world: &mut World, name: &str) -> Entity {
+        let entity = world.spawn();
+        world.insert_component(entity, Name(name.to_string()));
+        world.insert_component(entity, GlobalTransform::default());
+        entity
+    }
+
+    fn name_of(world: &World, entity: Entity) -> Option<String> {
+        world
+            .get_component::<Name>(entity)
+            .map(|name| name.0.clone())
+    }
+
+    fn rename(world: &mut World, entity: Entity, name: &str) {
+        world.get_component_mut::<Name>(entity).expect("name").0 = name.to_string();
+    }
+
+    fn undo_count(world: &World) -> usize {
+        world.resource::<EditHistory>().undo_descriptions().len()
+    }
+
+    #[test]
+    fn a_component_edit_in_a_scope_is_undone_to_the_value_before_and_redone_to_the_value_after() {
+        let (mut world, mut assets) = scope_world();
+        let entity = spawn_named(&mut world, "before");
+
+        run_edit_scope(&mut world, "rename", |world| rename(world, entity, "after"));
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        let name_after_undo = name_of(&world, entity);
+        apply_history(&mut world, &mut assets, HistoryCommand::Redo);
+
+        assert_eq!(name_after_undo.as_deref(), Some("before"));
+        assert_eq!(name_of(&world, entity).as_deref(), Some("after"));
+        assert_eq!(
+            world.resource::<EditHistory>().undo_descriptions(),
+            ["rename"]
+        );
+    }
+
+    #[test]
+    fn a_component_added_or_removed_in_a_scope_leaves_and_comes_back() {
+        let (mut world, mut assets) = scope_world();
+        let entity = spawn_named(&mut world, "kept");
+
+        run_edit_scope(&mut world, "remove name", |world| {
+            world.remove_component::<Name>(entity)
+        });
+        let name_after_edit = name_of(&world, entity);
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        let name_after_undo = name_of(&world, entity);
+        apply_history(&mut world, &mut assets, HistoryCommand::Redo);
+
+        assert_eq!(name_after_edit, None);
+        assert_eq!(name_after_undo.as_deref(), Some("kept"));
+        assert_eq!(name_of(&world, entity), None);
+    }
+
+    #[test]
+    fn a_write_outside_a_scope_and_a_write_without_history_are_not_recorded() {
+        let (mut world, _) = scope_world();
+        let entity = spawn_named(&mut world, "before");
+
+        rename(&mut world, entity, "outside");
+        run_edit_scope(&mut world, "mirror", |world| {
+            without_history(world, |world| rename(world, entity, "mirrored"))
+        });
+
+        assert_eq!(undo_count(&world), 0);
+    }
+
+    #[test]
+    fn a_scope_that_borrows_every_component_mutably_records_only_the_changed_one() {
+        let (mut world, mut assets) = scope_world();
+        let changed = spawn_named(&mut world, "changed");
+        let untouched = spawn_named(&mut world, "untouched");
+
+        run_edit_scope(&mut world, "visit all", |world| {
+            for (_, name) in world.iter_components_mut::<Name>() {
+                name.0 = name.0.clone();
+            }
+        });
+        let entries_after_unchanged_visit = undo_count(&world);
+        run_edit_scope(&mut world, "change one", |world| {
+            for (entity, name) in world.iter_components_mut::<Name>() {
+                if entity == changed {
+                    name.0 = "edited".to_string();
+                }
+            }
+        });
+        rename(&mut world, untouched, "written after the scope");
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+
+        assert_eq!(entries_after_unchanged_visit, 0);
+        assert_eq!(name_of(&world, changed).as_deref(), Some("changed"));
+        assert_eq!(
+            name_of(&world, untouched).as_deref(),
+            Some("written after the scope")
+        );
+    }
+
+    #[test]
+    fn a_recorded_resource_is_undone_and_an_unrecorded_one_is_left() {
+        let (mut world, mut assets) = scope_world();
+
+        run_edit_scope(&mut world, "set", |world| {
+            world.resource_mut::<ProbeSetting>().0 = 2;
+            world.resource_mut::<ProbeSelection>().0 = 2;
+        });
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        let setting_after_undo = world.resource::<ProbeSetting>().0;
+        apply_history(&mut world, &mut assets, HistoryCommand::Redo);
+
+        assert_eq!(setting_after_undo, 1);
+        assert_eq!(world.resource::<ProbeSetting>().0, 2);
+        assert_eq!(world.resource::<ProbeSelection>().0, 2);
+    }
+
+    #[test]
+    fn a_scope_that_writes_only_unrecorded_state_leaves_the_history_empty() {
+        let (mut world, _) = scope_world();
+
+        run_edit_scope(&mut world, "select", |world| {
+            world.resource_mut::<ProbeSelection>().0 = 5;
+        });
+
+        assert_eq!(undo_count(&world), 0);
+    }
+
+    #[test]
+    fn the_scopes_of_one_gesture_on_one_value_are_one_entry_holding_the_value_before_the_first() {
+        let (mut world, mut assets) = scope_world();
+        let entity = spawn_named(&mut world, "before the drag");
+        world.resource_mut::<EditGesture>().is_continuing = true;
+
+        for step_name in ["mid", "end"] {
+            run_edit_scope(&mut world, "drag", |world| rename(world, entity, step_name));
+        }
+        let entries_of_the_drag = undo_count(&world);
+        world.resource_mut::<EditGesture>().is_continuing = false;
+        run_edit_scope(&mut world, "type", |world| rename(world, entity, "typed"));
+        let entries_after_typing = undo_count(&world);
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+
+        assert_eq!(entries_of_the_drag, 1);
+        assert_eq!(entries_after_typing, 2);
+        assert_eq!(name_of(&world, entity).as_deref(), Some("before the drag"));
+    }
+
+    #[test]
+    fn a_clip_edited_and_a_clip_added_in_a_scope_are_undone_together() {
+        let (mut world, mut assets) = scope_world();
+        let edited_clip = clip_library_register_and_activate(
+            &mut world.resource_mut::<ClipLibrary>(),
+            &mut assets,
+            EditableAnimationClip::new(0, "walk".to_string()),
+        );
+
+        let added_clip = run_edit_scope(&mut world, "edit clips", |world| {
+            let mut clip_library = world.resource_mut::<ClipLibrary>();
+            clip_library.get_mut(edited_clip).expect("clip").duration = 2.0;
+            clip_library_register_and_activate(
+                &mut clip_library,
+                &mut assets,
+                EditableAnimationClip::new(0, "added".to_string()),
+            )
+        });
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        let duration_after_undo = world
+            .resource::<ClipLibrary>()
+            .get(edited_clip)
+            .map(|clip| clip.duration);
+        let is_added_clip_held_after_undo =
+            world.resource::<ClipLibrary>().get(added_clip).is_some();
+        apply_history(&mut world, &mut assets, HistoryCommand::Redo);
+
+        let clip_library = world.resource::<ClipLibrary>();
+        assert_ne!(duration_after_undo, Some(2.0));
+        assert!(!is_added_clip_held_after_undo);
+        assert_eq!(clip_library.get(edited_clip).map(|c| c.duration), Some(2.0));
+        assert!(clip_library.get(added_clip).is_some());
+        assert_eq!(undo_count(&world), 1);
+    }
+
+    #[test]
+    fn a_clip_read_through_a_mutable_borrow_and_left_unchanged_is_not_recorded() {
+        let (mut world, mut assets) = scope_world();
+        let clip_id = clip_library_register_and_activate(
+            &mut world.resource_mut::<ClipLibrary>(),
+            &mut assets,
+            EditableAnimationClip::new(0, "walk".to_string()),
+        );
+        world.resource_mut::<ClipLibrary>().get_mut(clip_id);
+
+        run_edit_scope(&mut world, "touch", |world| {
+            world.resource_mut::<ClipLibrary>().get_mut(clip_id);
+        });
+
+        assert_eq!(undo_count(&world), 0);
+    }
+}

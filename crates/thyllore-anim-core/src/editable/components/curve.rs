@@ -64,7 +64,7 @@ pub enum CurveExtrapolation {
     CycleWithOffset,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Debug, Serialize, Deserialize)]
 pub struct PropertyCurve {
     pub id: CurveId,
     pub property_type: PropertyType,

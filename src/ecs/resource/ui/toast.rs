@@ -17,7 +17,8 @@ impl ToastMessage {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct UiToast {
     pub message: Option<ToastMessage>,
 }

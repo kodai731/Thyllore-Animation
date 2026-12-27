@@ -4,7 +4,7 @@ use crate::ecs::world::Entity;
 use crate::ecs::{SceneEdit, SceneEditFamily};
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_history_core::{
-    BoxedEntry, DynEntry, FailedSwap, History, HistoryBudget, HistoryEntry,
+    BoxedEntry, DynEntry, FailedSwap, HeldBytes, History, HistoryBudget, HistoryEntry,
 };
 use thyllore_vulkan_core::core::RRDevice;
 use thyllore_vulkan_core::resource::GpuResource;
@@ -22,7 +22,8 @@ pub const DEFAULT_MAX_HISTORY: usize = 100;
 
 pub type EditEntry = DynEntry<SceneEditFamily>;
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct EditHistory {
     entries: History<SceneEditFamily>,
     /// What entries that left the history kept out of the scene, until `App` destroys it.
@@ -47,8 +48,27 @@ impl EditHistory {
     }
 
     pub fn record(&mut self, entry: impl HistoryEntry<SceneEditFamily>) {
-        let released = self.entries.push(Box::new(entry));
+        self.record_boxed(Box::new(entry));
+    }
+
+    pub fn record_boxed(&mut self, entry: BoxedEntry<SceneEditFamily>) {
+        let released = self.entries.push(entry);
         self.release_entries(released);
+    }
+
+    /// Bounds the memory only the history keeps alive; the entries over it leave from the oldest.
+    pub fn limit_held_memory(&mut self, cpu_bytes: Option<u64>, gpu_bytes: Option<u64>) {
+        let budget = HistoryBudget {
+            cpu_bytes,
+            gpu_bytes,
+            ..self.entries.budget()
+        };
+        let released = self.entries.set_budget(budget);
+        self.release_entries(released);
+    }
+
+    pub fn held_bytes(&self) -> HeldBytes {
+        self.entries.held_bytes()
     }
 
     /// An entry that left the history hands over what it kept out of the scene.

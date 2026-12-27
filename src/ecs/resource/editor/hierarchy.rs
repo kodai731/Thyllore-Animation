@@ -28,7 +28,8 @@ impl TypeAheadBuffer {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct HierarchyState {
     pub selected_entity: Option<Entity>,
     pub multi_selection: HashSet<Entity>,

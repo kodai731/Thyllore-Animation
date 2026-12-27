@@ -359,9 +359,7 @@ mod tests {
         set_test_model_rig(&mut world, Some(rig));
 
         let mut library = ClipLibrary::default();
-        library
-            .source_clips
-            .insert(clip_id, SourceClip::new(clip_id, clip));
+        library.insert_source(clip_id, SourceClip::new(clip_id, clip));
         world.insert_resource(library);
         let entity = world.spawn();
         world.insert_component(entity, ClipSchedule::default());

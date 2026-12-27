@@ -1,5 +1,5 @@
 use glam::Vec3;
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::Recorded)]
 pub struct MotionPath {
     pub center: Vec3,
     pub radius: f32,

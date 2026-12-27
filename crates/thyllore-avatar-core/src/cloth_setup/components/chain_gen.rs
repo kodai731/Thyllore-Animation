@@ -291,7 +291,7 @@ pub enum StrandMode {
     Azimuth,
 }
 
-#[derive(Debug, Clone, Default, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, PartialEq)]
 pub struct GeneratedBoneRecord {
     pub name: String,
     pub parent: String,
@@ -300,7 +300,7 @@ pub struct GeneratedBoneRecord {
     pub tail: Option<[f32; 3]>,
 }
 
-#[derive(Debug, Clone, Default, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, PartialEq)]
 pub struct ChainWeightRecord {
     pub mesh: String,
     pub vertex: u32,
@@ -311,7 +311,7 @@ pub struct ChainWeightRecord {
 }
 
 /// The hair root band as model-space heights along the up axis
-#[derive(Debug, Clone, Default, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, PartialEq)]
 pub struct RootBandRecord {
     pub equator_height: f32,
     pub height: f32,
@@ -319,14 +319,14 @@ pub struct RootBandRecord {
 }
 
 /// The head capsule the hair chains collide with, as model-space points
-#[derive(Debug, Clone, Default, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, PartialEq)]
 pub struct HeadCapsuleRecord {
     pub bottom: [f32; 3],
     pub top: [f32; 3],
     pub radius: f32,
 }
 
-#[derive(Debug, Clone, Default, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, PartialEq)]
 pub struct StrandCenterlineRecord {
     pub component: u32,
     pub chain: usize,
@@ -350,7 +350,7 @@ pub struct ChainPlacement {
     pub support: Option<GarmentSupport>,
 }
 
-#[derive(Debug, Clone, Default, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, PartialEq)]
 pub struct ChainGenReport {
     pub target: String,
     pub bones: Vec<GeneratedBoneRecord>,

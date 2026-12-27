@@ -32,7 +32,8 @@ pub struct ClipRevision {
     pub origin: ClipOrigin,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(asset)]
 pub struct ClipLibrary {
     pub source_clips: HashMap<SourceClipId, SourceClip>,
     pub dirty_sources: HashSet<SourceClipId>,
@@ -45,6 +46,14 @@ pub struct ClipLibrary {
     released_asset_ids: Vec<AssetId>,
     /// The clips each live load brought, in the order of the file and under the names of the file.
     brought_clips: HashMap<Entity, Vec<(SourceClipId, String)>>,
+    journal: Option<ClipJournal>,
+}
+
+/// The clips an edit scope wrote, as the scope found them; `None` for a clip the library did not hold.
+#[derive(Clone, Debug, Default)]
+struct ClipJournal {
+    clips_before: Vec<(SourceClipId, Option<RemovedClip>)>,
+    pause_depth: u32,
 }
 
 /// The clips of one model and the load that owns them, taken out of the library under their ids.
@@ -80,7 +89,61 @@ impl ClipLibrary {
             last_model_load_serial: 0,
             released_asset_ids: Vec::new(),
             brought_clips: HashMap::new(),
+            journal: None,
         }
+    }
+
+    /// Until the journal is closed, the first write of every clip keeps the clip it replaces.
+    pub fn open_journal(&mut self) {
+        self.journal = Some(ClipJournal::default());
+    }
+
+    pub fn pause_journal(&mut self) {
+        if let Some(journal) = &mut self.journal {
+            journal.pause_depth += 1;
+        }
+    }
+
+    pub fn resume_journal(&mut self) {
+        if let Some(journal) = &mut self.journal {
+            journal.pause_depth = journal.pause_depth.saturating_sub(1);
+        }
+    }
+
+    /// The clips written since the journal was opened, in the order of their first write.
+    pub fn close_journal(&mut self) -> Vec<(SourceClipId, Option<RemovedClip>)> {
+        self.journal
+            .take()
+            .map(|journal| journal.clips_before)
+            .unwrap_or_default()
+    }
+
+    fn capture_before_write(&mut self, id: SourceClipId) {
+        let is_captured = match &self.journal {
+            Some(journal) if journal.pause_depth == 0 => journal
+                .clips_before
+                .iter()
+                .any(|(captured_id, _)| *captured_id == id),
+            Some(_) | None => return,
+        };
+        if is_captured {
+            return;
+        }
+
+        let origin = self.origin(id);
+        let clip_before = self.source_clips.get(&id).map(|source| RemovedClip {
+            source: source.clone(),
+            origin,
+        });
+        if let Some(journal) = &mut self.journal {
+            journal.clips_before.push((id, clip_before));
+        }
+    }
+
+    /// Puts a clip into the library under `id`, in place of the clip the library held there.
+    pub fn insert_source(&mut self, id: SourceClipId, source: SourceClip) {
+        self.capture_before_write(id);
+        self.source_clips.insert(id, source);
     }
 
     pub fn clear(&mut self) {
@@ -296,6 +359,7 @@ impl ClipLibrary {
 
     /// Editing a model clip or a bake clip makes it the user's clip.
     pub fn get_mut(&mut self, id: SourceClipId) -> Option<&mut EditableAnimationClip> {
+        self.capture_before_write(id);
         self.model_clip_loads.remove(&id);
         self.unedited_bake_clips.remove(&id);
         self.dirty_sources.insert(id);
@@ -313,6 +377,7 @@ impl ClipLibrary {
     }
 
     pub fn get_source_mut(&mut self, id: SourceClipId) -> Option<&mut SourceClip> {
+        self.capture_before_write(id);
         self.source_clips.get_mut(&id)
     }
 
@@ -337,6 +402,7 @@ impl ClipLibrary {
 
     /// Undoing the edit that made a model clip or a bake clip the user's gives the clip its origin back.
     pub fn restore_revision(&mut self, id: SourceClipId, revision: ClipRevision) {
+        self.capture_before_write(id);
         let Some(source) = self.source_clips.get_mut(&id) else {
             return;
         };
@@ -368,6 +434,7 @@ impl ClipLibrary {
 
     /// The playable asset of the removed clip is released by the next playable asset sync.
     pub fn remove(&mut self, id: SourceClipId) -> Option<RemovedClip> {
+        self.capture_before_write(id);
         let origin = self.origin(id);
 
         self.dirty_sources.remove(&id);
@@ -383,6 +450,7 @@ impl ClipLibrary {
 
     /// The restored clip gets its playable asset from the next playable asset sync.
     pub fn restore(&mut self, id: SourceClipId, removed: RemovedClip) {
+        self.capture_before_write(id);
         self.source_clips.insert(id, removed.source);
         self.dirty_sources.insert(id);
         self.set_origin(id, removed.origin);

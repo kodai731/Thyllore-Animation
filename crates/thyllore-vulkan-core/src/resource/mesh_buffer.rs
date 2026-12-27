@@ -130,6 +130,13 @@ impl MeshBuffer {
         Ok(())
     }
 
+    pub(crate) fn vertex_and_index_bytes(&self) -> u64 {
+        let vertex_bytes = std::mem::size_of_val(self.vertex_data.vertices.as_slice());
+        let index_bytes = std::mem::size_of_val(self.vertex_data.indices.as_slice());
+
+        (vertex_bytes + index_bytes) as u64
+    }
+
     pub fn skin_data(&self) -> Option<&SkinData> {
         self.skin_data.as_ref()
     }

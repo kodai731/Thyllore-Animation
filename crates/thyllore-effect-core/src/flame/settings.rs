@@ -166,7 +166,7 @@ impl std::str::FromStr for FlameDebugView {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, thyllore_history_core::Recorded)]
 pub struct FlameRenderSettings {
     pub shading_mode: FlameShadingMode,
     pub reference_step_count: u32,

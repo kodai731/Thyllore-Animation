@@ -9,10 +9,12 @@ use thyllore_avatar_core::vrchat::SidecarHiddenTriangles;
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::AvatarSetupState;
+use crate::ecs::resource::{HiddenMaskEdit, MeshMasks};
 use crate::ecs::systems::avatar_submesh_role_systems::{
     collect_model_submesh_meshes, skin_geometry_to_model,
 };
 use crate::ecs::systems::model_load_systems::find_active_model_with;
+use crate::ecs::systems::note_edit;
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::Skeleton;
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -67,6 +69,8 @@ pub fn compute_hidden_triangles(
         return;
     };
     let previously_hidden: Vec<SubmeshKey> = state.hidden_triangles.keys().cloned().collect();
+    let newly_hidden: Vec<SubmeshKey> = hidden_triangles.keys().cloned().collect();
+    let meshes_before = mask_targets(&pairs, &newly_hidden, &state.hidden_triangles);
     let meshes = mask_targets(&pairs, &previously_hidden, &hidden_triangles);
     state.hidden_triangles = hidden_triangles;
 
@@ -75,19 +79,23 @@ pub fn compute_hidden_triangles(
         total,
         skin_submeshes.len()
     );
+    note_edit(
+        world,
+        HiddenMaskEdit::new(meshes_before, meshes.clone(), "Compute hidden mask"),
+    );
     push_apply_hidden_triangles(world, meshes);
 }
 
-/// Every submesh the new mask touches or the previous mask touched, with its new mask; a submesh the
-/// new mask leaves out gets an empty one so its triangles come back.
+/// Every submesh this mask touches or the other mask touches, with its mask here; a submesh this mask
+/// leaves out gets an empty one so its triangles come back.
 fn mask_targets(
     pairs: &[(SubmeshKey, usize)],
-    previously_hidden: &[SubmeshKey],
+    hidden_by_other_mask: &[SubmeshKey],
     hidden_triangles: &BTreeMap<SubmeshKey, Vec<u32>>,
-) -> Vec<(usize, Vec<u32>)> {
+) -> MeshMasks {
     pairs
         .iter()
-        .filter(|(key, _)| previously_hidden.contains(key) || hidden_triangles.contains_key(key))
+        .filter(|(key, _)| hidden_by_other_mask.contains(key) || hidden_triangles.contains_key(key))
         .map(|(key, mesh_index)| {
             (
                 *mesh_index,
@@ -97,7 +105,7 @@ fn mask_targets(
         .collect()
 }
 
-fn push_apply_hidden_triangles(world: &mut World, meshes: Vec<(usize, Vec<u32>)>) {
+fn push_apply_hidden_triangles(world: &mut World, meshes: MeshMasks) {
     if meshes.is_empty() {
         return;
     }
@@ -227,6 +235,38 @@ mod tests {
         let targets = mask_targets(&pairs, &previously_hidden, &hidden);
 
         assert_eq!(targets, vec![(0, vec![3, 4]), (1, Vec::new())]);
+    }
+
+    #[test]
+    fn a_hidden_mask_edit_queues_the_masks_before_on_undo_and_the_applied_ones_on_redo() {
+        use crate::ecs::resource::{OutputCommand, OutputQueue};
+        use crate::ecs::SceneEdit;
+        use thyllore_history_core::HistoryEntry;
+
+        let mut world = World::new();
+        world.insert_resource(OutputQueue::default());
+        let mut assets = AssetStorage::default();
+        let mut graphics = GraphicsResources::default();
+        let before: MeshMasks = vec![(0, Vec::new())];
+        let applied: MeshMasks = vec![(0, vec![3, 4])];
+        let mut edit = HiddenMaskEdit::new(before.clone(), applied.clone(), "mask");
+
+        let mut scene = SceneEdit::new(&mut world, &mut assets, &mut graphics);
+        let is_applicable_without_the_mesh = edit.check(&scene).is_ok();
+        edit.swap(&mut scene).expect("undo");
+        edit.swap(&mut scene).expect("redo");
+
+        let queued: Vec<MeshMasks> = world
+            .resource_mut::<OutputQueue>()
+            .take()
+            .into_iter()
+            .map(|command| match command {
+                OutputCommand::ApplyHiddenTriangles { meshes } => meshes,
+                other => panic!("unexpected output command {other:?}"),
+            })
+            .collect();
+        assert!(!is_applicable_without_the_mesh);
+        assert_eq!(queued, vec![before, applied]);
     }
 
     #[test]

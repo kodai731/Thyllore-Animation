@@ -1,6 +1,7 @@
 use glam::Vec2;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct MouseInput {
     pub position: [f32; 2],
     pub delta: [f32; 2],

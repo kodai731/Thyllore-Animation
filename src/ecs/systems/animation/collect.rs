@@ -256,9 +256,7 @@ mod tests {
     fn register_clip(clip_library: &mut ClipLibrary, clip_id: SourceClipId, duration: f32) {
         let mut clip = EditableAnimationClip::new(clip_id, format!("clip_{clip_id}"));
         clip.duration = duration;
-        clip_library
-            .source_clips
-            .insert(clip_id, SourceClip::new(clip_id, clip));
+        clip_library.insert_source(clip_id, SourceClip::new(clip_id, clip));
         clip_library
             .source_to_asset_id
             .insert(clip_id, clip_id + 100);
@@ -444,9 +442,7 @@ mod tests {
         let mut clip_library = ClipLibrary::new();
         let mut clip = EditableAnimationClip::new(1, "role".to_string());
         clip.duration = 2.0;
-        clip_library
-            .source_clips
-            .insert(1, SourceClip::new(1, clip));
+        clip_library.insert_source(1, SourceClip::new(1, clip));
 
         let baked = {
             let mut baked = BakedHumanoidClips::default();
@@ -476,9 +472,7 @@ mod tests {
         let mut clip_library = ClipLibrary::new();
         let mut clip = EditableAnimationClip::new(1, "role".to_string());
         clip.duration = 2.0;
-        clip_library
-            .source_clips
-            .insert(1, SourceClip::new(1, clip));
+        clip_library.insert_source(1, SourceClip::new(1, clip));
 
         let baked = BakedHumanoidClips::default();
 

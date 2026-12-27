@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 use thyllore_scene_core::SceneComponent;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Serialize, Deserialize, thyllore_history_core::Recorded,
+)]
 pub struct LightningPath {
     pub waypoints: Vec<String>,
 }

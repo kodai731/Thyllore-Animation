@@ -19,6 +19,7 @@ use crate::ecs::systems::refresh_after_skeleton_edit;
 use crate::ecs::systems::request_bake_scan;
 use crate::ecs::systems::scale_pending_bone_edit_translations;
 use crate::ecs::systems::spring_bone_bake_systems::find_clip_model;
+use crate::ecs::systems::without_history;
 use crate::ecs::world::{Entity, Transform, World};
 use crate::ecs::{SceneEdit, SceneEditFamily};
 use thyllore_anim_core::editable::SourceClipId;
@@ -114,6 +115,17 @@ pub fn is_clip_exportable_with_edited_model(world: &World, clip_id: SourceClipId
 
 /// Bakes the edit's factor into the lengths of its model and clips; returns the entity scale it reset to 1.
 pub fn apply_model_scale(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    graphics: &mut GraphicsResources,
+    edit: &ModelScaleEdit,
+) -> anyhow::Result<Vec3> {
+    without_history(world, |world| {
+        bake_model_scale(world, assets, graphics, edit)
+    })
+}
+
+fn bake_model_scale(
     world: &mut World,
     assets: &mut AssetStorage,
     graphics: &mut GraphicsResources,

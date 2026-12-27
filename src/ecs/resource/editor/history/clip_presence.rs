@@ -28,6 +28,15 @@ impl ClipPresence {
         }
     }
 
+    /// The clip left the library; the entry holds it.
+    pub fn removed(clip_id: SourceClipId, removed: RemovedClip, description: &'static str) -> Self {
+        Self {
+            clip_id,
+            state: ClipPresenceState::Absent(removed),
+            description,
+        }
+    }
+
     pub fn clip_id(&self) -> SourceClipId {
         self.clip_id
     }

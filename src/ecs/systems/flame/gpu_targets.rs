@@ -8,7 +8,8 @@ use thyllore_vulkan_core::resource::{SamplerAddress, SamplerBorder, SamplerDesc,
 use thyllore_vulkan_core::types::{CommandPool, Format, ImageView, Instance};
 
 #[must_use]
-#[derive(Debug, Default, GpuResource)]
+#[derive(Debug, Default, GpuResource, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct FlameRenderTargets {
     pub history: HistoryTargets,
 }

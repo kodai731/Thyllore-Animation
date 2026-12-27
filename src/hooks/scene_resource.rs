@@ -1,4 +1,5 @@
 use anyhow::Context;
+use thyllore_history_core::Persisted;
 use thyllore_scene_core::SceneComponent;
 
 use super::scene::{decode_scene_value, encode_scene_value, SceneValue};
@@ -26,7 +27,7 @@ macro_rules! scene_resource {
 }
 
 impl SceneResourceHook {
-    pub const fn of<R: SceneComponent>() -> Self {
+    pub const fn of<R: SceneComponent + Persisted>() -> Self {
         Self {
             type_key: R::TYPE_KEY,
             capture: capture_resource::<R>,
@@ -35,7 +36,7 @@ impl SceneResourceHook {
     }
 }
 
-fn capture_resource<R: SceneComponent>(world: &World) -> Option<SceneValue> {
+fn capture_resource<R: SceneComponent + Persisted>(world: &World) -> Option<SceneValue> {
     let resource = world.get_resource::<R>()?;
     match encode_scene_value(&*resource) {
         Ok(value) => Some(value),
@@ -50,7 +51,7 @@ fn capture_resource<R: SceneComponent>(world: &World) -> Option<SceneValue> {
     }
 }
 
-fn overwrite_resource<R: SceneComponent>(
+fn overwrite_resource<R: SceneComponent + Persisted>(
     world: &mut World,
     value: &SceneValue,
 ) -> anyhow::Result<()> {
@@ -70,6 +71,8 @@ fn overwrite_resource<R: SceneComponent>(
 }
 
 /// Every resource hook submitted at link time, sorted by type key.
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct SceneResourceHooks {
     entries: Vec<SceneResourceHook>,
 }

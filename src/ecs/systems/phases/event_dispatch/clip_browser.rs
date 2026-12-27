@@ -1,9 +1,7 @@
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
-use crate::ecs::resource::{
-    ClipDeletionEffects, ClipLibrary, ClipPresence, EditHistory, RemovedClip,
-};
-use crate::ecs::systems::{delete_library_clip, RecordedClipDeletion};
+use crate::ecs::resource::{ClipDeletionEffects, ClipLibrary, RemovedClip};
+use crate::ecs::systems::{delete_library_clip, note_edit, RecordedClipDeletion};
 use crate::ecs::world::World;
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -40,7 +38,6 @@ fn dispatch_clip_browser_events(
 
                 drop(clip_library);
 
-                record_clip_added(world, id);
                 log!("Created empty clip (id={})", id);
             }
 
@@ -58,7 +55,6 @@ fn dispatch_clip_browser_events(
 
                     drop(clip_library);
 
-                    record_clip_added(world, new_id);
                     log!("Duplicated clip {} -> {}", source_id, new_id);
                 }
             }
@@ -87,24 +83,14 @@ fn dispatch_clip_browser_events(
     }
 }
 
-fn record_clip_added(world: &mut World, clip_id: SourceClipId) {
-    if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
-        edit_history.record(ClipPresence::added(clip_id, "add clip"));
-    }
-}
-
 fn record_clip_removed(
     world: &mut World,
     clip_id: SourceClipId,
     removed: RemovedClip,
     effects: ClipDeletionEffects,
 ) {
-    if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
-        edit_history.record(RecordedClipDeletion::new(
-            clip_id,
-            removed,
-            effects,
-            "delete clip",
-        ));
-    }
+    note_edit(
+        world,
+        RecordedClipDeletion::new(clip_id, removed, effects, "delete clip"),
+    );
 }

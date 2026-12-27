@@ -8,6 +8,8 @@ pub struct ActorRuntime {
     pub(crate) enabled: bool,
 }
 
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct InferenceActorState {
     pub(crate) actors: HashMap<InferenceActorId, ActorRuntime>,
     pub(crate) pending_results: Vec<InferenceResult>,

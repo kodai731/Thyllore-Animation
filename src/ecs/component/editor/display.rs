@@ -14,7 +14,8 @@ pub enum EntityIcon {
     Effect(Icon),
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct EditorDisplay {
     pub icon: EntityIcon,
     pub expanded: bool,

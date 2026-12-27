@@ -60,7 +60,7 @@ pub fn clip_library_register_and_activate(
     lib.source_to_asset_id.insert(source_id, asset_id);
 
     let source = SourceClip::new(source_id, clip);
-    lib.source_clips.insert(source_id, source);
+    lib.insert_source(source_id, source);
 
     source_id
 }
@@ -256,7 +256,6 @@ pub fn clip_library_resample_selected_model(
     assets: &mut AssetStorage,
     fps: f32,
 ) -> Option<usize> {
-    use crate::ecs::resource::{ClipPresence, EditHistory};
     use thyllore_anim_core::editable::clip_resample_at_fps;
 
     let clip_ids = query_selected_model_clip_ids(world);
@@ -285,12 +284,6 @@ pub fn clip_library_resample_selected_model(
                 summary.total_keyframe_count,
             );
             new_clip_ids.push(new_id);
-        }
-    }
-
-    if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
-        for new_id in &new_clip_ids {
-            edit_history.record(ClipPresence::added(*new_id, "resample clip"));
         }
     }
 

@@ -3,6 +3,7 @@ use crate::ecs::resource::{DetachedModelClips, RemovedClip};
 use crate::ecs::storage::DetachedEntity;
 use crate::ecs::world::Entity;
 use thyllore_anim_core::editable::SourceClipId;
+use thyllore_history_core::HeldBytes;
 use thyllore_vulkan_core::core::RRDevice;
 use thyllore_vulkan_core::resource::{DetachedMesh, GpuResource};
 
@@ -40,6 +41,16 @@ pub struct DetachedEntities {
 impl DetachedEntities {
     pub fn root_entities(&self) -> Vec<Entity> {
         self.roots.iter().map(|root| root.entity).collect()
+    }
+
+    pub fn held_bytes(&self) -> HeldBytes {
+        self.meshes
+            .iter()
+            .map(|(_, mesh)| HeldBytes {
+                cpu: mesh.cpu_bytes(),
+                gpu: mesh.gpu_bytes(),
+            })
+            .fold(HeldBytes::default(), |total, held| total + held)
     }
 }
 

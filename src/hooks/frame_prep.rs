@@ -49,6 +49,8 @@ macro_rules! frame_prep_hook {
 }
 
 /// Every frame prep hook submitted at link time, sorted by stage then name.
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct FramePrepHooks {
     entries: Vec<FramePrepHook>,
 }

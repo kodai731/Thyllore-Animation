@@ -1,10 +1,9 @@
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
-use crate::ecs::resource::{ClipLibrary, CurveEditorState, EditHistory, TimelineState};
+use crate::ecs::resource::{ClipLibrary, CurveEditorState, TimelineState};
 use crate::ecs::systems::{
     clip_schedule_settle_instance_track, ensure_entity_clip, resolve_selected_scalar_entity,
     scalar_clip_clear_keys, scalar_clip_insert_debug_keys, scalar_clip_insert_key,
-    ClipScheduleEdit,
 };
 use crate::ecs::world::World;
 use crate::hooks::effect_spawn::spawn_effect_instance;
@@ -63,7 +62,7 @@ pub fn dispatch_scalar_clip_events(
                     .get_resource::<TimelineState>()
                     .map(|t| t.current_time)
                     .unwrap_or(0.0);
-                edit_clip(world, clip_id, "Scalar key edit", |clip| {
+                edit_clip(world, clip_id, |clip| {
                     scalar_clip_insert_key(clip, *property_type, current_time, *value);
                 });
             }
@@ -78,7 +77,7 @@ pub fn dispatch_scalar_clip_events(
                 let Some(value) = (domain.read)(world, entity, *property_type) else {
                     continue;
                 };
-                edit_clip(world, clip_id, "Scalar key edit", |clip| {
+                edit_clip(world, clip_id, |clip| {
                     scalar_clip_insert_key(clip, *property_type, current_time, value);
                 });
             }
@@ -86,7 +85,7 @@ pub fn dispatch_scalar_clip_events(
                 let Some((clip_id, entity, domain)) = resolve_scalar_clip(world, assets) else {
                     continue;
                 };
-                edit_clip(world, clip_id, "Scalar debug keys", |clip| {
+                edit_clip(world, clip_id, |clip| {
                     scalar_clip_insert_debug_keys(
                         clip,
                         domain,
@@ -100,13 +99,13 @@ pub fn dispatch_scalar_clip_events(
                 let Some(clip_id) = existing_scalar_clip(world) else {
                     continue;
                 };
-                edit_clip(world, clip_id, "Scalar keys clear", |clip| {
+                edit_clip(world, clip_id, |clip| {
                     scalar_clip_clear_keys(clip);
                 });
             }
             ScalarCurveEvent::ClipSetMinDuration { source_id, seconds } => {
                 let seconds = seconds.max(0.0);
-                edit_clip(world, *source_id, "Clip length edit", |clip| {
+                edit_clip(world, *source_id, |clip| {
                     clip.min_duration = seconds;
                     thyllore_anim_core::editable::clip_recalculate_duration(clip);
                 });
@@ -206,9 +205,6 @@ fn sync_instances_to_clip_duration(world: &mut World, clip_id: SourceClipId) {
         }
         settle_instance_tracks_of_clip(&mut after, clip_id);
         world.insert_component(entity, after);
-        if let Some(mut history) = world.get_resource_mut::<EditHistory>() {
-            history.record(ClipScheduleEdit::new(entity, before, "Clip length edit"));
-        }
     }
 }
 
@@ -236,29 +232,17 @@ fn existing_scalar_clip(world: &World) -> Option<SourceClipId> {
 pub(crate) fn edit_clip(
     world: &mut World,
     clip_id: SourceClipId,
-    description: &'static str,
     apply: impl FnOnce(&mut thyllore_anim_core::editable::EditableAnimationClip),
 ) {
-    let before = {
-        let mut clip_library = world.resource_mut::<ClipLibrary>();
-        let Some(before) = clip_library.revision(clip_id) else {
-            return;
-        };
-        let Some(clip) = clip_library.get_mut(clip_id) else {
-            return;
-        };
+    if let Some(clip) = world.resource_mut::<ClipLibrary>().get_mut(clip_id) {
         apply(clip);
-        before
-    };
-
-    if let Some(mut history) = world.get_resource_mut::<EditHistory>() {
-        crate::ecs::systems::record_clip_edit_mergeable(&mut history, clip_id, before, description);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ecs::resource::EditHistory;
     use crate::ecs::resource::HistoryCommand;
     use crate::ecs::systems::edit_history_systems::test_support::apply_history;
     use crate::ecs::systems::find_entity_clip_id;
@@ -307,25 +291,25 @@ mod tests {
     }
 
     #[test]
-    fn test_insert_then_undo_restores_empty_clip() {
+    fn test_insert_then_undo_takes_the_created_clip_out_and_redo_puts_it_back() {
         let (mut world, mut assets) = make_world_with_probe();
         let entity = world.entities_with::<ProbeOwner>()[0];
 
-        dispatch_scalar_clip_events(
-            &[ScalarCurveEvent::InsertScalarKey {
-                property_type: probe_property(&PROBE_LEVEL),
-                value: 2.5,
-            }],
-            &mut world,
-            &mut assets,
-        );
+        crate::ecs::systems::run_edit_scope(&mut world, "insert key", |world| {
+            dispatch_scalar_clip_events(
+                &[ScalarCurveEvent::InsertScalarKey {
+                    property_type: probe_property(&PROBE_LEVEL),
+                    value: 2.5,
+                }],
+                world,
+                &mut assets,
+            )
+        });
         let clip_id = find_entity_clip_id(&world, entity).unwrap();
 
         apply_history(&mut world, &mut assets, HistoryCommand::Undo);
-        {
-            let lib = world.get_resource::<ClipLibrary>().unwrap();
-            assert!(lib.get(clip_id).unwrap().scalar_curves.is_empty());
-        }
+        assert!(find_entity_clip_id(&world, entity).is_none());
+        assert!(world.resource::<ClipLibrary>().get(clip_id).is_none());
 
         apply_history(&mut world, &mut assets, HistoryCommand::Redo);
         let lib = world.get_resource::<ClipLibrary>().unwrap();

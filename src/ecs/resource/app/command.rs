@@ -11,6 +11,8 @@ use thyllore_anim_core::editable::SourceClipId;
 use thyllore_anim_core::{BoneId, SkeletonId};
 
 /// Commands recorded during event dispatch and applied by `App`, one queue per stage of the apply order.
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct CommandQueue<C> {
     commands: Vec<C>,
 }

@@ -47,6 +47,8 @@ pub struct FrameTimeValues {
     pub gpu_ms: Option<f32>,
 }
 
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct StatusBarState {
     fps_buffer: [f32; FPS_BUFFER_SIZE],
     cpu_buffer: [f32; FPS_BUFFER_SIZE],

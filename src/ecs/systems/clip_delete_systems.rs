@@ -5,6 +5,7 @@ use crate::ecs::resource::{
     TimelineState,
 };
 use crate::ecs::systems::timeline::timeline_select_clip;
+use crate::ecs::systems::without_history;
 use crate::ecs::systems::{
     clip_library_register_empty_model_clip, clip_schedule_add_instance,
     keep_instances_of_library_clips, select_first_animated_clip,
@@ -95,6 +96,16 @@ impl HistoryEntry<SceneEditFamily> for RecordedClipDeletion {
 
 /// Deletes a clip even while schedules play it; `None` for a clip the library does not hold.
 pub fn delete_library_clip(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    clip_id: SourceClipId,
+) -> Option<(RemovedClip, ClipDeletionEffects)> {
+    without_history(world, |world| {
+        delete_clip_with_effects(world, assets, clip_id)
+    })
+}
+
+fn delete_clip_with_effects(
     world: &mut World,
     assets: &mut AssetStorage,
     clip_id: SourceClipId,

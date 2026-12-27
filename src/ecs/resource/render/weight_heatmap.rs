@@ -12,7 +12,8 @@ impl Default for HeatmapApplication {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct WeightHeatmapState {
     pub enabled: bool,
     last_applied: HeatmapApplication,

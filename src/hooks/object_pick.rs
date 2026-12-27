@@ -23,6 +23,8 @@ macro_rules! object_pick_hook {
     };
 }
 
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct ObjectPickHooks {
     entries: Vec<ObjectPickHook>,
 }

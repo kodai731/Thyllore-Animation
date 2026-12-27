@@ -2,7 +2,8 @@ use std::fs::File;
 use std::io::BufWriter;
 use std::path::PathBuf;
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct FlameDumpSink {
     pub path: PathBuf,
     pub writer: BufWriter<File>,

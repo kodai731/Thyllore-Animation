@@ -922,7 +922,7 @@ mod tests {
                 "Walk_Loop".to_string(),
             );
             let source = thyllore_anim_core::editable::SourceClip::new(source_id, clip);
-            library.source_clips.insert(source_id, source);
+            library.insert_source(source_id, source);
         }
 
         // Spawn an entity with ClipSchedule and set as selected_entity
@@ -1001,7 +1001,7 @@ mod tests {
                 "Walk_Loop".to_string(),
             );
             let source = thyllore_anim_core::editable::SourceClip::new(source_id, clip);
-            library.source_clips.insert(source_id, source);
+            library.insert_source(source_id, source);
         }
 
         // Spawn an entity with ClipSchedule and set as selected_entity

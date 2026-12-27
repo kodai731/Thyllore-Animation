@@ -10,20 +10,31 @@ use crate::ecs::systems::model_load_systems::{confirm_model_load_request, load_s
 #[cfg(feature = "auto-rig")]
 use crate::ecs::systems::phases::event_dispatch::ml::auto_rig::AutoRigEvent;
 use crate::ecs::systems::{
-    apply_entity_tree_removal, apply_history_command, generate_and_apply_chain_bones,
-    RecordedModelScale,
+    apply_entity_tree_removal, apply_history_command, close_edit_scope,
+    generate_and_apply_chain_bones, limit_history_memory, note_edit, open_edit_scope,
+    pause_history, resume_history, RecordedModelScale,
 };
 use crate::ecs::{AccelerationState, SceneEdit, SceneGpuWork};
 
 pub(crate) unsafe fn apply_queued_commands(app: &mut App) {
+    limit_history_memory(
+        &app.data.ecs_world,
+        app.rrdevice.query_device_local_memory_budget(&app.instance),
+    );
+    destroy_released_detached_entities(app);
+
     apply_entity_removal_commands(app, take_queued_commands::<EntityRemovalCommand>(app));
 
     for command in take_queued_commands::<SceneLoadCommand>(app) {
+        open_edit_scope(&mut app.data.ecs_world);
         apply_scene_load_command(app, command);
+        close_edit_scope(&mut app.data.ecs_world, "Add to scene");
     }
 
     for command in take_queued_commands::<AssetEditCommand>(app) {
+        open_edit_scope(&mut app.data.ecs_world);
         apply_asset_edit_command(app, command);
+        close_edit_scope(&mut app.data.ecs_world, "Edit asset");
     }
 
     apply_history_commands(app, take_queued_commands::<HistoryCommand>(app));
@@ -46,7 +57,9 @@ unsafe fn apply_entity_removal_commands(app: &mut App, commands: Vec<EntityRemov
             &mut app.data.graphics_resources,
         );
         for EntityRemovalCommand::DeleteEntities { roots } in commands {
+            open_edit_scope(scene.world);
             apply_entity_tree_removal(&mut scene, &roots);
+            close_edit_scope(scene.world, "Delete entities");
         }
         scene.gpu_work
     };
@@ -87,7 +100,11 @@ unsafe fn apply_scene_load_command(app: &mut App, command: SceneLoadCommand) {
             }
 
             let loaded = app.rebuild_scene(|gpu, swapchain, world, assets| {
-                load_scene_model(entity, gpu, swapchain, world, assets)
+                pause_history(world);
+                let loaded = load_scene_model(entity, gpu, swapchain, world, assets);
+                resume_history(world);
+
+                loaded
             });
             if let Err(e) = loaded {
                 msg_error!("Failed to load model: {:?}", e);
@@ -437,14 +454,10 @@ unsafe fn apply_model_scale_command(app: &mut App, edit: ModelScaleEdit) -> anyh
     )?;
 
     msg_info!("Applied model scale {}", edit.factor);
-    app.data
-        .ecs_world
-        .resource_mut::<EditHistory>()
-        .record(RecordedModelScale::new(
-            &edit,
-            entity_scale_before,
-            "Apply model scale",
-        ));
+    note_edit(
+        &app.data.ecs_world,
+        RecordedModelScale::new(&edit, entity_scale_before, "Apply model scale"),
+    );
     Ok(())
 }
 

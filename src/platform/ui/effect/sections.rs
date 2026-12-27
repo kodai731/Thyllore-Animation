@@ -46,7 +46,7 @@ pub(crate) fn collect_effect_sections() -> &'static [&'static EffectSectionHook]
 
 pub(super) trait EffectPanel: Sized + 'static {
     type Component: EffectPreset + Clone + PartialEq + Default + std::fmt::Debug + 'static;
-    type RenderSettings: Clone + PartialEq + Default + std::fmt::Debug + 'static;
+    type RenderSettings: crate::ecs::world::Resource + Clone + PartialEq + Default + std::fmt::Debug;
     type Extra: Clone + Default + 'static;
 
     const NAME: &'static str;

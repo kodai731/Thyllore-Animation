@@ -19,9 +19,7 @@ pub(crate) fn clip_with_three_keys() -> (TimelineState, ClipLibrary) {
     clip_recalculate_duration(&mut clip);
 
     let mut library = ClipLibrary::new();
-    library
-        .source_clips
-        .insert(clip_id, SourceClip::new(clip_id, clip));
+    library.insert_source(clip_id, SourceClip::new(clip_id, clip));
 
     let mut state = TimelineState::new();
     state.current_clip_id = Some(clip_id);

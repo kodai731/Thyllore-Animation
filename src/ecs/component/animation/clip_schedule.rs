@@ -1,6 +1,6 @@
 use thyllore_anim_core::editable::{ClipGroup, ClipGroupId, ClipInstance, ClipInstanceId};
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, thyllore_history_core::Recorded)]
 pub struct ClipSchedule {
     pub instances: Vec<ClipInstance>,
     pub groups: Vec<ClipGroup>,

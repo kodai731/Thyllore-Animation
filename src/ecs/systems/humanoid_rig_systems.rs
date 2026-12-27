@@ -467,9 +467,7 @@ mod tests {
             let track = clip.add_track(999, "Head".to_string());
             let curve = track.get_curve_mut(thyllore_anim_core::editable::PropertyType::RotationX);
             thyllore_anim_core::editable::curve_add_keyframe(curve, 0.0, 0.5);
-            library
-                .source_clips
-                .insert(source_id, SourceClip::new(source_id, clip));
+            library.insert_source(source_id, SourceClip::new(source_id, clip));
         }
 
         sync_humanoid_rig(&mut world, &assets);
@@ -502,9 +500,7 @@ mod tests {
             let mut library = world.resource_mut::<ClipLibrary>();
             let mut clip = EditableAnimationClip::new(source_id, "user".to_string());
             clip.add_track(bone_id_on_the_playing_model, "Head".to_string());
-            library
-                .source_clips
-                .insert(source_id, SourceClip::new(source_id, clip));
+            library.insert_source(source_id, SourceClip::new(source_id, clip));
         }
         let playing_model = world.spawn();
         let mut schedule = ClipSchedule::new();
@@ -540,9 +536,7 @@ mod tests {
             let track = clip.add_track(0, "BoneOfAnotherModel".to_string());
             let curve = track.get_curve_mut(thyllore_anim_core::editable::PropertyType::RotationX);
             thyllore_anim_core::editable::curve_add_keyframe(curve, 0.0, 0.5);
-            library
-                .source_clips
-                .insert(source_id, SourceClip::new(source_id, clip));
+            library.insert_source(source_id, SourceClip::new(source_id, clip));
         }
 
         sync_humanoid_rig(&mut world, &assets);

@@ -5,7 +5,7 @@ use crate::BoneId;
 use super::curve::{PropertyCurve, PropertyType};
 use super::keyframe::CurveId;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Debug, Serialize, Deserialize)]
 pub struct BoneTrack {
     pub bone_id: BoneId,
     pub bone_name: String,

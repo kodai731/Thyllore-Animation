@@ -3,7 +3,8 @@ use thyllore_vulkan_core::descriptor::{
 };
 use thyllore_vulkan_core::resource::MeshBuffer;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct GpuDescriptors {
     pub frame_set: FrameDescriptorSet,
     pub objects: ObjectDescriptorSet,
@@ -15,7 +16,8 @@ impl GpuDescriptors {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct MaterialRegistry {
     pub materials: MaterialManager,
     pub mesh_material_ids: Vec<MaterialId>,
@@ -36,7 +38,8 @@ impl MaterialRegistry {
 
 pub use thyllore_anim_core::AnimationType;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct MeshAssets {
     pub meshes: Vec<MeshBuffer>,
 }

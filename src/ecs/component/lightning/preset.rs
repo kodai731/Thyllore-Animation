@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use thyllore_scene_core::SceneComponent;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, thyllore_history_core::Recorded)]
 pub struct AppliedLightningPreset {
     pub name: String,
 }

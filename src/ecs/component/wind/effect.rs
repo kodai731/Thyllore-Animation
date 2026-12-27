@@ -8,7 +8,7 @@ crate::scene_owner!(WindTornadoEffect {
     placement: |e| (e.position, e.rotation),
 });
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, thyllore_history_core::Recorded)]
 pub struct AppliedWindPreset {
     pub name: String,
 }

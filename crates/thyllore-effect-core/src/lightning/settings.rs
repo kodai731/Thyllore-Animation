@@ -99,7 +99,9 @@ impl std::str::FromStr for LightningShadingMode {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, thyllore_scene_core::SceneFields, thyllore_history_core::Recorded,
+)]
 #[params(tag = thyllore_scene_core::SingleOwner, owner = Component)]
 pub struct LightningRenderSettings {
     pub shading_mode: LightningShadingMode,

@@ -55,7 +55,8 @@ pub struct BatchPlayback {
 
 /// A headless run: what to capture, how far it got, and whether playback was requested.
 /// The frame it is measured against is `FrameClock`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct BatchRun {
     pub capture: CaptureSchedule,
     pub state: BatchRunState,

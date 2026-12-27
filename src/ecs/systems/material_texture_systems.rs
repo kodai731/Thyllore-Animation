@@ -221,6 +221,36 @@ mod tests {
     }
 
     #[test]
+    fn a_texture_assigned_in_an_edit_scope_is_undone_with_its_save_state() {
+        use crate::asset::AssetStorage;
+        use crate::ecs::resource::{EditHistory, HistoryCommand, HistoryQueue, UiToast};
+        use crate::ecs::systems::edit_history_systems::test_support::apply_history;
+        use crate::ecs::systems::run_edit_scope;
+
+        let mut world = make_world(vec![make_slot("skin", None)]);
+        world.insert_resource(EditHistory::new(8));
+        world.insert_resource(HistoryQueue::default());
+        world.insert_resource(UiToast::default());
+        let state_before = edited_textures(&world).clone();
+
+        run_edit_scope(&mut world, "assign", |world| {
+            set_material_texture(
+                world,
+                "skin",
+                Some(Path::new("/models/avatar/Textures/skin.png")),
+            )
+        });
+        let state_after = edited_textures(&world).clone();
+        apply_history(&mut world, &mut AssetStorage::default(), HistoryCommand::Undo);
+        let state_after_undo = edited_textures(&world).clone();
+        apply_history(&mut world, &mut AssetStorage::default(), HistoryCommand::Redo);
+
+        assert_ne!(state_after, state_before);
+        assert_eq!(state_after_undo, state_before);
+        assert_eq!(*edited_textures(&world), state_after);
+    }
+
+    #[test]
     fn test_clearing_an_empty_slot_is_not_an_edit() {
         let mut world = make_world(vec![make_slot("skin", None)]);
 

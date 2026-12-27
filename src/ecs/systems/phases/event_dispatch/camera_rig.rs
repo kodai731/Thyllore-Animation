@@ -161,7 +161,7 @@ fn key_camera_translation(
         (CameraParam::TranslationZ.property_type(), 2),
     ];
 
-    super::scalar_curve::edit_clip(world, clip_id, "Camera shot", |clip| {
+    super::scalar_curve::edit_clip(world, clip_id, |clip| {
         for (property_type, axis) in axes {
             for (seconds, position) in path {
                 scalar_clip_insert_key(clip, property_type, start_time + seconds, position[axis]);

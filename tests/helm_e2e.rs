@@ -22,9 +22,7 @@ use thyllore_animation::ecs::systems::helm::HelmCommand;
 use thyllore_animation::ecs::world::{Entity, Name, World};
 use thyllore_animation::helm::components::route::{HelmMode, Route, RouteKind};
 use thyllore_animation::helm::systems::normalize::normalize_utterance;
-use thyllore_animation::helm::systems::resolution::{
-    resolve_decision, HelmFeedback, ResolvedAction,
-};
+use thyllore_animation::helm::systems::resolution::{resolve_decision, ResolvedAction};
 use thyllore_animation::helm::systems::router::{
     rank_routes, route_utterance, RouterDecision, RouterThresholds, RoutingRequest,
     DEFAULT_REJECTION_THRESHOLD,
@@ -89,7 +87,7 @@ fn e2e_text_to_ui_event_full_path() {
     // -> Accept { route: PlayAnimation } -> AwaitConfirm { call: PlayAnimation, reason: Mutating }
     // -> dispatch_tool_call (user confirmation) returns Command(Play) -> queue len increases
     {
-        let (world, hero_entity) = build_world();
+        let (world, _hero_entity) = build_world();
         let utterance = "play the animation";
         let normalized = normalize_utterance(utterance);
         let query = runtime

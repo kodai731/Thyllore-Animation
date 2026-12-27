@@ -74,7 +74,7 @@ mod tests {
 
         let clip_id: SourceClipId = 1;
         let mut clip_library = ClipLibrary::new();
-        clip_library.source_clips.insert(
+        clip_library.insert_source(
             clip_id,
             SourceClip::new(
                 clip_id,

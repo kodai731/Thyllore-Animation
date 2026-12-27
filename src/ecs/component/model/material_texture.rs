@@ -1,5 +1,5 @@
 /// The texture each material of the model entity that carries it is remapped to, and whether that is saved.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, thyllore_history_core::Recorded)]
 pub struct MaterialTextureState {
     pub slots: Vec<MaterialTextureSlot>,
     pub save_state: MaterialTextureSaveState,

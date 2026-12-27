@@ -21,7 +21,6 @@ use thyllore_vulkan_core::resource::GraphicsResources;
 use super::bone_set_key::dispatch_bone_set_key_events;
 use super::clipboard::dispatch_keyframe_clipboard_events;
 use super::curve_buffer::dispatch_curve_buffer_events;
-use super::history::ClipSnapshot;
 use super::keyframe::apply_keyframe_edits;
 use super::tangent::apply_tangent_edits;
 use crate::ecs::systems::timeline::keyframe_edit::{ExtrapolationEnd, KeyframeMove};
@@ -144,7 +143,7 @@ pub(super) fn dispatch_timeline_events(
     world: &mut World,
     assets: &AssetStorage,
 ) {
-    apply_and_record_clip_edits(events, world);
+    apply_clip_edits(events, world);
 
     for event in events {
         match event {
@@ -157,20 +156,10 @@ pub(super) fn dispatch_timeline_events(
     dispatch_bone_set_key_events(events, world, assets);
 }
 
-fn apply_and_record_clip_edits(events: &[TimelineEvent], world: &mut World) {
+fn apply_clip_edits(events: &[TimelineEvent], world: &mut World) {
     let mut timeline_state = world.resource_mut::<TimelineState>();
     let mut clip_library = world.resource_mut::<ClipLibrary>();
-    let snapshot = ClipSnapshot::capture(&timeline_state, &clip_library);
-    let modified = apply_timeline_events(events, &mut timeline_state, &mut clip_library);
-    drop(clip_library);
-    drop(timeline_state);
-
-    if !modified {
-        return;
-    }
-    if let Some(snapshot) = snapshot {
-        snapshot.record_mergeable(world, "timeline clip edit");
-    }
+    apply_timeline_events(events, &mut timeline_state, &mut clip_library);
 }
 
 /// Schedules the selected clip on the model whose file brought it, otherwise on the model the editor works on.

@@ -1,12 +1,12 @@
 pub const FLAME_TRAIL_CAPACITY: usize = 16;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FlameTrailSample {
     pub position: [f32; 3],
     pub age_seconds: f32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FlameTrailState {
     pub samples: Vec<FlameTrailSample>,
     pub fade_seconds: f32,

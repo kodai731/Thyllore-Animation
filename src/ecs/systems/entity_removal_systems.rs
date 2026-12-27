@@ -1,17 +1,15 @@
 use crate::ecs::component::{ClipSchedule, StructureLocked};
-use crate::ecs::resource::{
-    DetachedEntities, EditHistory, EntityRemovalCommand, EntityRemovalQueue,
-};
+use crate::ecs::resource::{DetachedEntities, EntityRemovalCommand, EntityRemovalQueue};
 use crate::ecs::systems::model_load_systems::{
     attach_entity_trees, check_entity_trees_attachable, collect_entity_trees, detach_entity_trees,
     find_clips_leaving_with,
 };
-use crate::ecs::systems::ClipScheduleEdit;
+use crate::ecs::systems::{note_edit, scene_without_history, ClipScheduleEdit};
 use crate::ecs::world::{Entity, World};
 use crate::ecs::{SceneEdit, SceneEditFamily};
 use anyhow::{bail, ensure, Result};
 use thyllore_anim_core::editable::SourceClipId;
-use thyllore_history_core::{HistoryEntry, HistoryGroup};
+use thyllore_history_core::{HeldBytes, HistoryEntry, HistoryGroup};
 
 const REMOVAL_DESCRIPTION: &str = "Delete entities";
 
@@ -32,6 +30,10 @@ pub fn remove_entity_trees(world: &World, roots: &[Entity]) {
 /// Detaches the trees under `roots` and records the removal as one edit: the schedules of the entities
 /// that stay lose the clips that leave, then the trees leave with what they own.
 pub fn apply_entity_tree_removal(scene: &mut SceneEdit, roots: &[Entity]) {
+    scene_without_history(scene, |scene| detach_removable_trees(scene, roots));
+}
+
+fn detach_removable_trees(scene: &mut SceneEdit, roots: &[Entity]) {
     let removable_roots: Vec<Entity> = roots
         .iter()
         .copied()
@@ -52,7 +54,7 @@ pub fn apply_entity_tree_removal(scene: &mut SceneEdit, roots: &[Entity]) {
         REMOVAL_DESCRIPTION,
     ));
 
-    scene.world.resource_mut::<EditHistory>().record(removal);
+    note_edit(scene.world, removal);
 }
 
 /// Takes the clips that leave with `roots` out of the schedules of the entities that stay.
@@ -114,6 +116,14 @@ pub struct EntityPresence {
 }
 
 impl EntityPresence {
+    /// The trees under `roots` joined the scene; the entry takes them out.
+    pub fn attached(roots: Vec<Entity>, description: &'static str) -> Self {
+        Self {
+            state: PresenceState::Attached(roots),
+            description,
+        }
+    }
+
     /// Takes the trees under `roots` out of the scene; the entry puts them back.
     pub fn detach(scene: &mut SceneEdit, roots: &[Entity], description: &'static str) -> Self {
         Self {
@@ -154,6 +164,13 @@ impl HistoryEntry<SceneEditFamily> for EntityPresence {
         Ok(())
     }
 
+    fn held_bytes(&self) -> HeldBytes {
+        match &self.state {
+            PresenceState::Detached(detached) => detached.held_bytes(),
+            PresenceState::Attached(_) | PresenceState::Released => HeldBytes::default(),
+        }
+    }
+
     fn take_detached(&mut self) -> Vec<DetachedEntities> {
         match std::mem::replace(&mut self.state, PresenceState::Released) {
             PresenceState::Detached(detached) => vec![detached],
@@ -168,6 +185,7 @@ mod tests {
     use crate::asset::{AssetStorage, MeshAsset};
     use crate::ecs::component::SpringBake;
     use crate::ecs::component::SpringBakeSource;
+    use crate::ecs::resource::EditHistory;
     use crate::ecs::resource::{
         ClipLibrary, ClipOrigin, HierarchyState, HistoryCommand, TimelineState,
     };
@@ -180,8 +198,49 @@ mod tests {
     use thyllore_anim_core::editable::EditableAnimationClip;
     use thyllore_vulkan_core::resource::{GraphicsResources, MeshBuffer};
 
-    #[derive(Clone, Debug, PartialEq)]
+    #[derive(Clone, Debug, PartialEq, thyllore_history_core::Unrecorded)]
+    #[unrecorded(transient)]
     struct ProbeState(u32);
+
+    #[test]
+    fn an_entity_tree_spawned_in_an_edit_scope_leaves_on_undo_and_returns_under_its_ids_on_redo() {
+        let mut scene = RemovalScene::new(8);
+
+        let (root, child) =
+            crate::ecs::systems::run_edit_scope(&mut scene.world, "add tree", |world| {
+                let root = world.spawn();
+                world.insert_component(root, Name("root".to_string()));
+                world.insert_component(root, crate::ecs::world::GlobalTransform::default());
+                let child = world.spawn();
+                world.insert_component(child, Name("child".to_string()));
+                world.insert_component(child, Parent(root));
+                world.add_child(root, child);
+                (root, child)
+            });
+        scene.undo();
+        let is_tree_alive_after_undo = scene.world.is_alive(root) || scene.world.is_alive(child);
+        scene.redo();
+
+        assert!(!is_tree_alive_after_undo);
+        assert_eq!(
+            scene
+                .world
+                .get_component::<Name>(child)
+                .map(|n| n.0.as_str()),
+            Some("child")
+        );
+        assert_eq!(
+            scene
+                .world
+                .get_component::<Children>(root)
+                .map(|c| c.0.clone()),
+            Some(vec![child])
+        );
+        assert_eq!(
+            scene.world.resource::<EditHistory>().undo_descriptions(),
+            ["add tree"]
+        );
+    }
 
     struct RemovalScene {
         world: World,

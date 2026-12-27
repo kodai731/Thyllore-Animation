@@ -2,7 +2,7 @@
 /// `FlameEffect` so the authoring parameters stay a pure closed-form
 /// parameter block; the LUT payload here is a registered closed-form-guard
 /// exception until the fit emits coefficients directly.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, thyllore_history_core::Recorded)]
 pub struct FlameBaked {
     pub envelope: Option<[f32; 33]>,
     pub radius: Option<[f32; 33]>,

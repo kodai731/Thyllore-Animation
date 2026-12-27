@@ -1,4 +1,4 @@
-use crate::ecs::world::World;
+use crate::ecs::world::{Resource, World};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StartupPhase {
@@ -45,7 +45,7 @@ macro_rules! startup_hook {
 }
 
 impl StartupHook {
-    pub const fn resource<T: Default + 'static>(phase: StartupPhase) -> Self {
+    pub const fn resource<T: Default + Resource>(phase: StartupPhase) -> Self {
         Self {
             name: std::any::type_name::<T>,
             phase,
@@ -54,7 +54,7 @@ impl StartupHook {
     }
 }
 
-fn insert_default<T: Default + 'static>(world: &mut World) {
+fn insert_default<T: Default + Resource>(world: &mut World) {
     if !world.contains_resource::<T>() {
         world.insert_resource(T::default());
     }
@@ -98,7 +98,8 @@ impl StartupHooks {
 mod tests {
     use super::*;
 
-    #[derive(Default)]
+    #[derive(Default, thyllore_history_core::Unrecorded)]
+    #[unrecorded(transient)]
     struct StartupProbe {
         value: u32,
     }

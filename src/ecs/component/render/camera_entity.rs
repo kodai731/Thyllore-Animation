@@ -2,7 +2,7 @@ use crate::ecs::world::Entity;
 use glam::Vec3;
 use thyllore_render_core::PhysicalCameraParameters;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::Recorded)]
 pub struct CameraComponent {
     pub fov_y: f32,
     pub near_plane: f32,
@@ -21,7 +21,7 @@ impl Default for CameraComponent {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::Recorded)]
 pub struct CameraAimTarget {
     pub target: Entity,
     pub up_target: Option<Entity>,

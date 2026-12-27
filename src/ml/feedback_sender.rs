@@ -18,6 +18,8 @@ pub const INGEST_TOKEN_ENV: &str = "THYLLORE_INGEST_TOKEN";
 /// Fire-and-forget sender for full-mode feedback records. Thin mpsc wrapper
 /// around `thyllore_ml_core::feedback` (the transport SSoT), mirroring
 /// `InferenceThreadHandle`.
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct FeedbackSenderHandle {
     sender: Option<mpsc::Sender<FeedbackRecord>>,
     join_handle: Option<thread::JoinHandle<()>>,

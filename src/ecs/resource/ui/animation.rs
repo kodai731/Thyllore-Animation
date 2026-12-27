@@ -12,7 +12,8 @@ struct AnimValue {
     target: f32,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct UiAnimState {
     values: HashMap<u32, AnimValue>,
 }

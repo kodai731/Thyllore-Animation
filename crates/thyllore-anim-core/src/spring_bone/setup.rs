@@ -79,7 +79,7 @@ pub static SPRING_JOINT_UI_PARAMS: LazyLock<Vec<UiParam>> = LazyLock::new(|| {
     out
 });
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SpringChain {
     pub id: SpringChainId,
     pub name: String,
@@ -128,7 +128,7 @@ impl ColliderShape {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SpringColliderDef {
     pub id: SpringColliderId,
     pub bone_id: BoneId,
@@ -144,7 +144,7 @@ pub enum ColliderGroupOrigin {
     Fitted,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SpringColliderGroup {
     pub id: SpringColliderGroupId,
     pub name: String,
@@ -159,7 +159,7 @@ pub enum SpringCollisionMode {
     SegmentExtended,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, thyllore_history_core::Recorded)]
 pub struct SpringBoneSetup {
     pub chains: Vec<SpringChain>,
     pub colliders: Vec<SpringColliderDef>,

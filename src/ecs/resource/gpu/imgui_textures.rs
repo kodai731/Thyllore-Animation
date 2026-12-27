@@ -10,7 +10,8 @@ use thyllore_vulkan_core::types::DescriptorSet;
 
 /// The textures Dear ImGui asked the renderer to own; a draw command carries the
 /// descriptor set handle of one of them as its texture id.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct ImguiTextures {
     pub textures: HashMap<SnapshotTextureId, SampledTexture>,
 }

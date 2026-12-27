@@ -299,12 +299,14 @@ mod sparse_set_tests {
 mod resources_tests {
     use super::*;
 
-    #[derive(Debug, PartialEq)]
+    #[derive(Debug, PartialEq, thyllore_history_core::Unrecorded)]
+    #[unrecorded(transient)]
     struct TestResource {
         value: i32,
     }
 
-    #[derive(Debug, PartialEq)]
+    #[derive(Debug, PartialEq, thyllore_history_core::Unrecorded)]
+    #[unrecorded(transient)]
     struct AnotherResource {
         name: String,
     }
@@ -322,17 +324,12 @@ mod resources_tests {
 
     #[test]
     fn test_resources_get_mut() {
-        let mut resources = Resources::new();
+        let mut world = thyllore_animation::ecs::world::World::new();
+        world.insert_resource(TestResource { value: 0 });
 
-        resources.insert(TestResource { value: 0 });
+        world.resource_mut::<TestResource>().value = 100;
 
-        {
-            let mut res = resources.get_mut::<TestResource>().unwrap();
-            res.value = 100;
-        }
-
-        let res = resources.get::<TestResource>().unwrap();
-        assert_eq!(res.value, 100);
+        assert_eq!(world.resource::<TestResource>().value, 100);
     }
 
     #[test]
@@ -562,7 +559,8 @@ mod world_tests {
 
     #[test]
     fn test_world_resources() {
-        #[derive(Debug)]
+        #[derive(Debug, thyllore_history_core::Unrecorded)]
+        #[unrecorded(transient)]
         struct GameTime(f32);
 
         let mut world = World::new();
@@ -694,10 +692,12 @@ mod buffer_handle_tests {
 mod components_tests {
     use super::*;
 
-    #[derive(Clone, Debug, PartialEq)]
+    #[derive(Clone, Debug, PartialEq, thyllore_history_core::Unrecorded)]
+    #[unrecorded(transient)]
     struct Health(pub i32);
 
-    #[derive(Clone, Debug, PartialEq)]
+    #[derive(Clone, Debug, PartialEq, thyllore_history_core::Unrecorded)]
+    #[unrecorded(transient)]
     struct Damage(pub i32);
 
     #[test]

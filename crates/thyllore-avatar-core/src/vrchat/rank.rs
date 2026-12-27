@@ -17,14 +17,14 @@ pub enum Platform {
     Quest,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RankItem {
     pub stat: &'static str,
     pub value: u64,
     pub rank: PerformanceRank,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RankReport {
     pub items: Vec<RankItem>,
     pub overall: PerformanceRank,

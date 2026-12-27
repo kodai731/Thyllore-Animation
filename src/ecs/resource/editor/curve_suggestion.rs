@@ -31,6 +31,8 @@ pub struct PendingSuggestionRequest {
     pub feedback_context: Option<Vec<f32>>,
 }
 
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct CurveSuggestionState {
     pub suggestions: Vec<GhostCurveSuggestion>,
     pub pending: Option<PendingSuggestionRequest>,

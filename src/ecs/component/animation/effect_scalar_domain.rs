@@ -126,8 +126,9 @@ mod tests {
         Frame,
     }
 
-    #[derive(Clone, Debug, Default, PartialEq, SceneFields)]
+    #[derive(Clone, Debug, Default, PartialEq, SceneFields, thyllore_history_core::Unrecorded)]
     #[scene(key = "test_probe_params", tag = ProbeOwnerTag, owner = Frame, tags = PROBE_TAGS, snapshot = probe_snapshot, scalars = PROBE_SCALARS, ui = PROBE_UI, overwrite = overwrite_probe)]
+    #[unrecorded(derived)]
     pub(super) struct ProbeParams {
         #[persist(curve, ui(min = 0.0, max = 1.0))]
         pub level: f32,

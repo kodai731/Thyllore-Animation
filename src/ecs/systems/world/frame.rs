@@ -7,8 +7,14 @@ use crate::ecs::systems::phases::{
     run_render_prep_phase, run_skinning_phase, run_timeline_phase, run_transform_propagate_phase,
     run_view_phase_ecs, SkinningInputs,
 };
-use crate::ecs::systems::{PosedNodeMesh, PosedSkinnedMesh};
+use crate::ecs::systems::{close_edit_scope, open_edit_scope, PosedNodeMesh, PosedSkinnedMesh};
 use crate::ecs::FrameContext;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteKind {
+    Authoring,
+    Simulation,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FramePhase {
@@ -39,6 +45,38 @@ impl FramePhase {
             Self::OnionSkin => "onion_skin",
             Self::RenderPrep => "render_prep",
             Self::Last => "last",
+        }
+    }
+
+    /// Whether what the phase writes is the user's edit, which the history records, or the engine's own.
+    pub fn writes(self) -> WriteKind {
+        match self {
+            Self::EventDispatch | Self::Input => WriteKind::Authoring,
+            Self::First
+            | Self::View
+            | Self::Timeline
+            | Self::Animation
+            | Self::TransformPropagate
+            | Self::Skinning
+            | Self::OnionSkin
+            | Self::RenderPrep
+            | Self::Last => WriteKind::Simulation,
+        }
+    }
+
+    fn edit_label(self) -> &'static str {
+        match self {
+            Self::Input => "Viewport edit",
+            Self::EventDispatch
+            | Self::First
+            | Self::View
+            | Self::Timeline
+            | Self::Animation
+            | Self::TransformPropagate
+            | Self::Skinning
+            | Self::OnionSkin
+            | Self::RenderPrep
+            | Self::Last => self.name(),
         }
     }
 
@@ -82,7 +120,16 @@ pub unsafe fn run_frame(ctx: &mut FrameContext) -> Result<()> {
 
     for phase in update_phases() {
         let t = std::time::Instant::now();
-        run_update_phase(&phase, ctx, &mut carry)?;
+        let ran = match phase.writes() {
+            WriteKind::Authoring => {
+                open_edit_scope(ctx.world);
+                let ran = run_update_phase(&phase, ctx, &mut carry);
+                close_edit_scope(ctx.world, phase.edit_label());
+                ran
+            }
+            WriteKind::Simulation => run_update_phase(&phase, ctx, &mut carry),
+        };
+        ran?;
         stages.push((phase.name().to_string(), t.elapsed().as_secs_f32() * 1000.0));
     }
 

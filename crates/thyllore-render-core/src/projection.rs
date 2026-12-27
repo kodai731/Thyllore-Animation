@@ -20,6 +20,8 @@ impl DistanceAttenuation {
     }
 }
 
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct ProjectionData {
     pub view: Mat4,
     pub proj: Mat4,

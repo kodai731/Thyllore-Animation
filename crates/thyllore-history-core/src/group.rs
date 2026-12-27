@@ -2,11 +2,13 @@ use anyhow::Result;
 
 use crate::budget::HeldBytes;
 use crate::entry::{BoxedEntry, HistoryEntry, SceneFamily};
+use crate::gesture::GestureKey;
 
 /// The entries of one edit, in the order the edit made them: they are taken back last first.
 pub struct HistoryGroup<Family: SceneFamily> {
     entries: Vec<BoxedEntry<Family>>,
     description: &'static str,
+    gesture: Option<GestureKey>,
 }
 
 impl<Family: SceneFamily> std::fmt::Debug for HistoryGroup<Family> {
@@ -24,7 +26,22 @@ impl<Family: SceneFamily> HistoryGroup<Family> {
         Self {
             entries: Vec::new(),
             description,
+            gesture: None,
         }
+    }
+
+    pub fn of_entries(description: &'static str, entries: Vec<BoxedEntry<Family>>) -> Self {
+        Self {
+            entries,
+            description,
+            gesture: None,
+        }
+    }
+
+    /// The group is a step of `gesture`: a following group with an equal key stays out of the history.
+    pub fn with_gesture(mut self, gesture: GestureKey) -> Self {
+        self.gesture = Some(gesture);
+        self
     }
 
     pub fn push(&mut self, entry: impl HistoryEntry<Family>) {
@@ -51,6 +68,10 @@ impl<Family: SceneFamily> HistoryEntry<Family> for HistoryGroup<Family> {
         }
         self.entries.reverse();
         Ok(())
+    }
+
+    fn gesture(&self) -> Option<&GestureKey> {
+        self.gesture.as_ref()
     }
 
     fn held_bytes(&self) -> HeldBytes {

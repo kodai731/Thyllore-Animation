@@ -96,7 +96,8 @@ pub enum ZoomFit {
     AwaitingVisibleWidth,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct TimelineState {
     pub current_clip_id: Option<SourceClipId>,
     pub preview: ClipPreview,

@@ -49,7 +49,8 @@ pub struct InjectedDrag {
 }
 
 /// Keyboard, mouse and focus input queued by batch actions; the platform layer feeds it to imgui.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct InjectedInput {
     pub pending_presses: Vec<InjectedKeyPress>,
     pub held_presses: Vec<InjectedKeyPress>,

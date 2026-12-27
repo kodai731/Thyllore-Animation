@@ -4,11 +4,11 @@ use super::detach::{attach_entity_trees, check_entity_trees_attachable, detach_m
 use super::release::{holds_loaded_contents, unschedule_model_clips};
 use crate::asset::AssetStorage;
 use crate::ecs::component::{ClipSchedule, ClipScheduleRecord, ModelClipRequest, SpringBake};
-use crate::ecs::resource::{ClipLibrary, ComponentEdit, DetachedEntities, EditHistory};
+use crate::ecs::resource::{ClipLibrary, ComponentEdit, DetachedEntities};
 use crate::ecs::systems::spring_bone_bake_systems::release_spring_bake_source;
 use crate::ecs::world::{Entity, World};
 use crate::ecs::{GpuSceneContext, SceneEdit, SceneEditFamily};
-use thyllore_history_core::{HistoryEntry, HistoryGroup};
+use thyllore_history_core::{HeldBytes, HistoryEntry, HistoryGroup};
 
 const RELOAD_DESCRIPTION: &str = "Reload model";
 
@@ -47,6 +47,13 @@ impl HistoryEntry<SceneEditFamily> for ModelContents {
         attach_entity_trees(scene, other);
         self.other = Some(current);
         Ok(())
+    }
+
+    fn held_bytes(&self) -> HeldBytes {
+        self.other
+            .as_ref()
+            .map(DetachedEntities::held_bytes)
+            .unwrap_or_default()
     }
 
     fn take_detached(&mut self) -> Vec<DetachedEntities> {
@@ -133,7 +140,7 @@ impl ModelReload {
 
     /// The new contents are in the scene: the reload becomes an entry of the history.
     pub(super) fn record(self, world: &World) {
-        world.resource_mut::<EditHistory>().record(self.edit);
+        crate::ecs::systems::note_edit(world, self.edit);
     }
 
     /// The load gave the model nothing: the scene takes back what the reload replaced.
@@ -156,6 +163,7 @@ mod tests {
     use super::*;
     use crate::asset::SkeletonAsset;
     use crate::ecs::component::{ImportedModel, SpringBakeSource};
+    use crate::ecs::resource::EditHistory;
     use crate::ecs::resource::{HierarchyState, HistoryCommand, TimelineState};
     use crate::ecs::systems::edit_history_systems::test_support::apply_history;
     use crate::ecs::systems::{clip_library_register_and_activate, clip_schedule_add_instance};
@@ -165,7 +173,8 @@ mod tests {
     use thyllore_model_core::Skeleton;
     use thyllore_vulkan_core::resource::GraphicsResources;
 
-    #[derive(Clone, Debug, PartialEq)]
+    #[derive(Clone, Debug, PartialEq, thyllore_history_core::Unrecorded)]
+    #[unrecorded(transient)]
     struct KeptByModel(u32);
 
     struct ReloadScene {

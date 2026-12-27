@@ -7,10 +7,12 @@ mod curve;
 mod curve_buffer;
 #[cfg(feature = "ml")]
 mod curve_suggestion;
+mod edit_gesture;
 mod edit_history;
 mod expression_capture;
 mod hierarchy;
 mod history;
+mod history_memory_share;
 mod keyframe_copy;
 mod layout_snapshot;
 mod panel_layout;
@@ -30,10 +32,12 @@ pub use curve::*;
 pub use curve_buffer::*;
 #[cfg(feature = "ml")]
 pub use curve_suggestion::*;
+pub use edit_gesture::*;
 pub use edit_history::*;
 pub use expression_capture::*;
 pub use hierarchy::*;
 pub use history::*;
+pub use history_memory_share::*;
 pub use keyframe_copy::*;
 pub use layout_snapshot::*;
 pub use panel_layout::*;

@@ -136,7 +136,9 @@ impl std::str::FromStr for WindDebugView {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, thyllore_scene_core::SceneFields, thyllore_history_core::Recorded,
+)]
 #[params(tag = thyllore_scene_core::SingleOwner, owner = Component)]
 pub struct WindRenderSettings {
     pub shading_mode: WindShadingMode,

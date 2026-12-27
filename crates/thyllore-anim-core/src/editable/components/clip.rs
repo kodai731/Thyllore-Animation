@@ -9,7 +9,7 @@ use super::keyframe::SourceClipId;
 use super::morph_track::MorphTrack;
 use super::track::BoneTrack;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EditableAnimationClip {
     /// Assigned by the clip library when the clip is registered, so a clip file does not hold it.
     #[serde(skip)]

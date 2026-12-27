@@ -5,7 +5,8 @@ use thyllore_vulkan_core::resource::GpuResource;
 use crate::gpu_resource;
 
 #[must_use]
-#[derive(Debug, Default, GpuResource)]
+#[derive(Debug, Default, GpuResource, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct EffectTraceGpuState {
     pub pipeline: Option<RRRayTracingPipeline>,
     pub descriptor: Option<ReflectedDescriptorSets>,

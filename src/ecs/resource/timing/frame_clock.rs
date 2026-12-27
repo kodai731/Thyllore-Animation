@@ -7,7 +7,8 @@ pub enum FrameStep {
 /// The engine's frame counter and how time advances between frames. A fixed step makes every
 /// frame reproducible: the timeline and effects advance by the step, GPU readbacks are synced to
 /// the previous frame, and wall-clock UI is skipped.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct FrameClock {
     pub frame: u64,
     pub step: FrameStep,

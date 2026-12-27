@@ -1,8 +1,6 @@
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
-use crate::ecs::resource::{
-    ClipEdit, ClipLibrary, ClipPresence, EditHistory, PoseLibrary, TimelineState,
-};
+use crate::ecs::resource::{ClipLibrary, PoseLibrary, TimelineState};
 use crate::ecs::systems::{
     apply_pose_to_clip, capture_current_pose, delete_library_clip, RecordedClipDeletion,
 };
@@ -55,10 +53,6 @@ fn dispatch_pose_library_events(
                     pose_library.add_pose(pose_id, current_time);
                     pose_library.selected_pose_id = Some(pose_id);
 
-                    if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
-                        edit_history.record(ClipPresence::added(pose_id, "save pose"));
-                    }
-
                     log!(
                         "Saved pose '{}' (id={}) at time {:.3}",
                         name,
@@ -80,19 +74,11 @@ fn dispatch_pose_library_events(
 
                 if let (Some(pose), Some(target_id)) = (pose_clip, target_clip_id) {
                     let mut clip_library = world.resource_mut::<ClipLibrary>();
-                    let before = clip_library.revision(target_id);
-
                     if let Some(target) = clip_library.get_mut(target_id) {
                         apply_pose_to_clip(&pose, target, target_time);
                     }
 
                     drop(clip_library);
-
-                    if let (Some(before), Some(mut edit_history)) =
-                        (before, world.get_resource_mut::<EditHistory>())
-                    {
-                        edit_history.record(ClipEdit::new(target_id, before, "apply pose"));
-                    }
 
                     log!("Applied pose (id={}) at time {:.3}", pose_id, target_time);
                 }
@@ -102,14 +88,10 @@ fn dispatch_pose_library_events(
                 let Some((removed, effects)) = delete_library_clip(world, assets, *pose_id) else {
                     continue;
                 };
-                if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
-                    edit_history.record(RecordedClipDeletion::new(
-                        *pose_id,
-                        removed,
-                        effects,
-                        "delete pose",
-                    ));
-                }
+                crate::ecs::systems::note_edit(
+                    world,
+                    RecordedClipDeletion::new(*pose_id, removed, effects, "delete pose"),
+                );
 
                 log!("Deleted pose (id={})", pose_id);
             }

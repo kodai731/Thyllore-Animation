@@ -3,7 +3,9 @@ use crate::lightning::{
 };
 use glam::{Mat4, Quat, Vec3};
 
-#[derive(Clone, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone, Debug, PartialEq, thyllore_scene_core::SceneFields, thyllore_history_core::Recorded,
+)]
 #[scene(key = "lightning", tag = LightningParameterOwner, owner = Frame, tags = LIGHTNING_PARAMETER_OWNERSHIP, snapshot = lightning_parameter_snapshot, scalars = LIGHTNING_SCALAR_PARAMS, ui = LIGHTNING_UI_PARAMS, overwrite = overwrite_lightning_persisted_fields)]
 pub struct LightningEffect {
     #[persist(as = [f32; 3])]

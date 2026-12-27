@@ -1,0 +1,15 @@
+[package]
+publish = false
+name = "thyllore-history-core"
+version = "0.0.1"
+edition = "2021"
+license = "Apache-2.0"
+authors = ["kodai731"]
+description = "Layer 0 undo / redo history for ThylloreAnimation (swap entries, gesture merging, memory budget); no ECS, no Vulkan"
+repository = "https://github.com/kodai731/Thyllore-Animation"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1"

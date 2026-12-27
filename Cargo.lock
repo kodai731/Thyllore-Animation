@@ -4406,6 +4406,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "thyllore-history-core"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+]
+
+[[package]]
 name = "thyllore-importer-core"
 version = "0.0.1"
 dependencies = [

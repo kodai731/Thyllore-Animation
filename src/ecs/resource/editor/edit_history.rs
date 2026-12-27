@@ -214,6 +214,24 @@ impl EditHistory {
             .any(|entry| names_skeleton(entry, skeleton_ids))
     }
 
+    /// True while an undo or a redo names `entity` among the entities a removal took.
+    pub fn holds_removed_entity(&self, entity: Entity) -> bool {
+        self.undo_stack
+            .iter()
+            .chain(&self.redo_stack)
+            .any(|entry| match &entry.command {
+                EditCommand::EntitiesRemoved { removed, .. } => removed
+                    .iter()
+                    .any(|removed_entity| removed_entity.entity == entity),
+                EditCommand::ClipModified { .. }
+                | EditCommand::ScheduleModified { .. }
+                | EditCommand::ClipAdded { .. }
+                | EditCommand::ClipRemoved { .. }
+                | EditCommand::SkeletonModified { .. }
+                | EditCommand::ModelScaled { .. } => false,
+            })
+    }
+
     pub fn push_model_scale(
         &mut self,
         edit: ModelScaleEdit,

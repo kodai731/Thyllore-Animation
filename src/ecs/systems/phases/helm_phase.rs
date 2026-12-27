@@ -3,9 +3,12 @@
 use crate::ecs::context::EcsContext;
 use crate::ecs::resource::{
     apply_compose_thresholds, apply_encoder_thresholds, load_runtime, resolve_router_model_dir,
-    ClipLibrary, CommandFeedback, HelmState, RuntimeSlot, TimelineState,
+    ClipLibrary, CommandFeedback, HelmState, PendingCall, RuntimeSlot, TimelineState,
 };
-use crate::ecs::systems::helm::dispatcher::{dispatch_tool_call, DispatchError, DispatchOutcome};
+use crate::ecs::systems::helm::dispatcher::{
+    dispatch_confirmed_tool_call, dispatch_tool_call, find_removal_target, DispatchError,
+    DispatchOutcome,
+};
 use crate::ecs::systems::helm::name_resolver::list_object_slot_names;
 use crate::ecs::systems::helm::routing::{route_with_runtime, RoutedUtterance, RoutingThresholds};
 use crate::ecs::systems::helm::timeline_context::build_timeline_context;
@@ -24,6 +27,7 @@ use crate::helm::systems::resolution::{
     confirm_reason, resolve_decision, ConfirmReason, HelmFeedback, ResolvedAction,
 };
 use crate::helm::systems::router::RouterDecision;
+use crate::helm::systems::seek::TimelineContext;
 
 #[derive(Clone, Debug)]
 enum HelmRuntimeKind {
@@ -65,17 +69,17 @@ fn publish_fact(world: &World, fact: HelmFact) {
 
 fn answer_pending_confirmation(world: &World, confirmed: bool) {
     let pending = world.resource_mut::<HelmState>().pending.take();
-    let Some((call, _)) = pending else {
+    let Some(pending) = pending else {
         return;
     };
 
     let answer = if confirmed {
-        ConfirmAnswer::Confirmed(run_call(world, call))
+        ConfirmAnswer::Confirmed(run_confirmed_call(world, pending))
     } else {
         world.resource_mut::<HelmState>().feedback =
             Some(CommandFeedback::Report("cancelled".to_string()));
         ConfirmAnswer::Cancelled {
-            tool_name: call.tool_name(),
+            tool_name: pending.call.tool_name(),
         }
     };
     publish_fact(world, HelmFact::ConfirmAnswered(answer));
@@ -153,17 +157,37 @@ fn follow_accepted_call(
     };
 
     let tool_name = call.tool_name();
+    let removal_target = find_removal_target(world, &call);
     let mut state = world.resource_mut::<HelmState>();
-    state.pending = Some((call, reason));
+    state.pending = Some(PendingCall {
+        call,
+        reason,
+        removal_target,
+    });
     state.feedback = None;
     AcceptedFollowup::AwaitingConfirmation { tool_name, reason }
 }
 
 fn run_call(world: &World, call: ToolCall) -> CallRun {
+    let dispatched = dispatch_tool_call(world, &read_timeline_context(world), &call);
+
+    conclude_call(world, &call, dispatched)
+}
+
+fn run_confirmed_call(world: &World, pending: PendingCall) -> CallRun {
+    let dispatched = dispatch_confirmed_tool_call(
+        world,
+        &read_timeline_context(world),
+        &pending.call,
+        pending.removal_target,
+    );
+
+    conclude_call(world, &pending.call, dispatched)
+}
+
+fn conclude_call(world: &World, call: &ToolCall, dispatched: DispatchOutcome) -> CallRun {
     let tool_name = call.tool_name();
     let argument_summary = call.argument_summary();
-
-    let dispatched = execute_call(world, call);
     let outcome = handle_dispatch_outcome(world, dispatched, tool_name);
 
     CallRun {
@@ -345,12 +369,11 @@ fn verdict_of_feedback(feedback: &HelmFeedback) -> Verdict {
     }
 }
 
-/// Execute a tool call and return its outcome.
-fn execute_call(world: &crate::ecs::world::World, call: ToolCall) -> DispatchOutcome {
+fn read_timeline_context(world: &World) -> TimelineContext {
     let timeline_state = world.resource::<TimelineState>();
     let clip_library = world.resource::<ClipLibrary>();
-    let timeline_ctx = build_timeline_context(&timeline_state, &clip_library);
-    dispatch_tool_call(world, &timeline_ctx, &call)
+
+    build_timeline_context(&timeline_state, &clip_library)
 }
 
 /// Handle a dispatch outcome by sending UI commands and updating feedback.
@@ -498,7 +521,8 @@ fn find_run_failure(error: &DispatchError) -> RunFailure {
         DispatchError::ObjectNameAmbiguous { .. } => RunFailure::ObjectNameAmbiguous,
         DispatchError::NothingSelected
         | DispatchError::NoSpringTarget(_)
-        | DispatchError::ObjectNotHeldByScene(_) => RunFailure::NoTarget,
+        | DispatchError::ObjectNotHeldByScene(_)
+        | DispatchError::ObjectChangedSinceConfirmation(_) => RunFailure::NoTarget,
     }
 }
 
@@ -657,7 +681,11 @@ mod tests {
         // Set up a pending call.
         {
             let mut state = world.resource_mut::<HelmState>();
-            state.pending = Some((ToolCall::PlayAnimation, ConfirmReason::ConfirmAll));
+            state.pending = Some(PendingCall {
+                call: ToolCall::PlayAnimation,
+                reason: ConfirmReason::ConfirmAll,
+                removal_target: None,
+            });
             state.confirm_response = Some(false);
         }
         // Run the phase.
@@ -868,7 +896,8 @@ mod tests {
             state.clarify_choice.is_none(),
             "expected clarify_choice to be consumed"
         );
-        let (call, reason) = state.pending.take().expect("expected pending to be set");
+        let PendingCall { call, reason, .. } =
+            state.pending.take().expect("expected pending to be set");
         assert!(
             matches!(call, ToolCall::ListObjects),
             "expected ListObjects call"
@@ -1094,7 +1123,11 @@ mod tests {
         let mut world = make_world();
         {
             let mut state = world.resource_mut::<HelmState>();
-            state.pending = Some((ToolCall::PlayAnimation, ConfirmReason::ConfirmAll));
+            state.pending = Some(PendingCall {
+                call: ToolCall::PlayAnimation,
+                reason: ConfirmReason::ConfirmAll,
+                removal_target: None,
+            });
             state.confirm_response = Some(false);
         }
 
@@ -1113,7 +1146,11 @@ mod tests {
         let mut world = make_world();
         {
             let mut state = world.resource_mut::<HelmState>();
-            state.pending = Some((ToolCall::ListObjects, ConfirmReason::ConfirmAll));
+            state.pending = Some(PendingCall {
+                call: ToolCall::ListObjects,
+                reason: ConfirmReason::ConfirmAll,
+                removal_target: None,
+            });
             state.confirm_response = Some(true);
         }
 
@@ -1260,7 +1297,11 @@ mod tests {
             let mut state = world.resource_mut::<HelmState>();
             state.confirm_all = false;
             state.last_utterance = Some("what is here".to_string());
-            state.pending = Some((ToolCall::PlayAnimation, ConfirmReason::Mutating));
+            state.pending = Some(PendingCall {
+                call: ToolCall::PlayAnimation,
+                reason: ConfirmReason::Mutating,
+                removal_target: None,
+            });
             state.correction_choice = Some(Route::ListObjects);
         }
         run_phase_once(&mut world);
@@ -1279,7 +1320,11 @@ mod tests {
         {
             let mut state = world.resource_mut::<HelmState>();
             state.runtime = RuntimeSlot::Failed("no model".to_string());
-            state.pending = Some((ToolCall::PlayAnimation, ConfirmReason::Mutating));
+            state.pending = Some(PendingCall {
+                call: ToolCall::PlayAnimation,
+                reason: ConfirmReason::Mutating,
+                removal_target: None,
+            });
             state.submitted_utterance = Some("what is here".to_string());
         }
         run_phase_once(&mut world);

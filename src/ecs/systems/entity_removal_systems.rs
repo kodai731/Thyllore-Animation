@@ -9,7 +9,7 @@ use crate::ecs::resource::{
 use crate::ecs::systems::spring_bone_bake_systems::schedule_without_untouched_bake;
 use crate::ecs::systems::{
     ensure_scalar_entity_clip, hierarchy_deselect_all, record_clip_schedule,
-    record_entity_clip_schedule, request_recorded_clip_schedule,
+    record_entity_clip_schedule, request_recorded_clip_schedule, ScheduleRecordReader,
 };
 use crate::ecs::world::{Children, Entity, Parent, Transform, Visible, World};
 use crate::hooks::effect_spawn::{find_effect_key, find_effect_without_room};
@@ -17,22 +17,6 @@ use crate::scene::{capture_owned_scene_entities, find_scene_owner_entities, rest
 use thyllore_scene_core::SceneComponent;
 
 const REMOVAL_DESCRIPTION: &str = "Delete entities";
-
-/// Why an undone removal cannot put its entities back.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EntityRestoreError {
-    InstanceLimitReached { effect_key: &'static str },
-}
-
-impl std::fmt::Display for EntityRestoreError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            EntityRestoreError::InstanceLimitReached { effect_key } => {
-                write!(f, "the scene holds no room for another {effect_key}")
-            }
-        }
-    }
-}
 
 /// Removes `roots` with their children and records what the scene holds of them for undo.
 pub fn remove_entity_trees(world: &mut World, roots: &[Entity]) {
@@ -61,25 +45,38 @@ pub fn remove_scene_held_entity_trees(world: &mut World, roots: &[Entity]) {
 }
 
 /// Puts the removed entities back under their ids and leaves the redo that removes them. A removal
-/// that still waits in the queue is withdrawn instead, since its entities never left.
+/// that still waits in the queue is withdrawn instead, since its entities never left. Returns the
+/// effect key of each entity the scene had no room for; those stay removed and leave the history.
 pub fn undo_entity_removal(
     world: &mut World,
     assets: &mut AssetStorage,
     removed: &[RemovedEntity],
     description: &'static str,
-) -> Result<(), EntityRestoreError> {
-    if !withdraw_queued_removal(world, removed) {
-        restore_removed_entities(world, assets, removed)?;
-    }
+) -> Vec<&'static str> {
+    let restoration = if withdraw_queued_removal(world, removed) {
+        EntityRestoration {
+            restored: removed.to_vec(),
+            refused_effect_keys: Vec::new(),
+        }
+    } else {
+        restore_removed_entities(world, assets, removed)
+    };
 
-    world.resource_mut::<EditHistory>().push_to_redo(EditEntry {
-        command: EditCommand::EntitiesRemoved {
-            removed: removed.to_vec(),
-            description,
-        },
-        after: EditCommandAfter::Empty,
-    });
-    Ok(())
+    if !restoration.restored.is_empty() {
+        world.resource_mut::<EditHistory>().push_to_redo(EditEntry {
+            command: EditCommand::EntitiesRemoved {
+                removed: restoration.restored,
+                description,
+            },
+            after: EditCommandAfter::Empty,
+        });
+    }
+    restoration.refused_effect_keys
+}
+
+struct EntityRestoration {
+    restored: Vec<RemovedEntity>,
+    refused_effect_keys: Vec<&'static str>,
 }
 
 /// Removes the restored entities that are still in the scene and leaves the undo that adds them again.
@@ -126,23 +123,31 @@ fn withdraw_queued_removal(world: &World, removed: &[RemovedEntity]) -> bool {
     is_withdrawn
 }
 
+/// An effect whose instance limit is reached stays removed; every other entity comes back.
 fn restore_removed_entities(
     world: &mut World,
     assets: &mut AssetStorage,
     removed: &[RemovedEntity],
-) -> Result<(), EntityRestoreError> {
-    let effect_keys: Vec<&'static str> = removed
-        .iter()
-        .filter_map(|removed_entity| removed_entity.effect_key)
-        .collect();
-    if let Some(effect_key) = find_effect_without_room(world, &effect_keys) {
-        return Err(EntityRestoreError::InstanceLimitReached { effect_key });
-    }
+) -> EntityRestoration {
+    let mut restoration = EntityRestoration {
+        restored: Vec::new(),
+        refused_effect_keys: Vec::new(),
+    };
 
     for removed_entity in removed {
+        let effect_without_room = removed_entity
+            .effect_key
+            .and_then(|effect_key| find_effect_without_room(world, &[effect_key]));
+        if let Some(effect_key) = effect_without_room {
+            restoration.refused_effect_keys.push(effect_key);
+            continue;
+        }
+
         restore_removed_entity(world, assets, removed_entity);
+        restoration.restored.push(removed_entity.clone());
     }
-    Ok(())
+
+    restoration
 }
 
 fn warn_of_what_undo_cannot_restore(world: &World, roots: &[Entity]) {
@@ -277,8 +282,13 @@ fn capture_removed_entities(world: &World, entities: &[Entity]) -> Vec<RemovedEn
 /// The schedule the entity plays once its removal released what leaves with it.
 fn record_surviving_clip_schedule(world: &World, entity: Entity) -> Option<ClipScheduleRecord> {
     match schedule_without_untouched_bake(world, entity) {
-        Some(schedule) => Some(record_clip_schedule(world, entity, &schedule)),
-        None => record_entity_clip_schedule(world, entity),
+        Some(schedule) => Some(record_clip_schedule(
+            world,
+            entity,
+            &schedule,
+            ScheduleRecordReader::OpenScene,
+        )),
+        None => record_entity_clip_schedule(world, entity, ScheduleRecordReader::OpenScene),
     }
 }
 
@@ -291,10 +301,10 @@ fn restore_removed_entity(world: &mut World, assets: &mut AssetStorage, removed:
         restore_parent_link(world, parent, entity);
     }
 
-    if let Some(clip_schedule) = &removed.clip_schedule {
-        request_recorded_clip_schedule(world, entity, clip_schedule.clone());
+    match &removed.clip_schedule {
+        Some(clip_schedule) => request_recorded_clip_schedule(world, entity, clip_schedule.clone()),
+        None => ensure_scalar_entity_clip(world, assets, entity),
     }
-    ensure_scalar_entity_clip(world, assets, entity);
 
     if let Some(transform) = &removed.transform {
         world.insert_component(entity, transform.clone());
@@ -342,6 +352,7 @@ fn collect_entity_tree(world: &World, entity: Entity, out: &mut Vec<Entity>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ecs::component::ClipSchedule;
     use crate::ecs::resource::ClipLibrary;
     use crate::ecs::systems::find_entity_clip_id;
     use crate::ecs::world::{Name, Visibility};
@@ -379,10 +390,7 @@ mod tests {
         despawned
     }
 
-    fn undo_last_removal(
-        world: &mut World,
-        assets: &mut AssetStorage,
-    ) -> Result<(), EntityRestoreError> {
+    fn undo_last_removal(world: &mut World, assets: &mut AssetStorage) -> Vec<&'static str> {
         let entry = world.resource_mut::<EditHistory>().pop_undo();
         let Some(EditEntry {
             command:
@@ -422,7 +430,7 @@ mod tests {
         remove_entity_trees(&mut world, &[probe]);
         assert_eq!(apply_queued_removals(&mut world), vec![probe]);
         assert!(entities_with::<ProbeOwner>(&world).is_empty());
-        undo_last_removal(&mut world, &mut assets).expect("restored");
+        undo_last_removal(&mut world, &mut assets);
 
         assert_eq!(entities_with::<ProbeOwner>(&world), vec![probe]);
         assert_eq!(
@@ -448,7 +456,7 @@ mod tests {
 
         remove_entity_trees(&mut world, &[probe]);
         apply_queued_removals(&mut world);
-        undo_last_removal(&mut world, &mut assets).expect("restored");
+        undo_last_removal(&mut world, &mut assets);
 
         let restored = world.get_component::<Transform>(probe).expect("placed");
         assert_eq!((restored.rotation, restored.scale), (rotation, scale));
@@ -474,16 +482,15 @@ mod tests {
         apply_queued_removals(&mut world);
         remove_entity_trees(&mut world, &[second]);
         apply_queued_removals(&mut world);
-        undo_last_removal(&mut world, &mut assets).expect("restored");
-        undo_last_removal(&mut world, &mut assets).expect("restored");
+        undo_last_removal(&mut world, &mut assets);
+        undo_last_removal(&mut world, &mut assets);
 
         assert_eq!(find_entity_clip_id(&world, first), Some(first_clip));
         assert_eq!(find_entity_clip_id(&world, second), Some(second_clip));
         assert_eq!(world.resource::<ClipLibrary>().source_clips.len(), 2);
     }
 
-    #[test]
-    fn undo_is_refused_while_the_scene_has_no_room_for_the_instance() {
+    fn world_with_probes_at_the_limit() -> (World, AssetStorage, Vec<Entity>) {
         let mut world = world_with_scene_hooks();
         world.insert_resource(HierarchyState::default());
         world.insert_resource(EntityRemovalQueue::default());
@@ -492,22 +499,66 @@ mod tests {
         let mut assets = AssetStorage::new();
         while spawn_effect_instance(&mut world, &mut assets, "probe").is_some() {}
         let probes_at_the_limit = entities_with::<ProbeOwner>(&world);
-        let instance_limit = probes_at_the_limit.len();
+
+        (world, assets, probes_at_the_limit)
+    }
+
+    #[test]
+    fn undo_is_refused_while_the_scene_has_no_room_for_the_instance() {
+        let (mut world, mut assets, probes_at_the_limit) = world_with_probes_at_the_limit();
         let removed_probe = probes_at_the_limit[0];
 
         remove_entity_trees(&mut world, &[removed_probe]);
         apply_queued_removals(&mut world);
         spawn_effect_instance(&mut world, &mut assets, "probe").expect("room for a probe");
-        let refusal = undo_last_removal(&mut world, &mut assets);
+        let refused_effect_keys = undo_last_removal(&mut world, &mut assets);
 
+        assert_eq!(refused_effect_keys, vec!["probe"]);
         assert_eq!(
-            refusal,
-            Err(EntityRestoreError::InstanceLimitReached {
-                effect_key: "probe"
-            })
+            entities_with::<ProbeOwner>(&world).len(),
+            probes_at_the_limit.len()
         );
-        assert_eq!(entities_with::<ProbeOwner>(&world).len(), instance_limit);
         assert!(!world.resource::<EditHistory>().can_redo());
+    }
+
+    #[test]
+    fn undo_adds_the_entities_the_scene_has_room_for_and_refuses_the_rest() {
+        let (mut world, mut assets, probes_at_the_limit) = world_with_probes_at_the_limit();
+        let removed_probes = [probes_at_the_limit[0], probes_at_the_limit[1]];
+
+        remove_entity_trees(&mut world, &removed_probes);
+        apply_queued_removals(&mut world);
+        spawn_effect_instance(&mut world, &mut assets, "probe").expect("room for a probe");
+        let refused_effect_keys = undo_last_removal(&mut world, &mut assets);
+
+        assert_eq!(refused_effect_keys, vec!["probe"]);
+        assert!(entities_with::<ProbeOwner>(&world).contains(&removed_probes[0]));
+        assert!(!entities_with::<ProbeOwner>(&world).contains(&removed_probes[1]));
+        redo_last_removal(&mut world);
+        assert_eq!(apply_queued_removals(&mut world), vec![removed_probes[0]]);
+    }
+
+    #[test]
+    fn undo_of_an_entity_removed_without_a_clip_gives_it_none() {
+        let (mut world, probe) = world_with_a_probe(0.5);
+        let mut assets = AssetStorage::new();
+        ensure_scalar_entity_clip(&mut world, &mut assets, probe);
+        let clip_id = find_entity_clip_id(&world, probe).expect("clip");
+        world.resource_mut::<ClipLibrary>().remove(clip_id);
+        world
+            .get_component_mut::<ClipSchedule>(probe)
+            .expect("schedule")
+            .instances
+            .clear();
+
+        remove_entity_trees(&mut world, &[probe]);
+        apply_queued_removals(&mut world);
+        undo_last_removal(&mut world, &mut assets);
+
+        assert!(world.resource::<ClipLibrary>().source_clips.is_empty());
+        assert!(world
+            .get_component::<ClipSchedule>(probe)
+            .is_some_and(|schedule| schedule.instances.is_empty()));
     }
 
     #[test]
@@ -516,12 +567,12 @@ mod tests {
         let mut assets = AssetStorage::new();
         remove_entity_trees(&mut world, &[probe]);
         apply_queued_removals(&mut world);
-        undo_last_removal(&mut world, &mut assets).expect("restored");
+        undo_last_removal(&mut world, &mut assets);
 
         redo_last_removal(&mut world);
 
         assert_eq!(apply_queued_removals(&mut world), vec![probe]);
-        undo_last_removal(&mut world, &mut assets).expect("restored");
+        undo_last_removal(&mut world, &mut assets);
         assert_eq!(entities_with::<ProbeOwner>(&world).len(), 1);
     }
 
@@ -564,7 +615,7 @@ mod tests {
         let mut assets = AssetStorage::new();
         remove_entity_trees(&mut world, &[probe]);
         apply_queued_removals(&mut world);
-        undo_last_removal(&mut world, &mut assets).expect("restored");
+        undo_last_removal(&mut world, &mut assets);
         for entity in entities_with::<ProbeOwner>(&world) {
             world.despawn(entity);
         }
@@ -581,7 +632,7 @@ mod tests {
         let mut assets = AssetStorage::new();
 
         remove_entity_trees(&mut world, &[probe]);
-        undo_last_removal(&mut world, &mut assets).expect("withdrawn");
+        undo_last_removal(&mut world, &mut assets);
 
         assert!(apply_queued_removals(&mut world).is_empty());
         assert_eq!(entities_with::<ProbeOwner>(&world), vec![probe]);
@@ -604,7 +655,7 @@ mod tests {
         remove_entity_trees(&mut world, &[child]);
         apply_queued_removals(&mut world);
         let children_after_removal = children_of_parent(&world);
-        undo_last_removal(&mut world, &mut assets).expect("restored");
+        undo_last_removal(&mut world, &mut assets);
 
         assert_eq!(children_after_removal, Some(Vec::new()));
         assert_eq!(children_of_parent(&world), Some(vec![child]));

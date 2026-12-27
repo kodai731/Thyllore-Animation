@@ -46,7 +46,7 @@ fn entities_with_schedule_or_record(world: &World) -> Vec<Entity> {
 
 /// A scene file names no schedule without instances: the entity starts with the schedule of its load.
 fn capture_clip_schedule(world: &World, entity: Entity) -> Option<SceneValue> {
-    let record = record_entity_clip_schedule(world, entity)?;
+    let record = record_entity_clip_schedule(world, entity, ScheduleRecordReader::SceneFile)?;
     if record.instances.is_empty() {
         return None;
     }
@@ -54,11 +54,24 @@ fn capture_clip_schedule(world: &World, entity: Entity) -> Option<SceneValue> {
     encode_scene_value(&record).ok()
 }
 
-/// The entity's schedule with the library id of each user clip, also when it holds no instance; an
+/// Who reads a schedule record back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScheduleRecordReader {
+    /// A later run, which finds a clip only by what a scene file can name.
+    SceneFile,
+    /// The scene that stays open, where a clip another model brought keeps its library id.
+    OpenScene,
+}
+
+/// The entity's schedule with the library id of each clip, also when it holds no instance; an
 /// entity whose clips are not loaded yet gives the schedule it still waits for.
-pub fn record_entity_clip_schedule(world: &World, entity: Entity) -> Option<ClipScheduleRecord> {
+pub fn record_entity_clip_schedule(
+    world: &World,
+    entity: Entity,
+    reader: ScheduleRecordReader,
+) -> Option<ClipScheduleRecord> {
     match world.get_component::<ClipSchedule>(entity) {
-        Some(schedule) => Some(record_clip_schedule(world, entity, schedule)),
+        Some(schedule) => Some(record_clip_schedule(world, entity, schedule, reader)),
         None => world.get_component::<ClipScheduleRecord>(entity).cloned(),
     }
 }
@@ -100,7 +113,7 @@ pub fn request_played_clip_schedule(world: &mut World, entity: Entity) {
         return;
     };
 
-    let record = record_clip_schedule(world, entity, schedule);
+    let record = record_clip_schedule(world, entity, schedule, ScheduleRecordReader::OpenScene);
     world.insert_component(entity, record);
 }
 
@@ -145,17 +158,18 @@ fn deselect_clip_instances(world: &World, entity: Entity) {
     }
 }
 
-/// `schedule` as a record of `entity`, with the library id of each user clip.
+/// `schedule` as a record of `entity`, with the library id of each clip the entity's file did not bring.
 pub fn record_clip_schedule(
     world: &World,
     entity: Entity,
     schedule: &ClipSchedule,
+    reader: ScheduleRecordReader,
 ) -> ClipScheduleRecord {
     let recorded: Vec<(ClipInstanceId, ClipInstanceRecord)> = schedule
         .instances
         .iter()
         .filter_map(|instance| {
-            let clip = record_clip_ref(world, entity, instance.source_id)?;
+            let clip = record_clip_ref(world, entity, instance.source_id, reader)?;
             Some((instance.instance_id, record_clip_instance(instance, clip)))
         })
         .collect();
@@ -182,11 +196,13 @@ pub fn record_clip_schedule(
     }
 }
 
-/// `None` for a clip another model brought: it leaves with that model and cannot be named here.
+/// `None` for a clip the library does not hold, and in a scene file for a clip another model brought:
+/// a file cannot name it.
 fn record_clip_ref(
     world: &World,
     entity: Entity,
     clip_id: SourceClipId,
+    reader: ScheduleRecordReader,
 ) -> Option<ScheduledClipRef> {
     let library = world.get_resource::<ClipLibrary>()?;
     let clip = library.get(clip_id)?;
@@ -199,7 +215,7 @@ fn record_clip_ref(
             library_clip: None,
         });
     }
-    if library.is_model_clip(clip_id) {
+    if library.is_model_clip(clip_id) && reader == ScheduleRecordReader::SceneFile {
         return None;
     }
     Some(ScheduledClipRef {
@@ -797,6 +813,41 @@ mod tests {
         assert_eq!(find_entity_clip_id(&world, entity), Some(same_name_clip));
     }
 
+    fn schedule_clip_of_another_model(world: &mut World, assets: &mut AssetStorage) -> Entity {
+        let other_model = world.spawn();
+        let other_model_clip = register_clip(world, assets, "Take 001");
+        world
+            .resource_mut::<ClipLibrary>()
+            .adopt_clip_of_model(other_model_clip, other_model);
+        let entity = world.spawn();
+        schedule_entity_clip(world, entity, other_model_clip);
+
+        entity
+    }
+
+    #[test]
+    fn a_reload_keeps_the_clip_another_model_brought() {
+        let (mut world, mut assets, _) = world_with_clips_named_take(&[]);
+        let entity = schedule_clip_of_another_model(&mut world, &mut assets);
+        let schedule = world.get_component::<ClipSchedule>(entity).cloned();
+
+        request_played_clip_schedule(&mut world, entity);
+        resolve_requested_clip_schedule(&mut world, entity);
+
+        assert_eq!(
+            world.get_component::<ClipSchedule>(entity).cloned(),
+            schedule
+        );
+    }
+
+    #[test]
+    fn a_scene_file_does_not_name_the_clip_another_model_brought() {
+        let (mut world, mut assets, _) = world_with_clips_named_take(&[]);
+        let entity = schedule_clip_of_another_model(&mut world, &mut assets);
+
+        assert_eq!(capture_clip_schedule(&world, entity), None);
+    }
+
     #[test]
     fn a_rebuilt_schedule_drops_the_selection_of_its_entity() {
         let (mut world, mut assets, _) = world_with_clips_named_take(&[]);
@@ -831,7 +882,8 @@ mod tests {
         clip_schedule_create_group(&mut schedule, "upper body".to_string());
         world.insert_component(entity, schedule.clone());
 
-        let record = record_entity_clip_schedule(&world, entity).expect("record");
+        let record = record_entity_clip_schedule(&world, entity, ScheduleRecordReader::OpenScene)
+            .expect("record");
         world.remove_component::<ClipSchedule>(entity);
         request_recorded_clip_schedule(&mut world, entity, record);
 

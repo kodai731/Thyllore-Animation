@@ -36,7 +36,7 @@ pub struct ScheduledClipRef {
     pub file: Option<String>,
     #[serde(default)]
     pub brought_by_model: bool,
-    /// The user clip the record was taken from; it names the clip while the library still holds it.
+    /// The library clip the record was taken from; it names the clip while the library still holds it.
     #[serde(skip)]
     pub library_clip: Option<SourceClipId>,
 }

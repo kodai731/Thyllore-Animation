@@ -6,7 +6,8 @@ use crate::ecs::resource::{
 };
 use crate::ecs::systems::timeline::timeline_select_clip;
 use crate::ecs::systems::{
-    clip_library_register_empty_model_clip, clip_schedule_add_instance, select_first_animated_clip,
+    clip_library_register_empty_model_clip, clip_schedule_add_instance,
+    keep_instances_of_library_clips, select_first_animated_clip,
 };
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::SourceClipId;
@@ -79,8 +80,9 @@ pub fn restore_deleted_clip(
     }
 
     for (entity, schedule_before) in &effects.schedules {
+        let restored = keep_instances_of_library_clips(world, schedule_before);
         if let Some(schedule) = world.get_component_mut::<ClipSchedule>(*entity) {
-            *schedule = schedule_before.clone();
+            *schedule = restored;
         }
     }
 
@@ -273,6 +275,31 @@ mod tests {
         );
         assert_eq!(selected_clip(&world), Some(only_clip));
         assert_eq!(find_entity_clip_id(&world, model), Some(only_clip));
+    }
+
+    #[test]
+    fn restoring_a_deleted_clip_leaves_out_a_clip_that_left_the_library_since() {
+        let (mut world, mut assets, model) = world_with_model();
+        let deleted_clip = register_clip(&mut world, &mut assets, "deleted");
+        let lost_clip = register_clip(&mut world, &mut assets, "lost");
+        let mut schedule = ClipSchedule::new();
+        clip_schedule_add_instance(&mut schedule, deleted_clip, 1.0);
+        clip_schedule_add_instance(&mut schedule, lost_clip, 1.0);
+        world.insert_component(model, schedule);
+        let (removed, effects) =
+            delete_library_clip(&mut world, &mut assets, deleted_clip).expect("deleted");
+        world.resource_mut::<ClipLibrary>().remove(lost_clip);
+
+        restore_deleted_clip(&mut world, deleted_clip, &removed, &effects);
+
+        let scheduled_clips: Vec<SourceClipId> = world
+            .get_component::<ClipSchedule>(model)
+            .expect("schedule")
+            .instances
+            .iter()
+            .map(|instance| instance.source_id)
+            .collect();
+        assert_eq!(scheduled_clips, [deleted_clip]);
     }
 
     #[test]

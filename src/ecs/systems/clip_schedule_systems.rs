@@ -607,6 +607,19 @@ pub fn find_clip_scheduler(world: &World, clip_id: SourceClipId) -> Option<Entit
         .min()
 }
 
+/// A schedule of the history can name a clip that left the library since; the entity plays the rest.
+pub fn keep_instances_of_library_clips(world: &World, schedule: &ClipSchedule) -> ClipSchedule {
+    let Some(library) = world.get_resource::<ClipLibrary>() else {
+        return schedule.clone();
+    };
+    let mut playable = schedule.clone();
+    playable
+        .instances
+        .retain(|instance| library.get(instance.source_id).is_some());
+
+    playable
+}
+
 /// The model a solo preview of the clip poses: the clip's own model, otherwise the one the selection names.
 pub fn find_preview_owner(world: &World, clip_id: SourceClipId) -> Option<Entity> {
     find_clip_model(world, clip_id).or_else(|| find_selected_schedule_owner(world))

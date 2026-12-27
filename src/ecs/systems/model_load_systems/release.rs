@@ -3,8 +3,8 @@ use anyhow::Result;
 use crate::asset::AssetStorage;
 use crate::ecs::component::{
     AnimationMeta, AvatarSetupState, ClipSchedule, Constrained, ConstraintSet, ImportedFbx,
-    ImportedModel, MaterialTextureState, ModelHumanoidRig, SkeletonBones, SpringBoneSetup,
-    WithSpringBone,
+    ImportedModel, MaterialTextureState, ModelHumanoidRig, ModelSource, SkeletonBones,
+    SpringBoneSetup, WithSpringBone,
 };
 use crate::ecs::resource::{
     BakedHumanoidClips, ClipLibrary, EditHistory, HierarchyState, PoseApplyCache, SpringBoneState,
@@ -148,6 +148,7 @@ fn release_model_clips(model_entity: Entity, world: &mut World, assets: &mut Ass
         Some(mut library) => library.release_model_clips(model_entity),
         None => Vec::new(),
     };
+    forget_released_clips_of_lost_models(world);
 
     unschedule_clips(world, &released_clip_ids);
     if is_schedule_empty(world, model_entity) {
@@ -155,6 +156,21 @@ fn release_model_clips(model_entity: Entity, world: &mut World, assets: &mut Ass
     }
     deselect_clips(world, &released_clip_ids);
     release_baked_clips(model_entity, world, assets, &released_clip_ids);
+}
+
+/// A model loads again while the scene holds it or the history can bring it back.
+fn forget_released_clips_of_lost_models(world: &World) {
+    let Some(mut library) = world.get_resource_mut::<ClipLibrary>() else {
+        return;
+    };
+    let edit_history = world.get_resource::<EditHistory>();
+
+    library.keep_released_clips_of(|model_entity| {
+        world.has_component::<ModelSource>(model_entity)
+            || edit_history
+                .as_ref()
+                .is_some_and(|history| history.holds_removed_entity(model_entity))
+    });
 }
 
 fn release_spring_bake_clip(model_entity: Entity, world: &mut World) {

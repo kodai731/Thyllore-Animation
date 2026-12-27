@@ -92,10 +92,13 @@ fn read_command_bar_view(helm_state: &HelmState, input: &str) -> CommandBarView 
     let pending = helm_state
         .pending
         .as_ref()
-        .map(|(call, reason)| PendingConfirmation {
-            tool_name: call.tool_name(),
-            object_name: call.object_name().map(|name| name.as_str().to_owned()),
-            reason: confirm_reason_text(reason),
+        .map(|pending| PendingConfirmation {
+            tool_name: pending.call.tool_name(),
+            object_name: pending
+                .call
+                .object_name()
+                .map(|name| name.as_str().to_owned()),
+            reason: confirm_reason_text(&pending.reason),
         });
     let settled_input_can_be_corrected =
         helm_state.last_utterance.is_some() && pending.is_none() && clarify_options.is_empty();
@@ -406,12 +409,14 @@ mod tests {
 
     #[test]
     fn a_call_awaiting_confirmation_names_the_object_it_acts_on() {
+        use crate::ecs::resource::PendingCall;
         use crate::helm::components::tool_call::{ObjectName, ToolCall};
         let awaiting_deletion = HelmState {
-            pending: Some((
-                ToolCall::DeleteObject(ObjectName("Hero".to_string())),
-                ConfirmReason::Mutating,
-            )),
+            pending: Some(PendingCall {
+                call: ToolCall::DeleteObject(ObjectName("Hero".to_string())),
+                reason: ConfirmReason::Mutating,
+                removal_target: None,
+            }),
             ..settled_state()
         };
 
@@ -426,10 +431,11 @@ mod tests {
     #[test]
     fn no_correction_is_offered_while_an_answer_is_awaited() {
         let awaiting_confirmation = HelmState {
-            pending: Some((
-                crate::helm::components::tool_call::ToolCall::PlayAnimation,
-                ConfirmReason::Mutating,
-            )),
+            pending: Some(crate::ecs::resource::PendingCall {
+                call: crate::helm::components::tool_call::ToolCall::PlayAnimation,
+                reason: ConfirmReason::Mutating,
+                removal_target: None,
+            }),
             ..settled_state()
         };
         let awaiting_pick = HelmState {

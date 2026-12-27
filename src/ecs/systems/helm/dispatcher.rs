@@ -45,6 +45,7 @@ pub enum DispatchError {
     NothingSelected,
     NoSpringTarget(SpringTarget),
     ObjectNotHeldByScene(String),
+    ObjectChangedSinceConfirmation(String),
 }
 
 pub fn dispatch_tool_call(
@@ -142,10 +143,46 @@ fn dispatch_visibility_change(
     })
 }
 
+/// The entity `call` removes from the scene as it is now; `None` for a call that removes none.
+pub fn find_removal_target(world: &World, call: &ToolCall) -> Option<Entity> {
+    let ToolCall::DeleteObject(name) = call else {
+        return None;
+    };
+
+    match resolve_scene_held_entity(world, name) {
+        NameResolution::Resolved(entity) => Some(entity),
+        NameResolution::NotFound | NameResolution::Ambiguous(_) => None,
+    }
+}
+
+/// Dispatches a call the user confirmed while it would remove `confirmed_removal_target`; a
+/// removal whose name means another entity by now is rejected.
+pub fn dispatch_confirmed_tool_call(
+    world: &World,
+    timeline: &TimelineContext,
+    call: &ToolCall,
+    confirmed_removal_target: Option<Entity>,
+) -> DispatchOutcome {
+    if let ToolCall::DeleteObject(name) = call {
+        if find_removal_target(world, call) != confirmed_removal_target {
+            return DispatchOutcome::Rejected(DispatchError::ObjectChangedSinceConfirmation(
+                name.0.clone(),
+            ));
+        }
+    }
+
+    dispatch_tool_call(world, timeline, call)
+}
+
+fn resolve_scene_held_entity(world: &World, name: &ObjectName) -> NameResolution {
+    let scene_owners = find_scene_owner_entities(world);
+
+    resolve_entity_by_whole_name_among(world, name.as_str(), &scene_owners)
+}
+
 /// Only an entity the scene holds can be removed, and only the one whose whole name was confirmed.
 fn dispatch_scene_held_removal(world: &World, name: &ObjectName) -> DispatchOutcome {
-    let scene_owners = find_scene_owner_entities(world);
-    let resolution = resolve_entity_by_whole_name_among(world, name.as_str(), &scene_owners);
+    let resolution = resolve_scene_held_entity(world, name);
 
     let names_unheld_entity = resolution == NameResolution::NotFound
         && resolve_entity_by_whole_name(world, name.as_str()) != NameResolution::NotFound;
@@ -496,6 +533,52 @@ mod tests {
             expect_command(outcome),
             HelmCommand::RemoveSceneHeldEntity(entity) if entity == hero
         ));
+    }
+
+    #[test]
+    fn a_confirmed_removal_takes_the_entity_the_confirmation_was_asked_for() {
+        let mut world = crate::scene::world_with_scene_hooks();
+        let hero = crate::hooks::scene::spawn_scene_owner(
+            &mut world,
+            "Hero",
+            crate::scene::test_support::ProbeOwner::default(),
+        );
+        let call = ToolCall::DeleteObject(ObjectName("Hero".into()));
+        let confirmed_target = find_removal_target(&world, &call);
+
+        let outcome =
+            dispatch_confirmed_tool_call(&world, &empty_timeline(), &call, confirmed_target);
+
+        assert!(matches!(
+            expect_command(outcome),
+            HelmCommand::RemoveSceneHeldEntity(entity) if entity == hero
+        ));
+    }
+
+    #[test]
+    fn a_confirmed_removal_never_takes_another_entity_that_got_the_name_since() {
+        let mut world = crate::scene::world_with_scene_hooks();
+        let confirmed_entity = crate::hooks::scene::spawn_scene_owner(
+            &mut world,
+            "Hero",
+            crate::scene::test_support::ProbeOwner::default(),
+        );
+        let call = ToolCall::DeleteObject(ObjectName("Hero".into()));
+        let confirmed_target = find_removal_target(&world, &call);
+        world.insert_component(confirmed_entity, Name("Villain".to_string()));
+        crate::hooks::scene::spawn_scene_owner(
+            &mut world,
+            "Hero",
+            crate::scene::test_support::ProbeOwner::default(),
+        );
+
+        let outcome =
+            dispatch_confirmed_tool_call(&world, &empty_timeline(), &call, confirmed_target);
+
+        assert_eq!(
+            expect_rejection(outcome),
+            DispatchError::ObjectChangedSinceConfirmation("Hero".into())
+        );
     }
 
     #[test]

@@ -73,8 +73,11 @@ paths:
   blend mode, extrapolation) and the groups. An instance names its clip by file or name, or as a clip the
   entity's own model file brings (`brought_by_model`). A record that names model clips stays on the entity
   until the load registered them (`resolve_requested_clip_schedule`), and a reload keeps the layout the same
-  way (`request_played_clip_schedule`, which leaves a record that still waits as it is); the record of a reload also holds the id of each user clip
-  (`ScheduledClipRef::library_clip`, never saved), so user clips of one name stay apart. An instance whose clip is missing is left out. The older key `clip`
+  way (`request_played_clip_schedule`, which leaves a record that still waits as it is); the record of a reload or of a removal
+  (`ScheduleRecordReader::OpenScene`) also holds the id of each clip the entity's own file did not bring
+  (`ScheduledClipRef::library_clip`, never saved), so user clips of one name stay apart and a clip another
+  model brought stays scheduled; a scene file (`ScheduleRecordReader::SceneFile`) leaves the clip of another
+  model out. An instance whose clip is missing is left out. The older key `clip`
   (one clip from the start) is still read and never written.
 - Selecting a clip (`TimelineEvent::SelectClip`) schedules it on one model: the model whose file brought the
   clip (`ClipLibrary::model_clip_owner`), otherwise the active model. Without either, no schedule changes.
@@ -109,8 +112,12 @@ paths:
   already holds the factor, so the load scales only the clips it brought.
 - A reload gives the model's clips new ids. The library keeps the id and name of each clip a release took
   (`ClipLibrary::take_reloaded_model_clips`), and the load rebinds the schedule edits of the undo history to
-  the clips of the same name (`EditHistory::rebind_released_clips`); an edit that names a clip the load did
-  not bring back leaves the history. This also covers a deleted model that an undo loads again.
+  the clips of the same name (`EditHistory::rebind_released_clips`), clips of one name in the order the file
+  brings them, once the load registered every clip of the model, the one a model without animation is given
+  included; an edit that names a clip the load did not bring back leaves the history. This also covers a
+  deleted model that an undo loads again: an undo or redo of a schedule edit waits while its entity still
+  holds the `ClipScheduleRecord` of that load. The library forgets the released clips of a model that
+  neither the scene nor a removal of the history holds (`ClipLibrary::keep_released_clips_of`).
 - A release is a boundary of the undo history for a scale bake (`EditHistory::forget_model_scales`): the
   `ModelScaled` entries of the model leave, and with each of them the `ClipModified` entries beneath it in the
   same stack for the clips it scaled, since those hold the lengths of the other side of the bake.

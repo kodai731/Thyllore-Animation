@@ -11,7 +11,9 @@ use thyllore_ml_core::sentence_encoder::{
 
 use thyllore_avatar_core::motion::seed::PoseTable;
 
+use crate::ecs::world::Entity;
 use crate::helm::components::route::{HelmMode, Route};
+use crate::helm::components::tool_call::ToolCall;
 use crate::helm::components::turn_fact::{HelmFact, JudgingConditions};
 use crate::helm::systems::compose_decision::ComposeThresholds;
 use crate::helm::systems::label_routes::{
@@ -19,6 +21,7 @@ use crate::helm::systems::label_routes::{
     LABEL_CACHE_FILENAME,
 };
 use crate::helm::systems::reading_memory::ReadingMemory;
+use crate::helm::systems::resolution::ConfirmReason;
 use crate::helm::systems::router::{ExemplarIndex, RouterThresholds};
 
 /// Router model bundle subdirectory name (shared by the repo-local fallback and the exports bundle).
@@ -96,6 +99,15 @@ pub enum RuntimeSlot {
     Failed(String),
 }
 
+/// A call parked until the user confirms it.
+pub struct PendingCall {
+    pub call: ToolCall,
+    pub reason: ConfirmReason,
+    /// The entity the confirmation was asked for when the call removes one; the confirmed call
+    /// removes no other.
+    pub removal_target: Option<Entity>,
+}
+
 /// Helm state stored as an ECS resource.
 pub struct HelmState {
     pub mode: HelmMode,
@@ -104,10 +116,7 @@ pub struct HelmState {
     pub clarify_choice: Option<Route>,
     pub correction_choice: Option<Route>,
     pub last_utterance: Option<String>,
-    pub pending: Option<(
-        crate::helm::components::tool_call::ToolCall,
-        crate::helm::systems::resolution::ConfirmReason,
-    )>,
+    pub pending: Option<PendingCall>,
     pub feedback: Option<CommandFeedback>,
     pub confirm_all: bool,
     pub thresholds: RouterThresholds,

@@ -10,8 +10,7 @@ use crate::ecs::systems::{
 };
 use crate::ecs::systems::{
     clip_library_register_and_activate, clip_library_register_empty_model_clip, find_best_clip,
-    find_clip_scheduler, restore_awaited_clip_schedules, select_first_animated_clip,
-    EMPTY_MODEL_CLIP_DURATION_SECONDS,
+    find_clip_scheduler, select_first_animated_clip, EMPTY_MODEL_CLIP_DURATION_SECONDS,
 };
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::{select_kept_clip_id, EditableAnimationClip, SourceClipId};
@@ -66,7 +65,6 @@ pub(super) fn register_loaded_clips(
         .resource_mut::<ClipLibrary>()
         .take_reloaded_model_clips(model_entity);
     rebind_history_to_model_clips(world, &reloaded_clips);
-    restore_awaited_clip_schedules(world, model_entity, &reloaded_clips);
 
     start_clip_id
 }

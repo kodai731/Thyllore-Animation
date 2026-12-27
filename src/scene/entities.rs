@@ -43,23 +43,6 @@ pub fn find_scene_owner_entities(world: &World) -> Vec<Entity> {
     owned_entities(world, hooks.owners()).into_iter().collect()
 }
 
-/// What the scene holds of those of `entities` an owner hook reports.
-pub fn capture_owned_scene_entities(
-    world: &World,
-    entities: &[Entity],
-) -> Vec<(Entity, SceneEntity)> {
-    let Some(hooks) = world.get_resource::<SceneComponentHooks>() else {
-        return Vec::new();
-    };
-
-    let owned = owned_entities(world, hooks.owners());
-    entities
-        .iter()
-        .filter(|entity| owned.contains(entity))
-        .map(|&entity| (entity, capture_scene_entity(world, &hooks, entity)))
-        .collect()
-}
-
 fn capture_scene_entity(world: &World, hooks: &SceneComponentHooks, entity: Entity) -> SceneEntity {
     SceneEntity {
         name: entity_name(world, entity),
@@ -124,21 +107,6 @@ pub fn add_scene_entities(world: &mut World, assets: &mut AssetStorage, entities
     for scene_entity in entities {
         apply_scene_entity(world, assets, &hooks, scene_entity);
     }
-}
-
-/// Gives `entity`, an id that left the world, the scene entity it was captured as; false when no
-/// owner component applies. The caller schedules its clip.
-pub fn restore_scene_entity(
-    world: &mut World,
-    assets: &mut AssetStorage,
-    entity: Entity,
-    scene_entity: &SceneEntity,
-) -> bool {
-    let Some(hooks) = collect_ordered_hooks(world) else {
-        return false;
-    };
-
-    attach_scene_entity(world, assets, &hooks, entity, scene_entity)
 }
 
 fn collect_ordered_hooks(world: &World) -> Option<Vec<SceneComponentHook>> {

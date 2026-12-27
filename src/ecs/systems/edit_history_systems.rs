@@ -1,11 +1,12 @@
 use crate::ecs::resource::{
-    ClipEdit, ClipRevision, EditHistory, HistoryCommand, ToastMessage, UiToast,
+    ClipEdit, ClipRevision, EditHistory, HistoryCommand, HistoryQueue, ToastMessage, UiToast,
 };
-use crate::ecs::systems::edit_history_release::{entry_as, find_clip_load_state, ClipLoadState};
+use crate::ecs::systems::edit_history_release::entry_as;
+use crate::ecs::systems::model_load_systems::is_model_load_pending;
 use crate::ecs::world::World;
 use crate::ecs::SceneEdit;
 use thyllore_anim_core::editable::SourceClipId;
-use thyllore_history_core::{HistoryEntry, StackSide};
+use thyllore_history_core::HistoryEntry;
 
 /// Steps of one continued edit of a clip stay one entry, which holds the clip before the first step.
 pub fn record_clip_edit_mergeable(
@@ -25,15 +26,18 @@ pub fn record_clip_edit_mergeable(
     history.record(ClipEdit::new(clip_id, before, description));
 }
 
+/// A model that waits for its load is in the scene the frame after it was added; undo and redo wait for
+/// it, so every entry finds the scene its edit left.
 pub fn apply_history_command(scene: &mut SceneEdit, command: HistoryCommand) {
+    if is_model_load_pending(scene.world) {
+        scene.world.resource_mut::<HistoryQueue>().push(command);
+        return;
+    }
+
     let action = match command {
         HistoryCommand::Undo => "Undo",
         HistoryCommand::Redo => "Redo",
     };
-    if !is_next_entry_loaded(scene.world, command, action) {
-        return;
-    }
-
     let Some(mut history) = scene.world.remove_resource::<EditHistory>() else {
         return;
     };
@@ -41,7 +45,6 @@ pub fn apply_history_command(scene: &mut SceneEdit, command: HistoryCommand) {
         HistoryCommand::Undo => history.undo(scene),
         HistoryCommand::Redo => history.redo(scene),
     };
-    scene.world.insert_resource(history);
 
     match outcome {
         Ok(Some(description)) => {
@@ -59,56 +62,10 @@ pub fn apply_history_command(scene: &mut SceneEdit, command: HistoryCommand) {
                     failed.error
                 ),
             );
+            history.release_entries(vec![failed.entry]);
         }
     }
-}
-
-/// An entry whose clips are still loading stays where it is. A schedule edit of a model whose load
-/// failed leaves the history, so the entries beneath it stay reachable.
-fn is_next_entry_loaded(world: &World, command: HistoryCommand, action: &str) -> bool {
-    let Some(mut history) = world.get_resource_mut::<EditHistory>() else {
-        return true;
-    };
-    let (side, next_entry) = match command {
-        HistoryCommand::Undo => (StackSide::Undo, history.next_undo()),
-        HistoryCommand::Redo => (StackSide::Redo, history.next_redo()),
-    };
-    let Some(next_entry) = next_entry else {
-        return true;
-    };
-    let description = next_entry.description();
-
-    match find_clip_load_state(world, next_entry) {
-        ClipLoadState::Loaded => true,
-        ClipLoadState::Loading => {
-            show_toast(
-                world,
-                format!("{action} waits for the model to load: {description}"),
-            );
-            false
-        }
-        ClipLoadState::Failed => {
-            release_next_entry(&mut history, side);
-            show_toast(
-                world,
-                format!(
-                    "{action} {description}: the model did not load. The edit left the history"
-                ),
-            );
-            false
-        }
-    }
-}
-
-fn release_next_entry(history: &mut EditHistory, side: StackSide) {
-    let mut is_next_of_side = true;
-
-    history.release_matching(|visited_side, _| {
-        if visited_side != side {
-            return false;
-        }
-        std::mem::replace(&mut is_next_of_side, false)
-    });
+    scene.world.insert_resource(history);
 }
 
 fn show_toast(world: &World, text: String) {
@@ -138,16 +95,16 @@ mod tests {
     use super::test_support::apply_history;
     use super::*;
     use crate::asset::AssetStorage;
-    use crate::ecs::component::{ClipSchedule, ClipScheduleRecord, ModelLoadMark};
-    use crate::ecs::resource::{ClipDeletionEffects, ClipLibrary, ClipOrigin};
-    use crate::ecs::systems::{
-        clip_library_register_and_activate, ClipScheduleEdit, RecordedClipDeletion,
-    };
+    use crate::ecs::component::ModelSource;
+    use crate::ecs::resource::{ClipLibrary, ClipOrigin};
+    use crate::ecs::systems::clip_library_register_and_activate;
+    use crate::ecs::world::Children;
     use thyllore_anim_core::editable::EditableAnimationClip;
 
     fn history_world() -> (World, AssetStorage) {
         let mut world = World::new();
         world.insert_resource(EditHistory::new(8));
+        world.insert_resource(HistoryQueue::default());
         world.insert_resource(UiToast::default());
         world.insert_resource(ClipLibrary::new());
         (world, AssetStorage::default())
@@ -244,85 +201,28 @@ mod tests {
     }
 
     #[test]
-    fn undo_of_a_schedule_edit_waits_until_the_clips_of_its_entity_are_loaded() {
-        let (mut world, mut assets) = history_world();
-        let loading_model = world.spawn();
-        world.insert_component(loading_model, ClipScheduleRecord::default());
-        world
-            .resource_mut::<EditHistory>()
-            .record(ClipScheduleEdit::new(
-                loading_model,
-                ClipSchedule::new(),
-                "move clip",
-            ));
-
-        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
-        let is_kept_while_loading = {
-            let history = world.resource::<EditHistory>();
-            history.undo_description() == Some("move clip") && !history.can_redo()
-        };
-        world.remove_component::<ClipScheduleRecord>(loading_model);
-        world.insert_component(loading_model, ClipSchedule::new());
-        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
-
-        assert!(is_kept_while_loading);
-        let history = world.resource::<EditHistory>();
-        assert!(!history.can_undo());
-        assert_eq!(history.redo_description(), Some("move clip"));
-    }
-
-    #[test]
-    fn a_schedule_edit_of_a_model_that_failed_to_load_leaves_so_older_edits_stay_reachable() {
-        let (mut world, mut assets) = history_world();
-        let other_entity = world.spawn();
-        let failed_model = world.spawn();
-        world.insert_component(failed_model, ClipScheduleRecord::default());
-        world.insert_component(failed_model, ModelLoadMark::Failed);
-        for (entity, description) in [(other_entity, "older edit"), (failed_model, "move clip")] {
-            world
-                .resource_mut::<EditHistory>()
-                .record(ClipScheduleEdit::new(
-                    entity,
-                    ClipSchedule::new(),
-                    description,
-                ));
-        }
-
-        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
-
-        let history = world.resource::<EditHistory>();
-        assert_eq!(history.undo_description(), Some("older edit"));
-        assert!(!history.can_redo());
-    }
-
-    #[test]
-    fn undo_of_a_clip_deletion_waits_until_the_schedules_that_played_it_are_loaded() {
+    fn undo_waits_in_the_queue_while_a_model_waits_for_its_load() {
         let (mut world, mut assets) = history_world();
         let clip_id = register_clip(&world, &mut assets, "walk");
-        let removed = world
-            .resource_mut::<ClipLibrary>()
-            .remove(clip_id)
-            .expect("removed clip");
-        let loading_model = world.spawn();
-        world.insert_component(loading_model, ClipScheduleRecord::default());
-        world
-            .resource_mut::<EditHistory>()
-            .record(RecordedClipDeletion::new(
-                clip_id,
-                removed,
-                ClipDeletionEffects {
-                    schedules: vec![(loading_model, ClipSchedule::new())],
-                    ..Default::default()
-                },
-                "delete clip",
-            ));
+        world.resource_mut::<EditHistory>().record(ClipEdit::new(
+            clip_id,
+            dummy_revision("before"),
+            "rename",
+        ));
+        let waiting_model = world.spawn();
+        world.insert_component(waiting_model, ModelSource::new("model.glb"));
 
         apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        let waiting_commands = world.resource_mut::<HistoryQueue>().take();
+        let is_kept_while_waiting = world.resource::<EditHistory>().can_undo();
+        let loaded_mesh = world.spawn();
+        world.insert_component(waiting_model, Children(vec![loaded_mesh]));
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
 
-        let history = world.resource::<EditHistory>();
-        assert_eq!(history.undo_description(), Some("delete clip"));
-        assert!(!history.can_redo());
-        assert!(world.resource::<ClipLibrary>().get(clip_id).is_none());
+        assert_eq!(waiting_commands, [HistoryCommand::Undo]);
+        assert!(is_kept_while_waiting);
+        assert!(!world.resource::<EditHistory>().can_undo());
+        assert!(world.resource_mut::<HistoryQueue>().take().is_empty());
     }
 
     #[test]

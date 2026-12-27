@@ -1,4 +1,4 @@
-use crate::ecs::component::{AnimationMeta, AwaitedClipSchedules, ClipSchedule};
+use crate::ecs::component::{AnimationMeta, ClipSchedule};
 use crate::ecs::resource::{AnimationType, ClipLibrary, HierarchyState};
 use crate::ecs::systems::compute_crossfade_factor;
 use crate::ecs::systems::find_clip_schedule_owner;
@@ -618,30 +618,6 @@ pub fn keep_instances_of_library_clips(world: &World, schedule: &ClipSchedule) -
         .retain(|instance| library.get(instance.source_id).is_some());
 
     playable
-}
-
-/// Gives the entities that played the clips of `model_entity` before it left their schedules back,
-/// on the ids its load gave those clips.
-pub fn restore_awaited_clip_schedules(
-    world: &mut World,
-    model_entity: Entity,
-    reloaded: &[(SourceClipId, Option<SourceClipId>)],
-) {
-    let Some(awaited) = world
-        .get_component::<AwaitedClipSchedules>(model_entity)
-        .cloned()
-    else {
-        return;
-    };
-    world.remove_component::<AwaitedClipSchedules>(model_entity);
-
-    for (entity, mut schedule_before) in awaited.schedules {
-        schedule_before.rebind_clips(reloaded);
-        let restored = keep_instances_of_library_clips(world, &schedule_before);
-        if let Some(schedule) = world.get_component_mut::<ClipSchedule>(entity) {
-            *schedule = restored;
-        }
-    }
 }
 
 /// The model a solo preview of the clip poses: the clip's own model, otherwise the one the selection names.

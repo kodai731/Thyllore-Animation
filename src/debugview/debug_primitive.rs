@@ -4,7 +4,6 @@ use crate::ecs::systems::{find_debug_primitives_awaiting_mesh, spawn_debug_primi
 use crate::ecs::world::{Children, Entity};
 use anyhow::Result;
 use glam::Vec3;
-use thyllore_vulkan_core::core::CommandState;
 
 impl App {
     pub unsafe fn spawn_debug_primitive(&mut self, kind: DebugPrimitiveKind) -> Result<()> {
@@ -73,26 +72,6 @@ impl App {
         }
 
         attached
-    }
-
-    pub unsafe fn delete_entities(&mut self, entities: &[u64]) -> Result<()> {
-        self.rrdevice.wait_idle()?;
-
-        let command_pool = self.resource::<CommandState>().pool.clone();
-        let (mut gpu, world, assets) =
-            self.data
-                .scene_parts(&self.instance, &self.rrdevice, &command_pool);
-
-        for &entity in entities {
-            crate::ecs::systems::model_load_systems::release_entity_contents(
-                entity, &mut gpu, world, assets,
-            )?;
-            world.despawn(entity);
-        }
-        crate::ecs::systems::rebuild_scene_acceleration(&mut gpu, world, assets)?;
-
-        log!("Deleted {} entities with GPU cleanup", entities.len());
-        Ok(())
     }
 }
 

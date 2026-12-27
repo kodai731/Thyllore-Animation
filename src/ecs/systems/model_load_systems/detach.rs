@@ -1,0 +1,334 @@
+use std::collections::HashSet;
+
+use anyhow::{ensure, Result};
+
+use super::release::{collect_descendants, deselect_clips, deselect_entities, release_baked_clips};
+use crate::asset::{AssetStorage, MeshAsset, SkeletonAsset};
+use crate::ecs::component::{ImportedModel, SpringBake};
+use crate::ecs::resource::{
+    ClipLibrary, DetachedEntities, DetachedModelClips, DetachedRoot, ParentSlot, PoseApplyCache,
+    RemovedClip, SpringBoneState, TimelineState,
+};
+use crate::ecs::world::{Children, Entity, MeshRef, Parent, World};
+use crate::ecs::{AccelerationState, SceneEdit};
+use thyllore_anim_core::editable::SourceClipId;
+use thyllore_vulkan_core::core::RRDevice;
+use thyllore_vulkan_core::resource::{DetachedMesh, GraphicsResources};
+
+/// `roots` with every entity under them, each once, a parent before its children.
+pub fn collect_entity_trees(world: &World, roots: &[Entity]) -> Vec<Entity> {
+    let mut seen = HashSet::new();
+    let mut entities = Vec::new();
+
+    for &root in roots {
+        let tree = std::iter::once(root).chain(collect_descendants(world, root));
+        entities.extend(tree.filter(|entity| seen.insert(*entity)));
+    }
+
+    entities
+}
+
+/// The clips that leave the library when `entities` are detached: what their model files brought and
+/// the bakes the user did not edit.
+pub fn find_clips_leaving_with(world: &World, entities: &[Entity]) -> Vec<SourceClipId> {
+    let Some(library) = world.get_resource::<ClipLibrary>() else {
+        return Vec::new();
+    };
+
+    entities
+        .iter()
+        .flat_map(|&entity| {
+            let mut clip_ids = library.model_clip_ids(entity);
+            clip_ids.extend(find_untouched_bake_clip(world, &library, entity));
+            clip_ids
+        })
+        .collect()
+}
+
+fn find_untouched_bake_clip(
+    world: &World,
+    library: &ClipLibrary,
+    entity: Entity,
+) -> Option<SourceClipId> {
+    let baked_clip_id = world.get_component::<SpringBake>(entity)?.baked_clip_id;
+
+    library
+        .is_unedited_bake_clip(baked_clip_id)
+        .then_some(baked_clip_id)
+}
+
+/// Takes the trees under `roots` out of the scene with what they own. Nothing is destroyed: the meshes
+/// stay on the device and every id stays theirs until `attach_entity_trees` or `destroy_detached_entities`.
+pub fn detach_entity_trees(scene: &mut SceneEdit, roots: &[Entity]) -> DetachedEntities {
+    let entities = collect_entity_trees(scene.world, roots);
+    let leaving: HashSet<Entity> = entities.iter().copied().collect();
+
+    let meshes = detach_meshes(scene, &entities);
+    let skeletons = detach_skeletons(scene.world, scene.assets, &entities);
+    let clip_shown_before = find_timeline_clip(scene.world);
+    let (model_clips, bake_clips) = detach_clips(scene.world, scene.assets, &entities);
+    let timeline_clip = clip_shown_before.filter(|_| find_timeline_clip(scene.world).is_none());
+    forget_derived_state(scene.world, &entities, &meshes);
+    deselect_entities(scene.world, &entities);
+
+    let root_entities: Vec<Entity> = entities
+        .iter()
+        .copied()
+        .filter(|entity| !hangs_under_any(scene.world, *entity, &leaving))
+        .collect();
+    let detached_roots = root_entities
+        .into_iter()
+        .map(|root| DetachedRoot {
+            entity: root,
+            parent_slot: leave_parent(scene.world, root),
+        })
+        .collect();
+    let detached_entities = entities
+        .iter()
+        .map(|entity| scene.world.detach_entity(*entity))
+        .collect();
+
+    if !meshes.is_empty() {
+        scene.gpu_work.acceleration = AccelerationState::Stale;
+    }
+    DetachedEntities {
+        roots: detached_roots,
+        entities: detached_entities,
+        meshes,
+        skeletons,
+        model_clips,
+        bake_clips,
+        timeline_clip,
+    }
+}
+
+fn find_timeline_clip(world: &World) -> Option<SourceClipId> {
+    world.get_resource::<TimelineState>()?.current_clip_id
+}
+
+fn show_returned_clip(world: &World, returned_clip: Option<SourceClipId>) {
+    let Some(mut timeline) = world.get_resource_mut::<TimelineState>() else {
+        return;
+    };
+    if timeline.current_clip_id.is_none() {
+        timeline.current_clip_id = returned_clip;
+    }
+}
+
+fn hangs_under_any(world: &World, entity: Entity, parents: &HashSet<Entity>) -> bool {
+    world
+        .get_component::<Parent>(entity)
+        .is_some_and(|parent| parents.contains(&parent.0))
+}
+
+fn leave_parent(world: &mut World, root: Entity) -> Option<ParentSlot> {
+    let parent = world.get_component::<Parent>(root)?.0;
+    let siblings = world.get_component_mut::<Children>(parent)?;
+    let position = siblings.0.iter().position(|sibling| *sibling == root)?;
+    siblings.0.remove(position);
+
+    Some(ParentSlot { parent, position })
+}
+
+fn detach_meshes(scene: &mut SceneEdit, entities: &[Entity]) -> Vec<(MeshAsset, DetachedMesh)> {
+    let mut meshes = Vec::new();
+
+    for entity in entities {
+        let Some(mesh_ref) = scene.world.get_component::<MeshRef>(*entity) else {
+            continue;
+        };
+        let Some(mesh_asset) = scene.assets.meshes.remove(&mesh_ref.mesh_asset_id) else {
+            continue;
+        };
+        let Some(mesh) = scene.graphics.take_mesh(mesh_asset.graphics_mesh_index) else {
+            scene.assets.meshes.insert(mesh_asset.id, mesh_asset);
+            continue;
+        };
+
+        meshes.push((mesh_asset, mesh));
+    }
+
+    meshes
+}
+
+fn detach_skeletons(
+    world: &World,
+    assets: &mut AssetStorage,
+    entities: &[Entity],
+) -> Vec<SkeletonAsset> {
+    let skeleton_ids: Vec<_> = entities
+        .iter()
+        .filter_map(|entity| world.get_component::<ImportedModel>(*entity))
+        .flat_map(|imported| imported.skeleton_ids.iter().copied())
+        .collect();
+
+    let mut asset_ids: Vec<_> = assets
+        .skeletons
+        .iter()
+        .filter(|(_, skeleton_asset)| skeleton_ids.contains(&skeleton_asset.skeleton_id))
+        .map(|(asset_id, _)| *asset_id)
+        .collect();
+    asset_ids.sort_unstable();
+
+    asset_ids
+        .into_iter()
+        .filter_map(|asset_id| assets.skeletons.remove(&asset_id))
+        .collect()
+}
+
+type DetachedClips = (Vec<DetachedModelClips>, Vec<(SourceClipId, RemovedClip)>);
+
+fn detach_clips(world: &World, assets: &mut AssetStorage, entities: &[Entity]) -> DetachedClips {
+    let mut model_clips = Vec::new();
+    let mut bake_clips = Vec::new();
+    let Some(mut library) = world.get_resource_mut::<ClipLibrary>() else {
+        return (model_clips, bake_clips);
+    };
+
+    for &entity in entities {
+        let untouched_bake = find_untouched_bake_clip(world, &library, entity)
+            .and_then(|clip_id| Some((clip_id, library.remove(clip_id)?)));
+        let clips_of_model = library.detach_model_clips(entity);
+
+        let mut left_clip_ids: Vec<SourceClipId> = clips_of_model.clip_ids().collect();
+        left_clip_ids.extend(untouched_bake.iter().map(|(clip_id, _)| *clip_id));
+        release_baked_clips(entity, world, assets, &left_clip_ids);
+        deselect_clips(world, &left_clip_ids);
+
+        bake_clips.extend(untouched_bake);
+        if !clips_of_model.holds_nothing() {
+            model_clips.push(clips_of_model);
+        }
+    }
+
+    (model_clips, bake_clips)
+}
+
+/// State computed from the entities, built again when it is next needed.
+fn forget_derived_state(world: &World, entities: &[Entity], meshes: &[(MeshAsset, DetachedMesh)]) {
+    if let Some(mut spring_state) = world.get_resource_mut::<SpringBoneState>() {
+        for entity in entities {
+            spring_state.simulations.remove(entity);
+        }
+    }
+    if let Some(mut pose_apply_cache) = world.get_resource_mut::<PoseApplyCache>() {
+        for (_, mesh) in meshes {
+            pose_apply_cache.node_cache.remove(&mesh.mesh_index());
+        }
+    }
+}
+
+/// Fails when the scene is not as the detach left it: a parent is gone, an id or a mesh slot is taken.
+pub fn check_entity_trees_attachable(scene: &SceneEdit, detached: &DetachedEntities) -> Result<()> {
+    for root in &detached.roots {
+        let is_parent_alive = root
+            .parent_slot
+            .is_none_or(|slot| scene.world.is_alive(slot.parent));
+        ensure!(
+            is_parent_alive,
+            "the parent of entity {} left the scene",
+            root.entity
+        );
+    }
+    for entity in &detached.entities {
+        ensure!(
+            !scene.world.is_alive(entity.entity()),
+            "entity {} is in the scene already",
+            entity.entity()
+        );
+    }
+    for (mesh_asset, mesh) in &detached.meshes {
+        ensure!(
+            scene.graphics.is_mesh_detached(mesh.mesh_index()),
+            "mesh slot {} does not wait for its mesh",
+            mesh.mesh_index()
+        );
+        ensure!(
+            !scene.assets.meshes.contains_key(&mesh_asset.id),
+            "mesh asset {} is in the scene already",
+            mesh_asset.id
+        );
+    }
+
+    Ok(())
+}
+
+/// Puts detached trees back as they were and returns their roots.
+pub fn attach_entity_trees(scene: &mut SceneEdit, detached: DetachedEntities) -> Vec<Entity> {
+    let root_entities = detached.root_entities();
+    let DetachedEntities {
+        roots,
+        entities,
+        meshes,
+        skeletons,
+        model_clips,
+        bake_clips,
+        timeline_clip,
+    } = detached;
+
+    for entity in entities.into_iter().rev() {
+        scene.world.attach_entity(entity);
+    }
+    for root in roots.iter().rev() {
+        if let Some(slot) = root.parent_slot {
+            join_parent(scene.world, root.entity, slot);
+        }
+    }
+
+    if !meshes.is_empty() {
+        scene.gpu_work.acceleration = AccelerationState::Stale;
+    }
+    for (mesh_asset, mesh) in meshes {
+        match scene.graphics.restore_mesh(mesh) {
+            Ok(()) => {
+                scene.assets.meshes.insert(mesh_asset.id, mesh_asset);
+            }
+            Err(unplaced_mesh) => {
+                log_error!(
+                    "Mesh slot {} was taken while its mesh was detached",
+                    unplaced_mesh.mesh_index()
+                );
+                std::mem::forget(unplaced_mesh);
+            }
+        }
+    }
+    for skeleton_asset in skeletons {
+        scene
+            .assets
+            .skeletons
+            .insert(skeleton_asset.id, skeleton_asset);
+    }
+
+    if let Some(mut library) = scene.world.get_resource_mut::<ClipLibrary>() {
+        for clips_of_model in model_clips {
+            library.attach_model_clips(clips_of_model);
+        }
+        for (clip_id, removed_clip) in bake_clips {
+            library.restore(clip_id, removed_clip);
+        }
+    }
+    show_returned_clip(scene.world, timeline_clip);
+
+    root_entities
+}
+
+fn join_parent(world: &mut World, child: Entity, slot: ParentSlot) {
+    match world.get_component_mut::<Children>(slot.parent) {
+        Some(siblings) => {
+            let position = slot.position.min(siblings.0.len());
+            siblings.0.insert(position, child);
+        }
+        None => world.insert_component(slot.parent, Children(vec![child])),
+    }
+}
+
+/// Destroys what detached trees kept alive on the device; the caller guarantees the device is idle.
+pub unsafe fn destroy_detached_entities(
+    graphics: &mut GraphicsResources,
+    rrdevice: &RRDevice,
+    detached: DetachedEntities,
+) {
+    for (_, mesh) in detached.meshes {
+        graphics.destroy_detached_mesh(rrdevice, mesh);
+    }
+}

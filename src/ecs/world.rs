@@ -421,6 +421,24 @@ impl World {
         self.components.remove_entity(entity);
     }
 
+    pub fn is_alive(&self, entity: Entity) -> bool {
+        self.components.contains_entity(entity)
+    }
+
+    /// Takes every component of the entity out of the world; ids are never reused, so the entity can
+    /// come back under its id. The `Children` of its parent are left as they are.
+    pub fn detach_entity(&mut self, entity: Entity) -> crate::ecs::storage::DetachedEntity {
+        crate::ecs::storage::DetachedEntity {
+            entity,
+            components: self.components.take_entity(entity),
+        }
+    }
+
+    pub fn attach_entity(&mut self, detached: crate::ecs::storage::DetachedEntity) {
+        self.components
+            .put_entity(detached.entity, detached.components);
+    }
+
     fn detach_from_parent(&mut self, entity: Entity) {
         let Some(parent) = self.get_component::<Parent>(entity).map(|parent| parent.0) else {
             return;

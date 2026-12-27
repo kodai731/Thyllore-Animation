@@ -3,18 +3,20 @@ use crate::ecs::resource::{
     AssetEditCommand, ClipLibrary, CommandQueue, EditHistory, EntityRemovalCommand, HistoryCommand,
     ModelScaleEdit, OutputCommand, SceneLoadCommand,
 };
+use crate::ecs::systems::model_load_systems::destroy_detached_entities;
 #[cfg(feature = "auto-rig")]
 use crate::ecs::systems::model_load_systems::load_generated_mesh;
 use crate::ecs::systems::model_load_systems::{confirm_model_load_request, load_scene_model};
 #[cfg(feature = "auto-rig")]
 use crate::ecs::systems::phases::event_dispatch::ml::auto_rig::AutoRigEvent;
 use crate::ecs::systems::{
-    apply_history_command, generate_and_apply_chain_bones, RecordedModelScale,
+    apply_entity_tree_removal, apply_history_command, generate_and_apply_chain_bones,
+    RecordedModelScale,
 };
-use crate::ecs::SceneEdit;
+use crate::ecs::{AccelerationState, SceneEdit, SceneGpuWork};
 
 pub(crate) unsafe fn apply_queued_commands(app: &mut App) {
-    apply_entity_removal_commands(app);
+    apply_entity_removal_commands(app, take_queued_commands::<EntityRemovalCommand>(app));
 
     for command in take_queued_commands::<SceneLoadCommand>(app) {
         apply_scene_load_command(app, command);
@@ -25,32 +27,56 @@ pub(crate) unsafe fn apply_queued_commands(app: &mut App) {
     }
 
     apply_history_commands(app, take_queued_commands::<HistoryCommand>(app));
-    apply_entity_removal_commands(app);
+    destroy_released_detached_entities(app);
 
     for command in take_queued_commands::<OutputCommand>(app) {
         apply_output_command(app, command);
     }
 }
 
-/// Runs again after the History stage: a redone removal leaves the scene in the frame of the redo.
-unsafe fn apply_entity_removal_commands(app: &mut App) {
-    for command in take_queued_commands::<EntityRemovalCommand>(app) {
-        apply_entity_removal_command(app, command);
+unsafe fn apply_entity_removal_commands(app: &mut App, commands: Vec<EntityRemovalCommand>) {
+    if commands.is_empty() {
+        return;
+    }
+
+    let gpu_work = {
+        let mut scene = SceneEdit::new(
+            &mut app.data.ecs_world,
+            &mut app.data.ecs_assets,
+            &mut app.data.graphics_resources,
+        );
+        for EntityRemovalCommand::DeleteEntities { roots } in commands {
+            apply_entity_tree_removal(&mut scene, &roots);
+        }
+        scene.gpu_work
+    };
+
+    if let Err(e) = finish_scene_gpu_work(app, gpu_work) {
+        msg_error!("Failed to rebuild the scene after a removal: {:?}", e);
+    }
+}
+
+/// What left the history for good kept meshes alive on the device; they are destroyed here.
+unsafe fn destroy_released_detached_entities(app: &mut App) {
+    let released = app
+        .data
+        .ecs_world
+        .resource_mut::<EditHistory>()
+        .take_released_detached();
+    if released.is_empty() {
+        return;
+    }
+
+    if let Err(e) = app.rrdevice.wait_idle() {
+        log_error!("Device did not become idle: {:?}", e);
+    }
+    for detached in released {
+        destroy_detached_entities(&mut app.data.graphics_resources, &app.rrdevice, detached);
     }
 }
 
 fn take_queued_commands<C: 'static>(app: &App) -> Vec<C> {
     app.data.ecs_world.resource_mut::<CommandQueue<C>>().take()
-}
-
-unsafe fn apply_entity_removal_command(app: &mut App, command: EntityRemovalCommand) {
-    match command {
-        EntityRemovalCommand::DeleteEntities { entities } => {
-            if let Err(e) = app.delete_entities(&entities) {
-                log_error!("Failed to delete entities: {:?}", e);
-            }
-        }
-    }
 }
 
 unsafe fn apply_scene_load_command(app: &mut App, command: SceneLoadCommand) {
@@ -349,7 +375,7 @@ unsafe fn apply_history_commands(app: &mut App, commands: Vec<HistoryCommand>) {
         return;
     }
 
-    let stale_vertex_meshes = {
+    let gpu_work = {
         let mut scene = SceneEdit::new(
             &mut app.data.ecs_world,
             &mut app.data.ecs_assets,
@@ -358,15 +384,35 @@ unsafe fn apply_history_commands(app: &mut App, commands: Vec<HistoryCommand>) {
         for command in commands {
             apply_history_command(&mut scene, command);
         }
-        scene.stale_vertex_meshes
+        scene.gpu_work
     };
 
-    if let Err(e) = upload_rewritten_mesh_vertices(app, stale_vertex_meshes) {
-        msg_error!(
-            "Failed to upload the meshes an undo or redo rewrote: {:?}",
-            e
-        );
+    if let Err(e) = finish_scene_gpu_work(app, gpu_work) {
+        msg_error!("Failed to rebuild the scene after an undo or redo: {:?}", e);
     }
+}
+
+/// Uploads the vertices the edits rewrote and rebuilds the acceleration structures once.
+unsafe fn finish_scene_gpu_work(app: &mut App, gpu_work: SceneGpuWork) -> anyhow::Result<()> {
+    if gpu_work.is_none() {
+        return Ok(());
+    }
+
+    app.rrdevice.wait_idle()?;
+    if gpu_work.acceleration == AccelerationState::Stale {
+        if let Some(mut onion_skin) = app.data.onion_skin_gpu.take() {
+            onion_skin.destroy(&app.rrdevice);
+        }
+    }
+
+    let pool = app
+        .resource::<thyllore_vulkan_core::core::CommandState>()
+        .pool
+        .clone();
+    upload_mesh_vertices(app, &pool, gpu_work.stale_vertex_meshes)?;
+
+    let (mut gpu, world, assets) = app.data.scene_parts(&app.instance, &app.rrdevice, &pool);
+    crate::ecs::systems::rebuild_scene_acceleration(&mut gpu, world, assets)
 }
 
 unsafe fn apply_model_scale_command(app: &mut App, edit: ModelScaleEdit) -> anyhow::Result<()> {
@@ -382,7 +428,13 @@ unsafe fn apply_model_scale_command(app: &mut App, edit: ModelScaleEdit) -> anyh
         &app.data.ecs_assets,
         edit.model,
     );
-    upload_rewritten_mesh_vertices(app, scaled_mesh_indices)?;
+    finish_scene_gpu_work(
+        app,
+        SceneGpuWork {
+            stale_vertex_meshes: scaled_mesh_indices,
+            acceleration: AccelerationState::Current,
+        },
+    )?;
 
     msg_info!("Applied model scale {}", edit.factor);
     app.data
@@ -396,32 +448,23 @@ unsafe fn apply_model_scale_command(app: &mut App, edit: ModelScaleEdit) -> anyh
     Ok(())
 }
 
-unsafe fn upload_rewritten_mesh_vertices(
+unsafe fn upload_mesh_vertices(
     app: &mut App,
+    pool: &std::rc::Rc<thyllore_vulkan_core::command::RRCommandPool>,
     mut mesh_indices: Vec<usize>,
 ) -> anyhow::Result<()> {
     mesh_indices.sort_unstable();
     mesh_indices.dedup();
-    if mesh_indices.is_empty() {
-        return Ok(());
-    }
-
-    app.rrdevice.wait_idle()?;
-    let pool = app
-        .resource::<thyllore_vulkan_core::core::CommandState>()
-        .pool
-        .clone();
 
     for mesh_index in mesh_indices {
         app.data.graphics_resources.upload_mesh_vertices(
             &app.instance,
             &app.rrdevice,
-            &pool,
+            pool,
             mesh_index,
         )?;
     }
-    let (mut gpu, world, assets) = app.data.scene_parts(&app.instance, &app.rrdevice, &pool);
-    crate::ecs::systems::rebuild_scene_acceleration(&mut gpu, world, assets)
+    Ok(())
 }
 
 unsafe fn apply_hidden_triangles(

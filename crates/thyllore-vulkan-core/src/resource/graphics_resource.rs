@@ -17,7 +17,7 @@ use thyllore_model_core::{MeshMorph, SkeletonId, SkinData};
 use thyllore_render_core::{MaterialUBO, ObjectUBO};
 
 use crate::descriptor::{FrameDescriptorSet, MaterialId, MaterialManager, ObjectDescriptorSet};
-use crate::resource::MeshBuffer;
+use crate::resource::{DetachedMesh, MeshBuffer};
 
 #[derive(Clone, Debug)]
 pub struct NodeData {
@@ -65,6 +65,8 @@ pub struct GraphicsResources {
     pub meshes: Vec<MeshBuffer>,
     pub mesh_material_ids: Vec<MaterialId>,
     released_mesh_slots: BTreeSet<usize>,
+    /// The released slots a `DetachedMesh` still owns; no new mesh takes them.
+    detached_mesh_slots: BTreeSet<usize>,
 }
 
 impl GraphicsResources {
@@ -86,6 +88,7 @@ impl GraphicsResources {
             meshes: Vec::new(),
             mesh_material_ids: Vec::new(),
             released_mesh_slots: BTreeSet::new(),
+            detached_mesh_slots: BTreeSet::new(),
         })
     }
 
@@ -123,7 +126,11 @@ impl GraphicsResources {
         command_pool: &Rc<RRCommandPool>,
         source: &MeshSource,
     ) -> anyhow::Result<usize> {
-        let released_slot = self.released_mesh_slots.first().copied();
+        let released_slot = self
+            .released_mesh_slots
+            .difference(&self.detached_mesh_slots)
+            .next()
+            .copied();
         let mesh_index = released_slot.unwrap_or(self.meshes.len());
 
         let mut mesh = self.create_mesh_buffer(instance, rrdevice, command_pool, source)?;
@@ -164,10 +171,7 @@ impl GraphicsResources {
         };
 
         mesh.destroy(rrdevice);
-        let mut empty_slot = MeshBuffer::default();
-        empty_slot.object_index = mesh.object_index;
-        empty_slot.render_to_gbuffer = false;
-        *mesh = empty_slot;
+        *mesh = empty_mesh_slot(mesh.object_index);
         self.materials
             .remove_material(rrdevice, self.mesh_material_ids[mesh_index]);
         self.released_mesh_slots.insert(mesh_index);
@@ -175,6 +179,59 @@ impl GraphicsResources {
 
     pub fn is_mesh_released(&self, mesh_index: usize) -> bool {
         self.released_mesh_slots.contains(&mesh_index)
+    }
+
+    /// Takes one mesh and its material out without destroying them. Its slot stays empty and undrawn
+    /// until `restore_mesh` or `destroy_detached_mesh` is given the mesh.
+    pub fn take_mesh(&mut self, mesh_index: usize) -> Option<DetachedMesh> {
+        if self.released_mesh_slots.contains(&mesh_index) {
+            return None;
+        }
+        let mesh = self.meshes.get_mut(mesh_index)?;
+
+        let buffer = std::mem::replace(mesh, empty_mesh_slot(mesh.object_index));
+        let material = self
+            .materials
+            .materials
+            .remove(&self.mesh_material_ids[mesh_index]);
+        self.released_mesh_slots.insert(mesh_index);
+        self.detached_mesh_slots.insert(mesh_index);
+
+        Some(DetachedMesh {
+            mesh_index,
+            buffer,
+            material,
+            material_layout: self.materials.layout.handle,
+        })
+    }
+
+    pub fn is_mesh_detached(&self, mesh_index: usize) -> bool {
+        self.detached_mesh_slots.contains(&mesh_index)
+    }
+
+    /// Puts a taken mesh back into the slot it left. A mesh whose slot is not waiting for it is handed back.
+    pub fn restore_mesh(&mut self, mut detached: DetachedMesh) -> Result<(), DetachedMesh> {
+        let mesh_index = detached.mesh_index;
+        if !self.detached_mesh_slots.remove(&mesh_index) {
+            return Err(detached);
+        }
+
+        self.released_mesh_slots.remove(&mesh_index);
+        self.meshes[mesh_index] = std::mem::take(&mut detached.buffer);
+        if let Some(material) = detached.material.take() {
+            self.materials.materials.insert(material.id, material);
+        }
+        Ok(())
+    }
+
+    /// Destroys a taken mesh and frees its slot for the next mesh; the caller guarantees the device is idle.
+    pub unsafe fn destroy_detached_mesh(
+        &mut self,
+        rrdevice: &RRDevice,
+        mut detached: DetachedMesh,
+    ) {
+        detached.destroy_gpu(rrdevice);
+        self.detached_mesh_slots.remove(&detached.mesh_index);
     }
 
     unsafe fn create_mesh_buffer(
@@ -347,7 +404,15 @@ impl GraphicsResources {
         self.meshes.clear();
         self.mesh_material_ids.clear();
         self.released_mesh_slots.clear();
+        self.detached_mesh_slots.clear();
     }
+}
+
+fn empty_mesh_slot(object_index: usize) -> MeshBuffer {
+    let mut empty_slot = MeshBuffer::default();
+    empty_slot.object_index = object_index;
+    empty_slot.render_to_gbuffer = false;
+    empty_slot
 }
 
 impl GpuResource for GraphicsResources {

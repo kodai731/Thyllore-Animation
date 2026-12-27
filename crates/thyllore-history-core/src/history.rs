@@ -250,6 +250,7 @@ mod tests {
 
     impl SceneFamily for SlotScene {
         type Scene<'a> = Slots;
+        type Detached = ();
     }
 
     #[derive(Debug)]

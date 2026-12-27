@@ -10,18 +10,17 @@ use crate::ecs::resource::{
     BakedHumanoidClips, ClipLibrary, EditHistory, HierarchyState, PoseApplyCache, SpringBoneState,
     TimelineState,
 };
-use crate::ecs::systems::edit_history_release::{
-    forget_model_scales, forget_skeleton_edits, holds_removed_entity,
-};
-use crate::ecs::systems::spring_bone_bake_systems::{
-    release_spring_bake_source, release_untouched_spring_bake,
-};
+use crate::ecs::systems::edit_history_release::{forget_model_scales, forget_skeleton_edits};
+use crate::ecs::systems::spring_bone_bake_systems::release_spring_bake_source;
+#[cfg(feature = "auto-rig")]
+use crate::ecs::systems::spring_bone_bake_systems::release_untouched_spring_bake;
 use crate::ecs::world::{Animator, Children, Entity, MeshRef, World};
 use crate::ecs::GpuSceneContext;
 use thyllore_anim_core::editable::SourceClipId;
 
-/// Releases what an entity about to leave the scene holds: its own mesh and, for a model, its contents.
-pub(crate) unsafe fn release_entity_contents(
+/// Releases what an entity about to leave the scene for good holds: its own mesh and, for a model, its contents.
+#[cfg(feature = "auto-rig")]
+pub(super) unsafe fn release_entity_contents(
     entity: Entity,
     gpu: &mut GpuSceneContext,
     world: &mut World,
@@ -70,7 +69,7 @@ pub(super) unsafe fn release_model_contents(
     Ok(())
 }
 
-fn collect_descendants(world: &World, root: Entity) -> Vec<Entity> {
+pub(super) fn collect_descendants(world: &World, root: Entity) -> Vec<Entity> {
     let mut descendants = Vec::new();
     let mut pending = vec![root];
 
@@ -109,7 +108,7 @@ unsafe fn release_meshes(
     }
 }
 
-fn deselect_entities(world: &World, entities: &[Entity]) {
+pub(super) fn deselect_entities(world: &World, entities: &[Entity]) {
     let Some(mut hierarchy) = world.get_resource_mut::<HierarchyState>() else {
         return;
     };
@@ -161,21 +160,16 @@ fn release_model_clips(model_entity: Entity, world: &mut World, assets: &mut Ass
     release_baked_clips(model_entity, world, assets, &released_clip_ids);
 }
 
-/// A model loads again while the scene holds it or the history can bring it back.
+/// A model loads again while the scene holds it; a detached model keeps its released clips itself.
 fn forget_released_clips_of_lost_models(world: &World) {
     let Some(mut library) = world.get_resource_mut::<ClipLibrary>() else {
         return;
     };
-    let edit_history = world.get_resource::<EditHistory>();
 
-    library.keep_released_clips_of(|model_entity| {
-        world.has_component::<ModelSource>(model_entity)
-            || edit_history
-                .as_ref()
-                .is_some_and(|history| holds_removed_entity(history, model_entity))
-    });
+    library.keep_released_clips_of(|model_entity| world.has_component::<ModelSource>(model_entity));
 }
 
+#[cfg(feature = "auto-rig")]
 fn release_spring_bake_clip(model_entity: Entity, world: &mut World) {
     if let Some(baked_clip_id) = release_untouched_spring_bake(world, model_entity) {
         deselect_clips(world, &[baked_clip_id]);
@@ -200,7 +194,7 @@ fn is_schedule_empty(world: &World, entity: Entity) -> bool {
         .is_some_and(|schedule| schedule.instances.is_empty())
 }
 
-fn release_baked_clips(
+pub(super) fn release_baked_clips(
     model_entity: Entity,
     world: &World,
     assets: &mut AssetStorage,
@@ -219,7 +213,7 @@ fn release_baked_clips(
     }
 }
 
-fn deselect_clips(world: &World, released_clip_ids: &[SourceClipId]) {
+pub(super) fn deselect_clips(world: &World, released_clip_ids: &[SourceClipId]) {
     let Some(mut timeline) = world.get_resource_mut::<TimelineState>() else {
         return;
     };

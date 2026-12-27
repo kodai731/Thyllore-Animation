@@ -676,14 +676,14 @@ mod tests {
 
         assert!(removed_bones(&world).is_empty());
         let removals = world.resource_mut::<EntityRemovalQueue>().take();
-        let [EntityRemovalCommand::DeleteEntities { entities }] = removals.as_slice() else {
+        let [EntityRemovalCommand::DeleteEntities { roots }] = removals.as_slice() else {
             panic!("expected one removal, got {removals:?}");
         };
-        assert_eq!(entities, &vec![prop]);
+        assert_eq!(roots, &vec![prop]);
     }
 
     #[test]
-    fn deleting_a_selected_entity_removes_it_with_its_children() {
+    fn deleting_a_selected_entity_asks_for_the_removal_of_its_tree() {
         let mut world = world_with_queues();
         let parent = world.spawn();
         let child = world.spawn();
@@ -694,11 +694,10 @@ mod tests {
         delete_selected_entities(&mut world);
 
         let removals = world.resource_mut::<EntityRemovalQueue>().take();
-        let [EntityRemovalCommand::DeleteEntities { entities }] = removals.as_slice() else {
+        let [EntityRemovalCommand::DeleteEntities { roots }] = removals.as_slice() else {
             panic!("expected one removal, got {removals:?}");
         };
-        assert_eq!(entities, &vec![parent, child]);
+        assert_eq!(roots, &vec![parent]);
         assert!(removed_bones(&world).is_empty());
-        assert_eq!(world.resource::<HierarchyState>().selected_entity, None);
     }
 }

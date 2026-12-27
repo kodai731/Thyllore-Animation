@@ -1,12 +1,10 @@
 use std::any::Any;
 
-use crate::ecs::component::{ClipScheduleRecord, ModelLoadMark};
 use crate::ecs::resource::{ClipEdit, ClipPresence, EditEntry, EditHistory};
 use crate::ecs::systems::{
-    ClipScheduleEdit, RecordedClipDeletion, RecordedEntityRemoval, RecordedModelScale,
-    RecordedSkeletonEdit,
+    ClipScheduleEdit, RecordedClipDeletion, RecordedModelScale, RecordedSkeletonEdit,
 };
-use crate::ecs::world::{Entity, World};
+use crate::ecs::world::Entity;
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_anim_core::SkeletonId;
 use thyllore_history_core::StackSide;
@@ -27,28 +25,9 @@ pub(crate) fn forget_skeleton_edits(
     history.release_matching(|_, entry| names_skeleton(entry, released_skeleton_ids));
 }
 
-pub(crate) fn holds_skeleton_edits(history: &EditHistory, skeleton_ids: &[SkeletonId]) -> bool {
-    history
-        .entries()
-        .any(|entry| names_skeleton(entry, skeleton_ids))
-}
-
 fn names_skeleton(entry: &EditEntry, skeleton_ids: &[SkeletonId]) -> bool {
     entry_as::<RecordedSkeletonEdit>(entry)
         .is_some_and(|edit| skeleton_ids.contains(&edit.skeleton_id()))
-}
-
-/// True while an undo or a redo names `entity` among the entities a removal took.
-pub(crate) fn holds_removed_entity(history: &EditHistory, entity: Entity) -> bool {
-    history
-        .entries()
-        .filter_map(entry_as::<RecordedEntityRemoval>)
-        .any(|removal| {
-            removal
-                .entities()
-                .iter()
-                .any(|removed_entity| removed_entity.entity == entity)
-        })
 }
 
 /// A reload gives a model's clips new ids. `reloaded` pairs the id each released clip had with
@@ -71,11 +50,6 @@ fn rebind_entry_schedules(
     if let Some(deletion) = entry_as_mut::<RecordedClipDeletion>(entry) {
         for (_, schedule) in deletion.released_schedules_mut() {
             schedule.rebind_clips(reloaded);
-        }
-    }
-    if let Some(removal) = entry_as_mut::<RecordedEntityRemoval>(entry) {
-        for removed_entity in removal.entities_mut() {
-            removed_entity.rebind_clips(reloaded);
         }
     }
 
@@ -113,52 +87,6 @@ fn find_edited_clip(entry: &EditEntry) -> Option<SourceClipId> {
         .or_else(|| entry_as::<RecordedClipDeletion>(entry).map(RecordedClipDeletion::clip_id))
 }
 
-/// Whether the library holds the clips the schedules of a history entry name.
-pub(crate) enum ClipLoadState {
-    Loaded,
-    Loading,
-    Failed,
-}
-
-/// A schedule edit names clips the load of its entity brings. Undoing a clip deletion writes the
-/// schedules that played the clip, so it waits for each of them; a model that failed to load plays
-/// nothing and holds no deletion back.
-pub(crate) fn find_clip_load_state(world: &World, entry: &EditEntry) -> ClipLoadState {
-    if let Some(schedule_edit) = entry_as::<ClipScheduleEdit>(entry) {
-        return find_entity_clip_load_state(world, schedule_edit.entity());
-    }
-
-    let is_any_schedule_loading = entry_as::<RecordedClipDeletion>(entry).is_some_and(|deletion| {
-        deletion
-            .released_schedule_entities()
-            .into_iter()
-            .any(|entity| {
-                matches!(
-                    find_entity_clip_load_state(world, entity),
-                    ClipLoadState::Loading
-                )
-            })
-    });
-    if is_any_schedule_loading {
-        ClipLoadState::Loading
-    } else {
-        ClipLoadState::Loaded
-    }
-}
-
-fn find_entity_clip_load_state(world: &World, entity: Entity) -> ClipLoadState {
-    if !world.has_component::<ClipScheduleRecord>(entity) {
-        return ClipLoadState::Loaded;
-    }
-
-    match world.get_component::<ModelLoadMark>(entity) {
-        Some(ModelLoadMark::Failed) => ClipLoadState::Failed,
-        Some(ModelLoadMark::Added) | Some(ModelLoadMark::ReloadRequested) | None => {
-            ClipLoadState::Loading
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,6 +97,7 @@ mod tests {
     };
     use crate::ecs::systems::clip_schedule_add_instance;
     use crate::ecs::systems::edit_history_systems::test_support::apply_history;
+    use crate::ecs::world::World;
     use glam::Vec3;
     use thyllore_anim_core::editable::EditableAnimationClip;
 
@@ -308,14 +237,5 @@ mod tests {
         rebind_released_clips(&mut history, &[(5, Some(8)), (6, None)]);
 
         assert_eq!(history.undo_descriptions(), ["kept edit"]);
-    }
-
-    #[test]
-    fn a_removal_is_held_while_it_can_be_undone_or_redone() {
-        let mut history = EditHistory::default();
-        record_scale(&mut history, STAYING_MODEL, &[]);
-
-        assert!(!holds_removed_entity(&history, STAYING_MODEL));
-        assert!(!holds_skeleton_edits(&history, &[0]));
     }
 }

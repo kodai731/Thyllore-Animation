@@ -86,6 +86,20 @@ impl<T: Component> ComponentStorage for TypedStorage<T> {
         self.data.remove(entity);
     }
 
+    fn take(&mut self, entity: Entity) -> Option<(usize, Box<dyn Any>)> {
+        let position = self.data.dense_position(entity)?;
+        let component = self.data.remove(entity)?;
+
+        Some((position, Box::new(component) as Box<dyn Any>))
+    }
+
+    fn put(&mut self, entity: Entity, component: Box<dyn Any>, position: usize) {
+        let component = component
+            .downcast::<T>()
+            .expect("a component returns to the storage of its type");
+        self.data.insert_at(entity, *component, position);
+    }
+
     fn entities(&self) -> Vec<Entity> {
         self.data.entities().to_vec()
     }

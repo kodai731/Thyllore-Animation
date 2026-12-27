@@ -191,11 +191,10 @@ impl HistoryEntry<SceneEditFamily> for RecordedModelScale {
 
         self.entity_scale = entity_scale_before_swap;
         self.edit_to_other = self.edit_to_other.inverse();
-        scene.stale_vertex_meshes.extend(model_mesh_indices(
-            scene.world,
-            scene.assets,
-            self.model(),
-        ));
+        scene
+            .gpu_work
+            .stale_vertex_meshes
+            .extend(model_mesh_indices(scene.world, scene.assets, self.model()));
         Ok(())
     }
 }
@@ -432,7 +431,7 @@ mod tests {
             recorded.check(&scene_edit).expect("the model is loaded");
             recorded.swap(&mut scene_edit).expect("the bake is taken");
 
-            scene_edit.stale_vertex_meshes
+            scene_edit.gpu_work.stale_vertex_meshes
         }
 
         fn spawn_model(&mut self, skeleton_id: SkeletonId, entity_scale: f32) -> TestModel {

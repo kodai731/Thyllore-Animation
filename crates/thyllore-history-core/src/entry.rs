@@ -9,6 +9,9 @@ use crate::gesture::GestureKey;
 /// Names the state a history edits; `Scene` is that state as borrowed while one entry is applied.
 pub trait SceneFamily: 'static {
     type Scene<'a>;
+
+    /// What an entry keeps out of the scene and cannot release by being dropped.
+    type Detached;
 }
 
 /// One step of a linear history: it holds the state on the other side of an edit and trades it with the live state.
@@ -26,6 +29,11 @@ pub trait HistoryEntry<Family: SceneFamily>: Debug + Any {
 
     fn held_bytes(&self) -> HeldBytes {
         HeldBytes::default()
+    }
+
+    /// Hands over what the entry keeps out of the scene, once the entry left the history.
+    fn take_detached(&mut self) -> Vec<Family::Detached> {
+        Vec::new()
     }
 }
 

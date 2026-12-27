@@ -496,7 +496,7 @@ fn undo_skeleton_edit(
 
 #[test]
 fn released_skeleton_takes_its_edits_out_of_the_history() {
-    use crate::ecs::systems::edit_history_release::{forget_skeleton_edits, holds_skeleton_edits};
+    use crate::ecs::systems::edit_history_release::forget_skeleton_edits;
 
     let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON, OTHER_SKELETON]);
     let graphics = GraphicsResources::default();
@@ -522,8 +522,6 @@ fn released_skeleton_takes_its_edits_out_of_the_history() {
     forget_skeleton_edits(&mut history, &[EDITED_SKELETON]);
 
     assert_eq!(history.undo_descriptions(), ["Add bone"]);
-    assert!(holds_skeleton_edits(&history, &[OTHER_SKELETON]));
-    assert!(!holds_skeleton_edits(&history, &[EDITED_SKELETON]));
 }
 
 #[test]

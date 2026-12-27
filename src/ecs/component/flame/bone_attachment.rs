@@ -3,8 +3,6 @@ pub struct FlameBoneAttachment {
     pub bone: String,
 }
 
-crate::kept_across_removal!(FlameBoneAttachment);
-
 /// Resolve a bone specification to an index into the skeleton's bone name list.
 ///
 /// Priority: empty → None / index parse / exact match / substring fallback.

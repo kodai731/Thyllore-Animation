@@ -49,6 +49,30 @@ pub struct ClipLibrary {
     released_model_clips: HashMap<Entity, Vec<ReleasedModelClip>>,
 }
 
+/// The clips of one model and the load that owns them, taken out of the library under their ids.
+#[must_use]
+#[derive(Debug)]
+pub struct DetachedModelClips {
+    owner: Entity,
+    live_load: Option<ModelLoad>,
+    brought_clips: Option<Vec<(SourceClipId, String)>>,
+    released_clips: Option<Vec<ReleasedModelClip>>,
+    clips: Vec<(SourceClipId, RemovedClip)>,
+}
+
+impl DetachedModelClips {
+    pub fn clip_ids(&self) -> impl Iterator<Item = SourceClipId> + '_ {
+        self.clips.iter().map(|(id, _)| *id)
+    }
+
+    pub fn holds_nothing(&self) -> bool {
+        self.live_load.is_none()
+            && self.brought_clips.is_none()
+            && self.released_clips.is_none()
+            && self.clips.is_empty()
+    }
+}
+
 /// A clip a release took, named as the next load of its model finds it again.
 #[derive(Clone, Debug)]
 struct ReleasedModelClip {
@@ -177,6 +201,53 @@ impl ClipLibrary {
             self.remove(*id);
         }
         released_ids
+    }
+
+    /// The clips `owner`'s file brought that are still what the file brought, in id order.
+    pub fn model_clip_ids(&self, owner: Entity) -> Vec<SourceClipId> {
+        let mut clip_ids: Vec<SourceClipId> = self
+            .model_clip_loads
+            .iter()
+            .filter(|(_, load)| load.owner == owner)
+            .map(|(id, _)| *id)
+            .collect();
+        clip_ids.sort_unstable();
+        clip_ids
+    }
+
+    /// Takes `owner`'s model clips and its load out, to be given back by `attach_model_clips`; a clip
+    /// the user edited stays.
+    pub fn detach_model_clips(&mut self, owner: Entity) -> DetachedModelClips {
+        let clips = self
+            .model_clip_ids(owner)
+            .into_iter()
+            .filter_map(|id| Some((id, self.remove(id)?)))
+            .collect();
+
+        DetachedModelClips {
+            owner,
+            live_load: self.live_model_loads.remove(&owner),
+            brought_clips: self.brought_clips.remove(&owner),
+            released_clips: self.released_model_clips.remove(&owner),
+            clips,
+        }
+    }
+
+    pub fn attach_model_clips(&mut self, detached: DetachedModelClips) {
+        let owner = detached.owner;
+        if let Some(live_load) = detached.live_load {
+            self.live_model_loads.insert(owner, live_load);
+        }
+        if let Some(brought_clips) = detached.brought_clips {
+            self.brought_clips.insert(owner, brought_clips);
+        }
+        if let Some(released_clips) = detached.released_clips {
+            self.released_model_clips.insert(owner, released_clips);
+        }
+
+        for (id, removed) in detached.clips {
+            self.restore(id, removed);
+        }
     }
 
     /// The ids `owner`'s clips had before its last release, each with the id the clip of that name

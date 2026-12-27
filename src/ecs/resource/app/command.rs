@@ -31,10 +31,6 @@ impl<C> CommandQueue<C> {
     pub fn take(&mut self) -> Vec<C> {
         std::mem::take(&mut self.commands)
     }
-
-    pub fn retain(&mut self, keeps: impl FnMut(&C) -> bool) {
-        self.commands.retain(keeps);
-    }
 }
 
 pub type EntityRemovalQueue = CommandQueue<EntityRemovalCommand>;
@@ -52,7 +48,8 @@ crate::startup_resource!(OutputQueue, Editor);
 /// Applied first: the entity ids were collected from the scene as it was before any load.
 #[derive(Clone, Debug)]
 pub enum EntityRemovalCommand {
-    DeleteEntities { entities: Vec<u64> },
+    /// Each root leaves with the entities under it.
+    DeleteEntities { roots: Vec<Entity> },
 }
 
 #[derive(Clone, Debug)]

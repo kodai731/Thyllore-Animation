@@ -9,6 +9,21 @@ pub struct ClipScheduleRecord {
     pub groups: Vec<ClipGroupRecord>,
 }
 
+impl ClipScheduleRecord {
+    /// `reloaded` pairs the id a clip had before its model's release with the id it has now.
+    pub fn rebind_library_clips(&mut self, reloaded: &[(SourceClipId, Option<SourceClipId>)]) {
+        for instance in &mut self.instances {
+            let reloaded_id = reloaded
+                .iter()
+                .find(|(released_id, _)| Some(*released_id) == instance.clip.library_clip)
+                .and_then(|(_, reloaded_id)| *reloaded_id);
+            if reloaded_id.is_some() {
+                instance.clip.library_clip = reloaded_id;
+            }
+        }
+    }
+}
+
 /// Enum fields are held by name: a scene value cannot carry a unit variant.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ClipInstanceRecord {

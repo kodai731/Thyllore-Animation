@@ -245,10 +245,7 @@ fn record_clip_ref(
     let clip = library.get(clip_id)?;
 
     if library.model_clip_owner(clip_id) == Some(entity) {
-        let same_name_position = library
-            .find_model_clips_named(entity, &clip.name)
-            .iter()
-            .position(|same_name_clip| *same_name_clip == clip_id)?;
+        let same_name_position = library.same_name_position(clip_id)?;
 
         return Some(ScheduledClipRef {
             clip: clip.name.clone(),
@@ -401,10 +398,7 @@ fn find_recorded_clip(
     }
 
     let library = world.get_resource::<ClipLibrary>()?;
-    library
-        .find_model_clips_named(entity, &clip_ref.clip)
-        .get(clip_ref.same_name_position)
-        .copied()
+    library.find_model_clip_at(entity, &clip_ref.clip, clip_ref.same_name_position)
 }
 
 /// A user clip only the replaced schedule played leaves the library with it; a clip the record of
@@ -879,6 +873,28 @@ mod tests {
         resolve_requested_clip_schedule(&mut world, model);
 
         assert_eq!(find_entity_clip_id(&world, model), Some(model_clips[1]));
+    }
+
+    #[test]
+    fn a_model_clip_keeps_its_place_in_the_file_when_an_earlier_one_of_its_name_is_edited() {
+        let (mut world, mut assets, _) = world_with_clips_named_take(&[]);
+        let model = world.spawn();
+        let model_clips: Vec<SourceClipId> = (0..2)
+            .map(|_| {
+                let clip_id = register_clip(&world, &mut assets, "Take 001");
+                world
+                    .resource_mut::<ClipLibrary>()
+                    .adopt_clip_of_model(clip_id, model);
+                clip_id
+            })
+            .collect();
+        schedule_entity_clip(&mut world, model, model_clips[1]);
+
+        world.resource_mut::<ClipLibrary>().get_mut(model_clips[0]);
+        let record = record_entity_clip_schedule(&world, model, ScheduleRecordReader::SceneFile)
+            .expect("record");
+
+        assert_eq!(record.instances[0].clip.same_name_position, 1);
     }
 
     #[test]

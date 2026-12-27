@@ -78,7 +78,9 @@ paths:
   (`ScheduledClipRef::library_clip`, never saved), so user clips of one name stay apart and a clip another
   model brought stays scheduled; a scene file (`ScheduleRecordReader::SceneFile`) leaves the clip of another
   model out, also from a record that still waits. Clips of one name the model's file brings are told apart by
-  their order in the file (`ScheduledClipRef::same_name_position`). An instance whose clip is missing is left
+  their order in the file (`ScheduledClipRef::same_name_position`). The library notes that order when the load
+  adopts the clips (`ClipLibrary::same_name_position`), so an edit of an earlier clip of the name moves no
+  other. An instance whose clip is missing is left
   out. The older key `clip`
   (one clip from the start) is still read and never written.
 - Selecting a clip (`TimelineEvent::SelectClip`) schedules it on one model: the model whose file brought the
@@ -126,7 +128,13 @@ paths:
 - The removal of a model records the schedules of the entities that stay and play its clips
   (`RemovedEntity::schedules_playing_its_clips`). The undo hands them to the model entity as
   `AwaitedClipSchedules`, and its load writes them back on the ids it gave the clips
-  (`restore_awaited_clip_schedules`).
+  (`restore_awaited_clip_schedules`). A model removed again before that load holds them still, and the new
+  removal records them from it. A release that takes no clip keeps the clips an earlier release of the model
+  recorded, so that load still finds the ids to rebind. The schedules a removal of the history holds follow
+  a reload of another model like the schedule edits do (`RemovedEntity::rebind_clips`).
+- A removed model keeps the `SpringBake` of a bake clip the user edited (`keep_edited_spring_bake`, a
+  `KeptComponentHook`), its source named as a reload finds it; the undo gives it back and the `spring_bake`
+  model load hook binds the source, or forgets the bake when its clip left the library since.
 - A release is a boundary of the undo history for a scale bake (`EditHistory::forget_model_scales`): the
   `ModelScaled` entries of the model leave, and with each of them the `ClipModified` entries beneath it in the
   same stack for the clips it scaled, since those hold the lengths of the other side of the bake.

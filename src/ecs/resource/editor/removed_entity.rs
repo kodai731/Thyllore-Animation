@@ -4,6 +4,7 @@ use crate::ecs::component::{ClipSchedule, ClipScheduleRecord};
 use crate::ecs::world::{Entity, Transform, Visible};
 use crate::hooks::entity_removal::KeptComponent;
 use crate::scene::SceneEntity;
+use thyllore_anim_core::editable::SourceClipId;
 
 /// What a removal took of one scene entity, enough to put it back under the id it had.
 #[derive(Clone, Debug)]
@@ -24,4 +25,16 @@ pub struct RemovedEntity {
     /// The schedules of the entities that stay and play clips this entity's model file brought,
     /// as they were before the removal took those clips out of them.
     pub schedules_playing_its_clips: Vec<(Entity, ClipSchedule)>,
+}
+
+impl RemovedEntity {
+    /// `reloaded` pairs the id a clip had before its model's release with the id it has now.
+    pub fn rebind_clips(&mut self, reloaded: &[(SourceClipId, Option<SourceClipId>)]) {
+        if let Some(clip_schedule) = &mut self.clip_schedule {
+            clip_schedule.rebind_library_clips(reloaded);
+        }
+        for (_, schedule) in &mut self.schedules_playing_its_clips {
+            schedule.rebind_clips(reloaded);
+        }
+    }
 }

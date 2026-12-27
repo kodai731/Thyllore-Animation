@@ -324,7 +324,7 @@ fn names_skeleton(entry: &EditEntry, skeleton_ids: &[SkeletonId]) -> bool {
     }
 }
 
-/// `false` when a schedule the entry would write names a clip that did not come back.
+/// `false` when a schedule edit the entry would write names a clip that did not come back.
 fn rebind_entry_schedules(
     entry: &mut EditEntry,
     reloaded: &[(SourceClipId, Option<SourceClipId>)],
@@ -340,6 +340,11 @@ fn rebind_entry_schedules(
     if let EditCommand::ClipRemoved { effects, .. } = &mut entry.command {
         for (_, schedule) in &mut effects.schedules {
             schedule.rebind_clips(reloaded);
+        }
+    }
+    if let EditCommand::EntitiesRemoved { removed, .. } = &mut entry.command {
+        for removed_entity in removed {
+            removed_entity.rebind_clips(reloaded);
         }
     }
 

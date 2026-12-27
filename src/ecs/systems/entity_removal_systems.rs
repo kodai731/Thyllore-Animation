@@ -315,12 +315,22 @@ fn capture_removed_entities(world: &World, entities: &[Entity]) -> Vec<RemovedEn
 }
 
 /// The release of a model takes its clips out of every schedule; the entities that leave with it
-/// hold their own record.
+/// hold their own record. A model that still waits for its load has no clip in a schedule yet and
+/// holds the schedules that load was to give back.
 fn capture_schedules_playing_clips_of(
     world: &World,
     model_entity: Entity,
     leaving_entities: &[Entity],
 ) -> Vec<(Entity, ClipSchedule)> {
+    if let Some(awaited) = world.get_component::<AwaitedClipSchedules>(model_entity) {
+        return awaited
+            .schedules
+            .iter()
+            .filter(|(entity, _)| !leaving_entities.contains(entity))
+            .cloned()
+            .collect();
+    }
+
     let Some(library) = world.get_resource::<ClipLibrary>() else {
         return Vec::new();
     };
@@ -581,8 +591,17 @@ mod tests {
         );
     }
 
-    #[test]
-    fn undo_gives_another_entity_the_clips_of_the_removed_model_back_once_they_are_loaded() {
+    /// A model whose clip another entity plays next to a user clip.
+    struct SharedModelClip {
+        world: World,
+        assets: AssetStorage,
+        model: Entity,
+        model_clip: SourceClipId,
+        other_entity: Entity,
+        user_clip: SourceClipId,
+    }
+
+    fn world_with_a_model_clip_another_entity_plays() -> SharedModelClip {
         let (mut world, model) = world_with_a_probe(0.5);
         let mut assets = AssetStorage::new();
         world.insert_resource(ClipLibrary::new());
@@ -597,14 +616,44 @@ mod tests {
         clip_schedule_add_instance(&mut schedule, user_clip, 1.0);
         world.insert_component(other_entity, schedule);
 
-        remove_entity_trees(&mut world, &[model]);
-        apply_queued_removals(&mut world);
-        world.resource_mut::<ClipLibrary>().remove(model_clip);
-        world
-            .get_component_mut::<ClipSchedule>(other_entity)
+        SharedModelClip {
+            world,
+            assets,
+            model,
+            model_clip,
+            other_entity,
+            user_clip,
+        }
+    }
+
+    fn remove_model_with_its_clip(scene: &mut SharedModelClip) {
+        remove_entity_trees(&mut scene.world, &[scene.model]);
+        apply_queued_removals(&mut scene.world);
+        scene
+            .world
+            .resource_mut::<ClipLibrary>()
+            .remove(scene.model_clip);
+        scene
+            .world
+            .get_component_mut::<ClipSchedule>(scene.other_entity)
             .expect("schedule")
             .instances
-            .retain(|instance| instance.source_id != model_clip);
+            .retain(|instance| instance.source_id != scene.model_clip);
+    }
+
+    #[test]
+    fn undo_gives_another_entity_the_clips_of_the_removed_model_back_once_they_are_loaded() {
+        let mut scene = world_with_a_model_clip_another_entity_plays();
+        remove_model_with_its_clip(&mut scene);
+        let SharedModelClip {
+            mut world,
+            mut assets,
+            model,
+            model_clip,
+            other_entity,
+            user_clip,
+        } = scene;
+
         undo_last_removal(&mut world, &mut assets);
         let reloaded_clip = register_clip(&world, &mut assets, "Take 001");
         restore_awaited_clip_schedules(&mut world, model, &[(model_clip, Some(reloaded_clip))]);
@@ -614,6 +663,79 @@ mod tests {
             vec![reloaded_clip, user_clip]
         );
         assert!(!world.has_component::<AwaitedClipSchedules>(model));
+    }
+
+    #[test]
+    fn a_removal_redone_before_the_model_loaded_keeps_the_schedules_its_load_was_to_give_back() {
+        let mut scene = world_with_a_model_clip_another_entity_plays();
+        remove_model_with_its_clip(&mut scene);
+        let SharedModelClip {
+            mut world,
+            mut assets,
+            model,
+            model_clip,
+            other_entity,
+            user_clip,
+        } = scene;
+
+        undo_last_removal(&mut world, &mut assets);
+        redo_last_removal(&mut world);
+        apply_queued_removals(&mut world);
+        undo_last_removal(&mut world, &mut assets);
+
+        let awaited = world
+            .get_component::<AwaitedClipSchedules>(model)
+            .expect("awaited schedules");
+        let awaited_clip_ids: Vec<(Entity, Vec<SourceClipId>)> = awaited
+            .schedules
+            .iter()
+            .map(|(entity, schedule)| {
+                let clip_ids = schedule.instances.iter().map(|i| i.source_id).collect();
+                (*entity, clip_ids)
+            })
+            .collect();
+        assert_eq!(
+            awaited_clip_ids,
+            vec![(other_entity, vec![model_clip, user_clip])]
+        );
+    }
+
+    #[test]
+    fn a_recorded_removal_follows_the_clips_of_another_model_to_the_ids_of_its_reload() {
+        let SharedModelClip {
+            mut world,
+            model,
+            model_clip,
+            user_clip: other_models_clip,
+            ..
+        } = world_with_a_model_clip_another_entity_plays();
+        let reloaded_clip = other_models_clip + 100;
+        let mut schedule_of_model = ClipSchedule::new();
+        clip_schedule_add_instance(&mut schedule_of_model, other_models_clip, 1.0);
+        world.insert_component(model, schedule_of_model);
+
+        remove_entity_trees(&mut world, &[model]);
+        world
+            .resource_mut::<EditHistory>()
+            .rebind_released_clips(&[(other_models_clip, Some(reloaded_clip))]);
+
+        let entry = world.resource_mut::<EditHistory>().pop_undo();
+        let Some(EditCommand::EntitiesRemoved { removed, .. }) = entry.map(|entry| entry.command)
+        else {
+            panic!("expected a recorded removal");
+        };
+        let recorded_clip_of_model = removed[0]
+            .clip_schedule
+            .as_ref()
+            .and_then(|record| record.instances[0].clip.library_clip);
+        let clips_of_other_entity: Vec<SourceClipId> = removed[0].schedules_playing_its_clips[0]
+            .1
+            .instances
+            .iter()
+            .map(|instance| instance.source_id)
+            .collect();
+        assert_eq!(recorded_clip_of_model, Some(reloaded_clip));
+        assert_eq!(clips_of_other_entity, vec![model_clip, reloaded_clip]);
     }
 
     #[test]

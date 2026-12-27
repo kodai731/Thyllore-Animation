@@ -77,7 +77,9 @@ paths:
   (`ScheduleRecordReader::OpenScene`) also holds the id of each clip the entity's own file did not bring
   (`ScheduledClipRef::library_clip`, never saved), so user clips of one name stay apart and a clip another
   model brought stays scheduled; a scene file (`ScheduleRecordReader::SceneFile`) leaves the clip of another
-  model out. An instance whose clip is missing is left out. The older key `clip`
+  model out, also from a record that still waits. Clips of one name the model's file brings are told apart by
+  their order in the file (`ScheduledClipRef::same_name_position`). An instance whose clip is missing is left
+  out. The older key `clip`
   (one clip from the start) is still read and never written.
 - Selecting a clip (`TimelineEvent::SelectClip`) schedules it on one model: the model whose file brought the
   clip (`ClipLibrary::model_clip_owner`), otherwise the active model. Without either, no schedule changes.
@@ -118,6 +120,13 @@ paths:
   deleted model that an undo loads again: an undo or redo of a schedule edit waits while its entity still
   holds the `ClipScheduleRecord` of that load. The library forgets the released clips of a model that
   neither the scene nor a removal of the history holds (`ClipLibrary::keep_released_clips_of`).
+- An undo of a clip deletion waits the same way while a schedule that played the clip is still loading. A
+  schedule edit of a model whose load failed (`ModelLoadMark::Failed`) leaves the history instead of waiting,
+  so the entries beneath it stay reachable.
+- The removal of a model records the schedules of the entities that stay and play its clips
+  (`RemovedEntity::schedules_playing_its_clips`). The undo hands them to the model entity as
+  `AwaitedClipSchedules`, and its load writes them back on the ids it gave the clips
+  (`restore_awaited_clip_schedules`).
 - A release is a boundary of the undo history for a scale bake (`EditHistory::forget_model_scales`): the
   `ModelScaled` entries of the model leave, and with each of them the `ClipModified` entries beneath it in the
   same stack for the clips it scaled, since those hold the lengths of the other side of the bake.

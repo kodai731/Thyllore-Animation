@@ -9,7 +9,8 @@ use crate::ecs::systems::{
 };
 use crate::ecs::systems::{
     clip_library_register_and_activate, clip_library_register_empty_model_clip, find_best_clip,
-    find_clip_scheduler, select_first_animated_clip, EMPTY_MODEL_CLIP_DURATION_SECONDS,
+    find_clip_scheduler, restore_awaited_clip_schedules, select_first_animated_clip,
+    EMPTY_MODEL_CLIP_DURATION_SECONDS,
 };
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::{select_kept_clip_id, EditableAnimationClip, SourceClipId};
@@ -60,7 +61,11 @@ pub(super) fn register_loaded_clips(
             model_entity,
         )),
     };
-    rebind_history_to_model_clips(world, model_entity);
+    let reloaded_clips = world
+        .resource_mut::<ClipLibrary>()
+        .take_reloaded_model_clips(model_entity);
+    rebind_history_to_model_clips(world, &reloaded_clips);
+    restore_awaited_clip_schedules(world, model_entity, &reloaded_clips);
 
     start_clip_id
 }
@@ -78,16 +83,16 @@ fn select_clip_of_model_without_animation(
 
 /// The edit history names the clips the model's release took by the ids they had before it; the
 /// model has every clip of this load by now, the one it is given without animation included.
-fn rebind_history_to_model_clips(world: &World, model_entity: Entity) {
-    let reloaded_clips = world
-        .resource_mut::<ClipLibrary>()
-        .take_reloaded_model_clips(model_entity);
+fn rebind_history_to_model_clips(
+    world: &World,
+    reloaded_clips: &[(SourceClipId, Option<SourceClipId>)],
+) {
     if reloaded_clips.is_empty() {
         return;
     }
 
     if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
-        edit_history.rebind_released_clips(&reloaded_clips);
+        edit_history.rebind_released_clips(reloaded_clips);
     }
 }
 

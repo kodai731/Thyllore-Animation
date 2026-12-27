@@ -1,5 +1,5 @@
 use crate::asset::AssetStorage;
-use crate::ecs::component::{ClipSchedule, ClipScheduleRecord};
+use crate::ecs::component::{ClipSchedule, ClipScheduleRecord, ModelLoadMark};
 use crate::ecs::events::UiCommand;
 use crate::ecs::resource::{
     AssetEditCommand, AssetEditQueue, ClipLibrary, ClipOrigin, ClipRevision, EditCommand,
@@ -38,12 +38,11 @@ fn dispatch_undo(world: &mut World, assets: &mut AssetStorage) {
         }
         edit_history.pop_undo()
     };
-    let Some(entry) = entry else { return };
-    if awaits_clip_load(world, &entry) {
-        show_load_wait_toast(world, "Undo", &entry);
-        world.resource_mut::<EditHistory>().push_to_undo(entry);
+    let Some(entry) = entry.and_then(|entry| {
+        take_entry_with_loaded_clips(world, "Undo", entry, EditHistory::push_to_undo)
+    }) else {
         return;
-    }
+    };
 
     match &entry.command {
         EditCommand::ClipModified {
@@ -201,12 +200,11 @@ fn dispatch_redo(world: &mut World, assets: &mut AssetStorage) {
         }
         edit_history.pop_redo()
     };
-    let Some(entry) = entry else { return };
-    if awaits_clip_load(world, &entry) {
-        show_load_wait_toast(world, "Redo", &entry);
-        world.resource_mut::<EditHistory>().push_to_redo(entry);
+    let Some(entry) = entry.and_then(|entry| {
+        take_entry_with_loaded_clips(world, "Redo", entry, EditHistory::push_to_redo)
+    }) else {
         return;
-    }
+    };
 
     match (&entry.command, &entry.after) {
         (
@@ -295,29 +293,84 @@ fn dispatch_redo(world: &mut World, assets: &mut AssetStorage) {
     show_history_toast(world, "Redo", entry.command.description());
 }
 
-/// A schedule edit of an entity whose clips are still loading names clips the load has yet to bring.
-fn awaits_clip_load(world: &World, entry: &EditEntry) -> bool {
-    match &entry.command {
-        EditCommand::ScheduleModified { entity, .. } => {
-            world.has_component::<ClipScheduleRecord>(*entity)
+/// Whether the library holds the clips the schedules of a history entry name.
+enum ClipLoadState {
+    Loaded,
+    Loading,
+    Failed,
+}
+
+/// The entry when it can run now. One whose clips are still loading goes back through `put_back`;
+/// a schedule edit of a model whose load failed leaves the history, so the entries beneath it stay
+/// reachable.
+fn take_entry_with_loaded_clips(
+    world: &World,
+    action: &str,
+    entry: EditEntry,
+    put_back: fn(&mut EditHistory, EditEntry),
+) -> Option<EditEntry> {
+    let description = entry.command.description();
+
+    match find_clip_load_state(world, &entry) {
+        ClipLoadState::Loaded => Some(entry),
+        ClipLoadState::Loading => {
+            show_toast(
+                world,
+                format!("{action} waits for the model to load: {description}"),
+            );
+            put_back(&mut world.resource_mut::<EditHistory>(), entry);
+            None
         }
-        EditCommand::ClipModified { .. }
-        | EditCommand::ClipAdded { .. }
-        | EditCommand::ClipRemoved { .. }
-        | EditCommand::SkeletonModified { .. }
-        | EditCommand::ModelScaled { .. }
-        | EditCommand::EntitiesRemoved { .. } => false,
+        ClipLoadState::Failed => {
+            show_toast(
+                world,
+                format!(
+                    "{action} {description}: the model did not load. The edit left the history"
+                ),
+            );
+            None
+        }
     }
 }
 
-fn show_load_wait_toast(world: &World, action: &str, entry: &EditEntry) {
-    show_toast(
-        world,
-        format!(
-            "{action} waits for the model to load: {}",
-            entry.command.description()
-        ),
-    );
+/// A schedule edit names clips the load of its entity brings. Undoing a clip deletion writes the
+/// schedules that played the clip, so it waits for each of them; a model that failed to load plays
+/// nothing and holds no deletion back.
+fn find_clip_load_state(world: &World, entry: &EditEntry) -> ClipLoadState {
+    match &entry.command {
+        EditCommand::ScheduleModified { entity, .. } => find_entity_clip_load_state(world, *entity),
+        EditCommand::ClipRemoved { effects, .. } => {
+            let is_any_schedule_loading = effects.schedules.iter().any(|(entity, _)| {
+                matches!(
+                    find_entity_clip_load_state(world, *entity),
+                    ClipLoadState::Loading
+                )
+            });
+            if is_any_schedule_loading {
+                ClipLoadState::Loading
+            } else {
+                ClipLoadState::Loaded
+            }
+        }
+        EditCommand::ClipModified { .. }
+        | EditCommand::ClipAdded { .. }
+        | EditCommand::SkeletonModified { .. }
+        | EditCommand::ModelScaled { .. }
+        | EditCommand::EntitiesRemoved { .. } => ClipLoadState::Loaded,
+    }
+}
+
+fn find_entity_clip_load_state(world: &World, entity: Entity) -> ClipLoadState {
+    if !world.has_component::<ClipScheduleRecord>(entity) {
+        return ClipLoadState::Loaded;
+    }
+
+    match world.get_component::<ModelLoadMark>(entity) {
+        Some(ModelLoadMark::Failed) => ClipLoadState::Failed,
+        Some(ModelLoadMark::Added) | Some(ModelLoadMark::ReloadRequested) | None => {
+            ClipLoadState::Loading
+        }
+    }
 }
 
 /// A skeleton restore rewrites assets and skin data, so it is queued for `App` like the edit itself.
@@ -568,6 +621,66 @@ mod tests {
         let history = world.resource::<EditHistory>();
         assert!(!history.can_undo());
         assert_eq!(history.redo_description(), Some("move clip"));
+    }
+
+    #[test]
+    fn a_schedule_edit_of_a_model_that_failed_to_load_leaves_so_older_edits_stay_reachable() {
+        let mut world = World::new();
+        let mut assets = AssetStorage::default();
+        world.insert_resource(EditHistory::new(8));
+        world.insert_resource(UiToast::default());
+        let other_entity = world.spawn();
+        let failed_model = world.spawn();
+        world.insert_component(failed_model, ClipScheduleRecord::default());
+        world.insert_component(failed_model, ModelLoadMark::Failed);
+        for (entity, description) in [(other_entity, "older edit"), (failed_model, "move clip")] {
+            world.resource_mut::<EditHistory>().push_schedule_edit(
+                entity,
+                ClipSchedule::new(),
+                ClipSchedule::new(),
+                description,
+            );
+        }
+
+        dispatch_undo(&mut world, &mut assets);
+
+        let history = world.resource::<EditHistory>();
+        assert_eq!(history.undo_description(), Some("older edit"));
+        assert!(!history.can_redo());
+    }
+
+    #[test]
+    fn undo_of_a_clip_deletion_waits_until_the_schedules_that_played_it_are_loaded() {
+        let mut world = World::new();
+        let mut assets = AssetStorage::default();
+        world.insert_resource(EditHistory::new(8));
+        world.insert_resource(UiToast::default());
+        let mut library = ClipLibrary::new();
+        let clip_id = crate::ecs::systems::clip_library_register_and_activate(
+            &mut library,
+            &mut assets,
+            EditableAnimationClip::new(0, "walk".to_string()),
+        );
+        let removed = library.remove(clip_id).expect("removed clip");
+        world.insert_resource(library);
+        let loading_model = world.spawn();
+        world.insert_component(loading_model, ClipScheduleRecord::default());
+        world.resource_mut::<EditHistory>().push_clip_removed(
+            clip_id,
+            removed,
+            crate::ecs::resource::ClipDeletionEffects {
+                schedules: vec![(loading_model, ClipSchedule::new())],
+                ..Default::default()
+            },
+            "delete clip",
+        );
+
+        dispatch_undo(&mut world, &mut assets);
+
+        let history = world.resource::<EditHistory>();
+        assert_eq!(history.undo_description(), Some("delete clip"));
+        assert!(!history.can_redo());
+        assert!(world.resource::<ClipLibrary>().get(clip_id).is_none());
     }
 
     #[test]

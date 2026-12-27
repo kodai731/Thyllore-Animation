@@ -332,34 +332,14 @@ fn rebind_entry_schedules(
     let mut is_every_clip_back = true;
 
     if let EditCommand::ScheduleModified { before, .. } = &mut entry.command {
-        is_every_clip_back &= rebind_schedule_clips(before, reloaded);
+        is_every_clip_back &= before.rebind_clips(reloaded);
     }
     if let EditCommandAfter::Schedule(after) = &mut entry.after {
-        is_every_clip_back &= rebind_schedule_clips(after, reloaded);
+        is_every_clip_back &= after.rebind_clips(reloaded);
     }
     if let EditCommand::ClipRemoved { effects, .. } = &mut entry.command {
         for (_, schedule) in &mut effects.schedules {
-            rebind_schedule_clips(schedule, reloaded);
-        }
-    }
-
-    is_every_clip_back
-}
-
-fn rebind_schedule_clips(
-    schedule: &mut ClipSchedule,
-    reloaded: &[(SourceClipId, Option<SourceClipId>)],
-) -> bool {
-    let mut is_every_clip_back = true;
-
-    for instance in &mut schedule.instances {
-        let reloaded_clip = reloaded
-            .iter()
-            .find(|(released_id, _)| *released_id == instance.source_id);
-        match reloaded_clip {
-            Some((_, Some(reloaded_id))) => instance.source_id = *reloaded_id,
-            Some((_, None)) => is_every_clip_back = false,
-            None => {}
+            schedule.rebind_clips(reloaded);
         }
     }
 

@@ -186,7 +186,7 @@ impl ClipLibrary {
     }
 
     /// In the order the file brought them.
-    fn find_model_clips_named(&self, owner: Entity, clip_name: &str) -> Vec<SourceClipId> {
+    pub fn find_model_clips_named(&self, owner: Entity, clip_name: &str) -> Vec<SourceClipId> {
         let mut clip_ids: Vec<SourceClipId> = self
             .all_clip_ids()
             .copied()

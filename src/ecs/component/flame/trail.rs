@@ -4,6 +4,8 @@ pub struct FlameTrail {
     pub last_timeline_time: Option<f32>,
 }
 
+crate::kept_across_removal!(FlameTrail);
+
 impl Default for FlameTrail {
     fn default() -> Self {
         Self {

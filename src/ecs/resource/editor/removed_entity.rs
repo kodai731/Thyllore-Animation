@@ -1,5 +1,8 @@
-use crate::ecs::component::ClipScheduleRecord;
+use std::rc::Rc;
+
+use crate::ecs::component::{ClipSchedule, ClipScheduleRecord};
 use crate::ecs::world::{Entity, Transform, Visible};
+use crate::hooks::entity_removal::KeptComponent;
 use crate::scene::SceneEntity;
 
 /// What a removal took of one scene entity, enough to put it back under the id it had.
@@ -16,4 +19,9 @@ pub struct RemovedEntity {
     pub visible: Option<Visible>,
     /// The spawn hook key of the feature the entity is an instance of.
     pub effect_key: Option<&'static str>,
+    /// What features keep on the entity at runtime, which its scene form does not hold.
+    pub runtime_components: Vec<Rc<dyn KeptComponent>>,
+    /// The schedules of the entities that stay and play clips this entity's model file brought,
+    /// as they were before the removal took those clips out of them.
+    pub schedules_playing_its_clips: Vec<(Entity, ClipSchedule)>,
 }

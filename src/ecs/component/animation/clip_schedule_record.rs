@@ -36,9 +36,15 @@ pub struct ScheduledClipRef {
     pub file: Option<String>,
     #[serde(default)]
     pub brought_by_model: bool,
+    /// Which of the clips of this name the model file brings, counted in the order of the file.
+    #[serde(default)]
+    pub same_name_position: usize,
     /// The library clip the record was taken from; it names the clip while the library still holds it.
     #[serde(skip)]
     pub library_clip: Option<SourceClipId>,
+    /// The file of another model brought the clip, so a scene file cannot name it.
+    #[serde(skip)]
+    pub brought_by_another_model: bool,
 }
 
 /// A group names its instances by their position in `ClipScheduleRecord::instances`.

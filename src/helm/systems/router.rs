@@ -328,6 +328,7 @@ pub fn route_utterance(
         let candidates: Vec<(Route, f32)> = ranked
             .iter()
             .take(contenders)
+            .filter(|(route, _)| *route != Route::EscapeAnchor)
             .filter(|(_, candidate_score)| *candidate_score >= thresholds.tau_reject)
             .copied()
             .collect();
@@ -871,6 +872,25 @@ mod tests {
                 score: 1.0,
                 needs_confirm: false,
                 raw_near_miss: false,
+            }
+        );
+    }
+
+    #[test]
+    fn a_near_tie_never_offers_the_escape_anchor_as_a_reading() {
+        let index = load(&[
+            ("play_animation", vec![unit([1.0, 0.0, 0.0, 0.0])]),
+            ("__escape__", vec![unit([0.995, 0.1, 0.0, 0.0])]),
+            ("pause_animation", vec![unit([0.99, 0.141, 0.0, 0.0])]),
+        ]);
+        let on_play = unit([1.0, 0.0, 0.0, 0.0]);
+        let ranked = rank_routes(&index, &on_play, HelmMode::AllowEdit);
+
+        assert_eq!(ranked[1].0, Route::EscapeAnchor);
+        assert_eq!(
+            route_in_allow_edit(&index, &on_play, contention_thresholds(0.5)),
+            RouterDecision::Clarify {
+                candidates: vec![(Route::PlayAnimation, ranked[0].1), ranked[2]],
             }
         );
     }

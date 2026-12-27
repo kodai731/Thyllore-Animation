@@ -3,8 +3,9 @@ use anyhow::{ensure, Result};
 use super::clip_request::request_played_model_clip;
 use super::clips::restart_batch_playback;
 use super::release::release_model_contents;
+use super::reload::{begin_model_reload, ModelReload};
 use super::replace::{attach_loaded_model, read_model_file, ImportedFile};
-use super::source::{begin_model_load, fail_model_load, resolve_model_file};
+use super::source::{begin_model_load, fail_model_load, resolve_model_file, ModelLoadOrigin};
 use crate::asset::AssetStorage;
 use crate::ecs::systems::rebuild_scene_acceleration;
 use crate::ecs::systems::request_played_clip_schedule;
@@ -39,9 +40,12 @@ pub unsafe fn load_scene_model(
     };
     load_result.assign_skeleton_ids(|| assets.allocate_skeleton_id());
 
+    let mut reload = begin_model_reload(world, model_entity);
     request_played_model_clip(world, model_entity);
     request_played_clip_schedule(world, model_entity);
-    release_model_contents(model_entity, gpu, world, assets)?;
+    if let Some(reload) = &mut reload {
+        reload.detach_contents(gpu, world, assets)?;
+    }
     restart_batch_playback(world);
 
     let imported_file = ImportedFile {
@@ -57,9 +61,17 @@ pub unsafe fn load_scene_model(
         world,
         assets,
     );
-    if attached.is_err() {
-        release_model_contents(model_entity, gpu, world, assets)?;
-        fail_model_load(world, model_entity, load_origin);
+    match (&attached, reload) {
+        (Ok(()), Some(reload)) => reload.record(world),
+        (Ok(()), None) => {}
+        (Err(_), reload) => {
+            let failed_load = FailedLoad {
+                model_entity,
+                load_origin,
+                reload,
+            };
+            undo_failed_load(failed_load, gpu, world, assets)?;
+        }
     }
     let rebuilt = rebuild_scene_acceleration(gpu, world, assets);
 
@@ -68,6 +80,30 @@ pub unsafe fn load_scene_model(
         msg_info!("Model loaded: {}", path);
     }
     loaded
+}
+
+struct FailedLoad {
+    model_entity: Entity,
+    load_origin: ModelLoadOrigin,
+    reload: Option<ModelReload>,
+}
+
+/// What the load attached before it failed leaves; a reload gives the model the contents it replaced back.
+unsafe fn undo_failed_load(
+    failed_load: FailedLoad,
+    gpu: &mut GpuSceneContext,
+    world: &mut World,
+    assets: &mut AssetStorage,
+) -> Result<()> {
+    release_model_contents(failed_load.model_entity, gpu, world, assets)?;
+
+    match failed_load.reload {
+        Some(reload) => reload.take_back(gpu, world, assets),
+        None => {
+            fail_model_load(world, failed_load.model_entity, failed_load.load_origin);
+            Ok(())
+        }
+    }
 }
 
 /// A model entity without mesh children counts as not loaded, so a file without meshes is refused.

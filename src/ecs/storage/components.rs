@@ -129,6 +129,26 @@ impl Components {
             .collect()
     }
 
+    /// The components of `type_ids` the entity carries; its other components stay.
+    pub fn take_components(
+        &mut self,
+        entity: Entity,
+        type_ids: &[TypeId],
+    ) -> Vec<DetachedComponent> {
+        type_ids
+            .iter()
+            .filter_map(|type_id| {
+                let (position, value) = self.storages.get_mut(type_id)?.take(entity)?;
+
+                Some(DetachedComponent {
+                    type_id: *type_id,
+                    position,
+                    value,
+                })
+            })
+            .collect()
+    }
+
     /// The storages of the components still exist: a storage is never dropped once a type was inserted.
     pub fn put_entity(&mut self, entity: Entity, components: Vec<DetachedComponent>) {
         for component in components {

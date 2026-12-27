@@ -20,12 +20,6 @@ impl<Family: SceneFamily> fmt::Debug for FailedSwap<Family> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StackSide {
-    Undo,
-    Redo,
-}
-
 /// A linear undo / redo history. Entries that leave it are returned, never dropped, so the caller releases what they own.
 pub struct History<Family: SceneFamily> {
     undo_stack: Vec<BoxedEntry<Family>>,
@@ -154,34 +148,6 @@ impl<Family: SceneFamily> History<Family> {
             .iter()
             .rev()
             .map(|entry| entry.description())
-    }
-
-    /// Visits each stack from the entry applied next and takes out the entries `leaves` names.
-    #[must_use]
-    pub fn release_matching(
-        &mut self,
-        mut leaves: impl FnMut(StackSide, &mut DynEntry<Family>) -> bool,
-    ) -> Vec<BoxedEntry<Family>> {
-        let mut released = Vec::new();
-
-        for (side, stack) in [
-            (StackSide::Undo, &mut self.undo_stack),
-            (StackSide::Redo, &mut self.redo_stack),
-        ] {
-            let mut kept_from_top = Vec::with_capacity(stack.len());
-            while let Some(mut entry) = stack.pop() {
-                if leaves(side, entry.as_mut()) {
-                    released.push(entry);
-                } else {
-                    kept_from_top.push(entry);
-                }
-            }
-
-            kept_from_top.reverse();
-            *stack = kept_from_top;
-        }
-
-        released
     }
 
     pub fn held_bytes(&self) -> HeldBytes {
@@ -494,44 +460,5 @@ mod tests {
         assert_eq!(history.clear().len(), 2);
         assert!(!history.can_undo());
         assert!(!history.can_redo());
-    }
-
-    #[test]
-    fn release_matching_takes_the_named_entries_out_of_both_stacks_and_returns_them() {
-        let mut history = unbounded();
-        let mut slots = vec![1, 2];
-        let _ = edit_slot(&mut history, &mut slots, 0, 10, "kept undo");
-        let _ = edit_slot(&mut history, &mut slots, 0, 11, "leaving undo");
-        let _ = edit_slot(&mut history, &mut slots, 1, 20, "leaving redo");
-        let _ = edit_slot(&mut history, &mut slots, 1, 21, "kept redo");
-        assert!(history.undo(&mut slots).is_ok());
-        assert!(history.undo(&mut slots).is_ok());
-
-        let mut visited = Vec::new();
-        let released = history.release_matching(|side, entry| {
-            visited.push((side, entry.description()));
-            entry.description().starts_with("leaving")
-        });
-
-        assert_eq!(
-            visited,
-            [
-                (StackSide::Undo, "leaving undo"),
-                (StackSide::Undo, "kept undo"),
-                (StackSide::Redo, "leaving redo"),
-                (StackSide::Redo, "kept redo"),
-            ]
-        );
-        let released_descriptions: Vec<&str> =
-            released.iter().map(|entry| entry.description()).collect();
-        assert_eq!(released_descriptions, ["leaving undo", "leaving redo"]);
-        assert_eq!(
-            history.undo_descriptions().collect::<Vec<_>>(),
-            ["kept undo"]
-        );
-        assert_eq!(
-            history.redo_descriptions().collect::<Vec<_>>(),
-            ["kept redo"]
-        );
     }
 }

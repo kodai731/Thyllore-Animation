@@ -160,10 +160,6 @@ impl RecordedModelScale {
     pub fn model(&self) -> Entity {
         self.edit_to_other.model
     }
-
-    pub fn clips(&self) -> &[SourceClipId] {
-        &self.edit_to_other.clips
-    }
 }
 
 impl HistoryEntry<SceneEditFamily> for RecordedModelScale {

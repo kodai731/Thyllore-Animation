@@ -1,7 +1,8 @@
+use std::any::Any;
+
 use crate::ecs::resource::{
     ClipEdit, ClipRevision, EditHistory, HistoryCommand, HistoryQueue, ToastMessage, UiToast,
 };
-use crate::ecs::systems::edit_history_release::entry_as;
 use crate::ecs::systems::model_load_systems::is_model_load_pending;
 use crate::ecs::world::World;
 use crate::ecs::SceneEdit;
@@ -17,7 +18,7 @@ pub fn record_clip_edit_mergeable(
 ) {
     let continues_last_edit = history
         .next_undo()
-        .and_then(entry_as::<ClipEdit>)
+        .and_then(|entry| (entry as &dyn Any).downcast_ref::<ClipEdit>())
         .is_some_and(|last| last.clip_id() == clip_id && last.description() == description);
     if continues_last_edit {
         return;

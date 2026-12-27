@@ -6,6 +6,7 @@ mod gpu;
 mod length_scale;
 mod placement;
 mod release;
+mod reload;
 mod replace;
 mod scene_model;
 mod source;

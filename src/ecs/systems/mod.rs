@@ -45,7 +45,6 @@ pub mod debug_constraint_systems;
 mod debug_primitive_systems;
 pub mod debug_spring_bone_systems;
 mod ecs_world_systems;
-pub(crate) mod edit_history_release;
 pub(crate) mod edit_history_systems;
 mod effect_debug_dump;
 mod effect_edit;

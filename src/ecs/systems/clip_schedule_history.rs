@@ -4,7 +4,6 @@ use crate::ecs::component::ClipSchedule;
 use crate::ecs::systems::keep_instances_of_library_clips;
 use crate::ecs::world::Entity;
 use crate::ecs::{SceneEdit, SceneEditFamily};
-use thyllore_anim_core::editable::SourceClipId;
 use thyllore_history_core::HistoryEntry;
 
 /// An edit of an entity's clip schedule: holds the schedule on the other side of the edit.
@@ -26,11 +25,6 @@ impl ClipScheduleEdit {
 
     pub fn entity(&self) -> Entity {
         self.entity
-    }
-
-    /// `false` when the held schedule names a clip that did not come back.
-    pub fn rebind_clips(&mut self, reloaded: &[(SourceClipId, Option<SourceClipId>)]) -> bool {
-        self.other.rebind_clips(reloaded)
     }
 }
 

@@ -45,8 +45,6 @@ pub struct ClipLibrary {
     released_asset_ids: Vec<AssetId>,
     /// The clips each live load brought, in the order of the file and under the names of the file.
     brought_clips: HashMap<Entity, Vec<(SourceClipId, String)>>,
-    /// The clips a model's release took, until the model's next load.
-    released_model_clips: HashMap<Entity, Vec<ReleasedModelClip>>,
 }
 
 /// The clips of one model and the load that owns them, taken out of the library under their ids.
@@ -56,7 +54,6 @@ pub struct DetachedModelClips {
     owner: Entity,
     live_load: Option<ModelLoad>,
     brought_clips: Option<Vec<(SourceClipId, String)>>,
-    released_clips: Option<Vec<ReleasedModelClip>>,
     clips: Vec<(SourceClipId, RemovedClip)>,
 }
 
@@ -66,19 +63,8 @@ impl DetachedModelClips {
     }
 
     pub fn holds_nothing(&self) -> bool {
-        self.live_load.is_none()
-            && self.brought_clips.is_none()
-            && self.released_clips.is_none()
-            && self.clips.is_empty()
+        self.live_load.is_none() && self.brought_clips.is_none() && self.clips.is_empty()
     }
-}
-
-/// A clip a release took, named as the next load of its model finds it again.
-#[derive(Clone, Debug)]
-struct ReleasedModelClip {
-    id: SourceClipId,
-    name: String,
-    same_name_position: usize,
 }
 
 impl ClipLibrary {
@@ -94,7 +80,6 @@ impl ClipLibrary {
             last_model_load_serial: 0,
             released_asset_ids: Vec::new(),
             brought_clips: HashMap::new(),
-            released_model_clips: HashMap::new(),
         }
     }
 
@@ -170,8 +155,6 @@ impl ClipLibrary {
     }
 
     /// Removes the clips `owner`'s file brought and ends its load; a clip the user edited stays.
-    /// A release that takes no clip leaves what an earlier release of a model that has not loaded
-    /// since recorded.
     pub fn release_model_clips(&mut self, owner: Entity) -> Vec<SourceClipId> {
         self.live_model_loads.remove(&owner);
 
@@ -182,19 +165,6 @@ impl ClipLibrary {
             .map(|(id, _)| *id)
             .collect();
         released_ids.sort_unstable();
-        let released_clips: Vec<ReleasedModelClip> = released_ids
-            .iter()
-            .filter_map(|id| {
-                Some(ReleasedModelClip {
-                    id: *id,
-                    name: self.get(*id)?.name.clone(),
-                    same_name_position: self.same_name_position(*id)?,
-                })
-            })
-            .collect();
-        if !released_clips.is_empty() {
-            self.released_model_clips.insert(owner, released_clips);
-        }
         self.brought_clips.remove(&owner);
 
         for id in &released_ids {
@@ -228,7 +198,6 @@ impl ClipLibrary {
             owner,
             live_load: self.live_model_loads.remove(&owner),
             brought_clips: self.brought_clips.remove(&owner),
-            released_clips: self.released_model_clips.remove(&owner),
             clips,
         }
     }
@@ -241,33 +210,10 @@ impl ClipLibrary {
         if let Some(brought_clips) = detached.brought_clips {
             self.brought_clips.insert(owner, brought_clips);
         }
-        if let Some(released_clips) = detached.released_clips {
-            self.released_model_clips.insert(owner, released_clips);
-        }
 
         for (id, removed) in detached.clips {
             self.restore(id, removed);
         }
-    }
-
-    /// The ids `owner`'s clips had before its last release, each with the id the clip of that name
-    /// has now; clips of one name are paired by their position in the file. Asked once per load:
-    /// the ids are forgotten afterwards.
-    pub fn take_reloaded_model_clips(
-        &mut self,
-        owner: Entity,
-    ) -> Vec<(SourceClipId, Option<SourceClipId>)> {
-        let released_clips = self.released_model_clips.remove(&owner).unwrap_or_default();
-
-        released_clips
-            .iter()
-            .map(|released| {
-                let reloaded_id =
-                    self.find_model_clip_at(owner, &released.name, released.same_name_position);
-
-                (released.id, reloaded_id)
-            })
-            .collect()
     }
 
     /// Which of the clips of its name the file of its model brings the clip is, counted in the order
@@ -304,12 +250,6 @@ impl ClipLibrary {
             .map(|(clip_id, _)| *clip_id)?;
 
         (self.model_clip_owner(clip_id) == Some(owner)).then_some(clip_id)
-    }
-
-    /// Forgets the released clips of every model that cannot load again.
-    pub fn keep_released_clips_of(&mut self, can_load_again: impl Fn(Entity) -> bool) {
-        self.released_model_clips
-            .retain(|owner, _| can_load_again(*owner));
     }
 
     #[cfg(test)]
@@ -689,27 +629,6 @@ mod tests {
         assert!(library.is_dirty(CLIP_ID));
     }
 
-    #[test]
-    fn a_reload_pairs_the_released_ids_with_the_clips_of_the_same_name() {
-        let mut library = library_with_model_clip();
-        let clip_name = library.get(CLIP_ID).expect("clip").name.clone();
-        let reloaded_clip_id = CLIP_ID + 1;
-
-        library.release_model_clips(MODEL);
-        let reloaded_clip = EditableAnimationClip::new(reloaded_clip_id, clip_name);
-        library.source_clips.insert(
-            reloaded_clip_id,
-            SourceClip::new(reloaded_clip_id, reloaded_clip),
-        );
-        library.adopt_clip_of_model(reloaded_clip_id, MODEL);
-
-        assert_eq!(
-            library.take_reloaded_model_clips(MODEL),
-            vec![(CLIP_ID, Some(reloaded_clip_id))]
-        );
-        assert!(library.take_reloaded_model_clips(MODEL).is_empty());
-    }
-
     fn adopt_model_clip_named(library: &mut ClipLibrary, clip_id: SourceClipId, name: &str) {
         let clip = EditableAnimationClip::new(clip_id, name.to_string());
         library
@@ -719,45 +638,14 @@ mod tests {
     }
 
     #[test]
-    fn a_reload_pairs_clips_of_one_name_in_the_order_the_file_brings_them() {
+    fn a_clip_keeps_its_place_in_the_file_after_an_edit_of_an_earlier_one_of_its_name() {
         let mut library = ClipLibrary::new();
         adopt_model_clip_named(&mut library, 5, "Take 001");
         adopt_model_clip_named(&mut library, 6, "Take 001");
 
-        library.release_model_clips(MODEL);
-        adopt_model_clip_named(&mut library, 8, "Take 001");
-        adopt_model_clip_named(&mut library, 9, "Take 001");
-
-        assert_eq!(
-            library.take_reloaded_model_clips(MODEL),
-            vec![(5, Some(8)), (6, Some(9))]
-        );
-    }
-
-    #[test]
-    fn the_released_clips_of_a_model_that_cannot_load_again_are_forgotten() {
-        let mut library = library_with_model_clip();
-        library.release_model_clips(MODEL);
-
-        library.keep_released_clips_of(|owner| owner != MODEL);
-
-        assert!(library.released_model_clips.is_empty());
-    }
-
-    #[test]
-    fn a_reload_pairs_a_clip_with_its_place_in_the_file_after_an_edit_of_an_earlier_one() {
-        let mut library = ClipLibrary::new();
-        adopt_model_clip_named(&mut library, 5, "Take 001");
-        adopt_model_clip_named(&mut library, 6, "Take 001");
         library.get_mut(5).expect("first take");
 
-        let position_of_second_take = library.same_name_position(6);
-        library.release_model_clips(MODEL);
-        adopt_model_clip_named(&mut library, 8, "Take 001");
-        adopt_model_clip_named(&mut library, 9, "Take 001");
-
-        assert_eq!(position_of_second_take, Some(1));
-        assert_eq!(library.take_reloaded_model_clips(MODEL), vec![(6, Some(9))]);
+        assert_eq!(library.same_name_position(6), Some(1));
     }
 
     #[test]
@@ -770,30 +658,5 @@ mod tests {
 
         assert_eq!(library.find_model_clip_at(MODEL, "Take 001", 0), None);
         assert_eq!(library.find_model_clip_at(MODEL, "Take 001", 1), Some(6));
-    }
-
-    #[test]
-    fn a_release_without_clips_keeps_no_record() {
-        let mut library = ClipLibrary::new();
-        library.begin_model_load(MODEL);
-
-        library.release_model_clips(MODEL);
-
-        assert!(library.released_model_clips.is_empty());
-    }
-
-    #[test]
-    fn a_release_of_a_model_that_has_not_loaded_since_keeps_the_released_clips() {
-        let mut library = library_with_model_clip();
-        let clip_name = library.get(CLIP_ID).expect("clip").name.clone();
-        library.release_model_clips(MODEL);
-
-        library.release_model_clips(MODEL);
-        adopt_model_clip_named(&mut library, CLIP_ID + 1, &clip_name);
-
-        assert_eq!(
-            library.take_reloaded_model_clips(MODEL),
-            vec![(CLIP_ID, Some(CLIP_ID + 1))]
-        );
     }
 }

@@ -49,25 +49,6 @@ impl RecordedClipDeletion {
     pub fn clip_id(&self) -> SourceClipId {
         self.clip_id
     }
-
-    /// The schedules the undo writes back, empty once the clip is restored.
-    pub fn released_schedules_mut(&mut self) -> &mut [(Entity, ClipSchedule)] {
-        match &mut self.state {
-            ClipDeletionState::Deleted { effects, .. } => &mut effects.schedules,
-            ClipDeletionState::Restored => &mut [],
-        }
-    }
-
-    pub fn released_schedule_entities(&self) -> Vec<Entity> {
-        match &self.state {
-            ClipDeletionState::Deleted { effects, .. } => effects
-                .schedules
-                .iter()
-                .map(|(entity, _)| *entity)
-                .collect(),
-            ClipDeletionState::Restored => Vec::new(),
-        }
-    }
 }
 
 impl HistoryEntry<SceneEditFamily> for RecordedClipDeletion {

@@ -26,6 +26,8 @@ pub struct DetachedRoot {
 pub struct DetachedEntities {
     pub roots: Vec<DetachedRoot>,
     pub entities: Vec<DetachedEntity>,
+    /// Components taken off entities that stay in the scene.
+    pub staying_entity_components: Vec<DetachedEntity>,
     pub meshes: Vec<(MeshAsset, DetachedMesh)>,
     pub skeletons: Vec<SkeletonAsset>,
     pub model_clips: Vec<DetachedModelClips>,

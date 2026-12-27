@@ -434,6 +434,19 @@ impl World {
         }
     }
 
+    /// Takes the components of `type_ids` off an entity that stays in the world; `attach_entity` gives
+    /// them back.
+    pub fn detach_components(
+        &mut self,
+        entity: Entity,
+        type_ids: &[TypeId],
+    ) -> crate::ecs::storage::DetachedEntity {
+        crate::ecs::storage::DetachedEntity {
+            entity,
+            components: self.components.take_components(entity, type_ids),
+        }
+    }
+
     pub fn attach_entity(&mut self, detached: crate::ecs::storage::DetachedEntity) {
         self.components
             .put_entity(detached.entity, detached.components);

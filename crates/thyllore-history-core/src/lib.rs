@@ -8,4 +8,4 @@ pub use budget::{HeldBytes, HistoryBudget};
 pub use entry::{BoxedEntry, DynEntry, HistoryEntry, SceneFamily};
 pub use gesture::{EditTarget, GestureId, GestureKey};
 pub use group::HistoryGroup;
-pub use history::{FailedSwap, History, StackSide};
+pub use history::{FailedSwap, History};

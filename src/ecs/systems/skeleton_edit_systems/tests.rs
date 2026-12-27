@@ -495,36 +495,6 @@ fn undo_skeleton_edit(
 }
 
 #[test]
-fn released_skeleton_takes_its_edits_out_of_the_history() {
-    use crate::ecs::systems::edit_history_release::forget_skeleton_edits;
-
-    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON, OTHER_SKELETON]);
-    let graphics = GraphicsResources::default();
-    let added_bones = [
-        (EDITED_SKELETON, "first"),
-        (OTHER_SKELETON, "first"),
-        (EDITED_SKELETON, "second"),
-    ];
-    for (skeleton_id, name) in added_bones {
-        add_skeleton_bone(
-            &mut world,
-            &mut assets,
-            &graphics,
-            skeleton_id,
-            0,
-            name,
-            Vec3::X,
-        )
-        .unwrap();
-    }
-    let mut history = world.resource_mut::<EditHistory>();
-
-    forget_skeleton_edits(&mut history, &[EDITED_SKELETON]);
-
-    assert_eq!(history.undo_descriptions(), ["Add bone"]);
-}
-
-#[test]
 fn undoing_a_reparent_that_renumbered_bones_keeps_the_same_bone_selected() {
     let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
     let mut graphics = GraphicsResources::default();

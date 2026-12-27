@@ -2,13 +2,17 @@ use std::collections::HashSet;
 
 use anyhow::{ensure, Result};
 
-use super::release::{collect_descendants, deselect_clips, deselect_entities, release_baked_clips};
+use super::release::{
+    collect_descendants, deselect_clips, deselect_entities, loaded_component_types,
+    release_baked_clips,
+};
 use crate::asset::{AssetStorage, MeshAsset, SkeletonAsset};
 use crate::ecs::component::{ImportedModel, SpringBake};
 use crate::ecs::resource::{
     ClipLibrary, DetachedEntities, DetachedModelClips, DetachedRoot, ParentSlot, PoseApplyCache,
     RemovedClip, SpringBoneState, TimelineState,
 };
+use crate::ecs::storage::DetachedEntity;
 use crate::ecs::world::{Children, Entity, MeshRef, Parent, World};
 use crate::ecs::{AccelerationState, SceneEdit};
 use thyllore_anim_core::editable::SourceClipId;
@@ -61,32 +65,15 @@ fn find_untouched_bake_clip(
 /// stay on the device and every id stays theirs until `attach_entity_trees` or `destroy_detached_entities`.
 pub fn detach_entity_trees(scene: &mut SceneEdit, roots: &[Entity]) -> DetachedEntities {
     let entities = collect_entity_trees(scene.world, roots);
-    let leaving: HashSet<Entity> = entities.iter().copied().collect();
 
     let meshes = detach_meshes(scene, &entities);
     let skeletons = detach_skeletons(scene.world, scene.assets, &entities);
     let clip_shown_before = find_timeline_clip(scene.world);
-    let (model_clips, bake_clips) = detach_clips(scene.world, scene.assets, &entities);
+    let bake_clips = detach_untouched_bake_clips(scene.world, scene.assets, &entities);
+    let model_clips = detach_model_clips(scene.world, scene.assets, &entities);
     let timeline_clip = clip_shown_before.filter(|_| find_timeline_clip(scene.world).is_none());
     forget_derived_state(scene.world, &entities, &meshes);
-    deselect_entities(scene.world, &entities);
-
-    let root_entities: Vec<Entity> = entities
-        .iter()
-        .copied()
-        .filter(|entity| !hangs_under_any(scene.world, *entity, &leaving))
-        .collect();
-    let detached_roots = root_entities
-        .into_iter()
-        .map(|root| DetachedRoot {
-            entity: root,
-            parent_slot: leave_parent(scene.world, root),
-        })
-        .collect();
-    let detached_entities = entities
-        .iter()
-        .map(|entity| scene.world.detach_entity(*entity))
-        .collect();
+    let (detached_roots, detached_entities) = leave_scene(scene.world, &entities);
 
     if !meshes.is_empty() {
         scene.gpu_work.acceleration = AccelerationState::Stale;
@@ -94,12 +81,74 @@ pub fn detach_entity_trees(scene: &mut SceneEdit, roots: &[Entity]) -> DetachedE
     DetachedEntities {
         roots: detached_roots,
         entities: detached_entities,
+        staying_entity_components: Vec::new(),
         meshes,
         skeletons,
         model_clips,
         bake_clips,
         timeline_clip,
     }
+}
+
+/// Takes what a load gave `model_entity` out of the scene: its descendants, the components the load
+/// attached and the assets the model owns. The entity stays with its other components, and so do the
+/// clip of its bake and the clips the user made theirs.
+pub(super) fn detach_model_contents(
+    scene: &mut SceneEdit,
+    model_entity: Entity,
+) -> DetachedEntities {
+    let loaded_entities = collect_descendants(scene.world, model_entity);
+    let model = [model_entity];
+
+    let meshes = detach_meshes(scene, &loaded_entities);
+    let skeletons = detach_skeletons(scene.world, scene.assets, &model);
+    let clip_shown_before = find_timeline_clip(scene.world);
+    let model_clips = detach_model_clips(scene.world, scene.assets, &model);
+    let timeline_clip = clip_shown_before.filter(|_| find_timeline_clip(scene.world).is_none());
+    forget_derived_state(scene.world, &model, &meshes);
+    let (detached_roots, detached_entities) = leave_scene(scene.world, &loaded_entities);
+    let loaded_components = scene
+        .world
+        .detach_components(model_entity, &loaded_component_types());
+
+    if !meshes.is_empty() {
+        scene.gpu_work.acceleration = AccelerationState::Stale;
+    }
+    DetachedEntities {
+        roots: detached_roots,
+        entities: detached_entities,
+        staying_entity_components: vec![loaded_components],
+        meshes,
+        skeletons,
+        model_clips,
+        bake_clips: Vec::new(),
+        timeline_clip,
+    }
+}
+
+/// Takes `entities` out of the world, each tree off its parent; a tree is rooted where the parent stays.
+fn leave_scene(world: &mut World, entities: &[Entity]) -> (Vec<DetachedRoot>, Vec<DetachedEntity>) {
+    let leaving: HashSet<Entity> = entities.iter().copied().collect();
+    deselect_entities(world, entities);
+
+    let root_entities: Vec<Entity> = entities
+        .iter()
+        .copied()
+        .filter(|entity| !hangs_under_any(world, *entity, &leaving))
+        .collect();
+    let detached_roots = root_entities
+        .into_iter()
+        .map(|root| DetachedRoot {
+            entity: root,
+            parent_slot: leave_parent(world, root),
+        })
+        .collect();
+    let detached_entities = entities
+        .iter()
+        .map(|entity| world.detach_entity(*entity))
+        .collect();
+
+    (detached_roots, detached_entities)
 }
 
 fn find_timeline_clip(world: &World) -> Option<SourceClipId> {
@@ -176,32 +225,55 @@ fn detach_skeletons(
         .collect()
 }
 
-type DetachedClips = (Vec<DetachedModelClips>, Vec<(SourceClipId, RemovedClip)>);
-
-fn detach_clips(world: &World, assets: &mut AssetStorage, entities: &[Entity]) -> DetachedClips {
-    let mut model_clips = Vec::new();
+/// The clip of a bake the user did not edit, for each of `entities` that baked one.
+fn detach_untouched_bake_clips(
+    world: &World,
+    assets: &mut AssetStorage,
+    entities: &[Entity],
+) -> Vec<(SourceClipId, RemovedClip)> {
     let mut bake_clips = Vec::new();
     let Some(mut library) = world.get_resource_mut::<ClipLibrary>() else {
-        return (model_clips, bake_clips);
+        return bake_clips;
     };
 
     for &entity in entities {
         let untouched_bake = find_untouched_bake_clip(world, &library, entity)
             .and_then(|clip_id| Some((clip_id, library.remove(clip_id)?)));
-        let clips_of_model = library.detach_model_clips(entity);
+        let Some((clip_id, bake_clip)) = untouched_bake else {
+            continue;
+        };
 
-        let mut left_clip_ids: Vec<SourceClipId> = clips_of_model.clip_ids().collect();
-        left_clip_ids.extend(untouched_bake.iter().map(|(clip_id, _)| *clip_id));
-        release_baked_clips(entity, world, assets, &left_clip_ids);
+        release_baked_clips(entity, world, assets, &[clip_id]);
+        deselect_clips(world, &[clip_id]);
+        bake_clips.push((clip_id, bake_clip));
+    }
+
+    bake_clips
+}
+
+/// The clips the files of `models` brought, with the load that owns them.
+fn detach_model_clips(
+    world: &World,
+    assets: &mut AssetStorage,
+    models: &[Entity],
+) -> Vec<DetachedModelClips> {
+    let mut model_clips = Vec::new();
+    let Some(mut library) = world.get_resource_mut::<ClipLibrary>() else {
+        return model_clips;
+    };
+
+    for &model in models {
+        let clips_of_model = library.detach_model_clips(model);
+
+        let left_clip_ids: Vec<SourceClipId> = clips_of_model.clip_ids().collect();
+        release_baked_clips(model, world, assets, &left_clip_ids);
         deselect_clips(world, &left_clip_ids);
-
-        bake_clips.extend(untouched_bake);
         if !clips_of_model.holds_nothing() {
             model_clips.push(clips_of_model);
         }
     }
 
-    (model_clips, bake_clips)
+    model_clips
 }
 
 /// State computed from the entities, built again when it is next needed.
@@ -237,6 +309,13 @@ pub fn check_entity_trees_attachable(scene: &SceneEdit, detached: &DetachedEntit
             entity.entity()
         );
     }
+    for components in &detached.staying_entity_components {
+        ensure!(
+            scene.world.is_alive(components.entity()),
+            "entity {} left the scene",
+            components.entity()
+        );
+    }
     for (mesh_asset, mesh) in &detached.meshes {
         ensure!(
             scene.graphics.is_mesh_detached(mesh.mesh_index()),
@@ -259,6 +338,7 @@ pub fn attach_entity_trees(scene: &mut SceneEdit, detached: DetachedEntities) ->
     let DetachedEntities {
         roots,
         entities,
+        staying_entity_components,
         meshes,
         skeletons,
         model_clips,
@@ -268,6 +348,9 @@ pub fn attach_entity_trees(scene: &mut SceneEdit, detached: DetachedEntities) ->
 
     for entity in entities.into_iter().rev() {
         scene.world.attach_entity(entity);
+    }
+    for components in staying_entity_components {
+        scene.world.attach_entity(components);
     }
     for root in roots.iter().rev() {
         if let Some(slot) = root.parent_slot {

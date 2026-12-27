@@ -4,7 +4,7 @@ use crate::ecs::world::Entity;
 use crate::ecs::{SceneEdit, SceneEditFamily};
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_history_core::{
-    BoxedEntry, DynEntry, FailedSwap, History, HistoryBudget, HistoryEntry, StackSide,
+    BoxedEntry, DynEntry, FailedSwap, History, HistoryBudget, HistoryEntry,
 };
 use thyllore_vulkan_core::core::RRDevice;
 use thyllore_vulkan_core::resource::GpuResource;
@@ -104,12 +104,6 @@ impl EditHistory {
 
     pub fn next_undo(&self) -> Option<&EditEntry> {
         self.entries.next_undo()
-    }
-
-    /// Visits each stack from the entry applied next; the entries `leaves` names leave the history.
-    pub fn release_matching(&mut self, leaves: impl FnMut(StackSide, &mut EditEntry) -> bool) {
-        let released = self.entries.release_matching(leaves);
-        self.release_entries(released);
     }
 }
 

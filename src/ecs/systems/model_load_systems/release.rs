@@ -1,16 +1,16 @@
+use std::any::TypeId;
+
 use anyhow::Result;
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::{
     AnimationMeta, AvatarSetupState, ClipSchedule, Constrained, ConstraintSet, ImportedFbx,
-    ImportedModel, MaterialTextureState, ModelHumanoidRig, ModelSource, SkeletonBones,
-    SpringBoneSetup, WithSpringBone,
+    ImportedModel, MaterialTextureState, ModelHumanoidRig, SkeletonBones, SpringBoneSetup,
+    WithSpringBone,
 };
 use crate::ecs::resource::{
-    BakedHumanoidClips, ClipLibrary, EditHistory, HierarchyState, PoseApplyCache, SpringBoneState,
-    TimelineState,
+    BakedHumanoidClips, ClipLibrary, HierarchyState, PoseApplyCache, SpringBoneState, TimelineState,
 };
-use crate::ecs::systems::edit_history_release::{forget_model_scales, forget_skeleton_edits};
 use crate::ecs::systems::spring_bone_bake_systems::release_spring_bake_source;
 #[cfg(feature = "auto-rig")]
 use crate::ecs::systems::spring_bone_bake_systems::release_untouched_spring_bake;
@@ -43,10 +43,10 @@ pub(super) unsafe fn release_model_contents(
     world: &mut World,
     assets: &mut AssetStorage,
 ) -> Result<()> {
-    let loaded_entities = collect_descendants(world, model_entity);
-    if loaded_entities.is_empty() && !world.has_component::<ImportedModel>(model_entity) {
+    if !holds_loaded_contents(world, model_entity) {
         return Ok(());
     }
+    let loaded_entities = collect_descendants(world, model_entity);
 
     gpu.device.wait_idle()?;
     if let Some(mut onion_skin) = gpu.onion_skin.take() {
@@ -58,15 +58,18 @@ pub(super) unsafe fn release_model_contents(
     for entity in &loaded_entities {
         world.despawn(*entity);
     }
-    world.remove_component::<Children>(model_entity);
 
     release_skeletons(model_entity, world, assets);
-    forget_scales_of_model(model_entity, world);
     release_spring_bake_source(world, model_entity);
     release_model_clips(model_entity, world, assets);
     remove_loaded_components(model_entity, world);
 
     Ok(())
+}
+
+pub(super) fn holds_loaded_contents(world: &World, model_entity: Entity) -> bool {
+    world.has_component::<Children>(model_entity)
+        || world.has_component::<ImportedModel>(model_entity)
 }
 
 pub(super) fn collect_descendants(world: &World, root: Entity) -> Vec<Entity> {
@@ -133,15 +136,6 @@ fn release_skeletons(model_entity: Entity, world: &World, assets: &mut AssetStor
     assets
         .skeletons
         .retain(|_, skeleton_asset| !imported.skeleton_ids.contains(&skeleton_asset.skeleton_id));
-    if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
-        forget_skeleton_edits(&mut edit_history, &imported.skeleton_ids);
-    }
-}
-
-fn forget_scales_of_model(model_entity: Entity, world: &World) {
-    if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
-        forget_model_scales(&mut edit_history, model_entity);
-    }
 }
 
 /// The clips the file brought leave with the model, out of every schedule that plays them.
@@ -150,23 +144,23 @@ fn release_model_clips(model_entity: Entity, world: &mut World, assets: &mut Ass
         Some(mut library) => library.release_model_clips(model_entity),
         None => Vec::new(),
     };
-    forget_released_clips_of_lost_models(world);
 
-    unschedule_clips(world, &released_clip_ids);
-    if is_schedule_empty(world, model_entity) {
-        world.remove_component::<ClipSchedule>(model_entity);
-    }
+    unschedule_model_clips(world, model_entity, &released_clip_ids);
     deselect_clips(world, &released_clip_ids);
     release_baked_clips(model_entity, world, assets, &released_clip_ids);
 }
 
-/// A model loads again while the scene holds it; a detached model keeps its released clips itself.
-fn forget_released_clips_of_lost_models(world: &World) {
-    let Some(mut library) = world.get_resource_mut::<ClipLibrary>() else {
-        return;
-    };
-
-    library.keep_released_clips_of(|model_entity| world.has_component::<ModelSource>(model_entity));
+/// Takes the clips that left with the contents of `model_entity` out of every schedule; the model keeps
+/// no schedule without instances.
+pub(super) fn unschedule_model_clips(
+    world: &mut World,
+    model_entity: Entity,
+    left_clip_ids: &[SourceClipId],
+) {
+    unschedule_clips(world, left_clip_ids);
+    if is_schedule_empty(world, model_entity) {
+        world.remove_component::<ClipSchedule>(model_entity);
+    }
 }
 
 #[cfg(feature = "auto-rig")]
@@ -229,19 +223,27 @@ pub(super) fn deselect_clips(world: &World, released_clip_ids: &[SourceClipId]) 
     timeline.expanded_tracks.clear();
 }
 
+/// The components a load gives a model entity; they leave with its contents.
+pub(super) fn loaded_component_types() -> Vec<TypeId> {
+    vec![
+        TypeId::of::<Children>(),
+        TypeId::of::<ImportedModel>(),
+        TypeId::of::<ImportedFbx>(),
+        TypeId::of::<SkeletonBones>(),
+        TypeId::of::<ModelHumanoidRig>(),
+        TypeId::of::<Animator>(),
+        TypeId::of::<AnimationMeta>(),
+        TypeId::of::<SpringBoneSetup>(),
+        TypeId::of::<WithSpringBone>(),
+        TypeId::of::<ConstraintSet>(),
+        TypeId::of::<Constrained>(),
+        TypeId::of::<AvatarSetupState>(),
+        TypeId::of::<MaterialTextureState>(),
+    ]
+}
+
 fn remove_loaded_components(model_entity: Entity, world: &mut World) {
-    world.remove_component::<ImportedModel>(model_entity);
-    world.remove_component::<ImportedFbx>(model_entity);
-    world.remove_component::<SkeletonBones>(model_entity);
-    world.remove_component::<ModelHumanoidRig>(model_entity);
-    world.remove_component::<Animator>(model_entity);
-    world.remove_component::<AnimationMeta>(model_entity);
-    world.remove_component::<SpringBoneSetup>(model_entity);
-    world.remove_component::<WithSpringBone>(model_entity);
-    world.remove_component::<ConstraintSet>(model_entity);
-    world.remove_component::<Constrained>(model_entity);
-    world.remove_component::<AvatarSetupState>(model_entity);
-    world.remove_component::<MaterialTextureState>(model_entity);
+    drop(world.detach_components(model_entity, &loaded_component_types()));
 
     if let Some(mut spring_state) = world.get_resource_mut::<SpringBoneState>() {
         spring_state.simulations.remove(&model_entity);

@@ -16,7 +16,8 @@ use crate::helm::systems::seek::{resolve_seek_time, TimelineContext};
 use crate::scene::find_scene_owner_entities;
 
 use super::name_resolver::{
-    list_entity_names, read_entity_name, resolve_entity_by_name, NameResolution,
+    list_entity_names, read_entity_name, resolve_entity_by_name, resolve_entity_by_name_among,
+    NameResolution,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -103,7 +104,17 @@ fn dispatch_for_named_object(
     name: &ObjectName,
     to_command: impl Fn(Entity) -> HelmCommand,
 ) -> DispatchOutcome {
-    match resolve_entity_by_name(world, name.as_str()) {
+    let resolution = resolve_entity_by_name(world, name.as_str());
+    dispatch_resolved_object(world, name, resolution, to_command)
+}
+
+fn dispatch_resolved_object(
+    world: &World,
+    name: &ObjectName,
+    resolution: NameResolution,
+    to_command: impl Fn(Entity) -> HelmCommand,
+) -> DispatchOutcome {
+    match resolution {
         NameResolution::Resolved(entity) => DispatchOutcome::Command(to_command(entity)),
         NameResolution::NotFound => {
             DispatchOutcome::Rejected(DispatchError::ObjectNotFound(name.0.clone()))
@@ -131,16 +142,18 @@ fn dispatch_visibility_change(
     })
 }
 
+/// Only an entity the scene holds can be removed, so the name is resolved among those.
 fn dispatch_scene_held_removal(world: &World, name: &ObjectName) -> DispatchOutcome {
     let scene_owners = find_scene_owner_entities(world);
-    match dispatch_for_named_object(world, name, HelmCommand::RemoveSceneHeldEntity) {
-        DispatchOutcome::Command(HelmCommand::RemoveSceneHeldEntity(entity))
-            if !scene_owners.contains(&entity) =>
-        {
-            DispatchOutcome::Rejected(DispatchError::ObjectNotHeldByScene(name.0.clone()))
-        }
-        outcome => outcome,
+    let resolution = resolve_entity_by_name_among(world, name.as_str(), &scene_owners);
+
+    let names_unheld_entity = resolution == NameResolution::NotFound
+        && resolve_entity_by_name(world, name.as_str()) != NameResolution::NotFound;
+    if names_unheld_entity {
+        return DispatchOutcome::Rejected(DispatchError::ObjectNotHeldByScene(name.0.clone()));
     }
+
+    dispatch_resolved_object(world, name, resolution, HelmCommand::RemoveSceneHeldEntity)
 }
 
 fn dispatch_compose_motion(
@@ -465,6 +478,23 @@ mod tests {
         assert!(matches!(
             expect_command(outcome),
             HelmCommand::RemoveSceneHeldEntity(entity) if entity == probe
+        ));
+    }
+
+    #[test]
+    fn deleting_resolves_the_name_among_the_entities_the_scene_holds() {
+        let mut world = crate::scene::world_with_scene_hooks();
+        let hero = crate::hooks::scene::spawn_scene_owner(
+            &mut world,
+            "Hero",
+            crate::scene::test_support::ProbeOwner::default(),
+        );
+        spawn_named(&mut world, "Hero");
+
+        let outcome = dispatch(&world, ToolCall::DeleteObject(ObjectName("hero".into())));
+        assert!(matches!(
+            expect_command(outcome),
+            HelmCommand::RemoveSceneHeldEntity(entity) if entity == hero
         ));
     }
 

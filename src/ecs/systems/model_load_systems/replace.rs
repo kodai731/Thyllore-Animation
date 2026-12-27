@@ -17,15 +17,16 @@ use thyllore_importer_core::ModelLoadResult;
 use thyllore_vulkan_core::core::RRSwapchain;
 use thyllore_vulkan_core::resource::NodeData;
 
-/// Adds meshes that have no file of their own to the scene, under a new parent entity.
-pub(crate) unsafe fn append_model_to_scene(
+/// Adds meshes that have no file of their own to the scene, as children of `parent_entity`.
+pub(crate) unsafe fn append_meshes_to_entity(
     load_result: &ModelLoadResult,
     part_name: &str,
+    parent_entity: Entity,
     gpu: &mut GpuSceneContext,
     swapchain: &RRSwapchain,
     world: &mut World,
     assets: &mut AssetStorage,
-) -> Result<Entity> {
+) -> Result<()> {
     let mesh_indices = gpu::upload_model_meshes(
         load_result,
         part_name,
@@ -36,7 +37,6 @@ pub(crate) unsafe fn append_model_to_scene(
         gpu.graphics,
     )?;
 
-    let parent_entity = entities::spawn_model_part_entity(part_name, world);
     entities::spawn_mesh_entities(
         &entities::mesh_entity_names(part_name, &load_result.meshes),
         gpu.graphics,
@@ -54,7 +54,7 @@ pub(crate) unsafe fn append_model_to_scene(
         world.entity_count()
     );
 
-    Ok(parent_entity)
+    Ok(())
 }
 
 pub(super) unsafe fn read_model_file(path: &str) -> Result<(ModelLoadResult, Option<FbxModel>)> {

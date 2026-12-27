@@ -44,17 +44,19 @@ fn entities_with_schedule_or_record(world: &World) -> Vec<Entity> {
     entities.into_iter().collect()
 }
 
-/// An entity whose clips are not loaded yet saves the schedule it still waits for.
 fn capture_clip_schedule(world: &World, entity: Entity) -> Option<SceneValue> {
+    encode_scene_value(&record_entity_clip_schedule(world, entity)?).ok()
+}
+
+/// The entity's schedule with the library id of each user clip; an entity whose clips are not
+/// loaded yet gives the schedule it still waits for.
+pub fn record_entity_clip_schedule(world: &World, entity: Entity) -> Option<ClipScheduleRecord> {
     let record = match world.get_component::<ClipSchedule>(entity) {
         Some(schedule) => record_clip_schedule(world, entity, schedule),
         None => world.get_component::<ClipScheduleRecord>(entity)?.clone(),
     };
-    if record.instances.is_empty() {
-        return None;
-    }
 
-    encode_scene_value(&record).ok()
+    (!record.instances.is_empty()).then_some(record)
 }
 
 fn apply_clip_schedule(
@@ -63,7 +65,16 @@ fn apply_clip_schedule(
     entity: Entity,
     value: &SceneValue,
 ) -> anyhow::Result<()> {
-    let record: ClipScheduleRecord = decode_component(value)?;
+    request_recorded_clip_schedule(world, entity, decode_component(value)?);
+    Ok(())
+}
+
+/// Schedules what `record` holds on the entity; a record that names model clips waits for their load.
+pub fn request_recorded_clip_schedule(
+    world: &mut World,
+    entity: Entity,
+    record: ClipScheduleRecord,
+) {
     let waits_for_model_clips = record
         .instances
         .iter()
@@ -73,7 +84,6 @@ fn apply_clip_schedule(
     if !waits_for_model_clips {
         resolve_requested_clip_schedule(world, entity);
     }
-    Ok(())
 }
 
 /// Keeps the entity's schedule as a record, so a reload of its model file restores the layout.

@@ -2,13 +2,16 @@ use serde::{Deserialize, Serialize};
 use thyllore_scene_core::SceneComponent;
 
 use crate::asset::AssetStorage;
-use crate::ecs::component::DebugPrimitiveTag;
+use crate::ecs::component::{DebugPrimitiveTag, EditorDisplay, EntityIcon};
 use crate::ecs::events::DebugPrimitiveKind;
-use crate::ecs::world::{Children, Entity, GlobalTransform, MeshRef, Transform, World};
+use crate::ecs::world::{
+    Children, Entity, GlobalTransform, MeshRef, Name, Transform, Visibility, Visible, World,
+};
 use crate::hooks::scene::{
     decode_component, encode_scene_value, entities_with, SceneComponentHook, SceneComponentRole,
     SceneValue,
 };
+use glam::Vec3;
 
 /// Persisted form of a debug primitive: its kind and where it stands.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -49,8 +52,8 @@ fn capture_debug_primitive(world: &World, entity: Entity) -> Option<SceneValue> 
     .ok()
 }
 
-/// Restores the tag and placement only; the mesh needs the GPU, so the app attaches it later
-/// through `take_debug_primitives_awaiting_mesh`.
+/// The mesh needs the GPU, so the app attaches it later to the entities
+/// `find_debug_primitives_awaiting_mesh` reports.
 fn apply_debug_primitive(
     world: &mut World,
     _assets: &mut AssetStorage,
@@ -58,40 +61,54 @@ fn apply_debug_primitive(
     value: &SceneValue,
 ) -> anyhow::Result<()> {
     let record: DebugPrimitiveRecord = decode_component(value)?;
-    world.insert_component(
-        entity,
-        DebugPrimitiveTag {
-            kind: record.kind()?,
-        },
-    );
+    attach_debug_primitive(world, entity, record.kind()?, record.position.into());
+    Ok(())
+}
+
+/// Adds the entity of a debug primitive, without its mesh.
+pub fn spawn_debug_primitive_entity(
+    world: &mut World,
+    name: &str,
+    kind: DebugPrimitiveKind,
+    position: Vec3,
+) -> Entity {
+    let entity = world.spawn();
+    world.insert_component(entity, Name(name.to_string()));
+    attach_debug_primitive(world, entity, kind, position);
+
+    entity
+}
+
+fn attach_debug_primitive(
+    world: &mut World,
+    entity: Entity,
+    kind: DebugPrimitiveKind,
+    position: Vec3,
+) {
+    world.insert_component(entity, DebugPrimitiveTag { kind });
     world.insert_component(
         entity,
         Transform {
-            translation: record.position.into(),
+            translation: position,
             ..Default::default()
         },
     );
     world.insert_component(entity, GlobalTransform::new());
-    Ok(())
+    world.insert_component(entity, Visible(Visibility::Shown));
+    world.insert_component(
+        entity,
+        EditorDisplay::new(EntityIcon::Model).with_expanded(true),
+    );
 }
 
-/// Removes every tagged entity whose tree carries no mesh yet and returns what to spawn in its place.
-pub fn take_debug_primitives_awaiting_mesh(world: &mut World) -> Vec<DebugPrimitiveRecord> {
-    let awaiting: Vec<(Entity, DebugPrimitiveRecord)> = entities_with::<DebugPrimitiveTag>(world)
+/// Every debug primitive whose tree carries no mesh yet.
+pub fn find_debug_primitives_awaiting_mesh(world: &World) -> Vec<(Entity, DebugPrimitiveKind)> {
+    entities_with::<DebugPrimitiveTag>(world)
         .into_iter()
         .filter(|entity| !has_mesh_in_tree(world, *entity))
         .filter_map(|entity| {
-            let record: DebugPrimitiveRecord =
-                decode_component(&capture_debug_primitive(world, entity)?).ok()?;
-            Some((entity, record))
-        })
-        .collect();
-
-    awaiting
-        .into_iter()
-        .map(|(entity, record)| {
-            world.despawn(entity);
-            record
+            let tag = world.get_component::<DebugPrimitiveTag>(entity)?;
+            Some((entity, tag.kind))
         })
         .collect()
 }

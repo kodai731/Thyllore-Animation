@@ -425,16 +425,21 @@ mod tests {
         let mut assets = crate::asset::AssetStorage::new();
         apply_loaded_scene_to_world(&loaded, &mut respawned, &mut assets);
 
-        let awaiting = crate::ecs::systems::take_debug_primitives_awaiting_mesh(&mut respawned);
-        assert_eq!(awaiting.len(), 2);
-        assert_eq!(awaiting[0].kind, "cube");
-        assert_eq!(awaiting[0].position, [1.0, 2.0, 3.0]);
-        assert_eq!(awaiting[1].kind, "floor");
-        assert_eq!(awaiting[1].position, [0.0, -1.6, 0.0]);
-        assert!(respawned
-            .iter_components::<crate::ecs::component::DebugPrimitiveTag>()
-            .next()
-            .is_none());
+        let awaiting = crate::ecs::systems::find_debug_primitives_awaiting_mesh(&respawned);
+        let placements: Vec<(DebugPrimitiveKind, [f32; 3])> = awaiting
+            .iter()
+            .map(|(entity, kind)| {
+                let transform = respawned.get_component::<Transform>(*entity).unwrap();
+                (*kind, transform.translation.into())
+            })
+            .collect();
+        assert_eq!(
+            placements,
+            [
+                (DebugPrimitiveKind::Cube, [1.0, 2.0, 3.0]),
+                (DebugPrimitiveKind::Floor, [0.0, -1.6, 0.0]),
+            ]
+        );
     }
 
     fn register_clip(world: &World, assets: &mut crate::asset::AssetStorage, name: &str) -> u64 {

@@ -255,6 +255,34 @@ impl ToolCall {
         }
     }
 
+    /// The scene object the call acts on, as the binder named it.
+    pub fn object_name(&self) -> Option<&ObjectName> {
+        match self {
+            ToolCall::SelectObject(name)
+            | ToolCall::SetObjectVisibility(name, _)
+            | ToolCall::DeleteObject(name) => Some(name),
+            ToolCall::ListObjects
+            | ToolCall::DescribeSelection
+            | ToolCall::GetPlaybackState
+            | ToolCall::TakeScreenshot
+            | ToolCall::PlayAnimation
+            | ToolCall::PauseAnimation
+            | ToolCall::StopAnimation
+            | ToolCall::SetPlaybackSpeed(_)
+            | ToolCall::SeekTime(_)
+            | ToolCall::ToggleLoop
+            | ToolCall::FocusCamera(_)
+            | ToolCall::Undo
+            | ToolCall::Redo
+            | ToolCall::SaveScene
+            | ToolCall::GenerateMotion(_, _)
+            | ToolCall::ComposeMotion(_)
+            | ToolCall::CameraShot(_, _)
+            | ToolCall::CameraDirection(_)
+            | ToolCall::GenerateSprings(_) => None,
+        }
+    }
+
     /// The arguments worth logging next to the tool name, in the syntax the batch CLI accepts.
     pub fn argument_summary(&self) -> Option<String> {
         match self {
@@ -347,9 +375,12 @@ mod tests {
                 .risk_level()
                 .requires_confirmation()
         );
-        assert!(ToolCall::DeleteObject(ObjectName("Chair".to_string()))
-            .risk_level()
-            .requires_confirmation());
+        let delete_chair = ToolCall::DeleteObject(ObjectName("Chair".to_string()));
+        assert!(delete_chair.risk_level().requires_confirmation());
+        assert_eq!(
+            delete_chair.object_name().map(ObjectName::as_str),
+            Some("Chair")
+        );
         assert!(!ToolCall::PlayAnimation.risk_level().requires_confirmation());
     }
 

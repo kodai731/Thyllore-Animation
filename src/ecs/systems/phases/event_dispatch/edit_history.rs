@@ -168,7 +168,13 @@ fn dispatch_undo(world: &mut World, assets: &mut AssetStorage) {
             removed,
             description,
         } => {
-            undo_entity_removal(world, assets, removed, description);
+            if let Err(error) = undo_entity_removal(world, assets, removed, description) {
+                world
+                    .resource_mut::<EditHistory>()
+                    .push_to_undo(entry.clone());
+                show_toast(world, format!("Cannot undo {description}: {error}"));
+                return;
+            }
             log!("Undo: {}", description);
         }
     }
@@ -257,10 +263,13 @@ fn dispatch_redo(world: &mut World, assets: &mut AssetStorage) {
         }
 
         (
-            EditCommand::EntitiesRemoved { description, .. },
-            EditCommandAfter::RestoredEntities(restored),
+            EditCommand::EntitiesRemoved {
+                removed,
+                description,
+            },
+            EditCommandAfter::Empty,
         ) => {
-            redo_entity_removal(world, restored, description);
+            redo_entity_removal(world, removed, description);
             log!("Redo: {}", description);
         }
 
@@ -291,8 +300,11 @@ fn queue_model_scale(world: &mut World, edit: ModelScaleEdit, history: ScaleHist
 }
 
 fn show_history_toast(world: &World, action: &str, description: &str) {
-    world.resource_mut::<UiToast>().message =
-        Some(ToastMessage::new(format!("{action}: {description}")));
+    show_toast(world, format!("{action}: {description}"));
+}
+
+fn show_toast(world: &World, text: String) {
+    world.resource_mut::<UiToast>().message = Some(ToastMessage::new(text));
 }
 
 fn redo_clip_modified(

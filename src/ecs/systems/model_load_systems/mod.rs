@@ -10,7 +10,7 @@ mod scene_model;
 mod source;
 
 pub(crate) use release::release_entity_contents;
-pub(crate) use replace::append_model_to_scene;
+pub(crate) use replace::append_meshes_to_entity;
 #[cfg(feature = "auto-rig")]
 pub use scene_model::load_generated_mesh;
 pub use scene_model::load_scene_model;

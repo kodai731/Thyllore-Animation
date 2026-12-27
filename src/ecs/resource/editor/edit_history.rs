@@ -2,10 +2,9 @@ use glam::Vec3;
 
 use crate::ecs::component::ClipSchedule;
 use crate::ecs::resource::{
-    ClipRevision, ModelScaleEdit, RemovedClip, RemovedPose, SkeletonSnapshot,
+    ClipRevision, ModelScaleEdit, RemovedClip, RemovedEntity, RemovedPose, SkeletonSnapshot,
 };
 use crate::ecs::world::Entity;
-use crate::scene::SceneEntity;
 use thyllore_anim_core::editable::{EditableAnimationClip, SourceClip, SourceClipId};
 use thyllore_anim_core::SkeletonId;
 use thyllore_model_core::BoneRemap;
@@ -53,9 +52,8 @@ pub enum EditCommand {
         entity_scale: Vec3,
         description: &'static str,
     },
-    /// `removed` is what the scene holds of the entities, enough to add them again.
     EntitiesRemoved {
-        removed: Vec<SceneEntity>,
+        removed: Vec<RemovedEntity>,
         description: &'static str,
     },
 }
@@ -66,8 +64,6 @@ pub enum EditCommandAfter {
     Schedule(ClipSchedule),
     ClipCreated(SourceClip),
     Skeleton(SkeletonSnapshot),
-    /// The entities an undone removal added again, which its redo removes.
-    RestoredEntities(Vec<Entity>),
     Empty,
 }
 
@@ -198,21 +194,16 @@ impl EditHistory {
 
     /// A skeleton that left the scene cannot take a snapshot back, so its entries leave with it.
     pub fn forget_skeletons(&mut self, released_skeleton_ids: &[SkeletonId]) {
-        let names_released_skeleton = |entry: &EditEntry| match &entry.command {
-            EditCommand::SkeletonModified { before, .. } => {
-                released_skeleton_ids.contains(&before.skeleton_id)
-            }
-            EditCommand::ClipModified { .. }
-            | EditCommand::ScheduleModified { .. }
-            | EditCommand::ClipAdded { .. }
-            | EditCommand::ClipRemoved { .. }
-            | EditCommand::ModelScaled { .. }
-            | EditCommand::EntitiesRemoved { .. } => false,
-        };
-
         for stack in [&mut self.undo_stack, &mut self.redo_stack] {
-            stack.retain(|entry| !names_released_skeleton(entry));
+            stack.retain(|entry| !names_skeleton(entry, released_skeleton_ids));
         }
+    }
+
+    pub fn holds_skeleton_edits(&self, skeleton_ids: &[SkeletonId]) -> bool {
+        self.undo_stack
+            .iter()
+            .chain(&self.redo_stack)
+            .any(|entry| names_skeleton(entry, skeleton_ids))
     }
 
     pub fn push_model_scale(
@@ -231,7 +222,11 @@ impl EditHistory {
         });
     }
 
-    pub fn push_entities_removed(&mut self, removed: Vec<SceneEntity>, description: &'static str) {
+    pub fn push_entities_removed(
+        &mut self,
+        removed: Vec<RemovedEntity>,
+        description: &'static str,
+    ) {
         self.push_entry(EditEntry {
             command: EditCommand::EntitiesRemoved {
                 removed,
@@ -288,6 +283,18 @@ impl EditHistory {
 
     pub fn redo_description(&self) -> Option<&str> {
         self.redo_stack.last().map(|e| e.command.description())
+    }
+}
+
+fn names_skeleton(entry: &EditEntry, skeleton_ids: &[SkeletonId]) -> bool {
+    match &entry.command {
+        EditCommand::SkeletonModified { before, .. } => skeleton_ids.contains(&before.skeleton_id),
+        EditCommand::ClipModified { .. }
+        | EditCommand::ScheduleModified { .. }
+        | EditCommand::ClipAdded { .. }
+        | EditCommand::ClipRemoved { .. }
+        | EditCommand::ModelScaled { .. }
+        | EditCommand::EntitiesRemoved { .. } => false,
     }
 }
 

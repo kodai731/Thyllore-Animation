@@ -15,6 +15,23 @@ pub enum NameResolution {
 }
 
 pub fn resolve_entity_by_name(world: &World, requested: &str) -> NameResolution {
+    resolve_named_entity(world, requested, |_| true)
+}
+
+/// Resolves the name among `candidates` only, so an entity outside them never makes it ambiguous.
+pub fn resolve_entity_by_name_among(
+    world: &World,
+    requested: &str,
+    candidates: &[Entity],
+) -> NameResolution {
+    resolve_named_entity(world, requested, |entity| candidates.contains(&entity))
+}
+
+fn resolve_named_entity(
+    world: &World,
+    requested: &str,
+    is_candidate: impl Fn(Entity) -> bool,
+) -> NameResolution {
     let query = requested.trim();
     if query.is_empty() {
         return NameResolution::NotFound;
@@ -22,6 +39,7 @@ pub fn resolve_entity_by_name(world: &World, requested: &str) -> NameResolution 
 
     let named: Vec<(Entity, String)> = world
         .iter_components::<Name>()
+        .filter(|(entity, _)| is_candidate(*entity))
         .map(|(entity, name)| (entity, name.0.clone()))
         .collect();
 

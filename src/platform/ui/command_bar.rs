@@ -23,6 +23,7 @@ pub(crate) struct CommandBarState {
 #[derive(Clone, Debug, PartialEq)]
 struct PendingConfirmation {
     tool_name: &'static str,
+    object_name: Option<String>,
     reason: &'static str,
 }
 
@@ -93,6 +94,7 @@ fn read_command_bar_view(helm_state: &HelmState, input: &str) -> CommandBarView 
         .as_ref()
         .map(|(call, reason)| PendingConfirmation {
             tool_name: call.tool_name(),
+            object_name: call.object_name().map(|name| name.as_str().to_owned()),
             reason: confirm_reason_text(reason),
         });
     let settled_input_can_be_corrected =
@@ -152,6 +154,9 @@ fn correction_options(_: &World, view: &CommandBarView) -> Vec<ChoiceOption> {
 fn draw_pending_confirmation(ui: &imgui::Ui, _: &World, view: &CommandBarView) {
     if let Some(pending) = &view.pending {
         ui.text(format!("ツール: {}", pending.tool_name));
+        if let Some(object_name) = &pending.object_name {
+            ui.text(format!("対象: {}", object_name));
+        }
         ui.text(format!("理由: {}", pending.reason));
     }
 }
@@ -358,6 +363,7 @@ mod tests {
             clarify_options: vec![(Route::PlayAnimation, 0.9), (Route::ListObjects, 0.8)],
             pending: Some(PendingConfirmation {
                 tool_name: "play_animation",
+                object_name: None,
                 reason: confirm_reason_text(&ConfirmReason::Mutating),
             }),
             ..idle_view()
@@ -395,6 +401,25 @@ mod tests {
         assert_eq!(
             read_command_bar_view(&settled_state(), "").correction_routes,
             routes_for_mode(HelmMode::ReadOnly)
+        );
+    }
+
+    #[test]
+    fn a_call_awaiting_confirmation_names_the_object_it_acts_on() {
+        use crate::helm::components::tool_call::{ObjectName, ToolCall};
+        let awaiting_deletion = HelmState {
+            pending: Some((
+                ToolCall::DeleteObject(ObjectName("Hero".to_string())),
+                ConfirmReason::Mutating,
+            )),
+            ..settled_state()
+        };
+
+        let pending = read_command_bar_view(&awaiting_deletion, "").pending;
+
+        assert_eq!(
+            pending.and_then(|pending| pending.object_name).as_deref(),
+            Some("Hero")
         );
     }
 

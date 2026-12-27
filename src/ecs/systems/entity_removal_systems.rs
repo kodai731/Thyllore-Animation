@@ -1,14 +1,17 @@
 use crate::asset::AssetStorage;
-use crate::ecs::component::{ClipScheduleRecord, ImportedModel};
+use crate::ecs::component::{
+    ClipScheduleRecord, ConstraintSet, ImportedModel, MorphWeights, SpringBoneSetup,
+};
 use crate::ecs::resource::{
     EditCommand, EditCommandAfter, EditEntry, EditHistory, EntityRemovalCommand,
     EntityRemovalQueue, HierarchyState, RemovedEntity,
 };
+use crate::ecs::systems::spring_bone_bake_systems::schedule_without_untouched_bake;
 use crate::ecs::systems::{
-    ensure_scalar_entity_clip, hierarchy_deselect_all, record_entity_clip_schedule,
-    request_recorded_clip_schedule,
+    ensure_scalar_entity_clip, hierarchy_deselect_all, record_clip_schedule,
+    record_entity_clip_schedule, request_recorded_clip_schedule,
 };
-use crate::ecs::world::{Children, Entity, Transform, Visible, World};
+use crate::ecs::world::{Children, Entity, Parent, Transform, Visible, World};
 use crate::hooks::effect_spawn::{find_effect_key, find_effect_without_room};
 use crate::scene::{capture_owned_scene_entities, find_scene_owner_entities, restore_scene_entity};
 use thyllore_scene_core::SceneComponent;
@@ -57,23 +60,16 @@ pub fn remove_scene_held_entity_trees(world: &mut World, roots: &[Entity]) {
     remove_entity_trees(world, &scene_held);
 }
 
-/// Puts the removed entities back under their ids and leaves the redo that removes them.
+/// Puts the removed entities back under their ids and leaves the redo that removes them. A removal
+/// that still waits in the queue is withdrawn instead, since its entities never left.
 pub fn undo_entity_removal(
     world: &mut World,
     assets: &mut AssetStorage,
     removed: &[RemovedEntity],
     description: &'static str,
 ) -> Result<(), EntityRestoreError> {
-    let effect_keys: Vec<&'static str> = removed
-        .iter()
-        .filter_map(|removed_entity| removed_entity.effect_key)
-        .collect();
-    if let Some(effect_key) = find_effect_without_room(world, &effect_keys) {
-        return Err(EntityRestoreError::InstanceLimitReached { effect_key });
-    }
-
-    for removed_entity in removed {
-        restore_removed_entity(world, assets, removed_entity);
+    if !withdraw_queued_removal(world, removed) {
+        restore_removed_entities(world, assets, removed)?;
     }
 
     world.resource_mut::<EditHistory>().push_to_redo(EditEntry {
@@ -113,6 +109,42 @@ pub fn redo_entity_removal(
     });
 }
 
+fn withdraw_queued_removal(world: &World, removed: &[RemovedEntity]) -> bool {
+    let mut is_withdrawn = false;
+    world.resource_mut::<EntityRemovalQueue>().retain(
+        |EntityRemovalCommand::DeleteEntities { entities }| {
+            let removes_them = !is_withdrawn
+                && removed
+                    .iter()
+                    .all(|removed_entity| entities.contains(&removed_entity.entity));
+            is_withdrawn |= removes_them;
+
+            !removes_them
+        },
+    );
+
+    is_withdrawn
+}
+
+fn restore_removed_entities(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    removed: &[RemovedEntity],
+) -> Result<(), EntityRestoreError> {
+    let effect_keys: Vec<&'static str> = removed
+        .iter()
+        .filter_map(|removed_entity| removed_entity.effect_key)
+        .collect();
+    if let Some(effect_key) = find_effect_without_room(world, &effect_keys) {
+        return Err(EntityRestoreError::InstanceLimitReached { effect_key });
+    }
+
+    for removed_entity in removed {
+        restore_removed_entity(world, assets, removed_entity);
+    }
+    Ok(())
+}
+
 fn warn_of_what_undo_cannot_restore(world: &World, roots: &[Entity]) {
     let scene_owners = find_scene_owner_entities(world);
     let held_roots: Vec<Entity> = roots
@@ -143,6 +175,59 @@ fn warn_of_what_undo_cannot_restore(world: &World, roots: &[Entity]) {
             edited_model_count
         );
     }
+
+    let rigged_model_count = held_roots
+        .iter()
+        .filter(|root| has_constraints_or_spring_bones(world, **root))
+        .count();
+    if rigged_model_count > 0 {
+        msg_warn!(
+            "{} deleted models had constraints or spring bones; undo reads their files again, without the edits made to those",
+            rigged_model_count
+        );
+    }
+
+    let changed_mesh_model_count = held_roots
+        .iter()
+        .filter(|root| has_hidden_meshes_or_blend_shape_weights(world, **root))
+        .count();
+    if changed_mesh_model_count > 0 {
+        msg_warn!(
+            "{} deleted models had hidden meshes or blend shape weights; undo shows every mesh of their files again, with the weights of the files",
+            changed_mesh_model_count
+        );
+    }
+}
+
+fn has_constraints_or_spring_bones(world: &World, model_entity: Entity) -> bool {
+    let has_constraints = world
+        .get_component::<ConstraintSet>(model_entity)
+        .is_some_and(|constraint_set| !constraint_set.constraints.is_empty());
+    let has_spring_bones = world
+        .get_component::<SpringBoneSetup>(model_entity)
+        .is_some_and(|setup| !setup.chains.is_empty() || !setup.colliders.is_empty());
+
+    has_constraints || has_spring_bones
+}
+
+fn has_hidden_meshes_or_blend_shape_weights(world: &World, model_entity: Entity) -> bool {
+    if !world.has_component::<ImportedModel>(model_entity) {
+        return false;
+    }
+
+    collect_entity_trees(world, &[model_entity])
+        .into_iter()
+        .filter(|entity| *entity != model_entity)
+        .any(|entity| {
+            let is_hidden = world
+                .get_component::<Visible>(entity)
+                .is_some_and(|visible| !visible.0.is_visible());
+            let has_weights = world
+                .get_component::<MorphWeights>(entity)
+                .is_some_and(|morph| morph.weights.iter().any(|weight| *weight != 0.0));
+
+            is_hidden || has_weights
+        })
 }
 
 fn has_skeleton_edits(world: &World, model_entity: Entity) -> bool {
@@ -179,7 +264,8 @@ fn capture_removed_entities(world: &World, entities: &[Entity]) -> Vec<RemovedEn
             RemovedEntity {
                 entity,
                 scene_entity,
-                clip_schedule: record_entity_clip_schedule(world, entity),
+                clip_schedule: record_surviving_clip_schedule(world, entity),
+                parent: world.get_component::<Parent>(entity).map(|parent| parent.0),
                 transform: world.get_component::<Transform>(entity).cloned(),
                 visible: world.get_component::<Visible>(entity).cloned(),
                 effect_key: find_effect_key(world, entity),
@@ -188,10 +274,21 @@ fn capture_removed_entities(world: &World, entities: &[Entity]) -> Vec<RemovedEn
         .collect()
 }
 
+/// The schedule the entity plays once its removal released what leaves with it.
+fn record_surviving_clip_schedule(world: &World, entity: Entity) -> Option<ClipScheduleRecord> {
+    match schedule_without_untouched_bake(world, entity) {
+        Some(schedule) => Some(record_clip_schedule(world, entity, &schedule)),
+        None => record_entity_clip_schedule(world, entity),
+    }
+}
+
 fn restore_removed_entity(world: &mut World, assets: &mut AssetStorage, removed: &RemovedEntity) {
     let entity = removed.entity;
     if !restore_scene_entity(world, assets, entity, &removed.scene_entity) {
         return;
+    }
+    if let Some(parent) = removed.parent {
+        restore_parent_link(world, parent, entity);
     }
 
     if let Some(clip_schedule) = &removed.clip_schedule {
@@ -205,6 +302,16 @@ fn restore_removed_entity(world: &mut World, assets: &mut AssetStorage, removed:
     if let Some(visible) = &removed.visible {
         world.insert_component(entity, visible.clone());
     }
+}
+
+/// A parent that left the scene and did not come back leaves the entity a root.
+fn restore_parent_link(world: &mut World, parent: Entity, child: Entity) {
+    if !world.has_component::<Transform>(parent) {
+        return;
+    }
+
+    world.insert_component(child, Parent(parent));
+    world.add_child(parent, child);
 }
 
 fn collect_entity_trees(world: &World, roots: &[Entity]) -> Vec<Entity> {
@@ -466,5 +573,44 @@ mod tests {
 
         assert!(apply_queued_removals(&mut world).is_empty());
         assert!(!world.resource::<EditHistory>().can_undo());
+    }
+
+    #[test]
+    fn undo_in_the_frame_of_the_removal_withdraws_it_and_the_entity_stays() {
+        let (mut world, probe) = world_with_a_probe(0.5);
+        let mut assets = AssetStorage::new();
+
+        remove_entity_trees(&mut world, &[probe]);
+        undo_last_removal(&mut world, &mut assets).expect("withdrawn");
+
+        assert!(apply_queued_removals(&mut world).is_empty());
+        assert_eq!(entities_with::<ProbeOwner>(&world), vec![probe]);
+        assert!(world.resource::<EditHistory>().can_redo());
+    }
+
+    #[test]
+    fn undo_puts_a_removed_child_back_under_its_parent_once() {
+        let (mut world, parent) = world_with_a_probe(0.5);
+        let mut assets = AssetStorage::new();
+        let child = spawn_scene_owner(&mut world, "child", ProbeOwner::default());
+        world.insert_component(child, Parent(parent));
+        world.add_child(parent, child);
+        let children_of_parent = |world: &World| {
+            world
+                .get_component::<Children>(parent)
+                .map(|children| children.0.clone())
+        };
+
+        remove_entity_trees(&mut world, &[child]);
+        apply_queued_removals(&mut world);
+        let children_after_removal = children_of_parent(&world);
+        undo_last_removal(&mut world, &mut assets).expect("restored");
+
+        assert_eq!(children_after_removal, Some(Vec::new()));
+        assert_eq!(children_of_parent(&world), Some(vec![child]));
+        assert_eq!(
+            world.get_component::<Parent>(child).map(|parent| parent.0),
+            Some(parent)
+        );
     }
 }

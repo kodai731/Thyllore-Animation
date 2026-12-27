@@ -76,8 +76,9 @@ fn dispatch_undo(world: &mut World, assets: &mut AssetStorage) {
                 .get_component::<ClipSchedule>(*entity)
                 .cloned()
                 .unwrap_or_else(|| before.clone());
+            let restored = keep_instances_of_library_clips(world, before);
             if let Some(schedule) = world.get_component_mut::<ClipSchedule>(*entity) {
-                *schedule = before.clone();
+                *schedule = restored;
             }
 
             let redo_entry = EditEntry {
@@ -169,10 +170,10 @@ fn dispatch_undo(world: &mut World, assets: &mut AssetStorage) {
             description,
         } => {
             if let Err(error) = undo_entity_removal(world, assets, removed, description) {
-                world
-                    .resource_mut::<EditHistory>()
-                    .push_to_undo(entry.clone());
-                show_toast(world, format!("Cannot undo {description}: {error}"));
+                show_toast(
+                    world,
+                    format!("Cannot undo {description}: {error}. It left the undo history"),
+                );
                 return;
             }
             log!("Undo: {}", description);
@@ -279,6 +280,19 @@ fn dispatch_redo(world: &mut World, assets: &mut AssetStorage) {
     show_history_toast(world, "Redo", entry.command.description());
 }
 
+/// A schedule of the history can name a clip that left the library since; the entity plays the rest.
+fn keep_instances_of_library_clips(world: &World, schedule: &ClipSchedule) -> ClipSchedule {
+    let Some(library) = world.get_resource::<ClipLibrary>() else {
+        return schedule.clone();
+    };
+    let mut playable = schedule.clone();
+    playable
+        .instances
+        .retain(|instance| library.get(instance.source_id).is_some());
+
+    playable
+}
+
 /// A skeleton restore rewrites assets and skin data, so it is queued for `App` like the edit itself.
 fn queue_skeleton_restore(
     world: &mut World,
@@ -352,8 +366,9 @@ fn redo_schedule_modified(
         .get_component::<ClipSchedule>(entity)
         .cloned()
         .unwrap_or_else(|| after_schedule.clone());
+    let restored = keep_instances_of_library_clips(world, after_schedule);
     if let Some(schedule) = world.get_component_mut::<ClipSchedule>(entity) {
-        *schedule = after_schedule.clone();
+        *schedule = restored;
     }
 
     let undo_entry = EditEntry {
@@ -509,5 +524,45 @@ mod tests {
         let (edit, history) = take_queued_model_scale(&world);
         assert_eq!(edit, recorded);
         assert_eq!(history, ScaleHistory::Replay);
+    }
+
+    #[test]
+    fn a_refused_undo_of_a_removal_leaves_the_history_so_older_edits_stay_reachable() {
+        use crate::ecs::resource::{EntityRemovalCommand, EntityRemovalQueue, HierarchyState};
+        use crate::ecs::systems::remove_entity_trees;
+        use crate::hooks::effect_spawn::{spawn_effect_instance, EffectSpawnHooks};
+        use crate::hooks::scene::entities_with;
+        use crate::scene::test_support::ProbeOwner;
+
+        let mut world = crate::scene::world_with_scene_hooks();
+        let mut assets = AssetStorage::default();
+        world.insert_resource(HierarchyState::default());
+        world.insert_resource(EntityRemovalQueue::default());
+        world.insert_resource(EditHistory::new(8));
+        world.insert_resource(UiToast::default());
+        world.insert_resource(EffectSpawnHooks::collect().expect("unique spawn keys"));
+        while spawn_effect_instance(&mut world, &mut assets, "probe").is_some() {}
+        let edited_entity = world.spawn();
+        world.resource_mut::<EditHistory>().push_schedule_edit(
+            edited_entity,
+            ClipSchedule::new(),
+            ClipSchedule::new(),
+            "older edit",
+        );
+
+        let removed_probe = entities_with::<ProbeOwner>(&world)[0];
+        remove_entity_trees(&mut world, &[removed_probe]);
+        let queued_removals = world.resource_mut::<EntityRemovalQueue>().take();
+        for EntityRemovalCommand::DeleteEntities { entities } in queued_removals {
+            entities
+                .into_iter()
+                .for_each(|entity| world.despawn(entity));
+        }
+        spawn_effect_instance(&mut world, &mut assets, "probe").expect("room for a probe");
+        dispatch_undo(&mut world, &mut assets);
+
+        let history = world.resource::<EditHistory>();
+        assert_eq!(history.undo_description(), Some("older edit"));
+        assert!(!history.can_redo());
     }
 }

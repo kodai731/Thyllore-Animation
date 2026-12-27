@@ -33,6 +33,10 @@ impl<C> CommandQueue<C> {
     pub fn take(&mut self) -> Vec<C> {
         std::mem::take(&mut self.commands)
     }
+
+    pub fn retain(&mut self, keeps: impl FnMut(&C) -> bool) {
+        self.commands.retain(keeps);
+    }
 }
 
 pub type EntityRemovalQueue = CommandQueue<EntityRemovalCommand>;

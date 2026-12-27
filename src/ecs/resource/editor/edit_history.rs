@@ -199,6 +199,14 @@ impl EditHistory {
         }
     }
 
+    /// A reload gives a model's clips new ids. `reloaded` pairs the id each released clip had with
+    /// the id it has now; a schedule edit that names a clip the load did not bring back leaves.
+    pub fn rebind_released_clips(&mut self, reloaded: &[(SourceClipId, Option<SourceClipId>)]) {
+        for stack in [&mut self.undo_stack, &mut self.redo_stack] {
+            stack.retain_mut(|entry| rebind_entry_schedules(entry, reloaded));
+        }
+    }
+
     pub fn holds_skeleton_edits(&self, skeleton_ids: &[SkeletonId]) -> bool {
         self.undo_stack
             .iter()
@@ -296,6 +304,48 @@ fn names_skeleton(entry: &EditEntry, skeleton_ids: &[SkeletonId]) -> bool {
         | EditCommand::ModelScaled { .. }
         | EditCommand::EntitiesRemoved { .. } => false,
     }
+}
+
+/// `false` when a schedule the entry would write names a clip that did not come back.
+fn rebind_entry_schedules(
+    entry: &mut EditEntry,
+    reloaded: &[(SourceClipId, Option<SourceClipId>)],
+) -> bool {
+    let mut is_every_clip_back = true;
+
+    if let EditCommand::ScheduleModified { before, .. } = &mut entry.command {
+        is_every_clip_back &= rebind_schedule_clips(before, reloaded);
+    }
+    if let EditCommandAfter::Schedule(after) = &mut entry.after {
+        is_every_clip_back &= rebind_schedule_clips(after, reloaded);
+    }
+    if let EditCommand::ClipRemoved { effects, .. } = &mut entry.command {
+        for (_, schedule) in &mut effects.schedules {
+            rebind_schedule_clips(schedule, reloaded);
+        }
+    }
+
+    is_every_clip_back
+}
+
+fn rebind_schedule_clips(
+    schedule: &mut ClipSchedule,
+    reloaded: &[(SourceClipId, Option<SourceClipId>)],
+) -> bool {
+    let mut is_every_clip_back = true;
+
+    for instance in &mut schedule.instances {
+        let reloaded_clip = reloaded
+            .iter()
+            .find(|(released_id, _)| *released_id == instance.source_id);
+        match reloaded_clip {
+            Some((_, Some(reloaded_id))) => instance.source_id = *reloaded_id,
+            Some((_, None)) => is_every_clip_back = false,
+            None => {}
+        }
+    }
+
+    is_every_clip_back
 }
 
 fn forget_model_scales_in(stack: &mut Vec<EditEntry>, released_model: Entity) {
@@ -681,6 +731,47 @@ mod tests {
             panic!("the staying model keeps its scale entry");
         };
         assert_eq!(edit.model, STAYING_MODEL);
+        assert!(!history.can_undo());
+    }
+
+    fn schedule_playing(clip_id: SourceClipId) -> ClipSchedule {
+        let mut schedule = ClipSchedule::new();
+        schedule
+            .instances
+            .push(thyllore_anim_core::editable::ClipInstance::new(
+                1, clip_id, 0.0,
+            ));
+        schedule
+    }
+
+    #[test]
+    fn a_schedule_edit_follows_its_clips_to_the_ids_of_a_reload() {
+        let mut history = EditHistory::default();
+        history.push_schedule_edit(0, schedule_playing(5), schedule_playing(6), "move clip");
+
+        history.rebind_released_clips(&[(5, Some(8)), (6, Some(9))]);
+
+        let entry = history.pop_undo().expect("entry");
+        let EditCommand::ScheduleModified { before, .. } = &entry.command else {
+            panic!("unexpected command {:?}", entry.command);
+        };
+        let EditCommandAfter::Schedule(after) = &entry.after else {
+            panic!("unexpected after state {:?}", entry.after);
+        };
+        assert_eq!(before.instances[0].source_id, 8);
+        assert_eq!(after.instances[0].source_id, 9);
+    }
+
+    #[test]
+    fn a_schedule_edit_of_a_clip_the_reload_did_not_bring_back_leaves() {
+        let mut history = EditHistory::default();
+        history.push_schedule_edit(0, schedule_playing(5), schedule_playing(6), "move clip");
+        history.push_schedule_edit(0, schedule_playing(7), schedule_playing(7), "other clip");
+
+        history.rebind_released_clips(&[(5, Some(8)), (6, None)]);
+
+        assert_eq!(history.undo_description(), Some("other clip"));
+        history.pop_undo();
         assert!(!history.can_undo());
     }
 }

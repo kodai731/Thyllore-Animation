@@ -43,6 +43,8 @@ pub struct ClipLibrary {
     live_model_loads: HashMap<Entity, ModelLoad>,
     last_model_load_serial: u64,
     released_asset_ids: Vec<AssetId>,
+    /// The id and name of the clips a model's release took, until the model's next load.
+    released_model_clips: HashMap<Entity, Vec<(SourceClipId, String)>>,
 }
 
 impl ClipLibrary {
@@ -57,6 +59,7 @@ impl ClipLibrary {
             live_model_loads: HashMap::new(),
             last_model_load_serial: 0,
             released_asset_ids: Vec::new(),
+            released_model_clips: HashMap::new(),
         }
     }
 
@@ -126,10 +129,41 @@ impl ClipLibrary {
             .filter(|(_, load)| load.owner == owner)
             .map(|(id, _)| *id)
             .collect();
+        let released_clips = released_ids
+            .iter()
+            .filter_map(|id| Some((*id, self.get(*id)?.name.clone())))
+            .collect();
+        self.released_model_clips.insert(owner, released_clips);
+
         for id in &released_ids {
             self.remove(*id);
         }
         released_ids
+    }
+
+    /// The ids `owner`'s clips had before its last release, each with the id the clip of that name
+    /// has now. Asked once per load: the ids are forgotten afterwards.
+    pub fn take_reloaded_model_clips(
+        &mut self,
+        owner: Entity,
+    ) -> Vec<(SourceClipId, Option<SourceClipId>)> {
+        self.released_model_clips
+            .remove(&owner)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(released_id, name)| (released_id, self.find_model_clip_named(owner, &name)))
+            .collect()
+    }
+
+    pub fn find_model_clip_named(&self, owner: Entity, clip_name: &str) -> Option<SourceClipId> {
+        self.all_clip_ids()
+            .copied()
+            .filter(|clip_id| self.model_clip_owner(*clip_id) == Some(owner))
+            .filter(|clip_id| {
+                self.get(*clip_id)
+                    .is_some_and(|clip| clip.name == clip_name)
+            })
+            .min()
     }
 
     #[cfg(test)]
@@ -507,5 +541,26 @@ mod tests {
         assert!(library.get(CLIP_ID).is_some());
         assert!(library.is_model_clip(CLIP_ID));
         assert!(library.is_dirty(CLIP_ID));
+    }
+
+    #[test]
+    fn a_reload_pairs_the_released_ids_with_the_clips_of_the_same_name() {
+        let mut library = library_with_model_clip();
+        let clip_name = library.get(CLIP_ID).expect("clip").name.clone();
+        let reloaded_clip_id = CLIP_ID + 1;
+
+        library.release_model_clips(MODEL);
+        let reloaded_clip = EditableAnimationClip::new(reloaded_clip_id, clip_name);
+        library.source_clips.insert(
+            reloaded_clip_id,
+            SourceClip::new(reloaded_clip_id, reloaded_clip),
+        );
+        library.adopt_clip_of_model(reloaded_clip_id, MODEL);
+
+        assert_eq!(
+            library.take_reloaded_model_clips(MODEL),
+            vec![(CLIP_ID, Some(reloaded_clip_id))]
+        );
+        assert!(library.take_reloaded_model_clips(MODEL).is_empty());
     }
 }

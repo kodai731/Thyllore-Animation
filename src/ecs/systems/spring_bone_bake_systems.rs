@@ -397,6 +397,36 @@ pub fn discard_spring_bake(world: &mut World, model_entity: Entity) {
     );
 }
 
+/// The model's schedule as it plays once an untouched bake left with its clip: back on the clip the
+/// bake was made from. `None` when the model's schedule holds no such bake.
+pub fn schedule_without_untouched_bake(
+    world: &World,
+    model_entity: Entity,
+) -> Option<ClipSchedule> {
+    let bake = world.get_component::<SpringBake>(model_entity)?;
+    if !world
+        .resource::<ClipLibrary>()
+        .is_unedited_bake_clip(bake.baked_clip_id)
+    {
+        return None;
+    }
+
+    let mut schedule = world.get_component::<ClipSchedule>(model_entity)?.clone();
+    match bake.source {
+        SpringBakeSource::Clip(source_clip_id) => {
+            for instance in &mut schedule.instances {
+                if instance.source_id == bake.baked_clip_id {
+                    instance.source_id = source_clip_id;
+                }
+            }
+        }
+        SpringBakeSource::ReleasedModelClip { .. } => schedule
+            .instances
+            .retain(|instance| instance.source_id != bake.baked_clip_id),
+    }
+    Some(schedule)
+}
+
 /// A model that leaves the scene takes the clip of its bake with it, unless the user edited that clip.
 pub fn release_untouched_spring_bake(
     world: &mut World,
@@ -456,25 +486,6 @@ pub fn release_spring_bake_source(world: &mut World, model_entity: Entity) {
     bake.source = SpringBakeSource::ReleasedModelClip { clip_name };
 }
 
-fn find_model_clip_named(
-    world: &World,
-    model_entity: Entity,
-    clip_name: &str,
-) -> Option<SourceClipId> {
-    let library = world.resource::<ClipLibrary>();
-
-    library
-        .all_clip_ids()
-        .copied()
-        .filter(|clip_id| library.model_clip_owner(*clip_id) == Some(model_entity))
-        .filter(|clip_id| {
-            library
-                .get(*clip_id)
-                .is_some_and(|clip| clip.name == clip_name)
-        })
-        .min()
-}
-
 /// A reload brings the model's clips back under new ids: its bake follows the clip of the same name, or ends.
 fn rebind_spring_bake_source(world: &mut World, model_entity: Entity) {
     let Some(SpringBakeSource::ReleasedModelClip { clip_name }) = world
@@ -484,7 +495,9 @@ fn rebind_spring_bake_source(world: &mut World, model_entity: Entity) {
         return;
     };
 
-    let reloaded_clip_id = find_model_clip_named(world, model_entity, &clip_name);
+    let reloaded_clip_id = world
+        .resource::<ClipLibrary>()
+        .find_model_clip_named(model_entity, &clip_name);
     match (
         reloaded_clip_id,
         world.get_component_mut::<SpringBake>(model_entity),
@@ -1008,6 +1021,29 @@ mod tests {
             assert_eq!(
                 world.resource::<TimelineState>().current_clip_id,
                 Some(second_baked_clip_id)
+            );
+        }
+
+        #[test]
+        fn the_schedule_without_an_untouched_bake_plays_the_clip_it_was_made_from() {
+            let mut world = world_with_bake_resources();
+            let mut assets = AssetStorage::default();
+            let (baked_model, baked_clip_id) =
+                spawn_model_with_baked_model_clip(&mut world, &mut assets);
+            let source_clip_id = find_clip_named(&world, "take");
+
+            let surviving_schedule = schedule_without_untouched_bake(&world, baked_model);
+            world.resource_mut::<ClipLibrary>().get_mut(baked_clip_id);
+            let schedule_of_edited_bake = schedule_without_untouched_bake(&world, baked_model);
+
+            assert_eq!(
+                surviving_schedule.map(|schedule| schedule.instances[0].source_id),
+                source_clip_id
+            );
+            assert!(schedule_of_edited_bake.is_none());
+            assert_eq!(
+                first_scheduled_clip(&world, baked_model),
+                Some(baked_clip_id)
             );
         }
 

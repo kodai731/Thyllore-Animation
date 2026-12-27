@@ -6,7 +6,7 @@ use crate::ecs::resource::{
     ClipLibrary, CommandFeedback, HelmState, RuntimeSlot, TimelineState,
 };
 use crate::ecs::systems::helm::dispatcher::{dispatch_tool_call, DispatchError, DispatchOutcome};
-use crate::ecs::systems::helm::name_resolver::list_entity_names;
+use crate::ecs::systems::helm::name_resolver::list_object_slot_names;
 use crate::ecs::systems::helm::routing::{route_with_runtime, RoutedUtterance, RoutingThresholds};
 use crate::ecs::systems::helm::timeline_context::build_timeline_context;
 use crate::ecs::systems::helm::HelmCommand;
@@ -120,7 +120,7 @@ fn follow_chosen_route(
     normalized_utterance: &str,
     confirm_all: bool,
 ) -> PickFollowup {
-    let scene_names = list_entity_names(world);
+    let scene_names = list_object_slot_names(world, route);
 
     match bind_route(route, normalized_utterance, &scene_names) {
         BindOutcome::Call(call) => {
@@ -236,7 +236,6 @@ fn judge_utterance(world: &World, utterance: &str, conditions: JudgingConditions
     let start = std::time::Instant::now();
     let normalized = normalize_utterance(utterance);
     world.resource_mut::<HelmState>().last_utterance = Some(normalized.clone());
-    let scene_names = list_entity_names(world);
 
     let routed = match route_normalized(world, &normalized, conditions) {
         Ok(routed) => routed,
@@ -256,6 +255,9 @@ fn judge_utterance(world: &World, utterance: &str, conditions: JudgingConditions
         | RouterDecision::Clarify { .. }
         | RouterDecision::NoCandidate => None,
     };
+    let scene_names = accepted_route
+        .map(|route| list_object_slot_names(world, route))
+        .unwrap_or_default();
 
     let action = resolve_decision(decision, &normalized, &scene_names, conditions.confirm_all);
     let verdict = match (action, accepted_route) {

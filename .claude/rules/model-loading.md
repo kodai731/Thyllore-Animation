@@ -107,6 +107,10 @@ paths:
   every load bakes it into what the file brought (`bake_held_length_scale` → `scale_loaded_model_lengths`,
   after the model load hooks). A clip that stays across a reload (a spring bake, a model clip the user edited)
   already holds the factor, so the load scales only the clips it brought.
+- A reload gives the model's clips new ids. The library keeps the id and name of each clip a release took
+  (`ClipLibrary::take_reloaded_model_clips`), and the load rebinds the schedule edits of the undo history to
+  the clips of the same name (`EditHistory::rebind_released_clips`); an edit that names a clip the load did
+  not bring back leaves the history. This also covers a deleted model that an undo loads again.
 - A release is a boundary of the undo history for a scale bake (`EditHistory::forget_model_scales`): the
   `ModelScaled` entries of the model leave, and with each of them the `ClipModified` entries beneath it in the
   same stack for the clips it scaled, since those hold the lengths of the other side of the bake.

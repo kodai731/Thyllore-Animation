@@ -2,7 +2,7 @@ use std::path::Path;
 
 use crate::asset::{AssetStorage, SkeletonAsset};
 use crate::ecs::component::ModelClipRequest;
-use crate::ecs::resource::{BatchRun, ClipLibrary, ModelLoad, TimelineState};
+use crate::ecs::resource::{BatchRun, ClipLibrary, EditHistory, ModelLoad, TimelineState};
 use crate::ecs::systems::{
     build_humanoid_rig, convert_clip_to_standard_space, timeline_apply_fit_zoom,
     vrm_humanoid_to_mapping,
@@ -50,7 +50,9 @@ pub(super) fn register_loaded_clips(
         requested_clip_name: requested_clip_name.as_deref(),
     };
 
-    if let Some(first_clip_id) = register_clips_to_library(world, assets, &brought_clips) {
+    let first_brought_clip_id = register_clips_to_library(world, assets, &brought_clips);
+    rebind_history_to_brought_clips(world, model_entity);
+    if let Some(first_clip_id) = first_brought_clip_id {
         return Some(first_clip_id);
     }
     if load_result.skeletons.is_empty() {
@@ -60,6 +62,20 @@ pub(super) fn register_loaded_clips(
         return Some(kept_clip_id);
     }
     Some(register_empty_editable_clip(world, assets, model_entity))
+}
+
+/// The edit history names the clips the model's release took by the ids they had before it.
+fn rebind_history_to_brought_clips(world: &World, model_entity: Entity) {
+    let reloaded_clips = world
+        .resource_mut::<ClipLibrary>()
+        .take_reloaded_model_clips(model_entity);
+    if reloaded_clips.is_empty() {
+        return;
+    }
+
+    if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
+        edit_history.rebind_released_clips(&reloaded_clips);
+    }
 }
 
 /// The clips one load of a model file brings, and the one the scene asked the model to play.

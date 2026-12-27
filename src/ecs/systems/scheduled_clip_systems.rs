@@ -44,19 +44,23 @@ fn entities_with_schedule_or_record(world: &World) -> Vec<Entity> {
     entities.into_iter().collect()
 }
 
+/// A scene file names no schedule without instances: the entity starts with the schedule of its load.
 fn capture_clip_schedule(world: &World, entity: Entity) -> Option<SceneValue> {
-    encode_scene_value(&record_entity_clip_schedule(world, entity)?).ok()
+    let record = record_entity_clip_schedule(world, entity)?;
+    if record.instances.is_empty() {
+        return None;
+    }
+
+    encode_scene_value(&record).ok()
 }
 
-/// The entity's schedule with the library id of each user clip; an entity whose clips are not
-/// loaded yet gives the schedule it still waits for.
+/// The entity's schedule with the library id of each user clip, also when it holds no instance; an
+/// entity whose clips are not loaded yet gives the schedule it still waits for.
 pub fn record_entity_clip_schedule(world: &World, entity: Entity) -> Option<ClipScheduleRecord> {
-    let record = match world.get_component::<ClipSchedule>(entity) {
-        Some(schedule) => record_clip_schedule(world, entity, schedule),
-        None => world.get_component::<ClipScheduleRecord>(entity)?.clone(),
-    };
-
-    (!record.instances.is_empty()).then_some(record)
+    match world.get_component::<ClipSchedule>(entity) {
+        Some(schedule) => Some(record_clip_schedule(world, entity, schedule)),
+        None => world.get_component::<ClipScheduleRecord>(entity).cloned(),
+    }
 }
 
 fn apply_clip_schedule(
@@ -101,7 +105,8 @@ pub fn request_played_clip_schedule(world: &mut World, entity: Entity) {
 }
 
 /// Replaces the entity's schedule with the one it waits for, now that its clips are loaded.
-/// An instance whose clip is missing is left out; without any instance the schedule is not replaced.
+/// An instance whose clip is missing is left out; when every recorded instance is, the schedule is
+/// not replaced. A record without instances gives a schedule without instances.
 pub fn resolve_requested_clip_schedule(world: &mut World, entity: Entity) {
     let Some(record) = world.get_component::<ClipScheduleRecord>(entity).cloned() else {
         return;
@@ -111,7 +116,8 @@ pub fn resolve_requested_clip_schedule(world: &mut World, entity: Entity) {
     world.remove_component::<ClipSchedule>(entity);
 
     let schedule = build_recorded_schedule(world, entity, &record);
-    if schedule.instances.is_empty() {
+    let is_every_clip_missing = schedule.instances.is_empty() && !record.instances.is_empty();
+    if is_every_clip_missing {
         if let Some(replaced_schedule) = replaced_schedule {
             world.insert_component(entity, replaced_schedule);
         }
@@ -139,7 +145,8 @@ fn deselect_clip_instances(world: &World, entity: Entity) {
     }
 }
 
-fn record_clip_schedule(
+/// `schedule` as a record of `entity`, with the library id of each user clip.
+pub fn record_clip_schedule(
     world: &World,
     entity: Entity,
     schedule: &ClipSchedule,
@@ -814,5 +821,21 @@ mod tests {
             world.resource::<TimelineState>().selected_clip_instance,
             None
         );
+    }
+
+    #[test]
+    fn a_recorded_schedule_without_instances_comes_back_without_instances() {
+        let (mut world, _assets, _) = world_with_clips_named_take(&[]);
+        let entity = world.spawn();
+        let mut schedule = ClipSchedule::new();
+        clip_schedule_create_group(&mut schedule, "upper body".to_string());
+        world.insert_component(entity, schedule.clone());
+
+        let record = record_entity_clip_schedule(&world, entity).expect("record");
+        world.remove_component::<ClipSchedule>(entity);
+        request_recorded_clip_schedule(&mut world, entity, record);
+
+        assert_eq!(capture_clip_schedule(&world, entity), None);
+        assert_eq!(world.get_component::<ClipSchedule>(entity), Some(&schedule));
     }
 }

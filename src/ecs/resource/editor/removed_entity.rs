@@ -10,6 +10,8 @@ pub struct RemovedEntity {
     pub scene_entity: SceneEntity,
     /// The schedule with the library id of each user clip, so clips of one name stay apart.
     pub clip_schedule: Option<ClipScheduleRecord>,
+    /// The entity it was a child of; its transform is in that entity's space.
+    pub parent: Option<Entity>,
     pub transform: Option<Transform>,
     pub visible: Option<Visible>,
     /// The spawn hook key of the feature the entity is an instance of.

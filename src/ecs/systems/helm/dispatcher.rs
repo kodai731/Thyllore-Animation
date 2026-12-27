@@ -16,8 +16,8 @@ use crate::helm::systems::seek::{resolve_seek_time, TimelineContext};
 use crate::scene::find_scene_owner_entities;
 
 use super::name_resolver::{
-    list_entity_names, read_entity_name, resolve_entity_by_name, resolve_entity_by_name_among,
-    NameResolution,
+    list_entity_names, read_entity_name, resolve_entity_by_name, resolve_entity_by_whole_name,
+    resolve_entity_by_whole_name_among, NameResolution,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -142,13 +142,13 @@ fn dispatch_visibility_change(
     })
 }
 
-/// Only an entity the scene holds can be removed, so the name is resolved among those.
+/// Only an entity the scene holds can be removed, and only the one whose whole name was confirmed.
 fn dispatch_scene_held_removal(world: &World, name: &ObjectName) -> DispatchOutcome {
     let scene_owners = find_scene_owner_entities(world);
-    let resolution = resolve_entity_by_name_among(world, name.as_str(), &scene_owners);
+    let resolution = resolve_entity_by_whole_name_among(world, name.as_str(), &scene_owners);
 
     let names_unheld_entity = resolution == NameResolution::NotFound
-        && resolve_entity_by_name(world, name.as_str()) != NameResolution::NotFound;
+        && resolve_entity_by_whole_name(world, name.as_str()) != NameResolution::NotFound;
     if names_unheld_entity {
         return DispatchOutcome::Rejected(DispatchError::ObjectNotHeldByScene(name.0.clone()));
     }
@@ -741,5 +741,22 @@ mod tests {
                 target: Some(e)
             } if e == hero
         ));
+    }
+
+    #[test]
+    fn deleting_never_takes_a_scene_held_entity_whose_name_only_contains_the_requested_one() {
+        let mut world = crate::scene::world_with_scene_hooks();
+        spawn_named(&mut world, "Hero");
+        crate::hooks::scene::spawn_scene_owner(
+            &mut world,
+            "Heroine",
+            crate::scene::test_support::ProbeOwner::default(),
+        );
+
+        let outcome = dispatch(&world, ToolCall::DeleteObject(ObjectName("Hero".into())));
+        assert_eq!(
+            expect_rejection(outcome),
+            DispatchError::ObjectNotHeldByScene("Hero".into())
+        );
     }
 }

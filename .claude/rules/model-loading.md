@@ -73,8 +73,15 @@ paths:
   blend mode, extrapolation) and the groups. An instance names its clip by file or name, or as a clip the
   entity's own model file brings (`brought_by_model`). A record that names model clips stays on the entity
   until the load registered them (`resolve_requested_clip_schedule`), and a reload keeps the layout the same
-  way (`request_played_clip_schedule`, which leaves a record that still waits as it is); the record of a reload also holds the id of each user clip
-  (`ScheduledClipRef::library_clip`, never saved), so user clips of one name stay apart. An instance whose clip is missing is left out. The older key `clip`
+  way (`request_played_clip_schedule`, which leaves a record that still waits as it is); the record of a reload or of a removal
+  (`ScheduleRecordReader::OpenScene`) also holds the id of each clip the entity's own file did not bring
+  (`ScheduledClipRef::library_clip`, never saved), so user clips of one name stay apart and a clip another
+  model brought stays scheduled; a scene file (`ScheduleRecordReader::SceneFile`) leaves the clip of another
+  model out, also from a record that still waits. Clips of one name the model's file brings are told apart by
+  their order in the file (`ScheduledClipRef::same_name_position`). The library notes that order when the load
+  adopts the clips (`ClipLibrary::same_name_position`), so an edit of an earlier clip of the name moves no
+  other. An instance whose clip is missing is left
+  out. The older key `clip`
   (one clip from the start) is still read and never written.
 - Selecting a clip (`TimelineEvent::SelectClip`) schedules it on one model: the model whose file brought the
   clip (`ClipLibrary::model_clip_owner`), otherwise the active model. Without either, no schedule changes.
@@ -107,6 +114,27 @@ paths:
   every load bakes it into what the file brought (`bake_held_length_scale` → `scale_loaded_model_lengths`,
   after the model load hooks). A clip that stays across a reload (a spring bake, a model clip the user edited)
   already holds the factor, so the load scales only the clips it brought.
+- A reload gives the model's clips new ids. The library keeps the id and name of each clip a release took
+  (`ClipLibrary::take_reloaded_model_clips`), and the load rebinds the schedule edits of the undo history to
+  the clips of the same name (`EditHistory::rebind_released_clips`), clips of one name in the order the file
+  brings them, once the load registered every clip of the model, the one a model without animation is given
+  included; an edit that names a clip the load did not bring back leaves the history. This also covers a
+  deleted model that an undo loads again: an undo or redo of a schedule edit waits while its entity still
+  holds the `ClipScheduleRecord` of that load. The library forgets the released clips of a model that
+  neither the scene nor a removal of the history holds (`ClipLibrary::keep_released_clips_of`).
+- An undo of a clip deletion waits the same way while a schedule that played the clip is still loading. A
+  schedule edit of a model whose load failed (`ModelLoadMark::Failed`) leaves the history instead of waiting,
+  so the entries beneath it stay reachable.
+- The removal of a model records the schedules of the entities that stay and play its clips
+  (`RemovedEntity::schedules_playing_its_clips`). The undo hands them to the model entity as
+  `AwaitedClipSchedules`, and its load writes them back on the ids it gave the clips
+  (`restore_awaited_clip_schedules`). A model removed again before that load holds them still, and the new
+  removal records them from it. A release that takes no clip keeps the clips an earlier release of the model
+  recorded, so that load still finds the ids to rebind. The schedules a removal of the history holds follow
+  a reload of another model like the schedule edits do (`RemovedEntity::rebind_clips`).
+- A removed model keeps the `SpringBake` of a bake clip the user edited (`keep_edited_spring_bake`, a
+  `KeptComponentHook`), its source named as a reload finds it; the undo gives it back and the `spring_bake`
+  model load hook binds the source, or forgets the bake when its clip left the library since.
 - A release is a boundary of the undo history for a scale bake (`EditHistory::forget_model_scales`): the
   `ModelScaled` entries of the model leave, and with each of them the `ClipModified` entries beneath it in the
   same stack for the clips it scaled, since those hold the lengths of the other side of the bake.

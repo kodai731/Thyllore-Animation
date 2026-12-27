@@ -417,7 +417,18 @@ impl World {
     }
 
     pub fn despawn(&mut self, entity: Entity) {
+        self.detach_from_parent(entity);
         self.components.remove_entity(entity);
+    }
+
+    fn detach_from_parent(&mut self, entity: Entity) {
+        let Some(parent) = self.get_component::<Parent>(entity).map(|parent| parent.0) else {
+            return;
+        };
+
+        if let Some(siblings) = self.get_component_mut::<Children>(parent) {
+            siblings.0.retain(|sibling| *sibling != entity);
+        }
     }
 
     pub fn query_renderable(&self) -> Vec<Entity> {

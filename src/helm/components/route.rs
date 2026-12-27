@@ -30,6 +30,20 @@ pub enum SlotKind {
     ObjectName,
 }
 
+/// A scale whose ends are separate routes. Two ends of one axis that both pass the
+/// threshold are asked about, whatever the gap between their scores.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PoleAxis {
+    SeekBound,
+    SeekKeyDirection,
+    PlaybackHalt,
+    PlaybackDegree,
+    EditHistory,
+    Visibility,
+    CameraDolly,
+    CameraCrane,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HelmMode {
     ReadOnly,
@@ -50,6 +64,7 @@ pub enum Route {
     ToggleLoop,
     SelectObject,
     SetObjectVisibility(VisibilityState),
+    DeleteObject,
     FocusCamera(FocusTarget),
     Undo,
     Redo,
@@ -65,7 +80,7 @@ pub enum Route {
 
 /// The routes the exported router index was evaluated on. `ComposeMotion` routes are not
 /// here: their exemplars are the pose table's labels, embedded when the runtime loads.
-pub const ALL_ROUTES: [Route; 36] = [
+pub const ALL_ROUTES: [Route; 37] = [
     Route::ListObjects,
     Route::DescribeSelection,
     Route::GetPlaybackState,
@@ -84,6 +99,7 @@ pub const ALL_ROUTES: [Route; 36] = [
     Route::SelectObject,
     Route::SetObjectVisibility(VisibilityState::Show),
     Route::SetObjectVisibility(VisibilityState::Hide),
+    Route::DeleteObject,
     Route::FocusCamera(FocusTarget::Selection),
     Route::FocusCamera(FocusTarget::Model),
     Route::FocusCamera(FocusTarget::Reset),
@@ -220,6 +236,7 @@ impl Route {
             Route::ToggleLoop => "toggle_loop",
             Route::SelectObject => "select_object",
             Route::SetObjectVisibility(_) => "set_object_visibility",
+            Route::DeleteObject => "delete_object",
             Route::FocusCamera(_) => "focus_camera",
             Route::Undo => "undo",
             Route::Redo => "redo",
@@ -260,9 +277,51 @@ impl Route {
         }
     }
 
+    pub fn pole_axis(self) -> Option<PoleAxis> {
+        match self {
+            Route::SeekTime(SeekPosition::Start | SeekPosition::End) => Some(PoleAxis::SeekBound),
+            Route::SeekTime(SeekPosition::NextKey | SeekPosition::PrevKey) => {
+                Some(PoleAxis::SeekKeyDirection)
+            }
+            Route::PauseAnimation | Route::StopAnimation => Some(PoleAxis::PlaybackHalt),
+            Route::SetPlaybackSpeed(
+                SpeedPreset::Slow | SpeedPreset::Normal | SpeedPreset::Fast,
+            ) => Some(PoleAxis::PlaybackDegree),
+            Route::Undo | Route::Redo => Some(PoleAxis::EditHistory),
+            Route::SetObjectVisibility(VisibilityState::Show | VisibilityState::Hide) => {
+                Some(PoleAxis::Visibility)
+            }
+            Route::CameraShot(ShotPreset::DollyIn | ShotPreset::DollyOut) => {
+                Some(PoleAxis::CameraDolly)
+            }
+            Route::CameraShot(ShotPreset::CraneUp | ShotPreset::CraneDown) => {
+                Some(PoleAxis::CameraCrane)
+            }
+            Route::CameraShot(ShotPreset::LookAtSelection | ShotPreset::OrbitAroundSelection)
+            | Route::ListObjects
+            | Route::DescribeSelection
+            | Route::GetPlaybackState
+            | Route::TakeScreenshot
+            | Route::PlayAnimation
+            | Route::ToggleLoop
+            | Route::SelectObject
+            | Route::DeleteObject
+            | Route::FocusCamera(_)
+            | Route::SaveScene
+            | Route::GenerateMotion(_)
+            | Route::ComposeMotion(_)
+            | Route::CameraDirection
+            | Route::GenerateSprings(_)
+            | Route::OpenRequest(_)
+            | Route::EscapeAnchor => None,
+        }
+    }
+
     pub fn slot(self) -> Option<SlotKind> {
         match self {
-            Route::SelectObject | Route::SetObjectVisibility(_) => Some(SlotKind::ObjectName),
+            Route::SelectObject | Route::SetObjectVisibility(_) | Route::DeleteObject => {
+                Some(SlotKind::ObjectName)
+            }
             _ => None,
         }
     }
@@ -299,6 +358,7 @@ impl Route {
                 self.take_object_name(slots)?,
                 state,
             )),
+            Route::DeleteObject => Ok(ToolCall::DeleteObject(self.take_object_name(slots)?)),
 
             Route::EscapeAnchor | Route::OpenRequest(_) => Err(BindError::MissingObjectName(self)),
             Route::PauseAnimation => Ok(ToolCall::PauseAnimation),
@@ -334,7 +394,7 @@ mod tests {
 
     /// The router index in `AnimationModelTraining scripts/helm_router/route_schema.py` must expand
     /// to exactly these ids, or the measured accuracy does not describe this build.
-    const EXPECTED_ROUTE_IDS: [&str; 36] = [
+    const EXPECTED_ROUTE_IDS: [&str; 37] = [
         "list_objects",
         "describe_selection",
         "get_playback_state",
@@ -353,6 +413,7 @@ mod tests {
         "select_object",
         "set_object_visibility:show",
         "set_object_visibility:hide",
+        "delete_object",
         "focus_camera:selection",
         "focus_camera:model",
         "focus_camera:reset",
@@ -458,7 +519,8 @@ mod tests {
             [
                 "select_object",
                 "set_object_visibility:show",
-                "set_object_visibility:hide"
+                "set_object_visibility:hide",
+                "delete_object"
             ]
         );
     }

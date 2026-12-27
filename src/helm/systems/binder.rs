@@ -1,9 +1,9 @@
 //! Deterministic slot-filling binder: turns a chosen `Route` into a `ToolCall`.
 //!
 //! For routes with no slot (e.g. `SetPlaybackSpeed`) the mapping is direct.
-//! For routes carrying an `ObjectName` slot (`SelectObject`, `SetObjectVisibility`)
+//! For routes carrying an `ObjectName` slot (`SelectObject`, `SetObjectVisibility`, `DeleteObject`)
 //! the scene names are matched by normalized substring inclusion with longest-match
-//! tiebreaking.
+//! tiebreaking. A deletion binds only a name the utterance holds as a whole.
 
 use thyllore_avatar_core::motion::seed::MotionSide;
 
@@ -67,7 +67,7 @@ fn direct_call(route: Route, normalized_utterance: &str) -> BindOutcome {
         Route::CameraDirection => ToolCall::CameraDirection(normalized_utterance.to_string()),
         Route::GenerateSprings(target) => ToolCall::GenerateSprings(target),
         // ObjectName slot routes are handled by resolve_object_name
-        Route::SelectObject | Route::SetObjectVisibility(_) => unreachable!(
+        Route::SelectObject | Route::SetObjectVisibility(_) | Route::DeleteObject => unreachable!(
             "slot() returned None for {:?}, but it has an ObjectName slot",
             route
         ),
@@ -86,7 +86,12 @@ fn resolve_object_name(
 
     for name in scene_names {
         let normalized_name = normalize_utterance(name);
-        if normalized_utterance.contains(normalized_name.as_str()) {
+        let is_named = if matches!(route, Route::DeleteObject) {
+            contains_whole_name(normalized_utterance, &normalized_name)
+        } else {
+            normalized_utterance.contains(normalized_name.as_str())
+        };
+        if is_named {
             hits.push((normalized_name.len(), name));
         }
     }
@@ -121,12 +126,40 @@ fn resolve_object_name(
     }
 }
 
+/// True when `name` stands in the utterance without being part of a longer name: "hero" is in
+/// "delete hero", not in "delete herosword" or "delete hero.001".
+fn contains_whole_name(utterance: &str, name: &str) -> bool {
+    utterance.match_indices(name).any(|(start, matched)| {
+        let text_before = &utterance[..start];
+        let text_after = &utterance[start + matched.len()..];
+        let runs_on_before = name.starts_with(is_name_letter)
+            && text_before
+                .trim_end_matches(NAME_JOINERS)
+                .ends_with(is_name_letter);
+        let runs_on_after = name.ends_with(is_name_letter)
+            && text_after
+                .trim_start_matches(NAME_JOINERS)
+                .starts_with(is_name_letter);
+
+        !runs_on_before && !runs_on_after
+    })
+}
+
+/// The marks that join the parts of one object name ("hero_sword", "hero.001").
+const NAME_JOINERS: [char; 3] = ['_', '-', '.'];
+
+/// Only ASCII letters and digits run on into one name; Japanese text has no such boundary to read.
+fn is_name_letter(character: char) -> bool {
+    character.is_ascii_alphanumeric()
+}
+
 fn make_object_tool_call(route: Route, name: &str) -> ToolCall {
     match route {
         Route::SelectObject => ToolCall::SelectObject(ObjectName(name.to_string())),
         Route::SetObjectVisibility(state) => {
             ToolCall::SetObjectVisibility(ObjectName(name.to_string()), state)
         }
+        Route::DeleteObject => ToolCall::DeleteObject(ObjectName(name.to_string())),
         _ => unreachable!(
             "make_object_tool_call called for non-object route {:?}",
             route
@@ -265,6 +298,41 @@ mod tests {
                 VisibilityState::Hide
             ))
         );
+    }
+
+    #[test]
+    fn delete_object_with_match() {
+        let scene_names: &[&str] = &["Hero", "Floor"];
+        let outcome = bind(Route::DeleteObject, "delete the floor", scene_names);
+        assert_eq!(
+            outcome,
+            BindOutcome::Call(ToolCall::DeleteObject(ObjectName("Floor".to_string())))
+        );
+    }
+
+    #[test]
+    fn delete_object_never_binds_a_name_that_is_part_of_the_requested_one() {
+        for utterance in ["delete herosword", "delete hero.001", "delete superhero"] {
+            assert_eq!(
+                bind(Route::DeleteObject, utterance, &["Hero"]),
+                BindOutcome::MissingSlot {
+                    route: Route::DeleteObject,
+                    slot: SlotKind::ObjectName,
+                },
+                "{utterance}"
+            );
+        }
+    }
+
+    #[test]
+    fn delete_object_binds_a_name_next_to_punctuation_or_japanese_text() {
+        for utterance in ["delete hero.", "heroを削除"] {
+            assert_eq!(
+                bind(Route::DeleteObject, utterance, &["Hero"]),
+                BindOutcome::Call(ToolCall::DeleteObject(ObjectName("Hero".to_string()))),
+                "{utterance}"
+            );
+        }
     }
 
     #[test]

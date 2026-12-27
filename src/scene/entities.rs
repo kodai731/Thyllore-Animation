@@ -43,6 +43,23 @@ pub fn find_scene_owner_entities(world: &World) -> Vec<Entity> {
     owned_entities(world, hooks.owners()).into_iter().collect()
 }
 
+/// What the scene holds of those of `entities` an owner hook reports.
+pub fn capture_owned_scene_entities(
+    world: &World,
+    entities: &[Entity],
+) -> Vec<(Entity, SceneEntity)> {
+    let Some(hooks) = world.get_resource::<SceneComponentHooks>() else {
+        return Vec::new();
+    };
+
+    let owned = owned_entities(world, hooks.owners());
+    entities
+        .iter()
+        .filter(|entity| owned.contains(entity))
+        .map(|&entity| (entity, capture_scene_entity(world, &hooks, entity)))
+        .collect()
+}
+
 fn capture_scene_entity(world: &World, hooks: &SceneComponentHooks, entity: Entity) -> SceneEntity {
     SceneEntity {
         name: entity_name(world, entity),
@@ -109,6 +126,21 @@ pub fn add_scene_entities(world: &mut World, assets: &mut AssetStorage, entities
     }
 }
 
+/// Gives `entity`, an id that left the world, the scene entity it was captured as; false when no
+/// owner component applies. The caller schedules its clip.
+pub fn restore_scene_entity(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    entity: Entity,
+    scene_entity: &SceneEntity,
+) -> bool {
+    let Some(hooks) = collect_ordered_hooks(world) else {
+        return false;
+    };
+
+    attach_scene_entity(world, assets, &hooks, entity, scene_entity)
+}
+
 fn collect_ordered_hooks(world: &World) -> Option<Vec<SceneComponentHook>> {
     let Some(hooks) = world.get_resource::<SceneComponentHooks>() else {
         log_warn!("SceneComponentHooks resource missing: scene entities not applied");
@@ -124,6 +156,22 @@ fn apply_scene_entity(
     hooks: &[SceneComponentHook],
     scene_entity: &SceneEntity,
 ) -> Option<Entity> {
+    let entity = world.spawn();
+    if !attach_scene_entity(world, assets, hooks, entity, scene_entity) {
+        return None;
+    }
+    ensure_scalar_entity_clip(world, assets, entity);
+
+    Some(entity)
+}
+
+fn attach_scene_entity(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    hooks: &[SceneComponentHook],
+    entity: Entity,
+    scene_entity: &SceneEntity,
+) -> bool {
     for type_key in scene_entity.components.keys() {
         if hooks.iter().all(|hook| hook.type_key != type_key) {
             log_warn!(
@@ -134,7 +182,7 @@ fn apply_scene_entity(
         }
     }
 
-    let entity = world.entity().with_name(&scene_entity.name).build();
+    world.insert_component(entity, Name(scene_entity.name.clone()));
     let mut has_owner = false;
     for hook in hooks {
         let Some(value) = scene_entity.components.get(hook.type_key) else {
@@ -157,11 +205,9 @@ fn apply_scene_entity(
             scene_entity.name
         );
         world.despawn(entity);
-        return None;
     }
-    ensure_scalar_entity_clip(world, assets, entity);
 
-    Some(entity)
+    has_owner
 }
 
 fn owned_entities<'a>(

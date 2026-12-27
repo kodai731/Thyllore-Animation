@@ -10,8 +10,8 @@ use crate::ecs::systems::phases::event_dispatch::edit_history::EditHistoryEvent;
 use crate::ecs::systems::phases::event_dispatch::hierarchy::HierarchyEvent;
 use crate::ecs::systems::phases::event_dispatch::scene::SceneEvent;
 use crate::ecs::systems::phases::event_dispatch::timeline::TimelineEvent;
-use crate::ecs::systems::role_chain_requests;
 use crate::ecs::systems::CameraMotion;
+use crate::ecs::systems::{remove_scene_held_entity_trees, role_chain_requests};
 use crate::ecs::world::{Entity, Visibility, World};
 use crate::helm::components::tool_call::{ShotPreset, SpeedPreset, SpringTarget};
 use thyllore_anim_core::editable::SourceClipId;
@@ -31,6 +31,7 @@ pub enum HelmCommand {
     Redo,
     SaveScene,
     SetEntityVisible(Entity, Visibility),
+    RemoveSceneHeldEntity(Entity),
     MoveCameraToModel,
     ResetCamera,
     FocusOnEntity(Entity),
@@ -101,6 +102,9 @@ impl UiCommand for HelmCommand {
             HelmCommand::SetEntityVisible(entity, visibility) => {
                 Box::new(HierarchyEvent::SetEntityVisible(entity, visibility))
                     .apply(world, assets, graphics);
+            }
+            HelmCommand::RemoveSceneHeldEntity(entity) => {
+                remove_scene_held_entity_trees(world, &[entity]);
             }
             HelmCommand::MoveCameraToModel => {
                 Box::new(CameraEvent::MoveCameraToModel).apply(world, assets, graphics);

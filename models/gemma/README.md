@@ -7,8 +7,8 @@ AnimationModelTraining's `scripts/helm_router/`; its README holds the training, 
 
 | Directory | Role |
 |---|---|
-| `triplet-soup6-ruri310m-idx/` | The router model the engine loads (`ROUTER_MODEL_NAME` in `src/ecs/resource/ml/helm_state.rs`). Ruri-v3-310m trained with a batch-hard triplet loss, weights averaged over seeds 1-6; the index holds the wordings added after that training. Bundle `helm_router_20261219_triplet_soup6_idx`. |
-| `triplet-soup6-ruri310m/` | The previous router model (same encoder, the index before those wordings), kept as the rollback target. Bundle `helm_router_20261219_triplet_soup6`. |
+| `triplet-soup6-ruri310m-delete/` | The router model the engine loads (`ROUTER_MODEL_NAME` in `src/ecs/resource/ml/helm_state.rs`). Ruri-v3-310m trained with a batch-hard triplet loss on 3501 exemplar rows: the widened wordings, minimal pairs for every pole axis, out-of-scope requests for the reject class, and the `delete_object` route for requests to delete a named object. Weights averaged over seeds 1-6. Bundle `helm_router_20261226_triplet_soup6_delete`. |
+| `triplet-soup6-ruri310m-pn2/` | The previous router model (3413 rows, deletion requests in the reject class), kept as the rollback target. Bundle `helm_router_20261226_triplet_soup6_pn2`. |
 | `ruri-v3-310m-raw/` | The untrained encoder the raw gate and the label routes use; named by `raw_encoder` in a model's `encoder.json`. |
 | `e5-raw/` | The raw encoder used when `encoder.json` names none. |
 

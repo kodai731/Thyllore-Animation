@@ -13,6 +13,8 @@ crate::scene_owner!(FlameEffect {
     ),
 });
 
+crate::kept_across_removal!(FlameBaked);
+
 /// Provenance of the last style applied to this flame. Values are baked into
 /// FlameEffect on apply; this records only which style they came from, so a
 /// saved scene names its look without depending on the style file.

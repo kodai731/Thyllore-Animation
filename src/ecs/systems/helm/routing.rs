@@ -88,7 +88,6 @@ pub fn route_with_runtime(
         .map_err(|e| format!("encoding failed: {}", e))?;
     let decision = route_utterance(
         RoutingRequest {
-            utterance: normalized,
             query_vector: &vector,
             mode,
             raw_top_score,

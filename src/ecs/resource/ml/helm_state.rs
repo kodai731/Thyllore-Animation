@@ -11,22 +11,24 @@ use thyllore_ml_core::sentence_encoder::{
 
 use thyllore_avatar_core::motion::seed::PoseTable;
 
+use crate::ecs::world::Entity;
 use crate::helm::components::route::{HelmMode, Route};
+use crate::helm::components::tool_call::ToolCall;
 use crate::helm::components::turn_fact::{HelmFact, JudgingConditions};
 use crate::helm::systems::compose_decision::ComposeThresholds;
 use crate::helm::systems::label_routes::{
     append_label_routes_cached, motion_label_blocks, spring_label_blocks, LabelVectorCache,
     LABEL_CACHE_FILENAME,
 };
-use crate::helm::systems::polarity_tiebreak::embedded_exemplars_sha256;
 use crate::helm::systems::reading_memory::ReadingMemory;
+use crate::helm::systems::resolution::ConfirmReason;
 use crate::helm::systems::router::{ExemplarIndex, RouterThresholds};
 
 /// Router model bundle subdirectory name (shared by the repo-local fallback and the exports bundle).
-pub const ROUTER_MODEL_NAME: &str = "triplet-soup6-ruri310m-idx";
+pub const ROUTER_MODEL_NAME: &str = "triplet-soup6-ruri310m-delete";
 
 /// Default model directory for the helm runtime.
-pub const ROUTER_MODEL_DIR: &str = "models/gemma/triplet-soup6-ruri310m-idx";
+pub const ROUTER_MODEL_DIR: &str = "models/gemma/triplet-soup6-ruri310m-delete";
 
 /// Raw encoder model directory (for escape detection).
 pub const RAW_ENCODER_DIR: &str = "models/gemma/e5-raw";
@@ -34,7 +36,7 @@ pub const RAW_ENCODER_DIR: &str = "models/gemma/e5-raw";
 pub const DEFAULT_RAW_ENCODER_NAME: &str = "e5-raw";
 
 /// Exports bundle directory name inside SharedData/exports.
-pub const EXPORTS_BUNDLE_DIR: &str = "helm_router_20261219_triplet_soup6_idx";
+pub const EXPORTS_BUNDLE_DIR: &str = "helm_router_20261226_triplet_soup6_delete";
 
 /// Select the router model directory based on shared data availability.
 ///
@@ -97,6 +99,15 @@ pub enum RuntimeSlot {
     Failed(String),
 }
 
+/// A call parked until the user confirms it.
+pub struct PendingCall {
+    pub call: ToolCall,
+    pub reason: ConfirmReason,
+    /// The entity the confirmation was asked for when the call removes one; the confirmed call
+    /// removes no other.
+    pub removal_target: Option<Entity>,
+}
+
 /// Helm state stored as an ECS resource.
 pub struct HelmState {
     pub mode: HelmMode,
@@ -105,10 +116,7 @@ pub struct HelmState {
     pub clarify_choice: Option<Route>,
     pub correction_choice: Option<Route>,
     pub last_utterance: Option<String>,
-    pub pending: Option<(
-        crate::helm::components::tool_call::ToolCall,
-        crate::helm::systems::resolution::ConfirmReason,
-    )>,
+    pub pending: Option<PendingCall>,
     pub feedback: Option<CommandFeedback>,
     pub confirm_all: bool,
     pub thresholds: RouterThresholds,
@@ -192,7 +200,6 @@ impl HelmState {
 /// An artifact of the bundle whose exemplars hash must equal the router index's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IndexCompanion {
-    PolarityTable,
     RawIndex,
     PublicWords,
 }
@@ -200,7 +207,6 @@ pub enum IndexCompanion {
 impl IndexCompanion {
     fn label(self) -> &'static str {
         match self {
-            IndexCompanion::PolarityTable => "polarity table",
             IndexCompanion::RawIndex => "raw exemplar index",
             IndexCompanion::PublicWords => "public words",
         }
@@ -241,14 +247,6 @@ pub fn load_runtime(model_dir: &Path) -> Result<HelmRuntime, String> {
 
     let index = ExemplarIndex::from_export(&manifest_json, &vector_bytes)
         .map_err(|e| format!("failed to load exemplar index: {}", e))?;
-
-    // Staleness check: if both index and embedded polarity table carry exemplars_sha256,
-    // they must match — otherwise one artifact is stale.
-    validate_artifact_consistency(
-        index.exemplars_sha256(),
-        IndexCompanion::PolarityTable,
-        embedded_exemplars_sha256().as_deref(),
-    )?;
 
     let raw_encoder_path = select_raw_encoder_dir(model_dir, config.raw_encoder.as_deref())?;
     let mut raw_encoder = SentenceEncoder::from_model_dir(&raw_encoder_path)
@@ -396,11 +394,8 @@ mod tests {
 
     #[test]
     fn test_validate_artifact_consistency_both_some_match() {
-        let result = validate_artifact_consistency(
-            Some("abc123"),
-            IndexCompanion::PolarityTable,
-            Some("abc123"),
-        );
+        let result =
+            validate_artifact_consistency(Some("abc123"), IndexCompanion::RawIndex, Some("abc123"));
         assert!(result.is_ok(), "matching hashes should be Ok");
     }
 

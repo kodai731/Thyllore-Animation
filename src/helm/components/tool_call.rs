@@ -200,6 +200,7 @@ pub enum ToolCall {
     ToggleLoop,
     SelectObject(ObjectName),
     SetObjectVisibility(ObjectName, VisibilityState),
+    DeleteObject(ObjectName),
     FocusCamera(FocusTarget),
     Undo,
     Redo,
@@ -246,10 +247,39 @@ impl ToolCall {
             | ToolCall::Redo => RiskLevel::Mutating,
 
             ToolCall::SaveScene
+            | ToolCall::DeleteObject(_)
             | ToolCall::GenerateMotion(_, _)
             | ToolCall::ComposeMotion(_)
             | ToolCall::CameraDirection(_)
             | ToolCall::GenerateSprings(_) => RiskLevel::Destructive,
+        }
+    }
+
+    /// The scene object the call acts on, as the binder named it.
+    pub fn object_name(&self) -> Option<&ObjectName> {
+        match self {
+            ToolCall::SelectObject(name)
+            | ToolCall::SetObjectVisibility(name, _)
+            | ToolCall::DeleteObject(name) => Some(name),
+            ToolCall::ListObjects
+            | ToolCall::DescribeSelection
+            | ToolCall::GetPlaybackState
+            | ToolCall::TakeScreenshot
+            | ToolCall::PlayAnimation
+            | ToolCall::PauseAnimation
+            | ToolCall::StopAnimation
+            | ToolCall::SetPlaybackSpeed(_)
+            | ToolCall::SeekTime(_)
+            | ToolCall::ToggleLoop
+            | ToolCall::FocusCamera(_)
+            | ToolCall::Undo
+            | ToolCall::Redo
+            | ToolCall::SaveScene
+            | ToolCall::GenerateMotion(_, _)
+            | ToolCall::ComposeMotion(_)
+            | ToolCall::CameraShot(_, _)
+            | ToolCall::CameraDirection(_)
+            | ToolCall::GenerateSprings(_) => None,
         }
     }
 
@@ -269,6 +299,7 @@ impl ToolCall {
             | ToolCall::ToggleLoop
             | ToolCall::SelectObject(_)
             | ToolCall::SetObjectVisibility(_, _)
+            | ToolCall::DeleteObject(_)
             | ToolCall::FocusCamera(_)
             | ToolCall::Undo
             | ToolCall::Redo
@@ -294,6 +325,7 @@ impl ToolCall {
             ToolCall::ToggleLoop => "toggle_loop",
             ToolCall::SelectObject(_) => "select_object",
             ToolCall::SetObjectVisibility(_, _) => "set_object_visibility",
+            ToolCall::DeleteObject(_) => "delete_object",
             ToolCall::FocusCamera(_) => "focus_camera",
             ToolCall::Undo => "undo",
             ToolCall::Redo => "redo",
@@ -342,6 +374,12 @@ mod tests {
             ToolCall::GenerateMotion(MotionCategory::Walk, SpeedPreset::Normal)
                 .risk_level()
                 .requires_confirmation()
+        );
+        let delete_chair = ToolCall::DeleteObject(ObjectName("Chair".to_string()));
+        assert!(delete_chair.risk_level().requires_confirmation());
+        assert_eq!(
+            delete_chair.object_name().map(ObjectName::as_str),
+            Some("Chair")
         );
         assert!(!ToolCall::PlayAnimation.risk_level().requires_confirmation());
     }

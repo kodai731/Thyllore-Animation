@@ -2,7 +2,7 @@ use glam::Vec3;
 
 use crate::ecs::component::ClipSchedule;
 use crate::ecs::resource::{
-    ClipRevision, ModelScaleEdit, RemovedClip, RemovedPose, SkeletonSnapshot,
+    ClipRevision, ModelScaleEdit, RemovedClip, RemovedEntity, RemovedPose, SkeletonSnapshot,
 };
 use crate::ecs::world::Entity;
 use thyllore_anim_core::editable::{EditableAnimationClip, SourceClip, SourceClipId};
@@ -50,6 +50,10 @@ pub enum EditCommand {
     ModelScaled {
         edit: ModelScaleEdit,
         entity_scale: Vec3,
+        description: &'static str,
+    },
+    EntitiesRemoved {
+        removed: Vec<RemovedEntity>,
         description: &'static str,
     },
 }
@@ -190,20 +194,42 @@ impl EditHistory {
 
     /// A skeleton that left the scene cannot take a snapshot back, so its entries leave with it.
     pub fn forget_skeletons(&mut self, released_skeleton_ids: &[SkeletonId]) {
-        let names_released_skeleton = |entry: &EditEntry| match &entry.command {
-            EditCommand::SkeletonModified { before, .. } => {
-                released_skeleton_ids.contains(&before.skeleton_id)
-            }
-            EditCommand::ClipModified { .. }
-            | EditCommand::ScheduleModified { .. }
-            | EditCommand::ClipAdded { .. }
-            | EditCommand::ClipRemoved { .. }
-            | EditCommand::ModelScaled { .. } => false,
-        };
-
         for stack in [&mut self.undo_stack, &mut self.redo_stack] {
-            stack.retain(|entry| !names_released_skeleton(entry));
+            stack.retain(|entry| !names_skeleton(entry, released_skeleton_ids));
         }
+    }
+
+    /// A reload gives a model's clips new ids. `reloaded` pairs the id each released clip had with
+    /// the id it has now; a schedule edit that names a clip the load did not bring back leaves.
+    pub fn rebind_released_clips(&mut self, reloaded: &[(SourceClipId, Option<SourceClipId>)]) {
+        for stack in [&mut self.undo_stack, &mut self.redo_stack] {
+            stack.retain_mut(|entry| rebind_entry_schedules(entry, reloaded));
+        }
+    }
+
+    pub fn holds_skeleton_edits(&self, skeleton_ids: &[SkeletonId]) -> bool {
+        self.undo_stack
+            .iter()
+            .chain(&self.redo_stack)
+            .any(|entry| names_skeleton(entry, skeleton_ids))
+    }
+
+    /// True while an undo or a redo names `entity` among the entities a removal took.
+    pub fn holds_removed_entity(&self, entity: Entity) -> bool {
+        self.undo_stack
+            .iter()
+            .chain(&self.redo_stack)
+            .any(|entry| match &entry.command {
+                EditCommand::EntitiesRemoved { removed, .. } => removed
+                    .iter()
+                    .any(|removed_entity| removed_entity.entity == entity),
+                EditCommand::ClipModified { .. }
+                | EditCommand::ScheduleModified { .. }
+                | EditCommand::ClipAdded { .. }
+                | EditCommand::ClipRemoved { .. }
+                | EditCommand::SkeletonModified { .. }
+                | EditCommand::ModelScaled { .. } => false,
+            })
     }
 
     pub fn push_model_scale(
@@ -216,6 +242,20 @@ impl EditHistory {
             command: EditCommand::ModelScaled {
                 edit,
                 entity_scale,
+                description,
+            },
+            after: EditCommandAfter::Empty,
+        });
+    }
+
+    pub fn push_entities_removed(
+        &mut self,
+        removed: Vec<RemovedEntity>,
+        description: &'static str,
+    ) {
+        self.push_entry(EditEntry {
+            command: EditCommand::EntitiesRemoved {
+                removed,
                 description,
             },
             after: EditCommandAfter::Empty,
@@ -272,6 +312,45 @@ impl EditHistory {
     }
 }
 
+fn names_skeleton(entry: &EditEntry, skeleton_ids: &[SkeletonId]) -> bool {
+    match &entry.command {
+        EditCommand::SkeletonModified { before, .. } => skeleton_ids.contains(&before.skeleton_id),
+        EditCommand::ClipModified { .. }
+        | EditCommand::ScheduleModified { .. }
+        | EditCommand::ClipAdded { .. }
+        | EditCommand::ClipRemoved { .. }
+        | EditCommand::ModelScaled { .. }
+        | EditCommand::EntitiesRemoved { .. } => false,
+    }
+}
+
+/// `false` when a schedule edit the entry would write names a clip that did not come back.
+fn rebind_entry_schedules(
+    entry: &mut EditEntry,
+    reloaded: &[(SourceClipId, Option<SourceClipId>)],
+) -> bool {
+    let mut is_every_clip_back = true;
+
+    if let EditCommand::ScheduleModified { before, .. } = &mut entry.command {
+        is_every_clip_back &= before.rebind_clips(reloaded);
+    }
+    if let EditCommandAfter::Schedule(after) = &mut entry.after {
+        is_every_clip_back &= after.rebind_clips(reloaded);
+    }
+    if let EditCommand::ClipRemoved { effects, .. } = &mut entry.command {
+        for (_, schedule) in &mut effects.schedules {
+            schedule.rebind_clips(reloaded);
+        }
+    }
+    if let EditCommand::EntitiesRemoved { removed, .. } = &mut entry.command {
+        for removed_entity in removed {
+            removed_entity.rebind_clips(reloaded);
+        }
+    }
+
+    is_every_clip_back
+}
+
 fn forget_model_scales_in(stack: &mut Vec<EditEntry>, released_model: Entity) {
     let mut clips_of_forgotten_scales: Vec<SourceClipId> = Vec::new();
     let mut kept_from_top: Vec<EditEntry> = Vec::with_capacity(stack.len());
@@ -290,7 +369,8 @@ fn forget_model_scales_in(stack: &mut Vec<EditEntry>, released_model: Entity) {
             | EditCommand::ScheduleModified { .. }
             | EditCommand::ClipAdded { .. }
             | EditCommand::ClipRemoved { .. }
-            | EditCommand::SkeletonModified { .. } => kept_from_top.push(entry),
+            | EditCommand::SkeletonModified { .. }
+            | EditCommand::EntitiesRemoved { .. } => kept_from_top.push(entry),
         }
     }
 
@@ -307,6 +387,7 @@ impl EditCommand {
             EditCommand::ClipRemoved { description, .. } => description,
             EditCommand::SkeletonModified { description, .. } => description,
             EditCommand::ModelScaled { description, .. } => description,
+            EditCommand::EntitiesRemoved { description, .. } => description,
         }
     }
 }
@@ -653,6 +734,47 @@ mod tests {
             panic!("the staying model keeps its scale entry");
         };
         assert_eq!(edit.model, STAYING_MODEL);
+        assert!(!history.can_undo());
+    }
+
+    fn schedule_playing(clip_id: SourceClipId) -> ClipSchedule {
+        let mut schedule = ClipSchedule::new();
+        schedule
+            .instances
+            .push(thyllore_anim_core::editable::ClipInstance::new(
+                1, clip_id, 0.0,
+            ));
+        schedule
+    }
+
+    #[test]
+    fn a_schedule_edit_follows_its_clips_to_the_ids_of_a_reload() {
+        let mut history = EditHistory::default();
+        history.push_schedule_edit(0, schedule_playing(5), schedule_playing(6), "move clip");
+
+        history.rebind_released_clips(&[(5, Some(8)), (6, Some(9))]);
+
+        let entry = history.pop_undo().expect("entry");
+        let EditCommand::ScheduleModified { before, .. } = &entry.command else {
+            panic!("unexpected command {:?}", entry.command);
+        };
+        let EditCommandAfter::Schedule(after) = &entry.after else {
+            panic!("unexpected after state {:?}", entry.after);
+        };
+        assert_eq!(before.instances[0].source_id, 8);
+        assert_eq!(after.instances[0].source_id, 9);
+    }
+
+    #[test]
+    fn a_schedule_edit_of_a_clip_the_reload_did_not_bring_back_leaves() {
+        let mut history = EditHistory::default();
+        history.push_schedule_edit(0, schedule_playing(5), schedule_playing(6), "move clip");
+        history.push_schedule_edit(0, schedule_playing(7), schedule_playing(7), "other clip");
+
+        history.rebind_released_clips(&[(5, Some(8)), (6, None)]);
+
+        assert_eq!(history.undo_description(), Some("other clip"));
+        history.pop_undo();
         assert!(!history.can_undo());
     }
 }

@@ -1,62 +1,22 @@
 use crate::app::App;
 use crate::ecs::events::DebugPrimitiveKind;
+use crate::ecs::systems::{find_debug_primitives_awaiting_mesh, spawn_debug_primitive_entity};
+use crate::ecs::world::{Children, Entity};
 use anyhow::Result;
 use glam::Vec3;
 use thyllore_vulkan_core::core::CommandState;
 
 impl App {
     pub unsafe fn spawn_debug_primitive(&mut self, kind: DebugPrimitiveKind) -> Result<()> {
-        let position = default_debug_primitive_position(kind);
-        self.spawn_debug_primitive_at(kind, position)
-    }
-
-    pub unsafe fn spawn_debug_primitive_at(
-        &mut self,
-        kind: DebugPrimitiveKind,
-        position: Vec3,
-    ) -> Result<()> {
         log!("Spawning debug primitive: {:?}", kind);
-        let (load_result, part_name) = match kind {
-            DebugPrimitiveKind::Cube => (
-                thyllore_importer_core::primitive::build_cube_model(1.0),
-                "Cube",
-            ),
-            DebugPrimitiveKind::Sphere => (
-                thyllore_importer_core::primitive::build_uv_sphere_model(0.6, 32, 16),
-                "Sphere",
-            ),
-            DebugPrimitiveKind::Floor => (
-                thyllore_importer_core::primitive::build_box_model(
-                    12.0,
-                    0.2,
-                    12.0,
-                    [0.8, 0.8, 0.8, 1.0],
-                ),
-                "Floor",
-            ),
-        };
-        let parent_entity = self.rebuild_scene(|gpu, swapchain, world, assets| {
-            crate::ecs::systems::model_load_systems::append_model_to_scene(
-                &load_result,
-                part_name,
-                gpu,
-                swapchain,
-                world,
-                assets,
-            )
-        })?;
-
-        self.data.ecs_world.insert_component(
-            parent_entity,
-            crate::ecs::component::DebugPrimitiveTag { kind },
+        let position = default_debug_primitive_position(kind);
+        let entity = spawn_debug_primitive_entity(
+            &mut self.data.ecs_world,
+            debug_primitive_part_name(kind),
+            kind,
+            position,
         );
-
-        let transform = self
-            .data
-            .ecs_world
-            .get_component_mut::<crate::ecs::world::Transform>(parent_entity)
-            .unwrap();
-        transform.translation = position;
+        self.attach_debug_primitive_meshes(entity, kind)?;
 
         msg_info!(
             "Debug primitive spawned: {:?} at ({:.1}, {:.1}, {:.1})",
@@ -68,23 +28,51 @@ impl App {
         Ok(())
     }
 
-    /// Debug primitives restored from a scene carry only tag and placement until the GPU mesh
-    /// is built here.
+    /// A debug primitive a scene or an undo restored keeps its entity; the GPU mesh is built here.
     pub unsafe fn spawn_pending_debug_primitives(&mut self) {
-        let awaiting =
-            crate::ecs::systems::take_debug_primitives_awaiting_mesh(&mut self.data.ecs_world);
-        for record in awaiting {
-            let spawned = record
-                .kind()
-                .and_then(|kind| self.spawn_debug_primitive_at(kind, record.position.into()));
-            if let Err(e) = spawned {
-                log_error!(
-                    "Failed to spawn scene debug primitive {}: {:?}",
-                    record.kind,
-                    e
-                );
+        for (entity, kind) in find_debug_primitives_awaiting_mesh(&self.data.ecs_world) {
+            if let Err(e) = self.attach_debug_primitive_meshes(entity, kind) {
+                log_error!("Failed to build debug primitive {:?}: {:?}", kind, e);
             }
         }
+    }
+
+    /// An entity left without a mesh would be built again every frame, so a failed build removes it.
+    unsafe fn attach_debug_primitive_meshes(
+        &mut self,
+        entity: Entity,
+        kind: DebugPrimitiveKind,
+    ) -> Result<()> {
+        let load_result = match kind {
+            DebugPrimitiveKind::Cube => thyllore_importer_core::primitive::build_cube_model(1.0),
+            DebugPrimitiveKind::Sphere => {
+                thyllore_importer_core::primitive::build_uv_sphere_model(0.6, 32, 16)
+            }
+            DebugPrimitiveKind::Floor => thyllore_importer_core::primitive::build_box_model(
+                12.0,
+                0.2,
+                12.0,
+                [0.8, 0.8, 0.8, 1.0],
+            ),
+        };
+
+        let attached = self.rebuild_scene(|gpu, swapchain, world, assets| {
+            crate::ecs::systems::model_load_systems::append_meshes_to_entity(
+                &load_result,
+                debug_primitive_part_name(kind),
+                entity,
+                gpu,
+                swapchain,
+                world,
+                assets,
+            )
+        });
+        let world = &mut self.data.ecs_world;
+        if attached.is_err() && !world.has_component::<Children>(entity) {
+            world.despawn(entity);
+        }
+
+        attached
     }
 
     pub unsafe fn delete_entities(&mut self, entities: &[u64]) -> Result<()> {
@@ -105,6 +93,14 @@ impl App {
 
         log!("Deleted {} entities with GPU cleanup", entities.len());
         Ok(())
+    }
+}
+
+fn debug_primitive_part_name(kind: DebugPrimitiveKind) -> &'static str {
+    match kind {
+        DebugPrimitiveKind::Cube => "Cube",
+        DebugPrimitiveKind::Sphere => "Sphere",
+        DebugPrimitiveKind::Floor => "Floor",
     }
 }
 

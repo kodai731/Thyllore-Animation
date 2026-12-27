@@ -4,6 +4,7 @@ pub mod dispatch_prep;
 pub mod dropped_file;
 pub mod effect;
 pub mod effect_spawn;
+pub mod entity_removal;
 pub mod external_command;
 pub mod frame_prep;
 pub mod gpu_primitive;

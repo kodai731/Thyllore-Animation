@@ -23,6 +23,7 @@ pub(crate) struct CommandBarState {
 #[derive(Clone, Debug, PartialEq)]
 struct PendingConfirmation {
     tool_name: &'static str,
+    object_name: Option<String>,
     reason: &'static str,
 }
 
@@ -91,9 +92,13 @@ fn read_command_bar_view(helm_state: &HelmState, input: &str) -> CommandBarView 
     let pending = helm_state
         .pending
         .as_ref()
-        .map(|(call, reason)| PendingConfirmation {
-            tool_name: call.tool_name(),
-            reason: confirm_reason_text(reason),
+        .map(|pending| PendingConfirmation {
+            tool_name: pending.call.tool_name(),
+            object_name: pending
+                .call
+                .object_name()
+                .map(|name| name.as_str().to_owned()),
+            reason: confirm_reason_text(&pending.reason),
         });
     let settled_input_can_be_corrected =
         helm_state.last_utterance.is_some() && pending.is_none() && clarify_options.is_empty();
@@ -152,6 +157,9 @@ fn correction_options(_: &World, view: &CommandBarView) -> Vec<ChoiceOption> {
 fn draw_pending_confirmation(ui: &imgui::Ui, _: &World, view: &CommandBarView) {
     if let Some(pending) = &view.pending {
         ui.text(format!("ツール: {}", pending.tool_name));
+        if let Some(object_name) = &pending.object_name {
+            ui.text(format!("対象: {}", object_name));
+        }
         ui.text(format!("理由: {}", pending.reason));
     }
 }
@@ -358,6 +366,7 @@ mod tests {
             clarify_options: vec![(Route::PlayAnimation, 0.9), (Route::ListObjects, 0.8)],
             pending: Some(PendingConfirmation {
                 tool_name: "play_animation",
+                object_name: None,
                 reason: confirm_reason_text(&ConfirmReason::Mutating),
             }),
             ..idle_view()
@@ -399,12 +408,34 @@ mod tests {
     }
 
     #[test]
+    fn a_call_awaiting_confirmation_names_the_object_it_acts_on() {
+        use crate::ecs::resource::PendingCall;
+        use crate::helm::components::tool_call::{ObjectName, ToolCall};
+        let awaiting_deletion = HelmState {
+            pending: Some(PendingCall {
+                call: ToolCall::DeleteObject(ObjectName("Hero".to_string())),
+                reason: ConfirmReason::Mutating,
+                removal_target: None,
+            }),
+            ..settled_state()
+        };
+
+        let pending = read_command_bar_view(&awaiting_deletion, "").pending;
+
+        assert_eq!(
+            pending.and_then(|pending| pending.object_name).as_deref(),
+            Some("Hero")
+        );
+    }
+
+    #[test]
     fn no_correction_is_offered_while_an_answer_is_awaited() {
         let awaiting_confirmation = HelmState {
-            pending: Some((
-                crate::helm::components::tool_call::ToolCall::PlayAnimation,
-                ConfirmReason::Mutating,
-            )),
+            pending: Some(crate::ecs::resource::PendingCall {
+                call: crate::helm::components::tool_call::ToolCall::PlayAnimation,
+                reason: ConfirmReason::Mutating,
+                removal_target: None,
+            }),
             ..settled_state()
         };
         let awaiting_pick = HelmState {

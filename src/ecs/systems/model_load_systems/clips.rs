@@ -2,14 +2,15 @@ use std::path::Path;
 
 use crate::asset::{AssetStorage, SkeletonAsset};
 use crate::ecs::component::ModelClipRequest;
-use crate::ecs::resource::{BatchRun, ClipLibrary, ModelLoad, TimelineState};
+use crate::ecs::resource::{BatchRun, ClipLibrary, EditHistory, ModelLoad, TimelineState};
 use crate::ecs::systems::{
     build_humanoid_rig, convert_clip_to_standard_space, timeline_apply_fit_zoom,
     vrm_humanoid_to_mapping,
 };
 use crate::ecs::systems::{
     clip_library_register_and_activate, clip_library_register_empty_model_clip, find_best_clip,
-    find_clip_scheduler, select_first_animated_clip, EMPTY_MODEL_CLIP_DURATION_SECONDS,
+    find_clip_scheduler, restore_awaited_clip_schedules, select_first_animated_clip,
+    EMPTY_MODEL_CLIP_DURATION_SECONDS,
 };
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::{select_kept_clip_id, EditableAnimationClip, SourceClipId};
@@ -50,16 +51,49 @@ pub(super) fn register_loaded_clips(
         requested_clip_name: requested_clip_name.as_deref(),
     };
 
-    if let Some(first_clip_id) = register_clips_to_library(world, assets, &brought_clips) {
-        return Some(first_clip_id);
+    let first_brought_clip_id = register_clips_to_library(world, assets, &brought_clips);
+    let start_clip_id = match first_brought_clip_id {
+        Some(first_clip_id) => Some(first_clip_id),
+        None if load_result.skeletons.is_empty() => None,
+        None => Some(select_clip_of_model_without_animation(
+            world,
+            assets,
+            model_entity,
+        )),
+    };
+    let reloaded_clips = world
+        .resource_mut::<ClipLibrary>()
+        .take_reloaded_model_clips(model_entity);
+    rebind_history_to_model_clips(world, &reloaded_clips);
+    restore_awaited_clip_schedules(world, model_entity, &reloaded_clips);
+
+    start_clip_id
+}
+
+fn select_clip_of_model_without_animation(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    model_entity: Entity,
+) -> SourceClipId {
+    match select_kept_clip(world, model_entity) {
+        Some(kept_clip_id) => kept_clip_id,
+        None => register_empty_editable_clip(world, assets, model_entity),
     }
-    if load_result.skeletons.is_empty() {
-        return None;
+}
+
+/// The edit history names the clips the model's release took by the ids they had before it; the
+/// model has every clip of this load by now, the one it is given without animation included.
+fn rebind_history_to_model_clips(
+    world: &World,
+    reloaded_clips: &[(SourceClipId, Option<SourceClipId>)],
+) {
+    if reloaded_clips.is_empty() {
+        return;
     }
-    if let Some(kept_clip_id) = select_kept_clip(world, model_entity) {
-        return Some(kept_clip_id);
+
+    if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
+        edit_history.rebind_released_clips(reloaded_clips);
     }
-    Some(register_empty_editable_clip(world, assets, model_entity))
 }
 
 /// The clips one load of a model file brings, and the one the scene asked the model to play.
@@ -678,6 +712,51 @@ mod tests {
 
         assert!(first_clip_id.is_some());
         assert_eq!(world.resource::<ClipLibrary>().clip_count(), 1);
+    }
+
+    #[test]
+    fn a_reload_rebinds_the_history_to_the_clip_a_model_without_animations_is_given() {
+        let mut world = World::new();
+        let mut assets = AssetStorage::default();
+        world.insert_resource(ClipLibrary::default());
+        world.insert_resource(TimelineState::default());
+        world.insert_resource(EditHistory::new(8));
+        assets.add_skeleton(SkeletonAsset {
+            id: 0,
+            skeleton_id: 0,
+            skeleton: Skeleton::default(),
+        });
+        let model_entity = world.spawn();
+        let model_file = Path::new(MODEL_FILE);
+        let given_clip_id =
+            register_clips_loaded_by(&mut world, &mut assets, model_entity, model_file, &[])
+                .expect("given clip");
+        let mut edited_schedule = crate::ecs::component::ClipSchedule::new();
+        crate::ecs::systems::clip_schedule_add_instance(&mut edited_schedule, given_clip_id, 1.0);
+        world.resource_mut::<EditHistory>().push_schedule_edit(
+            model_entity,
+            edited_schedule.clone(),
+            edited_schedule,
+            "move clip",
+        );
+
+        world
+            .resource_mut::<ClipLibrary>()
+            .release_model_clips(model_entity);
+        let reloaded_clip_id =
+            register_clips_loaded_by(&mut world, &mut assets, model_entity, model_file, &[])
+                .expect("given clip");
+
+        let entry = world.resource_mut::<EditHistory>().pop_undo();
+        let Some(crate::ecs::resource::EditEntry {
+            command: crate::ecs::resource::EditCommand::ScheduleModified { before, .. },
+            ..
+        }) = entry
+        else {
+            panic!("expected the schedule edit to stay, got {entry:?}");
+        };
+        assert_ne!(reloaded_clip_id, given_clip_id);
+        assert_eq!(before.instances[0].source_id, reloaded_clip_id);
     }
 
     #[test]

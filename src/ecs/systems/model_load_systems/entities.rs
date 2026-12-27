@@ -2,7 +2,9 @@ use crate::asset::{AssetStorage, MeshAsset};
 use crate::ecs::component::{AnimationMeta, ClipSchedule, EditorDisplay, EntityIcon, MorphWeights};
 use crate::ecs::resource::AnimationType;
 use crate::ecs::systems::{attach_morph_channel_catalogs, build_initial_clip_schedule};
-use crate::ecs::world::{Animator, Entity, Name, Transform, Visibility, Visible, World};
+#[cfg(feature = "auto-rig")]
+use crate::ecs::world::Transform;
+use crate::ecs::world::{Animator, Entity, Name, Visibility, Visible, World};
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_anim_core::{classify_imported_animation, ImportedAnimationTraits};
 use thyllore_importer_core::{LoadedMesh, ModelLoadResult};
@@ -45,7 +47,9 @@ pub(super) fn attach_model_entities(
         load_result.node_animation_scale
     );
 
-    world.insert_component(model_entity, Visible(Visibility::from(true)));
+    if !world.has_component::<Visible>(model_entity) {
+        world.insert_component(model_entity, Visible(Visibility::Shown));
+    }
     world.insert_component(
         model_entity,
         EditorDisplay::new(EntityIcon::Model).with_expanded(true),
@@ -95,23 +99,6 @@ pub(super) fn find_entity_name(world: &World, entity: Entity) -> String {
         .get_component::<Name>(entity)
         .map(|name| name.0.clone())
         .unwrap_or_default()
-}
-
-pub(super) fn spawn_model_part_entity(part_name: &str, world: &mut World) -> Entity {
-    let parent_entity = world
-        .entity()
-        .with_name(part_name)
-        .with_transform(Transform::default())
-        .with_visible(true)
-        .with_editor_display(EntityIcon::Model, true)
-        .build();
-
-    log!(
-        "Created additive parent entity '{}': entity_id={}",
-        part_name,
-        parent_entity
-    );
-    parent_entity
 }
 
 pub(super) fn mesh_entity_names(model_name: &str, meshes: &[LoadedMesh]) -> Vec<String> {

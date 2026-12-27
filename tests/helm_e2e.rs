@@ -99,7 +99,6 @@ fn e2e_text_to_ui_event_full_path() {
 
         let decision = route_utterance(
             RoutingRequest {
-                utterance: &normalized,
                 query_vector: &query,
                 mode: HelmMode::AllowEdit,
                 raw_top_score: None,
@@ -173,7 +172,6 @@ fn e2e_text_to_ui_event_full_path() {
     // -> Accept { route: PlayAnimation }
     {
         let utterance = "アニメーションを再生して";
-        let normalized = normalize_utterance(utterance);
         let query = runtime
             .encoder
             .encode(utterance)
@@ -181,7 +179,6 @@ fn e2e_text_to_ui_event_full_path() {
 
         let decision = route_utterance(
             RoutingRequest {
-                utterance: &normalized,
                 query_vector: &query,
                 mode: HelmMode::AllowEdit,
                 raw_top_score: None,
@@ -220,7 +217,6 @@ fn e2e_text_to_ui_event_full_path() {
 
         let decision = route_utterance(
             RoutingRequest {
-                utterance: &normalized,
                 query_vector: &query,
                 mode: HelmMode::AllowEdit,
                 raw_top_score: None,
@@ -304,7 +300,6 @@ fn e2e_text_to_ui_event_full_path() {
 
         let decision = route_utterance(
             RoutingRequest {
-                utterance: &normalized,
                 query_vector: &query,
                 mode: HelmMode::AllowEdit,
                 raw_top_score: None,
@@ -352,7 +347,6 @@ fn e2e_text_to_ui_event_full_path() {
 
         let decision = route_utterance(
             RoutingRequest {
-                utterance: &normalized,
                 query_vector: &query,
                 mode: HelmMode::AllowEdit,
                 raw_top_score: None,
@@ -425,7 +419,6 @@ fn e2e_text_to_ui_event_full_path() {
 
         let decision = route_utterance(
             RoutingRequest {
-                utterance: &normalized,
                 query_vector: &query,
                 mode: HelmMode::AllowEdit,
                 raw_top_score: Some(raw_top),

@@ -1,3 +1,4 @@
+mod awaited_clip_schedules;
 mod bone_entity;
 mod clip_schedule;
 mod clip_schedule_record;
@@ -11,6 +12,7 @@ mod scalar_channel;
 mod spring_bake;
 mod spring_bone;
 
+pub use awaited_clip_schedules::*;
 pub use bone_entity::*;
 pub use clip_schedule::*;
 pub use clip_schedule_record::*;

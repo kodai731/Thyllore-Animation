@@ -284,7 +284,10 @@ one hook constant from its `spawn.rs`, and every generic creator goes through th
 `ScalarCurveEvent::AddEffect(key)` / `OverlayEvent::SelectEffectInstance { key, index }`, the batch `add_<key>`
 action sends the same command, `src/ecs/systems/phases/event_dispatch/scalar_curve.rs` calls `spawn_effect_instance`, and `apply_startup_scene` (`src/ecs/systems/world/startup_scene.rs`) calls
 `spawn_empty_scene_defaults` when no scene is loaded. Nothing outside the effect knows its component,
-its instance limit or its placement. `frame_prep.rs` holds the `FramePrepHook` contract (name, `FramePrepStage`, run taking
+its instance limit or its placement. `entity_removal.rs` holds the `KeptComponent` contract and the
+`kept_across_removal!(C)` macro: a component a feature keeps on its entity at runtime, which the scene form
+does not hold, is registered next to its definition, and `src/ecs/systems/entity_removal_systems.rs` keeps
+every registered component of a removed entity for the undo without naming one. `frame_prep.rs` holds the `FramePrepHook` contract (name, `FramePrepStage`, run taking
 `&mut FrameContext`) and the `frame_prep_hook!` macro: the per-frame work an effect does before the passes
 record (time advance, bone attachment, trails at `Advance`; history accumulation and dump sinks at
 `Accumulate`, which runs after the previous frame's GPU timings are written) is registered from

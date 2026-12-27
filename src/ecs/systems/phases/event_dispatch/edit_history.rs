@@ -1,12 +1,15 @@
 use crate::asset::AssetStorage;
-use crate::ecs::component::ClipSchedule;
+use crate::ecs::component::{ClipSchedule, ClipScheduleRecord, ModelLoadMark};
 use crate::ecs::events::UiCommand;
 use crate::ecs::resource::{
     AssetEditCommand, AssetEditQueue, ClipLibrary, ClipOrigin, ClipRevision, EditCommand,
     EditCommandAfter, EditEntry, EditHistory, ModelScaleEdit, RemovedClip, ScaleHistory,
     SkeletonSnapshot, ToastMessage, UiToast,
 };
-use crate::ecs::systems::{delete_library_clip, restore_deleted_clip};
+use crate::ecs::systems::{
+    delete_library_clip, keep_instances_of_library_clips, redo_entity_removal,
+    restore_deleted_clip, undo_entity_removal,
+};
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::{EditableAnimationClip, SourceClip};
 use thyllore_model_core::BoneRemap;
@@ -21,13 +24,13 @@ pub enum EditHistoryEvent {
 impl UiCommand for EditHistoryEvent {
     fn apply(self: Box<Self>, world: &mut World, assets: &mut AssetStorage, _: &GraphicsResources) {
         match *self {
-            EditHistoryEvent::Undo => dispatch_undo(world),
+            EditHistoryEvent::Undo => dispatch_undo(world, assets),
             EditHistoryEvent::Redo => dispatch_redo(world, assets),
         }
     }
 }
 
-fn dispatch_undo(world: &mut World) {
+fn dispatch_undo(world: &mut World, assets: &mut AssetStorage) {
     let entry = {
         let mut edit_history = world.resource_mut::<EditHistory>();
         if !edit_history.can_undo() {
@@ -35,7 +38,11 @@ fn dispatch_undo(world: &mut World) {
         }
         edit_history.pop_undo()
     };
-    let Some(entry) = entry else { return };
+    let Some(entry) = entry.and_then(|entry| {
+        take_entry_with_loaded_clips(world, "Undo", entry, EditHistory::push_to_undo)
+    }) else {
+        return;
+    };
 
     match &entry.command {
         EditCommand::ClipModified {
@@ -74,8 +81,9 @@ fn dispatch_undo(world: &mut World) {
                 .get_component::<ClipSchedule>(*entity)
                 .cloned()
                 .unwrap_or_else(|| before.clone());
+            let restored = keep_instances_of_library_clips(world, before);
             if let Some(schedule) = world.get_component_mut::<ClipSchedule>(*entity) {
-                *schedule = before.clone();
+                *schedule = restored;
             }
 
             let redo_entry = EditEntry {
@@ -161,6 +169,24 @@ fn dispatch_undo(world: &mut World) {
                 .push_to_redo(entry.clone());
             log!("Undo: {}", description);
         }
+
+        EditCommand::EntitiesRemoved {
+            removed,
+            description,
+        } => {
+            let refused_effect_keys = undo_entity_removal(world, assets, removed, description);
+            if !refused_effect_keys.is_empty() {
+                show_toast(
+                    world,
+                    format!(
+                        "Undo {description}: the scene holds no room for another {}. Those left the undo history",
+                        refused_effect_keys.join(", ")
+                    ),
+                );
+                return;
+            }
+            log!("Undo: {}", description);
+        }
     }
 
     show_history_toast(world, "Undo", entry.command.description());
@@ -174,7 +200,11 @@ fn dispatch_redo(world: &mut World, assets: &mut AssetStorage) {
         }
         edit_history.pop_redo()
     };
-    let Some(entry) = entry else { return };
+    let Some(entry) = entry.and_then(|entry| {
+        take_entry_with_loaded_clips(world, "Redo", entry, EditHistory::push_to_redo)
+    }) else {
+        return;
+    };
 
     match (&entry.command, &entry.after) {
         (
@@ -246,10 +276,101 @@ fn dispatch_redo(world: &mut World, assets: &mut AssetStorage) {
             log!("Redo: {}", description);
         }
 
+        (
+            EditCommand::EntitiesRemoved {
+                removed,
+                description,
+            },
+            EditCommandAfter::Empty,
+        ) => {
+            redo_entity_removal(world, removed, description);
+            log!("Redo: {}", description);
+        }
+
         _ => return,
     }
 
     show_history_toast(world, "Redo", entry.command.description());
+}
+
+/// Whether the library holds the clips the schedules of a history entry name.
+enum ClipLoadState {
+    Loaded,
+    Loading,
+    Failed,
+}
+
+/// The entry when it can run now. One whose clips are still loading goes back through `put_back`;
+/// a schedule edit of a model whose load failed leaves the history, so the entries beneath it stay
+/// reachable.
+fn take_entry_with_loaded_clips(
+    world: &World,
+    action: &str,
+    entry: EditEntry,
+    put_back: fn(&mut EditHistory, EditEntry),
+) -> Option<EditEntry> {
+    let description = entry.command.description();
+
+    match find_clip_load_state(world, &entry) {
+        ClipLoadState::Loaded => Some(entry),
+        ClipLoadState::Loading => {
+            show_toast(
+                world,
+                format!("{action} waits for the model to load: {description}"),
+            );
+            put_back(&mut world.resource_mut::<EditHistory>(), entry);
+            None
+        }
+        ClipLoadState::Failed => {
+            show_toast(
+                world,
+                format!(
+                    "{action} {description}: the model did not load. The edit left the history"
+                ),
+            );
+            None
+        }
+    }
+}
+
+/// A schedule edit names clips the load of its entity brings. Undoing a clip deletion writes the
+/// schedules that played the clip, so it waits for each of them; a model that failed to load plays
+/// nothing and holds no deletion back.
+fn find_clip_load_state(world: &World, entry: &EditEntry) -> ClipLoadState {
+    match &entry.command {
+        EditCommand::ScheduleModified { entity, .. } => find_entity_clip_load_state(world, *entity),
+        EditCommand::ClipRemoved { effects, .. } => {
+            let is_any_schedule_loading = effects.schedules.iter().any(|(entity, _)| {
+                matches!(
+                    find_entity_clip_load_state(world, *entity),
+                    ClipLoadState::Loading
+                )
+            });
+            if is_any_schedule_loading {
+                ClipLoadState::Loading
+            } else {
+                ClipLoadState::Loaded
+            }
+        }
+        EditCommand::ClipModified { .. }
+        | EditCommand::ClipAdded { .. }
+        | EditCommand::SkeletonModified { .. }
+        | EditCommand::ModelScaled { .. }
+        | EditCommand::EntitiesRemoved { .. } => ClipLoadState::Loaded,
+    }
+}
+
+fn find_entity_clip_load_state(world: &World, entity: Entity) -> ClipLoadState {
+    if !world.has_component::<ClipScheduleRecord>(entity) {
+        return ClipLoadState::Loaded;
+    }
+
+    match world.get_component::<ModelLoadMark>(entity) {
+        Some(ModelLoadMark::Failed) => ClipLoadState::Failed,
+        Some(ModelLoadMark::Added) | Some(ModelLoadMark::ReloadRequested) | None => {
+            ClipLoadState::Loading
+        }
+    }
 }
 
 /// A skeleton restore rewrites assets and skin data, so it is queued for `App` like the edit itself.
@@ -273,8 +394,11 @@ fn queue_model_scale(world: &mut World, edit: ModelScaleEdit, history: ScaleHist
 }
 
 fn show_history_toast(world: &World, action: &str, description: &str) {
-    world.resource_mut::<UiToast>().message =
-        Some(ToastMessage::new(format!("{action}: {description}")));
+    show_toast(world, format!("{action}: {description}"));
+}
+
+fn show_toast(world: &World, text: String) {
+    world.resource_mut::<UiToast>().message = Some(ToastMessage::new(text));
 }
 
 fn redo_clip_modified(
@@ -322,8 +446,9 @@ fn redo_schedule_modified(
         .get_component::<ClipSchedule>(entity)
         .cloned()
         .unwrap_or_else(|| after_schedule.clone());
+    let restored = keep_instances_of_library_clips(world, after_schedule);
     if let Some(schedule) = world.get_component_mut::<ClipSchedule>(entity) {
-        *schedule = after_schedule.clone();
+        *schedule = restored;
     }
 
     let undo_entry = EditEntry {
@@ -428,7 +553,7 @@ mod tests {
         let entity_scale = Vec3::new(0.01, 0.01, 0.01);
         let (mut world, recorded) = world_with_a_recorded_scale(entity_scale);
 
-        dispatch_undo(&mut world);
+        dispatch_undo(&mut world, &mut AssetStorage::default());
 
         let (edit, history) = take_queued_model_scale(&world);
         assert_eq!(edit.model, recorded.model);
@@ -458,7 +583,7 @@ mod tests {
             .resource_mut::<EditHistory>()
             .push_clip_edit(clip_id, before, after, "set duration");
 
-        dispatch_undo(&mut world);
+        dispatch_undo(&mut world, &mut assets);
         let is_model_clip_after_undo = world.resource::<ClipLibrary>().is_model_clip(clip_id);
         dispatch_redo(&mut world, &mut assets);
 
@@ -469,9 +594,99 @@ mod tests {
     }
 
     #[test]
+    fn undo_of_a_schedule_edit_waits_until_the_clips_of_its_entity_are_loaded() {
+        let mut world = World::new();
+        let mut assets = AssetStorage::default();
+        world.insert_resource(EditHistory::new(8));
+        world.insert_resource(UiToast::default());
+        let loading_model = world.spawn();
+        world.insert_component(loading_model, ClipScheduleRecord::default());
+        world.resource_mut::<EditHistory>().push_schedule_edit(
+            loading_model,
+            ClipSchedule::new(),
+            ClipSchedule::new(),
+            "move clip",
+        );
+
+        dispatch_undo(&mut world, &mut assets);
+        let is_kept_while_loading = {
+            let history = world.resource::<EditHistory>();
+            history.undo_description() == Some("move clip") && !history.can_redo()
+        };
+        world.remove_component::<ClipScheduleRecord>(loading_model);
+        world.insert_component(loading_model, ClipSchedule::new());
+        dispatch_undo(&mut world, &mut assets);
+
+        assert!(is_kept_while_loading);
+        let history = world.resource::<EditHistory>();
+        assert!(!history.can_undo());
+        assert_eq!(history.redo_description(), Some("move clip"));
+    }
+
+    #[test]
+    fn a_schedule_edit_of_a_model_that_failed_to_load_leaves_so_older_edits_stay_reachable() {
+        let mut world = World::new();
+        let mut assets = AssetStorage::default();
+        world.insert_resource(EditHistory::new(8));
+        world.insert_resource(UiToast::default());
+        let other_entity = world.spawn();
+        let failed_model = world.spawn();
+        world.insert_component(failed_model, ClipScheduleRecord::default());
+        world.insert_component(failed_model, ModelLoadMark::Failed);
+        for (entity, description) in [(other_entity, "older edit"), (failed_model, "move clip")] {
+            world.resource_mut::<EditHistory>().push_schedule_edit(
+                entity,
+                ClipSchedule::new(),
+                ClipSchedule::new(),
+                description,
+            );
+        }
+
+        dispatch_undo(&mut world, &mut assets);
+
+        let history = world.resource::<EditHistory>();
+        assert_eq!(history.undo_description(), Some("older edit"));
+        assert!(!history.can_redo());
+    }
+
+    #[test]
+    fn undo_of_a_clip_deletion_waits_until_the_schedules_that_played_it_are_loaded() {
+        let mut world = World::new();
+        let mut assets = AssetStorage::default();
+        world.insert_resource(EditHistory::new(8));
+        world.insert_resource(UiToast::default());
+        let mut library = ClipLibrary::new();
+        let clip_id = crate::ecs::systems::clip_library_register_and_activate(
+            &mut library,
+            &mut assets,
+            EditableAnimationClip::new(0, "walk".to_string()),
+        );
+        let removed = library.remove(clip_id).expect("removed clip");
+        world.insert_resource(library);
+        let loading_model = world.spawn();
+        world.insert_component(loading_model, ClipScheduleRecord::default());
+        world.resource_mut::<EditHistory>().push_clip_removed(
+            clip_id,
+            removed,
+            crate::ecs::resource::ClipDeletionEffects {
+                schedules: vec![(loading_model, ClipSchedule::new())],
+                ..Default::default()
+            },
+            "delete clip",
+        );
+
+        dispatch_undo(&mut world, &mut assets);
+
+        let history = world.resource::<EditHistory>();
+        assert_eq!(history.undo_description(), Some("delete clip"));
+        assert!(!history.can_redo());
+        assert!(world.resource::<ClipLibrary>().get(clip_id).is_none());
+    }
+
+    #[test]
     fn redo_of_a_model_scale_replays_the_bake_on_the_same_model() {
         let (mut world, recorded) = world_with_a_recorded_scale(Vec3::new(0.01, 0.01, 0.01));
-        dispatch_undo(&mut world);
+        dispatch_undo(&mut world, &mut AssetStorage::default());
         world.resource_mut::<AssetEditQueue>().take();
 
         dispatch_redo(&mut world, &mut AssetStorage::default());
@@ -479,5 +694,45 @@ mod tests {
         let (edit, history) = take_queued_model_scale(&world);
         assert_eq!(edit, recorded);
         assert_eq!(history, ScaleHistory::Replay);
+    }
+
+    #[test]
+    fn a_refused_undo_of_a_removal_leaves_the_history_so_older_edits_stay_reachable() {
+        use crate::ecs::resource::{EntityRemovalCommand, EntityRemovalQueue, HierarchyState};
+        use crate::ecs::systems::remove_entity_trees;
+        use crate::hooks::effect_spawn::{spawn_effect_instance, EffectSpawnHooks};
+        use crate::hooks::scene::entities_with;
+        use crate::scene::test_support::ProbeOwner;
+
+        let mut world = crate::scene::world_with_scene_hooks();
+        let mut assets = AssetStorage::default();
+        world.insert_resource(HierarchyState::default());
+        world.insert_resource(EntityRemovalQueue::default());
+        world.insert_resource(EditHistory::new(8));
+        world.insert_resource(UiToast::default());
+        world.insert_resource(EffectSpawnHooks::collect().expect("unique spawn keys"));
+        while spawn_effect_instance(&mut world, &mut assets, "probe").is_some() {}
+        let edited_entity = world.spawn();
+        world.resource_mut::<EditHistory>().push_schedule_edit(
+            edited_entity,
+            ClipSchedule::new(),
+            ClipSchedule::new(),
+            "older edit",
+        );
+
+        let removed_probe = entities_with::<ProbeOwner>(&world)[0];
+        remove_entity_trees(&mut world, &[removed_probe]);
+        let queued_removals = world.resource_mut::<EntityRemovalQueue>().take();
+        for EntityRemovalCommand::DeleteEntities { entities } in queued_removals {
+            entities
+                .into_iter()
+                .for_each(|entity| world.despawn(entity));
+        }
+        spawn_effect_instance(&mut world, &mut assets, "probe").expect("room for a probe");
+        dispatch_undo(&mut world, &mut assets);
+
+        let history = world.resource::<EditHistory>();
+        assert_eq!(history.undo_description(), Some("older edit"));
+        assert!(!history.can_redo());
     }
 }

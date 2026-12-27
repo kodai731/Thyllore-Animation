@@ -165,7 +165,7 @@ poses = [
 
 [[motion]]
 name = "wave"
-labels = ["手を振る", "バイバイ", "手を振って", "右手を振って", "手を振るモーション", "wave the hand", "wave hello", "wave your hand", "wave at the camera"]
+labels = ["手を振る", "バイバイ", "手を振って", "右手を振って", "手を振るモーション", "wave the hand", "wave your hand", "wave at the camera"]
 region = "upper_body"
 duration = 2.0
 cycle = [0.8, 1.6]

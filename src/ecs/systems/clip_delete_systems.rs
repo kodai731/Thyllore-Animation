@@ -10,7 +10,107 @@ use crate::ecs::systems::{
     keep_instances_of_library_clips, select_first_animated_clip,
 };
 use crate::ecs::world::{Entity, World};
+use crate::ecs::{SceneEdit, SceneEditFamily};
+use anyhow::{anyhow, ensure, Result};
 use thyllore_anim_core::editable::SourceClipId;
+use thyllore_history_core::HistoryEntry;
+
+#[derive(Debug)]
+enum ClipDeletionState {
+    Deleted {
+        removed: RemovedClip,
+        effects: ClipDeletionEffects,
+    },
+    Restored,
+}
+
+/// The deletion of a library clip: puts back what `delete_library_clip` took, or deletes the clip again.
+#[derive(Debug)]
+pub struct RecordedClipDeletion {
+    clip_id: SourceClipId,
+    state: ClipDeletionState,
+    description: &'static str,
+}
+
+impl RecordedClipDeletion {
+    pub fn new(
+        clip_id: SourceClipId,
+        removed: RemovedClip,
+        effects: ClipDeletionEffects,
+        description: &'static str,
+    ) -> Self {
+        Self {
+            clip_id,
+            state: ClipDeletionState::Deleted { removed, effects },
+            description,
+        }
+    }
+
+    pub fn clip_id(&self) -> SourceClipId {
+        self.clip_id
+    }
+
+    /// The schedules the undo writes back, empty once the clip is restored.
+    pub fn released_schedules_mut(&mut self) -> &mut [(Entity, ClipSchedule)] {
+        match &mut self.state {
+            ClipDeletionState::Deleted { effects, .. } => &mut effects.schedules,
+            ClipDeletionState::Restored => &mut [],
+        }
+    }
+
+    pub fn released_schedule_entities(&self) -> Vec<Entity> {
+        match &self.state {
+            ClipDeletionState::Deleted { effects, .. } => effects
+                .schedules
+                .iter()
+                .map(|(entity, _)| *entity)
+                .collect(),
+            ClipDeletionState::Restored => Vec::new(),
+        }
+    }
+}
+
+impl HistoryEntry<SceneEditFamily> for RecordedClipDeletion {
+    fn description(&self) -> &'static str {
+        self.description
+    }
+
+    fn check(&self, scene: &SceneEdit) -> Result<()> {
+        let is_in_library = scene
+            .world
+            .resource::<ClipLibrary>()
+            .get(self.clip_id)
+            .is_some();
+
+        match self.state {
+            ClipDeletionState::Deleted { .. } => ensure!(
+                !is_in_library,
+                "the library already holds a clip {}",
+                self.clip_id
+            ),
+            ClipDeletionState::Restored => {
+                ensure!(is_in_library, "clip {} is not in the library", self.clip_id)
+            }
+        }
+        Ok(())
+    }
+
+    fn swap(&mut self, scene: &mut SceneEdit) -> Result<()> {
+        self.state = match &self.state {
+            ClipDeletionState::Deleted { removed, effects } => {
+                restore_deleted_clip(scene.world, self.clip_id, removed, effects);
+                ClipDeletionState::Restored
+            }
+            ClipDeletionState::Restored => {
+                let (removed, effects) =
+                    delete_library_clip(scene.world, scene.assets, self.clip_id)
+                        .ok_or_else(|| anyhow!("clip {} is not in the library", self.clip_id))?;
+                ClipDeletionState::Deleted { removed, effects }
+            }
+        };
+        Ok(())
+    }
+}
 
 /// Deletes a clip even while schedules play it; `None` for a clip the library does not hold.
 pub fn delete_library_clip(
@@ -395,6 +495,39 @@ mod tests {
         delete_library_clip(&mut world, &mut assets, baked_clip).expect("deleted");
 
         assert!(world.resource::<BakedHumanoidClips>().failed.is_empty());
+    }
+
+    #[test]
+    fn undo_of_a_recorded_deletion_restores_the_clip_and_redo_deletes_it_again() {
+        use crate::ecs::resource::{EditHistory, HistoryCommand};
+        use crate::ecs::systems::edit_history_systems::test_support::apply_history;
+
+        let (mut world, mut assets, model) = world_with_model();
+        world.insert_resource(EditHistory::new(8));
+        let only_clip = register_clip(&mut world, &mut assets, "only");
+        select_and_schedule(&mut world, model, only_clip);
+        let (removed, effects) =
+            delete_library_clip(&mut world, &mut assets, only_clip).expect("deleted");
+        world
+            .resource_mut::<EditHistory>()
+            .record(RecordedClipDeletion::new(
+                only_clip,
+                removed,
+                effects,
+                "delete clip",
+            ));
+
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        let clip_of_model_after_undo = find_entity_clip_id(&world, model);
+        apply_history(&mut world, &mut assets, HistoryCommand::Redo);
+
+        assert_eq!(clip_of_model_after_undo, Some(only_clip));
+        assert!(world.resource::<ClipLibrary>().get(only_clip).is_none());
+        assert_ne!(find_entity_clip_id(&world, model), Some(only_clip));
+        assert_eq!(
+            world.resource::<EditHistory>().undo_description(),
+            Some("delete clip")
+        );
     }
 
     #[test]

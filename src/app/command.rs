@@ -1,19 +1,20 @@
 use crate::app::{features::export_actions, App};
 use crate::ecs::resource::{
-    AssetEditCommand, ClipLibrary, CommandQueue, EntityRemovalCommand, ModelScaleEdit,
-    OutputCommand, ScaleHistory, SceneLoadCommand,
+    AssetEditCommand, ClipLibrary, CommandQueue, EditHistory, EntityRemovalCommand, HistoryCommand,
+    ModelScaleEdit, OutputCommand, SceneLoadCommand,
 };
-use crate::ecs::systems::generate_and_apply_chain_bones;
 #[cfg(feature = "auto-rig")]
 use crate::ecs::systems::model_load_systems::load_generated_mesh;
 use crate::ecs::systems::model_load_systems::{confirm_model_load_request, load_scene_model};
 #[cfg(feature = "auto-rig")]
 use crate::ecs::systems::phases::event_dispatch::ml::auto_rig::AutoRigEvent;
+use crate::ecs::systems::{
+    apply_history_command, generate_and_apply_chain_bones, RecordedModelScale,
+};
+use crate::ecs::SceneEdit;
 
 pub(crate) unsafe fn apply_queued_commands(app: &mut App) {
-    for command in take_queued_commands::<EntityRemovalCommand>(app) {
-        apply_entity_removal_command(app, command);
-    }
+    apply_entity_removal_commands(app);
 
     for command in take_queued_commands::<SceneLoadCommand>(app) {
         apply_scene_load_command(app, command);
@@ -23,8 +24,18 @@ pub(crate) unsafe fn apply_queued_commands(app: &mut App) {
         apply_asset_edit_command(app, command);
     }
 
+    apply_history_commands(app, take_queued_commands::<HistoryCommand>(app));
+    apply_entity_removal_commands(app);
+
     for command in take_queued_commands::<OutputCommand>(app) {
         apply_output_command(app, command);
+    }
+}
+
+/// Runs again after the History stage: a redone removal leaves the scene in the frame of the redo.
+unsafe fn apply_entity_removal_commands(app: &mut App) {
+    for command in take_queued_commands::<EntityRemovalCommand>(app) {
+        apply_entity_removal_command(app, command);
     }
 }
 
@@ -189,20 +200,8 @@ unsafe fn apply_asset_edit_command(app: &mut App, command: AssetEditCommand) {
                 Err(e) => msg_error!("Skeleton edit failed: {}", e),
             }
         }
-        AssetEditCommand::RestoreSkeletonSnapshot {
-            snapshot,
-            bones_in_snapshot,
-        } => {
-            crate::ecs::systems::restore_skeleton_snapshot(
-                &mut app.data.ecs_world,
-                &mut app.data.ecs_assets,
-                &mut app.data.graphics_resources,
-                *snapshot,
-                &bones_in_snapshot,
-            );
-        }
-        AssetEditCommand::ApplyModelScale { edit, history } => {
-            if let Err(e) = apply_model_scale_command(app, edit, history) {
+        AssetEditCommand::ApplyModelScale { edit } => {
+            if let Err(e) = apply_model_scale_command(app, edit) {
                 msg_error!("Failed to apply model scale: {:?}", e);
             }
         }
@@ -344,17 +343,33 @@ fn can_export_clip_with_edited_model(app: &App, source_id: u64) -> bool {
     is_exportable
 }
 
-unsafe fn apply_model_scale_command(
-    app: &mut App,
-    edit: ModelScaleEdit,
-    history: ScaleHistory,
-) -> anyhow::Result<()> {
-    app.rrdevice.wait_idle()?;
-    let pool = app
-        .resource::<thyllore_vulkan_core::core::CommandState>()
-        .pool
-        .clone();
+/// Undo and redo see every edit of the frame; the GPU work their entries noted follows once.
+unsafe fn apply_history_commands(app: &mut App, commands: Vec<HistoryCommand>) {
+    if commands.is_empty() {
+        return;
+    }
 
+    let stale_vertex_meshes = {
+        let mut scene = SceneEdit::new(
+            &mut app.data.ecs_world,
+            &mut app.data.ecs_assets,
+            &mut app.data.graphics_resources,
+        );
+        for command in commands {
+            apply_history_command(&mut scene, command);
+        }
+        scene.stale_vertex_meshes
+    };
+
+    if let Err(e) = upload_rewritten_mesh_vertices(app, stale_vertex_meshes) {
+        msg_error!(
+            "Failed to upload the meshes an undo or redo rewrote: {:?}",
+            e
+        );
+    }
+}
+
+unsafe fn apply_model_scale_command(app: &mut App, edit: ModelScaleEdit) -> anyhow::Result<()> {
     let entity_scale_before = crate::ecs::systems::apply_model_scale(
         &mut app.data.ecs_world,
         &mut app.data.ecs_assets,
@@ -367,7 +382,37 @@ unsafe fn apply_model_scale_command(
         &app.data.ecs_assets,
         edit.model,
     );
-    for mesh_index in scaled_mesh_indices {
+    upload_rewritten_mesh_vertices(app, scaled_mesh_indices)?;
+
+    msg_info!("Applied model scale {}", edit.factor);
+    app.data
+        .ecs_world
+        .resource_mut::<EditHistory>()
+        .record(RecordedModelScale::new(
+            &edit,
+            entity_scale_before,
+            "Apply model scale",
+        ));
+    Ok(())
+}
+
+unsafe fn upload_rewritten_mesh_vertices(
+    app: &mut App,
+    mut mesh_indices: Vec<usize>,
+) -> anyhow::Result<()> {
+    mesh_indices.sort_unstable();
+    mesh_indices.dedup();
+    if mesh_indices.is_empty() {
+        return Ok(());
+    }
+
+    app.rrdevice.wait_idle()?;
+    let pool = app
+        .resource::<thyllore_vulkan_core::core::CommandState>()
+        .pool
+        .clone();
+
+    for mesh_index in mesh_indices {
         app.data.graphics_resources.upload_mesh_vertices(
             &app.instance,
             &app.rrdevice,
@@ -376,23 +421,7 @@ unsafe fn apply_model_scale_command(
         )?;
     }
     let (mut gpu, world, assets) = app.data.scene_parts(&app.instance, &app.rrdevice, &pool);
-    crate::ecs::systems::rebuild_scene_acceleration(&mut gpu, world, assets)?;
-
-    msg_info!("Applied model scale {}", edit.factor);
-    match history {
-        ScaleHistory::Record => app
-            .data
-            .ecs_world
-            .resource_mut::<crate::ecs::resource::EditHistory>()
-            .push_model_scale(edit, entity_scale_before, "Apply model scale"),
-        ScaleHistory::Replay => {}
-        ScaleHistory::Revert { entity_scale } => crate::ecs::systems::set_model_entity_scale(
-            &mut app.data.ecs_world,
-            edit.model,
-            entity_scale,
-        ),
-    }
-    Ok(())
+    crate::ecs::systems::rebuild_scene_acceleration(&mut gpu, world, assets)
 }
 
 unsafe fn apply_hidden_triangles(

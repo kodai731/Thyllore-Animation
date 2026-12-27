@@ -256,7 +256,7 @@ pub fn clip_library_resample_selected_model(
     assets: &mut AssetStorage,
     fps: f32,
 ) -> Option<usize> {
-    use crate::ecs::resource::EditHistory;
+    use crate::ecs::resource::{ClipPresence, EditHistory};
     use thyllore_anim_core::editable::clip_resample_at_fps;
 
     let clip_ids = query_selected_model_clip_ids(world);
@@ -264,7 +264,7 @@ pub fn clip_library_resample_selected_model(
         return None;
     }
 
-    let mut new_sources: Vec<(SourceClipId, SourceClip)> = Vec::new();
+    let mut new_clip_ids: Vec<SourceClipId> = Vec::new();
     {
         let mut lib = world.resource_mut::<ClipLibrary>();
         for source_id in &clip_ids {
@@ -284,20 +284,17 @@ pub fn clip_library_resample_selected_model(
                 summary.resampled_curve_count,
                 summary.total_keyframe_count,
             );
-            if let Some(source) = lib.source_clips.get(&new_id).cloned() {
-                new_sources.push((new_id, source));
-            }
+            new_clip_ids.push(new_id);
         }
     }
 
-    if world.contains_resource::<EditHistory>() {
-        let mut edit_history = world.resource_mut::<EditHistory>();
-        for (new_id, source) in &new_sources {
-            edit_history.push_clip_added(*new_id, source.clone(), "resample clip");
+    if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
+        for new_id in &new_clip_ids {
+            edit_history.record(ClipPresence::added(*new_id, "resample clip"));
         }
     }
 
-    Some(new_sources.len())
+    Some(new_clip_ids.len())
 }
 
 pub fn clip_library_count_references(

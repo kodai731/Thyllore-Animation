@@ -4,6 +4,7 @@ use crate::ecs::resource::{ClipLibrary, CurveEditorState, EditHistory, TimelineS
 use crate::ecs::systems::{
     clip_schedule_settle_instance_track, ensure_entity_clip, resolve_selected_scalar_entity,
     scalar_clip_clear_keys, scalar_clip_insert_debug_keys, scalar_clip_insert_key,
+    ClipScheduleEdit,
 };
 use crate::ecs::world::World;
 use crate::hooks::effect_spawn::spawn_effect_instance;
@@ -204,9 +205,9 @@ fn sync_instances_to_clip_duration(world: &mut World, clip_id: SourceClipId) {
             inst.clip_in = inst.clip_in.min(duration);
         }
         settle_instance_tracks_of_clip(&mut after, clip_id);
-        world.insert_component(entity, after.clone());
+        world.insert_component(entity, after);
         if let Some(mut history) = world.get_resource_mut::<EditHistory>() {
-            history.push_schedule_edit(entity, before, after, "Clip length edit");
+            history.record(ClipScheduleEdit::new(entity, before, "Clip length edit"));
         }
     }
 }
@@ -238,7 +239,7 @@ pub(crate) fn edit_clip(
     description: &'static str,
     apply: impl FnOnce(&mut thyllore_anim_core::editable::EditableAnimationClip),
 ) {
-    let (before, after) = {
+    let before = {
         let mut clip_library = world.resource_mut::<ClipLibrary>();
         let Some(before) = clip_library.revision(clip_id) else {
             return;
@@ -247,25 +248,20 @@ pub(crate) fn edit_clip(
             return;
         };
         apply(clip);
-        (before, clip.clone())
+        before
     };
 
     if let Some(mut history) = world.get_resource_mut::<EditHistory>() {
-        crate::ecs::systems::edit_history_systems::edit_history_push_clip_mergeable(
-            &mut history,
-            clip_id,
-            before,
-            after,
-            description,
-        );
+        crate::ecs::systems::record_clip_edit_mergeable(&mut history, clip_id, before, description);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ecs::resource::HistoryCommand;
+    use crate::ecs::systems::edit_history_systems::test_support::apply_history;
     use crate::ecs::systems::find_entity_clip_id;
-    use crate::ecs::systems::phases::event_dispatch::edit_history::EditHistoryEvent;
     use crate::ecs::systems::scalar_clip_systems::test_support::{
         probe_property, spawn_probe, spawn_probe_with_clip, PROBE_DOMAIN, PROBE_HEIGHT, PROBE_LEVEL,
     };
@@ -325,21 +321,13 @@ mod tests {
         );
         let clip_id = find_entity_clip_id(&world, entity).unwrap();
 
-        Box::new(EditHistoryEvent::Undo).apply(
-            &mut world,
-            &mut assets,
-            &GraphicsResources::default(),
-        );
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
         {
             let lib = world.get_resource::<ClipLibrary>().unwrap();
             assert!(lib.get(clip_id).unwrap().scalar_curves.is_empty());
         }
 
-        Box::new(EditHistoryEvent::Redo).apply(
-            &mut world,
-            &mut assets,
-            &GraphicsResources::default(),
-        );
+        apply_history(&mut world, &mut assets, HistoryCommand::Redo);
         let lib = world.get_resource::<ClipLibrary>().unwrap();
         let clip = lib.get(clip_id).unwrap();
         assert_eq!(clip.scalar_curves.len(), 1);

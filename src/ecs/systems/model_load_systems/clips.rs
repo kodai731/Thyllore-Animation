@@ -3,6 +3,7 @@ use std::path::Path;
 use crate::asset::{AssetStorage, SkeletonAsset};
 use crate::ecs::component::ModelClipRequest;
 use crate::ecs::resource::{BatchRun, ClipLibrary, EditHistory, ModelLoad, TimelineState};
+use crate::ecs::systems::edit_history_release::rebind_released_clips;
 use crate::ecs::systems::{
     build_humanoid_rig, convert_clip_to_standard_space, timeline_apply_fit_zoom,
     vrm_humanoid_to_mapping,
@@ -92,7 +93,7 @@ fn rebind_history_to_model_clips(
     }
 
     if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
-        edit_history.rebind_released_clips(reloaded_clips);
+        rebind_released_clips(&mut edit_history, reloaded_clips);
     }
 }
 
@@ -733,12 +734,13 @@ mod tests {
                 .expect("given clip");
         let mut edited_schedule = crate::ecs::component::ClipSchedule::new();
         crate::ecs::systems::clip_schedule_add_instance(&mut edited_schedule, given_clip_id, 1.0);
-        world.resource_mut::<EditHistory>().push_schedule_edit(
-            model_entity,
-            edited_schedule.clone(),
-            edited_schedule,
-            "move clip",
-        );
+        world
+            .resource_mut::<EditHistory>()
+            .record(crate::ecs::systems::ClipScheduleEdit::new(
+                model_entity,
+                edited_schedule,
+                "move clip",
+            ));
 
         world
             .resource_mut::<ClipLibrary>()
@@ -747,16 +749,18 @@ mod tests {
             register_clips_loaded_by(&mut world, &mut assets, model_entity, model_file, &[])
                 .expect("given clip");
 
-        let entry = world.resource_mut::<EditHistory>().pop_undo();
-        let Some(crate::ecs::resource::EditEntry {
-            command: crate::ecs::resource::EditCommand::ScheduleModified { before, .. },
-            ..
-        }) = entry
-        else {
-            panic!("expected the schedule edit to stay, got {entry:?}");
-        };
+        world.insert_component(model_entity, crate::ecs::component::ClipSchedule::new());
+        crate::ecs::systems::edit_history_systems::test_support::apply_history(
+            &mut world,
+            &mut assets,
+            crate::ecs::resource::HistoryCommand::Undo,
+        );
+
+        let schedule_after_undo = world
+            .get_component::<crate::ecs::component::ClipSchedule>(model_entity)
+            .expect("schedule");
         assert_ne!(reloaded_clip_id, given_clip_id);
-        assert_eq!(before.instances[0].source_id, reloaded_clip_id);
+        assert_eq!(schedule_after_undo.instances[0].source_id, reloaded_clip_id);
     }
 
     #[test]

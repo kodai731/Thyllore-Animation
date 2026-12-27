@@ -47,6 +47,7 @@ thyllore-log-core = { path = "crates/thyllore-log-core" }
 thyllore-math-core = { path = "crates/thyllore-math-core" }
 thyllore-color-core = { path = "crates/thyllore-color-core" }
 thyllore-model-core = { path = "crates/thyllore-model-core" }
+thyllore-history-core = { path = "crates/thyllore-history-core" }
 thyllore-anim-core = { path = "crates/thyllore-anim-core" }
 thyllore-ml-core = { path = "crates/thyllore-ml-core", optional = true }
 thyllore-importer-core = { path = "crates/thyllore-importer-core" }

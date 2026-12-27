@@ -21,10 +21,12 @@ use crate::ecs::systems::{
     rebuild_model_bone_entities, renumber_bone_state, restore_bone_state, take_bone_state,
 };
 use crate::ecs::world::{Entity, World};
+use crate::ecs::{SceneEdit, SceneEditFamily};
 use thyllore_anim_core::editable::{track_change_parent_frame, ParentFrameChange, SourceClipId};
 use thyllore_anim_core::{BoneId, ConstraintType, Skeleton, SkeletonId};
 use thyllore_avatar_core::humanoid::HumanoidMapping;
 use thyllore_exporter_core::fbx::clusters_from_skin_data;
+use thyllore_history_core::HistoryEntry;
 use thyllore_vulkan_core::resource::{GraphicsResources, MeshBuffer};
 
 fn skeleton_mut(
@@ -73,15 +75,74 @@ pub(crate) fn begin_skeleton_edit(
 pub(crate) fn record_skeleton_edit(
     world: &mut World,
     assets: &AssetStorage,
-    graphics: &GraphicsResources,
     edit: SkeletonEdit,
     description: &'static str,
 ) {
-    let Some(after) = capture_skeleton_snapshot(world, assets, graphics, edit.skeleton_id) else {
+    let Some(skeleton) = assets.get_skeleton_by_skeleton_id(edit.skeleton_id) else {
         return;
     };
+    let bones_before_edit = edit.remap.inverse(skeleton.bone_count());
+
     if let Some(mut history) = world.get_resource_mut::<EditHistory>() {
-        history.push_skeleton_edit(edit.before, after, edit.remap, description);
+        history.record(RecordedSkeletonEdit {
+            other: edit.before,
+            bones_in_other: bones_before_edit,
+            description,
+        });
+    }
+}
+
+/// A finished skeleton edit: holds the skeleton on the other side of the edit.
+#[derive(Debug)]
+pub struct RecordedSkeletonEdit {
+    other: SkeletonSnapshot,
+    /// Where each bone of the skeleton in the scene is in `other`.
+    bones_in_other: BoneRemap,
+    description: &'static str,
+}
+
+impl RecordedSkeletonEdit {
+    pub fn skeleton_id(&self) -> SkeletonId {
+        self.other.skeleton_id
+    }
+}
+
+impl HistoryEntry<SceneEditFamily> for RecordedSkeletonEdit {
+    fn description(&self) -> &'static str {
+        self.description
+    }
+
+    fn check(&self, scene: &SceneEdit) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            scene
+                .assets
+                .get_skeleton_by_skeleton_id(self.skeleton_id())
+                .is_some(),
+            "skeleton {} is not loaded",
+            self.skeleton_id()
+        );
+        Ok(())
+    }
+
+    fn swap(&mut self, scene: &mut SceneEdit) -> anyhow::Result<()> {
+        let skeleton_id = self.skeleton_id();
+        let current =
+            capture_skeleton_snapshot(scene.world, scene.assets, scene.graphics, skeleton_id)
+                .ok_or_else(|| anyhow::anyhow!("skeleton {skeleton_id} is not loaded"))?;
+        let bones_in_current = self
+            .bones_in_other
+            .inverse(self.other.skeleton.bone_count());
+
+        let other = std::mem::replace(&mut self.other, current);
+        let bones_in_other = std::mem::replace(&mut self.bones_in_other, bones_in_current);
+        restore_skeleton_snapshot(
+            scene.world,
+            scene.assets,
+            scene.graphics,
+            other,
+            &bones_in_other,
+        );
+        Ok(())
     }
 }
 
@@ -116,7 +177,7 @@ pub fn add_skeleton_bone(
     let bone_id = skeleton.add_child_bone(parent, name, local_offset)?;
 
     refresh_after_skeleton_edit(world, assets, graphics, skeleton_id);
-    record_skeleton_edit(world, assets, graphics, edit, "Add bone");
+    record_skeleton_edit(world, assets, edit, "Add bone");
     msg_info!("Added bone \"{}\" under \"{}\"", name, parent_name);
     Ok(bone_id)
 }
@@ -153,7 +214,7 @@ pub fn remove_skeleton_bones(
     }
 
     refresh_after_skeleton_edit(world, assets, graphics, skeleton_id);
-    record_skeleton_edit(world, assets, graphics, edit, "Remove bone");
+    record_skeleton_edit(world, assets, edit, "Remove bone");
     Ok(())
 }
 
@@ -199,7 +260,7 @@ pub fn reparent_skeleton_bones(
     }
 
     refresh_after_skeleton_edit(world, assets, graphics, skeleton_id);
-    record_skeleton_edit(world, assets, graphics, edit, "Reparent bone");
+    record_skeleton_edit(world, assets, edit, "Reparent bone");
     Ok(())
 }
 

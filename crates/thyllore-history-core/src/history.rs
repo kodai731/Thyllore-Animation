@@ -1,16 +1,16 @@
 use std::fmt;
 
 use crate::budget::{HeldBytes, HistoryBudget};
-use crate::entry::BoxedEntry;
+use crate::entry::{BoxedEntry, DynEntry, SceneFamily};
 
 /// An entry whose swap failed; it left the history and still owns what it held.
 #[must_use]
-pub struct FailedSwap<Scene> {
-    pub entry: BoxedEntry<Scene>,
+pub struct FailedSwap<Family: SceneFamily> {
+    pub entry: BoxedEntry<Family>,
     pub error: anyhow::Error,
 }
 
-impl<Scene> fmt::Debug for FailedSwap<Scene> {
+impl<Family: SceneFamily> fmt::Debug for FailedSwap<Family> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("FailedSwap")
@@ -20,14 +20,20 @@ impl<Scene> fmt::Debug for FailedSwap<Scene> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StackSide {
+    Undo,
+    Redo,
+}
+
 /// A linear undo / redo history. Entries that leave it are returned, never dropped, so the caller releases what they own.
-pub struct History<Scene> {
-    undo_stack: Vec<BoxedEntry<Scene>>,
-    redo_stack: Vec<BoxedEntry<Scene>>,
+pub struct History<Family: SceneFamily> {
+    undo_stack: Vec<BoxedEntry<Family>>,
+    redo_stack: Vec<BoxedEntry<Family>>,
     budget: HistoryBudget,
 }
 
-impl<Scene> fmt::Debug for History<Scene> {
+impl<Family: SceneFamily> fmt::Debug for History<Family> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("History")
@@ -38,7 +44,7 @@ impl<Scene> fmt::Debug for History<Scene> {
     }
 }
 
-impl<Scene> History<Scene> {
+impl<Family: SceneFamily> History<Family> {
     pub fn new(budget: HistoryBudget) -> Self {
         Self {
             undo_stack: Vec::new(),
@@ -48,8 +54,8 @@ impl<Scene> History<Scene> {
     }
 
     #[must_use]
-    pub fn push(&mut self, entry: BoxedEntry<Scene>) -> Vec<BoxedEntry<Scene>> {
-        let mut released: Vec<BoxedEntry<Scene>> = self.redo_stack.drain(..).collect();
+    pub fn push(&mut self, entry: BoxedEntry<Family>) -> Vec<BoxedEntry<Family>> {
+        let mut released: Vec<BoxedEntry<Family>> = self.redo_stack.drain(..).collect();
 
         if self.continues_last_gesture(&entry) {
             released.push(entry);
@@ -62,20 +68,23 @@ impl<Scene> History<Scene> {
     }
 
     #[must_use]
-    pub fn set_budget(&mut self, budget: HistoryBudget) -> Vec<BoxedEntry<Scene>> {
+    pub fn set_budget(&mut self, budget: HistoryBudget) -> Vec<BoxedEntry<Family>> {
         self.budget = budget;
         self.release_over_budget()
     }
 
     #[must_use]
-    pub fn clear(&mut self) -> Vec<BoxedEntry<Scene>> {
+    pub fn clear(&mut self) -> Vec<BoxedEntry<Family>> {
         self.undo_stack
             .drain(..)
             .chain(self.redo_stack.drain(..))
             .collect()
     }
 
-    pub fn undo(&mut self, scene: &mut Scene) -> Result<Option<&'static str>, FailedSwap<Scene>> {
+    pub fn undo(
+        &mut self,
+        scene: &mut Family::Scene<'_>,
+    ) -> Result<Option<&'static str>, FailedSwap<Family>> {
         let Some(entry) = self.undo_stack.pop() else {
             return Ok(None);
         };
@@ -86,7 +95,10 @@ impl<Scene> History<Scene> {
         Ok(Some(description))
     }
 
-    pub fn redo(&mut self, scene: &mut Scene) -> Result<Option<&'static str>, FailedSwap<Scene>> {
+    pub fn redo(
+        &mut self,
+        scene: &mut Family::Scene<'_>,
+    ) -> Result<Option<&'static str>, FailedSwap<Family>> {
         let Some(entry) = self.redo_stack.pop() else {
             return Ok(None);
         };
@@ -113,6 +125,65 @@ impl<Scene> History<Scene> {
         self.redo_stack.last().map(|entry| entry.description())
     }
 
+    pub fn entries(&self) -> impl Iterator<Item = &DynEntry<Family>> + '_ {
+        self.undo_stack
+            .iter()
+            .chain(&self.redo_stack)
+            .map(|entry| entry.as_ref())
+    }
+
+    pub fn next_undo(&self) -> Option<&DynEntry<Family>> {
+        self.undo_stack.last().map(|entry| entry.as_ref())
+    }
+
+    pub fn next_redo(&self) -> Option<&DynEntry<Family>> {
+        self.redo_stack.last().map(|entry| entry.as_ref())
+    }
+
+    /// Newest first.
+    pub fn undo_descriptions(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.undo_stack
+            .iter()
+            .rev()
+            .map(|entry| entry.description())
+    }
+
+    /// Next to redo first.
+    pub fn redo_descriptions(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.redo_stack
+            .iter()
+            .rev()
+            .map(|entry| entry.description())
+    }
+
+    /// Visits each stack from the entry applied next and takes out the entries `leaves` names.
+    #[must_use]
+    pub fn release_matching(
+        &mut self,
+        mut leaves: impl FnMut(StackSide, &mut DynEntry<Family>) -> bool,
+    ) -> Vec<BoxedEntry<Family>> {
+        let mut released = Vec::new();
+
+        for (side, stack) in [
+            (StackSide::Undo, &mut self.undo_stack),
+            (StackSide::Redo, &mut self.redo_stack),
+        ] {
+            let mut kept_from_top = Vec::with_capacity(stack.len());
+            while let Some(mut entry) = stack.pop() {
+                if leaves(side, entry.as_mut()) {
+                    released.push(entry);
+                } else {
+                    kept_from_top.push(entry);
+                }
+            }
+
+            kept_from_top.reverse();
+            *stack = kept_from_top;
+        }
+
+        released
+    }
+
     pub fn held_bytes(&self) -> HeldBytes {
         self.undo_stack
             .iter()
@@ -121,7 +192,7 @@ impl<Scene> History<Scene> {
             .fold(HeldBytes::default(), |total, held| total + held)
     }
 
-    fn continues_last_gesture(&self, entry: &BoxedEntry<Scene>) -> bool {
+    fn continues_last_gesture(&self, entry: &BoxedEntry<Family>) -> bool {
         let Some(gesture) = entry.gesture() else {
             return false;
         };
@@ -133,7 +204,7 @@ impl<Scene> History<Scene> {
     }
 
     /// The newest undo entry stays even when it alone exceeds the budget.
-    fn release_over_budget(&mut self) -> Vec<BoxedEntry<Scene>> {
+    fn release_over_budget(&mut self) -> Vec<BoxedEntry<Family>> {
         let mut released = Vec::new();
 
         while !self.budget.allows(self.undo_stack.len(), self.held_bytes()) {
@@ -150,10 +221,10 @@ impl<Scene> History<Scene> {
     }
 }
 
-fn swap_checked<Scene>(
-    mut entry: BoxedEntry<Scene>,
-    scene: &mut Scene,
-) -> Result<BoxedEntry<Scene>, FailedSwap<Scene>> {
+fn swap_checked<Family: SceneFamily>(
+    mut entry: BoxedEntry<Family>,
+    scene: &mut Family::Scene<'_>,
+) -> Result<BoxedEntry<Family>, FailedSwap<Family>> {
     let outcome = entry.check(scene).and_then(|()| entry.swap(scene));
 
     match outcome {
@@ -170,10 +241,16 @@ mod tests {
     use anyhow::{ensure, Result};
 
     use super::*;
-    use crate::entry::HistoryEntry;
+    use crate::entry::{HistoryEntry, SceneFamily};
     use crate::gesture::{EditTarget, GestureId, GestureKey};
 
     type Slots = Vec<i32>;
+
+    struct SlotScene;
+
+    impl SceneFamily for SlotScene {
+        type Scene<'a> = Slots;
+    }
 
     #[derive(Debug)]
     struct SlotEdit {
@@ -184,7 +261,7 @@ mod tests {
         held: HeldBytes,
     }
 
-    impl HistoryEntry<Slots> for SlotEdit {
+    impl HistoryEntry<SlotScene> for SlotEdit {
         fn description(&self) -> &'static str {
             self.description
         }
@@ -209,12 +286,12 @@ mod tests {
     }
 
     fn edit_slot(
-        history: &mut History<Slots>,
+        history: &mut History<SlotScene>,
         slots: &mut Slots,
         slot: usize,
         value: i32,
         description: &'static str,
-    ) -> Vec<BoxedEntry<Slots>> {
+    ) -> Vec<BoxedEntry<SlotScene>> {
         let before = std::mem::replace(&mut slots[slot], value);
         history.push(Box::new(SlotEdit {
             slot,
@@ -226,11 +303,11 @@ mod tests {
     }
 
     fn drag_slot(
-        history: &mut History<Slots>,
+        history: &mut History<SlotScene>,
         slots: &mut Slots,
         gesture: u64,
         value: i32,
-    ) -> Vec<BoxedEntry<Slots>> {
+    ) -> Vec<BoxedEntry<SlotScene>> {
         let slot = 0;
         let before = std::mem::replace(&mut slots[slot], value);
         let target = EditTarget {
@@ -250,7 +327,7 @@ mod tests {
     }
 
     fn push_holding(
-        history: &mut History<Slots>,
+        history: &mut History<SlotScene>,
         gpu: u64,
         description: &'static str,
     ) -> Vec<&'static str> {
@@ -264,7 +341,7 @@ mod tests {
         released.iter().map(|entry| entry.description()).collect()
     }
 
-    fn unbounded() -> History<Slots> {
+    fn unbounded() -> History<SlotScene> {
         History::new(HistoryBudget::of_entries(100))
     }
 
@@ -416,5 +493,44 @@ mod tests {
         assert_eq!(history.clear().len(), 2);
         assert!(!history.can_undo());
         assert!(!history.can_redo());
+    }
+
+    #[test]
+    fn release_matching_takes_the_named_entries_out_of_both_stacks_and_returns_them() {
+        let mut history = unbounded();
+        let mut slots = vec![1, 2];
+        let _ = edit_slot(&mut history, &mut slots, 0, 10, "kept undo");
+        let _ = edit_slot(&mut history, &mut slots, 0, 11, "leaving undo");
+        let _ = edit_slot(&mut history, &mut slots, 1, 20, "leaving redo");
+        let _ = edit_slot(&mut history, &mut slots, 1, 21, "kept redo");
+        assert!(history.undo(&mut slots).is_ok());
+        assert!(history.undo(&mut slots).is_ok());
+
+        let mut visited = Vec::new();
+        let released = history.release_matching(|side, entry| {
+            visited.push((side, entry.description()));
+            entry.description().starts_with("leaving")
+        });
+
+        assert_eq!(
+            visited,
+            [
+                (StackSide::Undo, "leaving undo"),
+                (StackSide::Undo, "kept undo"),
+                (StackSide::Redo, "leaving redo"),
+                (StackSide::Redo, "kept redo"),
+            ]
+        );
+        let released_descriptions: Vec<&str> =
+            released.iter().map(|entry| entry.description()).collect();
+        assert_eq!(released_descriptions, ["leaving undo", "leaving redo"]);
+        assert_eq!(
+            history.undo_descriptions().collect::<Vec<_>>(),
+            ["kept undo"]
+        );
+        assert_eq!(
+            history.redo_descriptions().collect::<Vec<_>>(),
+            ["kept redo"]
+        );
     }
 }

@@ -4,6 +4,7 @@ use crate::asset::AssetStorage;
 use crate::ecs::component::ClipSchedule;
 use crate::ecs::events::UiCommand;
 use crate::ecs::resource::EditHistory;
+use crate::ecs::systems::ClipScheduleEdit;
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::{
     BlendMode, ClipGroupId, ClipInstanceId, ClipTrackIndex, Extrapolation, SourceClipId,
@@ -158,11 +159,11 @@ fn record_schedule_changes(snapshots: Vec<(Entity, ClipSchedule)>, world: &mut W
     };
 
     for (entity, before) in snapshots {
-        let Some(after) = world.get_component::<ClipSchedule>(entity).cloned() else {
-            continue;
-        };
-        if before != after {
-            edit_history.push_schedule_edit(entity, before, after, "clip schedule edit");
+        let is_changed = world
+            .get_component::<ClipSchedule>(entity)
+            .is_some_and(|after| *after != before);
+        if is_changed {
+            edit_history.record(ClipScheduleEdit::new(entity, before, "clip schedule edit"));
         }
     }
 }

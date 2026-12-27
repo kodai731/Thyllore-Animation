@@ -1,7 +1,11 @@
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
-use crate::ecs::resource::{ClipLibrary, EditHistory, PoseLibrary, TimelineState};
-use crate::ecs::systems::{apply_pose_to_clip, capture_current_pose, delete_library_clip};
+use crate::ecs::resource::{
+    ClipEdit, ClipLibrary, ClipPresence, EditHistory, PoseLibrary, TimelineState,
+};
+use crate::ecs::systems::{
+    apply_pose_to_clip, capture_current_pose, delete_library_clip, RecordedClipDeletion,
+};
 use crate::ecs::world::World;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
@@ -45,18 +49,14 @@ fn dispatch_pose_library_events(
                         pose,
                     );
 
-                    let source = clip_library.source_clips.get(&pose_id).cloned();
                     drop(clip_library);
 
                     let mut pose_library = world.resource_mut::<PoseLibrary>();
                     pose_library.add_pose(pose_id, current_time);
                     pose_library.selected_pose_id = Some(pose_id);
 
-                    if let Some(source) = source {
-                        if world.contains_resource::<EditHistory>() {
-                            let mut edit_history = world.resource_mut::<EditHistory>();
-                            edit_history.push_clip_added(pose_id, source, "save pose");
-                        }
+                    if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
+                        edit_history.record(ClipPresence::added(pose_id, "save pose"));
                     }
 
                     log!(
@@ -86,14 +86,12 @@ fn dispatch_pose_library_events(
                         apply_pose_to_clip(&pose, target, target_time);
                     }
 
-                    let after = clip_library.get(target_id).cloned();
                     drop(clip_library);
 
-                    if let (Some(before), Some(after)) = (before, after) {
-                        if world.contains_resource::<EditHistory>() {
-                            let mut edit_history = world.resource_mut::<EditHistory>();
-                            edit_history.push_clip_edit(target_id, before, after, "apply pose");
-                        }
+                    if let (Some(before), Some(mut edit_history)) =
+                        (before, world.get_resource_mut::<EditHistory>())
+                    {
+                        edit_history.record(ClipEdit::new(target_id, before, "apply pose"));
                     }
 
                     log!("Applied pose (id={}) at time {:.3}", pose_id, target_time);
@@ -105,7 +103,12 @@ fn dispatch_pose_library_events(
                     continue;
                 };
                 if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
-                    edit_history.push_clip_removed(*pose_id, removed, effects, "delete pose");
+                    edit_history.record(RecordedClipDeletion::new(
+                        *pose_id,
+                        removed,
+                        effects,
+                        "delete pose",
+                    ));
                 }
 
                 log!("Deleted pose (id={})", pose_id);

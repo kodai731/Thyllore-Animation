@@ -502,7 +502,7 @@ pub fn generate_and_apply_chain_bones(
     match replace_generated_chains(world, assets, graphics, &mut edit, request) {
         Ok((replaced, generated)) => {
             apply_chain_generation(world, assets, graphics, generated, replaced);
-            record_skeleton_edit(world, assets, graphics, edit, "Generate chains");
+            record_skeleton_edit(world, assets, edit, "Generate chains");
             Ok(())
         }
         Err(e) => {

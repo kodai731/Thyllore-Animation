@@ -4,18 +4,22 @@ use crate::ecs::component::{
     MaterialTextureSaveState, MaterialTextureState, MorphWeights, SpringBoneSetup,
 };
 use crate::ecs::resource::{
-    ClipLibrary, EditCommand, EditCommandAfter, EditEntry, EditHistory, EntityRemovalCommand,
-    EntityRemovalQueue, HierarchyState, RemovedEntity,
+    ClipLibrary, EditHistory, EntityRemovalCommand, EntityRemovalQueue, HierarchyState,
+    RemovedEntity,
 };
+use crate::ecs::systems::edit_history_release::holds_skeleton_edits;
 use crate::ecs::systems::spring_bone_bake_systems::schedule_without_untouched_bake;
 use crate::ecs::systems::{
     ensure_scalar_entity_clip, hierarchy_deselect_all, record_clip_schedule,
     record_entity_clip_schedule, request_recorded_clip_schedule, ScheduleRecordReader,
 };
 use crate::ecs::world::{Children, Entity, Parent, Transform, Visible, World};
+use crate::ecs::{SceneEdit, SceneEditFamily};
 use crate::hooks::effect_spawn::{find_effect_key, find_effect_without_room};
 use crate::hooks::entity_removal::keep_registered_components;
 use crate::scene::{capture_owned_scene_entities, find_scene_owner_entities, restore_scene_entity};
+use anyhow::{ensure, Result};
+use thyllore_history_core::HistoryEntry;
 use thyllore_scene_core::SceneComponent;
 
 const REMOVAL_DESCRIPTION: &str = "Delete entities";
@@ -31,7 +35,60 @@ pub fn remove_entity_trees(world: &mut World, roots: &[Entity]) {
 
     world
         .resource_mut::<EditHistory>()
-        .push_entities_removed(removed, REMOVAL_DESCRIPTION);
+        .record(RecordedEntityRemoval {
+            state: RemovalState::Removed(removed),
+            description: REMOVAL_DESCRIPTION,
+        });
+}
+
+#[derive(Debug)]
+enum RemovalState {
+    Removed(Vec<RemovedEntity>),
+    Restored(Vec<RemovedEntity>),
+}
+
+/// A removal of scene entities: adds them again under their ids, or removes the added ones again.
+#[derive(Debug)]
+pub struct RecordedEntityRemoval {
+    state: RemovalState,
+    description: &'static str,
+}
+
+impl RecordedEntityRemoval {
+    pub fn entities(&self) -> &[RemovedEntity] {
+        match &self.state {
+            RemovalState::Removed(entities) | RemovalState::Restored(entities) => entities,
+        }
+    }
+
+    pub fn entities_mut(&mut self) -> &mut [RemovedEntity] {
+        match &mut self.state {
+            RemovalState::Removed(entities) | RemovalState::Restored(entities) => entities,
+        }
+    }
+}
+
+impl HistoryEntry<SceneEditFamily> for RecordedEntityRemoval {
+    fn description(&self) -> &'static str {
+        self.description
+    }
+
+    fn check(&self, _: &SceneEdit) -> Result<()> {
+        Ok(())
+    }
+
+    fn swap(&mut self, scene: &mut SceneEdit) -> Result<()> {
+        self.state =
+            match &self.state {
+                RemovalState::Removed(removed) => RemovalState::Restored(
+                    add_removed_entities_again(scene.world, scene.assets, removed)?,
+                ),
+                RemovalState::Restored(restored) => {
+                    RemovalState::Removed(remove_restored_entities(scene.world, restored)?)
+                }
+            };
+        Ok(())
+    }
 }
 
 /// Removes those of `roots` the scene holds, the only ones an undo adds again.
@@ -46,34 +103,32 @@ pub fn remove_scene_held_entity_trees(world: &mut World, roots: &[Entity]) {
     remove_entity_trees(world, &scene_held);
 }
 
-/// Puts the removed entities back under their ids and leaves the redo that removes them. A removal
-/// that still waits in the queue is withdrawn instead, since its entities never left. Returns the
-/// effect key of each entity the scene had no room for; those stay removed and leave the history.
-pub fn undo_entity_removal(
+/// Puts the removed entities back under their ids and returns the ones that came back. A removal
+/// that still waits in the queue is withdrawn instead, since its entities never left. An entity the
+/// scene has no room for stays removed; the undo fails when none comes back.
+fn add_removed_entities_again(
     world: &mut World,
     assets: &mut AssetStorage,
     removed: &[RemovedEntity],
-    description: &'static str,
-) -> Vec<&'static str> {
-    let restoration = if withdraw_queued_removal(world, removed) {
-        EntityRestoration {
-            restored: removed.to_vec(),
-            refused_effect_keys: Vec::new(),
-        }
-    } else {
-        restore_removed_entities(world, assets, removed)
-    };
-
-    if !restoration.restored.is_empty() {
-        world.resource_mut::<EditHistory>().push_to_redo(EditEntry {
-            command: EditCommand::EntitiesRemoved {
-                removed: restoration.restored,
-                description,
-            },
-            after: EditCommandAfter::Empty,
-        });
+) -> Result<Vec<RemovedEntity>> {
+    if withdraw_queued_removal(world, removed) {
+        return Ok(removed.to_vec());
     }
-    restoration.refused_effect_keys
+
+    let restoration = restore_removed_entities(world, assets, removed);
+    let refused_effects = restoration.refused_effect_keys.join(", ");
+    ensure!(
+        !restoration.restored.is_empty(),
+        "the scene holds no room for another {refused_effects}"
+    );
+    if !restoration.refused_effect_keys.is_empty() {
+        msg_warn!(
+            "The scene holds no room for another {}; those stay removed",
+            refused_effects
+        );
+    }
+
+    Ok(restoration.restored)
 }
 
 struct EntityRestoration {
@@ -81,12 +136,11 @@ struct EntityRestoration {
     refused_effect_keys: Vec<&'static str>,
 }
 
-/// Removes the restored entities that are still in the scene and leaves the undo that adds them again.
-pub fn redo_entity_removal(
+/// Removes the restored entities that are still in the scene and returns what the removal took.
+fn remove_restored_entities(
     world: &mut World,
     restored: &[RemovedEntity],
-    description: &'static str,
-) {
+) -> Result<Vec<RemovedEntity>> {
     let scene_owners = find_scene_owner_entities(world);
     let remaining: Vec<Entity> = restored
         .iter()
@@ -95,17 +149,12 @@ pub fn redo_entity_removal(
         .collect();
 
     let removed = queue_entity_tree_removal(world, &remaining);
-    if removed.is_empty() {
-        return;
-    }
+    ensure!(
+        !removed.is_empty(),
+        "the entities the undo added left the scene"
+    );
 
-    world.resource_mut::<EditHistory>().push_to_undo(EditEntry {
-        command: EditCommand::EntitiesRemoved {
-            removed,
-            description,
-        },
-        after: EditCommandAfter::Empty,
-    });
+    Ok(removed)
 }
 
 fn withdraw_queued_removal(world: &World, removed: &[RemovedEntity]) -> bool {
@@ -271,9 +320,7 @@ fn has_skeleton_edits(world: &World, model_entity: Entity) -> bool {
         return false;
     };
 
-    world
-        .resource::<EditHistory>()
-        .holds_skeleton_edits(&imported.skeleton_ids)
+    holds_skeleton_edits(&world.resource::<EditHistory>(), &imported.skeleton_ids)
 }
 
 fn queue_entity_tree_removal(world: &mut World, roots: &[Entity]) -> Vec<RemovedEntity> {
@@ -434,6 +481,11 @@ fn collect_entity_tree(world: &World, entity: Entity, out: &mut Vec<Entity>) {
 mod tests {
     use super::*;
     use crate::ecs::component::ClipSchedule;
+    use crate::ecs::resource::HistoryCommand;
+    use crate::ecs::systems::edit_history_release::{
+        entry_as, entry_as_mut, rebind_released_clips,
+    };
+    use crate::ecs::systems::edit_history_systems::test_support::apply_history;
     use crate::ecs::systems::{
         clip_library_register_and_activate, clip_schedule_add_instance, find_entity_clip_id,
         restore_awaited_clip_schedules,
@@ -497,36 +549,12 @@ mod tests {
         despawned
     }
 
-    fn undo_last_removal(world: &mut World, assets: &mut AssetStorage) -> Vec<&'static str> {
-        let entry = world.resource_mut::<EditHistory>().pop_undo();
-        let Some(EditEntry {
-            command:
-                EditCommand::EntitiesRemoved {
-                    removed,
-                    description,
-                },
-            ..
-        }) = entry
-        else {
-            panic!("expected a recorded removal, got {entry:?}");
-        };
-        undo_entity_removal(world, assets, &removed, description)
+    fn undo_last_removal(world: &mut World, assets: &mut AssetStorage) {
+        apply_history(world, assets, HistoryCommand::Undo);
     }
 
     fn redo_last_removal(world: &mut World) {
-        let entry = world.resource_mut::<EditHistory>().pop_redo();
-        let Some(EditEntry {
-            command:
-                EditCommand::EntitiesRemoved {
-                    removed: restored,
-                    description,
-                },
-            ..
-        }) = entry
-        else {
-            panic!("expected an undone removal, got {entry:?}");
-        };
-        redo_entity_removal(world, &restored, description);
+        apply_history(world, &mut AssetStorage::new(), HistoryCommand::Redo);
     }
 
     #[test]
@@ -715,15 +743,17 @@ mod tests {
         world.insert_component(model, schedule_of_model);
 
         remove_entity_trees(&mut world, &[model]);
-        world
-            .resource_mut::<EditHistory>()
-            .rebind_released_clips(&[(other_models_clip, Some(reloaded_clip))]);
+        rebind_released_clips(
+            &mut world.resource_mut::<EditHistory>(),
+            &[(other_models_clip, Some(reloaded_clip))],
+        );
 
-        let entry = world.resource_mut::<EditHistory>().pop_undo();
-        let Some(EditCommand::EntitiesRemoved { removed, .. }) = entry.map(|entry| entry.command)
-        else {
-            panic!("expected a recorded removal");
-        };
+        let history = world.resource::<EditHistory>();
+        let removed = history
+            .next_undo()
+            .and_then(entry_as::<RecordedEntityRemoval>)
+            .expect("a recorded removal")
+            .entities();
         let recorded_clip_of_model = removed[0]
             .clip_schedule
             .as_ref()
@@ -781,14 +811,16 @@ mod tests {
         remove_entity_trees(&mut world, &[removed_probe]);
         apply_queued_removals(&mut world);
         spawn_effect_instance(&mut world, &mut assets, "probe").expect("room for a probe");
-        let refused_effect_keys = undo_last_removal(&mut world, &mut assets);
+        undo_last_removal(&mut world, &mut assets);
 
-        assert_eq!(refused_effect_keys, vec!["probe"]);
         assert_eq!(
             entities_with::<ProbeOwner>(&world).len(),
             probes_at_the_limit.len()
         );
-        assert!(!world.resource::<EditHistory>().can_redo());
+        assert!(!entities_with::<ProbeOwner>(&world).contains(&removed_probe));
+        let history = world.resource::<EditHistory>();
+        assert!(!history.can_undo());
+        assert!(!history.can_redo());
     }
 
     #[test]
@@ -799,9 +831,8 @@ mod tests {
         remove_entity_trees(&mut world, &removed_probes);
         apply_queued_removals(&mut world);
         spawn_effect_instance(&mut world, &mut assets, "probe").expect("room for a probe");
-        let refused_effect_keys = undo_last_removal(&mut world, &mut assets);
+        undo_last_removal(&mut world, &mut assets);
 
-        assert_eq!(refused_effect_keys, vec!["probe"]);
         assert!(entities_with::<ProbeOwner>(&world).contains(&removed_probes[0]));
         assert!(!entities_with::<ProbeOwner>(&world).contains(&removed_probes[1]));
         redo_last_removal(&mut world);
@@ -819,19 +850,16 @@ mod tests {
         remove_entity_trees(&mut world, &[refused_parent]);
         apply_queued_removals(&mut world);
         spawn_effect_instance(&mut world, &mut assets, "probe").expect("room for a probe");
-        let entry = world.resource_mut::<EditHistory>().pop_undo();
-        let Some(EditCommand::EntitiesRemoved {
-            mut removed,
-            description,
-        }) = entry.map(|entry| entry.command)
-        else {
-            panic!("expected a recorded removal");
-        };
-        removed[1].effect_key = None;
-        let refused_effect_keys =
-            undo_entity_removal(&mut world, &mut assets, &removed, description);
+        world
+            .resource_mut::<EditHistory>()
+            .release_matching(|_, entry| {
+                let removal =
+                    entry_as_mut::<RecordedEntityRemoval>(entry).expect("a recorded removal");
+                removal.entities_mut()[1].effect_key = None;
+                false
+            });
+        undo_last_removal(&mut world, &mut assets);
 
-        assert_eq!(refused_effect_keys, vec!["probe"]);
         assert!(!world.has_component::<ProbeOwner>(locator));
         assert!(!world.resource::<EditHistory>().can_redo());
     }

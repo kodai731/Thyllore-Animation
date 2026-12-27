@@ -1,7 +1,9 @@
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
-use crate::ecs::resource::{ClipDeletionEffects, ClipLibrary, EditHistory, RemovedClip};
-use crate::ecs::systems::delete_library_clip;
+use crate::ecs::resource::{
+    ClipDeletionEffects, ClipLibrary, ClipPresence, EditHistory, RemovedClip,
+};
+use crate::ecs::systems::{delete_library_clip, RecordedClipDeletion};
 use crate::ecs::world::World;
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -36,12 +38,9 @@ fn dispatch_clip_browser_events(
                     editable,
                 );
 
-                let source = clip_library.source_clips.get(&id).cloned();
                 drop(clip_library);
 
-                if let Some(source) = source {
-                    record_clip_added(world, id, source);
-                }
+                record_clip_added(world, id);
                 log!("Created empty clip (id={})", id);
             }
 
@@ -57,12 +56,9 @@ fn dispatch_clip_browser_events(
                         duplicate,
                     );
 
-                    let source = clip_library.source_clips.get(&new_id).cloned();
                     drop(clip_library);
 
-                    if let Some(source) = source {
-                        record_clip_added(world, new_id, source);
-                    }
+                    record_clip_added(world, new_id);
                     log!("Duplicated clip {} -> {}", source_id, new_id);
                 }
             }
@@ -91,14 +87,9 @@ fn dispatch_clip_browser_events(
     }
 }
 
-fn record_clip_added(
-    world: &mut World,
-    clip_id: SourceClipId,
-    source: thyllore_anim_core::editable::SourceClip,
-) {
-    if world.contains_resource::<EditHistory>() {
-        let mut edit_history = world.resource_mut::<EditHistory>();
-        edit_history.push_clip_added(clip_id, source, "add clip");
+fn record_clip_added(world: &mut World, clip_id: SourceClipId) {
+    if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
+        edit_history.record(ClipPresence::added(clip_id, "add clip"));
     }
 }
 
@@ -108,8 +99,12 @@ fn record_clip_removed(
     removed: RemovedClip,
     effects: ClipDeletionEffects,
 ) {
-    if world.contains_resource::<EditHistory>() {
-        let mut edit_history = world.resource_mut::<EditHistory>();
-        edit_history.push_clip_removed(clip_id, removed, effects, "delete clip");
+    if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
+        edit_history.record(RecordedClipDeletion::new(
+            clip_id,
+            removed,
+            effects,
+            "delete clip",
+        ));
     }
 }

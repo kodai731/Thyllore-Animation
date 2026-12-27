@@ -5,12 +5,10 @@ use glam::Vec3;
 
 use thyllore_avatar_core::cloth_setup::ChainGenRequest;
 
-use crate::ecs::resource::SkeletonSnapshot;
 use crate::ecs::world::Entity;
 use crate::hooks::batch_capture::BatchCapture;
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_anim_core::{BoneId, SkeletonId};
-use thyllore_model_core::BoneRemap;
 
 /// Commands recorded during event dispatch and applied by `App`, one queue per stage of the apply order.
 pub struct CommandQueue<C> {
@@ -42,11 +40,13 @@ impl<C> CommandQueue<C> {
 pub type EntityRemovalQueue = CommandQueue<EntityRemovalCommand>;
 pub type SceneLoadQueue = CommandQueue<SceneLoadCommand>;
 pub type AssetEditQueue = CommandQueue<AssetEditCommand>;
+pub type HistoryQueue = CommandQueue<HistoryCommand>;
 pub type OutputQueue = CommandQueue<OutputCommand>;
 
 crate::startup_resource!(EntityRemovalQueue, Editor);
 crate::startup_resource!(SceneLoadQueue, Editor);
 crate::startup_resource!(AssetEditQueue, Editor);
+crate::startup_resource!(HistoryQueue, Editor);
 crate::startup_resource!(OutputQueue, Editor);
 
 /// Applied first: the entity ids were collected from the scene as it was before any load.
@@ -107,14 +107,8 @@ pub enum AssetEditCommand {
     /// Names bones of the displayed skeleton; they are resolved when the edit runs, after the edits queued
     /// before it.
     EditSkeletonByName(NamedSkeletonEdit),
-    /// `bones_in_snapshot` tells where each bone of the current skeleton is in the snapshot's.
-    RestoreSkeletonSnapshot {
-        snapshot: Box<SkeletonSnapshot>,
-        bones_in_snapshot: BoneRemap,
-    },
     ApplyModelScale {
         edit: ModelScaleEdit,
-        history: ScaleHistory,
     },
 }
 
@@ -157,12 +151,11 @@ impl ModelScaleEdit {
     }
 }
 
-/// Whether a model scale is a new edit, its redo, or its undo that puts the model's entity scale back.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ScaleHistory {
-    Record,
-    Replay,
-    Revert { entity_scale: Vec3 },
+/// Applied once every edit of the frame is in the scene, in the order they were sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryCommand {
+    Undo,
+    Redo,
 }
 
 /// Applied last: these only read the scene the earlier stages produced.

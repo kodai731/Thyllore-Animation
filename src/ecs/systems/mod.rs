@@ -30,6 +30,7 @@ mod camera_switch_systems;
 mod camera_systems;
 mod clip_delete_systems;
 mod clip_library_systems;
+mod clip_schedule_history;
 mod clip_schedule_systems;
 mod clip_track_systems;
 pub mod constraint_bake_systems;
@@ -44,7 +45,8 @@ pub mod debug_constraint_systems;
 mod debug_primitive_systems;
 pub mod debug_spring_bone_systems;
 mod ecs_world_systems;
-mod edit_history_systems;
+pub(crate) mod edit_history_release;
+pub(crate) mod edit_history_systems;
 mod effect_debug_dump;
 mod effect_edit;
 pub mod effect_time;
@@ -152,6 +154,7 @@ pub use camera_switch_systems::*;
 pub use camera_systems::*;
 pub use clip_delete_systems::*;
 pub use clip_library_systems::*;
+pub use clip_schedule_history::*;
 pub use clip_schedule_systems::*;
 pub use clip_track_systems::*;
 pub use constraint_gizmo_systems::*;
@@ -206,7 +209,7 @@ pub use selection_bounds::*;
 pub use skeleton_batch_actions::resolve_named_skeleton_edit;
 pub use skeleton_edit_systems::{
     add_skeleton_bone, refresh_after_skeleton_edit, remove_skeleton_bones, reparent_skeleton_bones,
-    restore_skeleton_snapshot, set_skeleton_bone_offset,
+    restore_skeleton_snapshot, set_skeleton_bone_offset, RecordedSkeletonEdit,
 };
 pub(crate) use skeleton_edit_systems::{
     begin_skeleton_edit, record_skeleton_edit, remove_bone_subtree, revert_skeleton_edit,

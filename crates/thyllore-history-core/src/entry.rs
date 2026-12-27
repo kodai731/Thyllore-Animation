@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::fmt::Debug;
 
 use anyhow::Result;
@@ -5,14 +6,19 @@ use anyhow::Result;
 use crate::budget::HeldBytes;
 use crate::gesture::GestureKey;
 
+/// Names the state a history edits; `Scene` is that state as borrowed while one entry is applied.
+pub trait SceneFamily: 'static {
+    type Scene<'a>;
+}
+
 /// One step of a linear history: it holds the state on the other side of an edit and trades it with the live state.
-pub trait HistoryEntry<Scene>: Debug {
+pub trait HistoryEntry<Family: SceneFamily>: Debug + Any {
     fn description(&self) -> &'static str;
 
     /// Fails when `swap` would miss one of its targets, before anything is written.
-    fn check(&self, scene: &Scene) -> Result<()>;
+    fn check(&self, scene: &Family::Scene<'_>) -> Result<()>;
 
-    fn swap(&mut self, scene: &mut Scene) -> Result<()>;
+    fn swap(&mut self, scene: &mut Family::Scene<'_>) -> Result<()>;
 
     fn gesture(&self) -> Option<&GestureKey> {
         None
@@ -23,4 +29,6 @@ pub trait HistoryEntry<Scene>: Debug {
     }
 }
 
-pub type BoxedEntry<Scene> = Box<dyn HistoryEntry<Scene>>;
+pub type DynEntry<Family> = dyn HistoryEntry<Family>;
+
+pub type BoxedEntry<Family> = Box<DynEntry<Family>>;

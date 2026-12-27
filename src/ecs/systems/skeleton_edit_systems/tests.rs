@@ -485,27 +485,45 @@ fn undo_skeleton_edit(
     assets: &mut AssetStorage,
     graphics: &mut GraphicsResources,
 ) {
-    use crate::ecs::events::UiCommand;
-    use crate::ecs::resource::{AssetEditCommand, AssetEditQueue};
-    use crate::ecs::systems::phases::event_dispatch::edit_history::EditHistoryEvent;
+    use crate::ecs::resource::HistoryCommand;
+    use crate::ecs::systems::apply_history_command;
 
-    Box::new(EditHistoryEvent::Undo).apply(world, assets, graphics);
-
-    let queued = world.resource_mut::<AssetEditQueue>().take();
-    let [AssetEditCommand::RestoreSkeletonSnapshot {
-        snapshot,
-        bones_in_snapshot,
-    }] = queued.as_slice()
-    else {
-        panic!("expected one skeleton restore, got {queued:?}");
-    };
-    restore_skeleton_snapshot(
-        world,
-        assets,
-        graphics,
-        (**snapshot).clone(),
-        bones_in_snapshot,
+    apply_history_command(
+        &mut SceneEdit::new(world, assets, graphics),
+        HistoryCommand::Undo,
     );
+}
+
+#[test]
+fn released_skeleton_takes_its_edits_out_of_the_history() {
+    use crate::ecs::systems::edit_history_release::{forget_skeleton_edits, holds_skeleton_edits};
+
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON, OTHER_SKELETON]);
+    let graphics = GraphicsResources::default();
+    let added_bones = [
+        (EDITED_SKELETON, "first"),
+        (OTHER_SKELETON, "first"),
+        (EDITED_SKELETON, "second"),
+    ];
+    for (skeleton_id, name) in added_bones {
+        add_skeleton_bone(
+            &mut world,
+            &mut assets,
+            &graphics,
+            skeleton_id,
+            0,
+            name,
+            Vec3::X,
+        )
+        .unwrap();
+    }
+    let mut history = world.resource_mut::<EditHistory>();
+
+    forget_skeleton_edits(&mut history, &[EDITED_SKELETON]);
+
+    assert_eq!(history.undo_descriptions(), ["Add bone"]);
+    assert!(holds_skeleton_edits(&history, &[OTHER_SKELETON]));
+    assert!(!holds_skeleton_edits(&history, &[EDITED_SKELETON]));
 }
 
 #[test]

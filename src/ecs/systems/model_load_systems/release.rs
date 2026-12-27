@@ -10,6 +10,9 @@ use crate::ecs::resource::{
     BakedHumanoidClips, ClipLibrary, EditHistory, HierarchyState, PoseApplyCache, SpringBoneState,
     TimelineState,
 };
+use crate::ecs::systems::edit_history_release::{
+    forget_model_scales, forget_skeleton_edits, holds_removed_entity,
+};
 use crate::ecs::systems::spring_bone_bake_systems::{
     release_spring_bake_source, release_untouched_spring_bake,
 };
@@ -59,7 +62,7 @@ pub(super) unsafe fn release_model_contents(
     world.remove_component::<Children>(model_entity);
 
     release_skeletons(model_entity, world, assets);
-    forget_model_scales(model_entity, world);
+    forget_scales_of_model(model_entity, world);
     release_spring_bake_source(world, model_entity);
     release_model_clips(model_entity, world, assets);
     remove_loaded_components(model_entity, world);
@@ -132,13 +135,13 @@ fn release_skeletons(model_entity: Entity, world: &World, assets: &mut AssetStor
         .skeletons
         .retain(|_, skeleton_asset| !imported.skeleton_ids.contains(&skeleton_asset.skeleton_id));
     if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
-        edit_history.forget_skeletons(&imported.skeleton_ids);
+        forget_skeleton_edits(&mut edit_history, &imported.skeleton_ids);
     }
 }
 
-fn forget_model_scales(model_entity: Entity, world: &World) {
+fn forget_scales_of_model(model_entity: Entity, world: &World) {
     if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
-        edit_history.forget_model_scales(model_entity);
+        forget_model_scales(&mut edit_history, model_entity);
     }
 }
 
@@ -169,7 +172,7 @@ fn forget_released_clips_of_lost_models(world: &World) {
         world.has_component::<ModelSource>(model_entity)
             || edit_history
                 .as_ref()
-                .is_some_and(|history| history.holds_removed_entity(model_entity))
+                .is_some_and(|history| holds_removed_entity(history, model_entity))
     });
 }
 

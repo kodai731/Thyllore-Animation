@@ -4254,6 +4254,7 @@ dependencies = [
  "thyllore-exporter-core",
  "thyllore-file-format-core",
  "thyllore-grpc-client",
+ "thyllore-history-core",
  "thyllore-importer-core",
  "thyllore-log-core",
  "thyllore-math-core",

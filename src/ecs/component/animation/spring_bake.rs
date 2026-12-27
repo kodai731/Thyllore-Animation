@@ -5,9 +5,11 @@ use thyllore_anim_core::BoneId;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SpringBakeSource {
     Clip(SourceClipId),
-    /// The model's own clip of this name, released for a reload; the load that follows brings it back.
+    /// The model's own clip at this place among those of its name, released for a reload; the load
+    /// that follows brings it back.
     ReleasedModelClip {
         clip_name: String,
+        same_name_position: usize,
     },
 }
 

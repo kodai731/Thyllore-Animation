@@ -241,28 +241,6 @@ impl ClipLibrary {
             .retain(|owner, _| can_load_again(*owner));
     }
 
-    pub fn find_model_clip_named(&self, owner: Entity, clip_name: &str) -> Option<SourceClipId> {
-        self.find_model_clips_named(owner, clip_name)
-            .first()
-            .copied()
-    }
-
-    /// In the order the file brought them.
-    pub fn find_model_clips_named(&self, owner: Entity, clip_name: &str) -> Vec<SourceClipId> {
-        let mut clip_ids: Vec<SourceClipId> = self
-            .all_clip_ids()
-            .copied()
-            .filter(|clip_id| self.model_clip_owner(*clip_id) == Some(owner))
-            .filter(|clip_id| {
-                self.get(*clip_id)
-                    .is_some_and(|clip| clip.name == clip_name)
-            })
-            .collect();
-        clip_ids.sort_unstable();
-
-        clip_ids
-    }
-
     #[cfg(test)]
     pub(crate) fn adopt_model_clips_for_test(
         &mut self,

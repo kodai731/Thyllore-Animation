@@ -357,6 +357,39 @@ by the type and by when it is written, never by the code that edits.
 - The entry trait, the stack, gesture merging and the memory budget are `crates/thyllore-history-core`, which
   does not know `World`; the entry types that touch the scene are in `src/ecs/resource/editor/history/`.
 
+### What undo covers
+
+Undo covers the document and nothing else. A new type is classified by the first question below that it
+answers with yes; the questions follow what Unreal (transactional objects, their serializable properties),
+Unity (serialized properties of scene objects; baked data follows the authoring data) and Blender (the
+data-blocks: "only data is stored, not UI changes") put on their undo stacks. The research is
+`${DocumentPath}/Rust_Rendering/Design/20261227_undo_history_redesign/comparison.md`.
+
+| # | Question | Derive | Examples |
+|---|---|---|---|
+| 1 | Is it what the user authored: would work be lost if it vanished, or would a render or an export of the scene differ? | `Recorded` | component values of scene entities, clips and keys, skeleton edits, constraints, spring setup, avatar setup, render settings, a camera entity |
+| 2 | Is it how the user looks at the document or drives the editor? | `Unrecorded(view)` | viewport camera, selection, expansion, panel layout, the clip or curve on display, playback position and state, tool modes, application preferences |
+| 3 | Is it computed from state of question 1? | `Unrecorded(derived)` | `GlobalTransform`, pose caches, simulation state, GPU targets |
+| 4 | Is it a message or a job in flight? | `Unrecorded(transient)` | command queues, dialog requests, worker state and responses |
+| 5 | Is it a container whose contents answer question 1 one by one? | `Unrecorded(asset)` | `ClipLibrary`, whose clips are captured by its own journal |
+
+- Whether a file stores the value does not decide the class. Authored state no file holds yet (a constraint
+  added in the Inspector, avatar setup before its sidecar is written) is question 1. View state the scene file
+  stores so that the scene reopens as it was left (the viewport camera, the timeline's displayed clip, the
+  panel layout) stays question 2, and registers with the scene through `Persisted`.
+- The test between 1 and 2 is the result, not the widget: a value that changes a rendered frame or an
+  exported file is authored. A camera entity (`CameraComponent`) is authored; the viewport camera that looks
+  at the scene is view.
+- What leaves the process is not undone and not recorded: writing, overwriting or deleting a file, an export,
+  a screenshot, a request sent to a server. The in-memory edit before it is recorded as usual (Unreal does not
+  undo asset creation or deletion either).
+- `Unrecorded(structure)` is not a class to choose: it marks `Parent` and `Children`, which the entries that
+  detach and attach entity trees restore.
+- A type that fits two questions takes the earlier one, and a type in doubt is `Recorded`: a step too many
+  costs one key press, a step missing loses work.
+- The class is stated only by the derive on the type. An edit path never decides it by skipping the record,
+  and `without_history` is not a way to make an authored value view state.
+
 ## Bones are entities; the skeleton is an asset
 
 - The skeleton's structure (parent links, bind pose, names) is the `Skeleton` asset (`Skeleton.bones`), shared

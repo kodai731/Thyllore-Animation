@@ -1,4 +1,5 @@
 #![cfg(test)]
+#![cfg(feature = "ml")]
 
 //! Holds the Rust router to the decisions the Python evaluation driver reached.
 //!

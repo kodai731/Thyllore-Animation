@@ -1,7 +1,7 @@
 use crate::asset::AssetStorage;
 use crate::ecs::component::{AppliedFlameStyle, FlameEffect};
 use crate::ecs::events::UiCommandQueue;
-use crate::ecs::resource::{BatchRun, ClipLibrary, FlameWallProbeCapture, HierarchyState};
+use crate::ecs::resource::{BatchRun, ClipLibrary, EntitySelection, FlameWallProbeCapture};
 use crate::ecs::systems::effect_edit::resolve_selected_effect;
 use crate::ecs::systems::resolve_engine_cli_overrides;
 use crate::ecs::world::{Transform, World};
@@ -55,7 +55,7 @@ fn spawn_mirrors_the_effect_position_onto_the_transform() {
 #[test]
 fn selection_falls_back_to_the_first_flame_when_nothing_is_selected() {
     let mut world = World::new();
-    world.insert_resource(HierarchyState::default());
+    world.insert_resource(EntitySelection::default());
     let first = spawn_default_flame(&mut world, "Flame 1");
     spawn_default_flame(&mut world, "Flame 2");
 
@@ -65,12 +65,12 @@ fn selection_falls_back_to_the_first_flame_when_nothing_is_selected() {
 #[test]
 fn selection_follows_the_hierarchy_when_a_flame_is_selected() {
     let mut world = World::new();
-    world.insert_resource(HierarchyState::default());
+    world.insert_resource(EntitySelection::default());
     spawn_default_flame(&mut world, "Flame 1");
     let second = spawn_default_flame(&mut world, "Flame 2");
 
     world
-        .get_resource_mut::<HierarchyState>()
+        .get_resource_mut::<EntitySelection>()
         .unwrap()
         .selected_entity = Some(second);
 
@@ -80,12 +80,12 @@ fn selection_follows_the_hierarchy_when_a_flame_is_selected() {
 #[test]
 fn selecting_a_non_flame_entity_keeps_editing_the_first_flame() {
     let mut world = World::new();
-    world.insert_resource(HierarchyState::default());
+    world.insert_resource(EntitySelection::default());
     let first = spawn_default_flame(&mut world, "Flame 1");
     let other = world.entity().with_name("Not a flame").build();
 
     world
-        .get_resource_mut::<HierarchyState>()
+        .get_resource_mut::<EntitySelection>()
         .unwrap()
         .selected_entity = Some(other);
 
@@ -112,7 +112,7 @@ fn apply_effect_update_moves_the_flame_transform() {
 #[test]
 fn resolve_returns_none_without_any_flame() {
     let mut world = World::new();
-    world.insert_resource(HierarchyState::default());
+    world.insert_resource(EntitySelection::default());
 
     assert_eq!(resolve_selected_effect::<FlameEffect>(&world), None);
 }

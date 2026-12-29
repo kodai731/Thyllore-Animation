@@ -1,7 +1,7 @@
 use anyhow::Result;
 
 use crate::ecs::component::BoneEntity;
-use crate::ecs::resource::{HierarchyState, OnionSkinningConfig, TimelineState};
+use crate::ecs::resource::{EntitySelection, OnionSkinningConfig, TimelineState};
 use crate::ecs::systems::find_skeleton_owner;
 use crate::ecs::systems::onion_skinning_systems::{
     compute_onion_skin_ghosts, OnionSkinMeshContext,
@@ -82,7 +82,7 @@ fn extract_skin_data(
 }
 
 fn find_selected_mesh_index(ctx: &FrameContext) -> Option<usize> {
-    let hierarchy = ctx.world.get_resource::<HierarchyState>()?;
+    let hierarchy = ctx.world.get_resource::<EntitySelection>()?;
     let selected_entity = hierarchy.selected_entity?;
     let entity = match ctx.world.get_component::<BoneEntity>(selected_entity) {
         Some(bone) => find_skeleton_owner(ctx.world, bone.skeleton_id)?,

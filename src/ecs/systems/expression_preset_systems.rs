@@ -193,7 +193,7 @@ pub fn apply_expression_preset_on_siblings(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::resource::HierarchyState;
+    use crate::ecs::resource::EntitySelection;
     use crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test;
 
     fn spawn_model_with_morph_mesh(world: &mut World, model_file: &str) -> (Entity, Entity) {
@@ -224,7 +224,7 @@ mod tests {
         let mut world = World::new();
         let (first_model, _) = spawn_model_with_morph_mesh(&mut world, "first.fbx");
         let (second_model, second_mesh) = spawn_model_with_morph_mesh(&mut world, "second.fbx");
-        world.insert_resource(HierarchyState {
+        world.insert_resource(EntitySelection {
             selected_entity: Some(first_model),
             ..Default::default()
         });

@@ -12,7 +12,7 @@ use super::spring::*;
 
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommandQueue;
-use crate::ecs::resource::{ClipLibrary, HierarchyState, OutputCommand, OutputQueue};
+use crate::ecs::resource::{ClipLibrary, EntitySelection, OutputCommand, OutputQueue};
 use crate::ecs::systems::clip_library_register_and_activate;
 use crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test;
 use thyllore_anim_core::editable::EditableAnimationClip;
@@ -354,7 +354,7 @@ fn test_export_clip_fbx_exports_the_edited_models_clip_when_models_share_a_clip_
     let mut world = World::new();
     let mut assets = AssetStorage::new();
     world.insert_resource(ClipLibrary::new());
-    world.insert_resource(HierarchyState::default());
+    world.insert_resource(EntitySelection::default());
     world.insert_resource(OutputQueue::default());
     let mut spawn_model_with_take = |world: &mut World| {
         let model = spawn_loaded_model_for_test(world, "model.fbx");
@@ -387,7 +387,7 @@ fn test_export_clip_fbx_exports_the_edited_models_clip_when_models_share_a_clip_
 
     assert!(exported_clips(&mut world).is_empty());
 
-    world.resource_mut::<HierarchyState>().selected_entity = Some(edited_model);
+    world.resource_mut::<EntitySelection>().selected_entity = Some(edited_model);
     assert_eq!(exported_clips(&mut world), vec![edited_models_take]);
 }
 
@@ -396,7 +396,7 @@ fn test_export_clip_fbx_exports_a_user_clip_and_never_a_clip_of_another_model() 
     let mut world = World::new();
     let mut assets = AssetStorage::new();
     world.insert_resource(ClipLibrary::new());
-    world.insert_resource(HierarchyState::default());
+    world.insert_resource(EntitySelection::default());
     world.insert_resource(OutputQueue::default());
     let mut register_clip = |world: &mut World, name: &str| {
         clip_library_register_and_activate(
@@ -412,7 +412,7 @@ fn test_export_clip_fbx_exports_a_user_clip_and_never_a_clip_of_another_model() 
     world
         .resource_mut::<ClipLibrary>()
         .adopt_clip_of_model(other_models_clip, other_model);
-    world.resource_mut::<HierarchyState>().selected_entity = Some(edited_model);
+    world.resource_mut::<EntitySelection>().selected_entity = Some(edited_model);
     let exported_clips = |world: &mut World, spec: &str| {
         export_clip_fbx_spec_parse(spec)
             .expect("valid spec")

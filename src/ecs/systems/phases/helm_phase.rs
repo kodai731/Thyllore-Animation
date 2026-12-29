@@ -436,9 +436,9 @@ fn handle_dispatch_outcome(
                 return RunOutcome::Failed(RunFailure::NoMatchingClip);
             }
 
-            // (d) Target entity: HierarchyState.selected_entity, else TimelineState.target_entity
+            // (d) Target entity: EntitySelection.selected_entity, else TimelineState.target_entity
             let target_entity = {
-                let hierarchy = world.resource::<crate::ecs::resource::HierarchyState>();
+                let hierarchy = world.resource::<crate::ecs::resource::EntitySelection>();
                 hierarchy.selected_entity
             };
             let target_entity = target_entity.or_else(|| {
@@ -535,7 +535,7 @@ mod tests {
 
     fn make_world() -> World {
         let mut world = World::new();
-        world.insert_resource(crate::ecs::resource::HierarchyState::default());
+        world.insert_resource(crate::ecs::resource::EntitySelection::default());
         world.insert_resource(TimelineState::new());
         world.insert_resource(ClipLibrary::new());
         world.insert_resource(HelmState::default());
@@ -928,7 +928,7 @@ mod tests {
         let entity = world.spawn();
         world.insert_component(entity, crate::ecs::component::ClipSchedule::default());
         {
-            let mut hierarchy = world.resource_mut::<crate::ecs::resource::HierarchyState>();
+            let mut hierarchy = world.resource_mut::<crate::ecs::resource::EntitySelection>();
             hierarchy.selected_entity = Some(entity);
         }
 
@@ -1007,7 +1007,7 @@ mod tests {
         let entity = world.spawn();
         world.insert_component(entity, crate::ecs::component::ClipSchedule::default());
         {
-            let mut hierarchy = world.resource_mut::<crate::ecs::resource::HierarchyState>();
+            let mut hierarchy = world.resource_mut::<crate::ecs::resource::EntitySelection>();
             hierarchy.selected_entity = Some(entity);
         }
 
@@ -1076,7 +1076,7 @@ mod tests {
         let entity = world.spawn();
         world.insert_component(entity, crate::ecs::component::ClipSchedule::default());
         {
-            let mut hierarchy = world.resource_mut::<crate::ecs::resource::HierarchyState>();
+            let mut hierarchy = world.resource_mut::<crate::ecs::resource::EntitySelection>();
             hierarchy.selected_entity = Some(entity);
         }
 

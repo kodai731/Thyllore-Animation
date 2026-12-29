@@ -272,6 +272,36 @@ mod tests {
     }
 
     #[test]
+    fn a_selection_made_in_a_scope_is_undone_to_the_selection_before_and_redone() {
+        use crate::ecs::resource::EntitySelection;
+        use crate::ecs::systems::hierarchy_systems::hierarchy_select;
+
+        let (mut world, mut assets) = scope_world();
+        world.insert_resource(EntitySelection::default());
+        let first = spawn_named(&mut world, "first");
+        let second = spawn_named(&mut world, "second");
+        let selected = |world: &World| world.resource::<EntitySelection>().selected_entity;
+
+        run_edit_scope(&mut world, "select", |world| {
+            hierarchy_select(&mut world.resource_mut::<EntitySelection>(), first)
+        });
+        run_edit_scope(&mut world, "select", |world| {
+            hierarchy_select(&mut world.resource_mut::<EntitySelection>(), second)
+        });
+        run_edit_scope(&mut world, "select", |world| {
+            hierarchy_select(&mut world.resource_mut::<EntitySelection>(), second)
+        });
+        let undo_count_after_selecting = undo_count(&world);
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        let selected_after_undo = selected(&world);
+        apply_history(&mut world, &mut assets, HistoryCommand::Redo);
+
+        assert_eq!(undo_count_after_selecting, 2);
+        assert_eq!(selected_after_undo, Some(first));
+        assert_eq!(selected(&world), Some(second));
+    }
+
+    #[test]
     fn a_component_added_or_removed_in_a_scope_leaves_and_comes_back() {
         let (mut world, mut assets) = scope_world();
         let entity = spawn_named(&mut world, "kept");

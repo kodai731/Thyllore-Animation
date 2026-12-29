@@ -3,7 +3,7 @@ use thyllore_math_core::{Aabb, BoundingSphere};
 
 use crate::asset::AssetStorage;
 use crate::ecs::resource::BoneGizmoData;
-use crate::ecs::resource::HierarchyState;
+use crate::ecs::resource::EntitySelection;
 use crate::ecs::systems::displayed_bone_id;
 use crate::ecs::world::{Children, Entity, GlobalTransform, MeshRef, World};
 use thyllore_vulkan_core::resource::{GraphicsResources, MeshBuffer};
@@ -16,7 +16,7 @@ pub fn selection_bounding_sphere(
     assets: &AssetStorage,
     graphics: &GraphicsResources,
 ) -> Option<BoundingSphere> {
-    let state = world.resource::<HierarchyState>();
+    let state = world.resource::<EntitySelection>();
     let mut entities: Vec<Entity> = state.multi_selection.iter().copied().collect();
     entities.sort_unstable();
 

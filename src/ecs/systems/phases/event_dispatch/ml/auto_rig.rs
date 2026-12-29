@@ -163,10 +163,10 @@ fn dispatch_text_to_animation_events(
 fn resolve_entity_with_glb_source(
     world: &crate::ecs::world::World,
 ) -> Option<crate::ecs::world::Entity> {
-    use crate::ecs::resource::HierarchyState;
+    use crate::ecs::resource::EntitySelection;
 
     let selected = {
-        let hierarchy = world.resource::<HierarchyState>();
+        let hierarchy = world.resource::<EntitySelection>();
         hierarchy.selected_entity?
     };
 
@@ -671,7 +671,7 @@ fn poll_rigging_server_status(world: &mut crate::ecs::world::World) {
 }
 
 fn dispatch_auto_rig_events(events: &[AutoRigEvent], world: &mut crate::ecs::world::World) {
-    use crate::ecs::resource::{AutoRigState, AutoRigStatus, HierarchyState};
+    use crate::ecs::resource::{AutoRigState, AutoRigStatus, EntitySelection};
     use crate::ecs::systems::model_load_systems::read_model_glb;
     use crate::ecs::systems::{auto_rig_cancel, auto_rig_submit};
     use thyllore_grpc_client::GrpcThreadHandle;
@@ -681,7 +681,7 @@ fn dispatch_auto_rig_events(events: &[AutoRigEvent], world: &mut crate::ecs::wor
     for event in events {
         match event {
             AutoRigEvent::AutoRigGenerate { .. } => {
-                let hierarchy = world.resource::<HierarchyState>();
+                let hierarchy = world.resource::<EntitySelection>();
                 let selected = hierarchy.selected_entity;
                 drop(hierarchy);
 

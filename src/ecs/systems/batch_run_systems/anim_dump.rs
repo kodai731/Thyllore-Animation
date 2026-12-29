@@ -12,7 +12,8 @@ use crate::ecs::component::{
     EditorDisplay, ScalarChannelDomain,
 };
 use crate::ecs::resource::{
-    AnimationType, ClipLibrary, HierarchyDisplayMode, HierarchyState, TimelineState, UiFocusState,
+    AnimationType, ClipLibrary, EntitySelection, HierarchyDisplayMode, HierarchyState,
+    TimelineState, UiFocusState,
 };
 use crate::ecs::systems::avatar_setup_systems::find_active_avatar_setup;
 use crate::ecs::systems::find_active_model_rig;
@@ -187,7 +188,7 @@ fn hierarchy_dump(world: &World) -> Option<HierarchyJson> {
         .map(|(_, bone)| bone.bone_id)
         .collect();
     expanded_bone_ids.sort_unstable();
-    let rows = query_hierarchy_tree(world, &state)
+    let rows = query_hierarchy_tree(world)
         .into_iter()
         .map(|row| HierarchyRowJson {
             entity: row.entity,
@@ -199,7 +200,7 @@ fn hierarchy_dump(world: &World) -> Option<HierarchyJson> {
 
     Some(HierarchyJson {
         display_mode: display_mode.to_string(),
-        selected_entity: state.selected_entity,
+        selected_entity: world.get_resource::<EntitySelection>()?.selected_entity,
         selected_bone_id: crate::ecs::systems::active_selected_bone(world),
         expanded_bone_ids,
         scroll_to_selected: state.scroll_to_selected,

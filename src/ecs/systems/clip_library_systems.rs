@@ -229,9 +229,9 @@ pub fn find_clip_schedule_owner(
 
 pub fn query_selected_model_clip_ids(world: &crate::ecs::world::World) -> Vec<SourceClipId> {
     use crate::ecs::component::ClipSchedule;
-    use crate::ecs::resource::HierarchyState;
+    use crate::ecs::resource::EntitySelection;
 
-    let Some(selected) = world.resource::<HierarchyState>().selected_entity else {
+    let Some(selected) = world.resource::<EntitySelection>().selected_entity else {
         return Vec::new();
     };
     let Some(owner) = find_clip_schedule_owner(world, selected) else {
@@ -464,7 +464,7 @@ mod tests {
 
     #[test]
     fn resampled_copy_does_not_own_the_file_of_its_source_clip() {
-        use crate::ecs::resource::HierarchyState;
+        use crate::ecs::resource::EntitySelection;
         use crate::ecs::systems::schedule_entity_clip;
 
         let mut world = crate::ecs::world::World::new();
@@ -476,7 +476,7 @@ mod tests {
         world.insert_resource(lib);
         let owner = world.entity().with_name("owner").build();
         schedule_entity_clip(&mut world, owner, saved_id);
-        let mut hierarchy = HierarchyState::default();
+        let mut hierarchy = EntitySelection::default();
         hierarchy.selected_entity = Some(owner);
         world.insert_resource(hierarchy);
 

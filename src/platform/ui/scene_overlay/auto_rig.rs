@@ -1,7 +1,7 @@
 #![cfg(feature = "auto-rig")]
 
 use super::toolbar::TOOLBAR_GROUP_GAP;
-use crate::ecs::resource::{AutoRigState, AutoRigStatus, HierarchyState};
+use crate::ecs::resource::{AutoRigState, AutoRigStatus, EntitySelection};
 use crate::ecs::systems::model_load_systems::has_model_glb;
 use crate::ecs::systems::phases::event_dispatch::ml::auto_rig::AutoRigEvent;
 use crate::ecs::world::Parent;
@@ -56,7 +56,7 @@ fn build_generate_button(ui: &imgui::Ui, ecs_world: &World) {
 }
 
 fn selection_has_glb_source(ecs_world: &World) -> bool {
-    let Some(entity) = ecs_world.resource::<HierarchyState>().selected_entity else {
+    let Some(entity) = ecs_world.resource::<EntitySelection>().selected_entity else {
         return false;
     };
     if has_model_glb(ecs_world, entity) {

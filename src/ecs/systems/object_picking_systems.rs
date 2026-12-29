@@ -1,7 +1,8 @@
 use crate::asset::AssetStorage;
 use crate::ecs::resource::CurveEditorState;
 use crate::ecs::resource::{
-    ClipLibrary, HierarchyDisplayMode, ObjectIdReadback, PickRay, TimelineState,
+    ClipLibrary, EntitySelection, HierarchyDisplayMode, HierarchyState, ObjectIdReadback, PickRay,
+    TimelineState,
 };
 use crate::ecs::systems::hierarchy_systems::{
     hierarchy_deselect_all, hierarchy_reveal_entity, hierarchy_select, hierarchy_toggle_selection,
@@ -59,21 +60,20 @@ pub fn apply_mesh_selection(
 
     let Some(entity) = picked else {
         if object_id == 0 && !is_shift && !is_ctrl {
-            let mut state = world.resource_mut::<crate::ecs::resource::HierarchyState>();
-            hierarchy_deselect_all(&mut state);
-            state.display_mode = HierarchyDisplayMode::Entities;
+            hierarchy_deselect_all(&mut world.resource_mut::<EntitySelection>());
+            world.resource_mut::<HierarchyState>().display_mode = HierarchyDisplayMode::Entities;
         }
         return;
     };
 
-    let mut state = world.resource_mut::<crate::ecs::resource::HierarchyState>();
+    let mut selection = world.resource_mut::<EntitySelection>();
     if is_shift || is_ctrl {
-        hierarchy_toggle_selection(&mut state, entity);
+        hierarchy_toggle_selection(&mut selection, entity);
     } else {
-        hierarchy_select(&mut state, entity);
+        hierarchy_select(&mut selection, entity);
     }
-    state.display_mode = HierarchyDisplayMode::Entities;
-    drop(state);
+    drop(selection);
+    world.resource_mut::<HierarchyState>().display_mode = HierarchyDisplayMode::Entities;
     hierarchy_reveal_entity(world, entity);
 
     sync_curve_editor_on_mesh_select(world, assets, entity);

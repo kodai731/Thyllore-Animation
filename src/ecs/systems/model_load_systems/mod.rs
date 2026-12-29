@@ -15,6 +15,7 @@ pub use detach::{
     attach_entity_trees, check_entity_trees_attachable, collect_entity_trees,
     destroy_detached_entities, detach_entity_trees, find_clips_leaving_with,
 };
+pub use release::deselect_entities;
 pub(crate) use replace::append_meshes_to_entity;
 #[cfg(feature = "auto-rig")]
 pub use scene_model::load_generated_mesh;

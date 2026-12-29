@@ -5,7 +5,7 @@
 //! second mutation path is created.
 
 use crate::ecs::component::{EditorDisplay, EntityIcon};
-use crate::ecs::resource::{HierarchyState, TimelineState};
+use crate::ecs::resource::{EntitySelection, TimelineState};
 use crate::ecs::systems::helm::HelmCommand;
 use crate::ecs::systems::model_load_systems::collect_entity_trees;
 use crate::ecs::systems::role_chain_requests;
@@ -282,7 +282,7 @@ fn dispatch_generate_springs(world: &World, target: SpringTarget) -> DispatchOut
 
 fn read_selected_entity(world: &World) -> Option<Entity> {
     world
-        .get_resource::<HierarchyState>()
+        .get_resource::<EntitySelection>()
         .and_then(|state| state.selected_entity)
 }
 
@@ -333,7 +333,7 @@ mod tests {
     }
 
     fn select(world: &mut World, entity: Entity) {
-        let mut state = HierarchyState::default();
+        let mut state = EntitySelection::default();
         state.selected_entity = Some(entity);
         world.insert_resource(state);
     }

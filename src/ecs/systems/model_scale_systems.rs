@@ -388,7 +388,7 @@ mod tests {
     use super::*;
     use crate::asset::{MeshAsset, SkeletonAsset};
     use crate::ecs::component::{ClipSchedule, PendingTransformEdit, SpringBake, SpringBakeSource};
-    use crate::ecs::resource::{HierarchyState, SpringBoneState};
+    use crate::ecs::resource::{EntitySelection, SpringBoneState};
     use crate::ecs::systems::bone_entity_systems::spawn_skeleton_bones_for_test;
     use crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test;
     use crate::ecs::systems::{
@@ -423,7 +423,7 @@ mod tests {
         fn new() -> Self {
             let mut world = World::new();
             world.insert_resource(ClipLibrary::new());
-            world.insert_resource(HierarchyState::default());
+            world.insert_resource(EntitySelection::default());
 
             Self {
                 world,
@@ -547,7 +547,7 @@ mod tests {
         }
 
         fn select(&mut self, entity: Entity) {
-            self.world.resource_mut::<HierarchyState>().selected_entity = Some(entity);
+            self.world.resource_mut::<EntitySelection>().selected_entity = Some(entity);
         }
 
         fn bake_entity_scale(&mut self, model: &TestModel) -> Vec3 {

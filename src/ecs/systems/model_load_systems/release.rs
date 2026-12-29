@@ -9,7 +9,8 @@ use crate::ecs::component::{
     WithSpringBone,
 };
 use crate::ecs::resource::{
-    BakedHumanoidClips, ClipLibrary, HierarchyState, PoseApplyCache, SpringBoneState, TimelineState,
+    BakedHumanoidClips, ClipLibrary, EntitySelection, PoseApplyCache, SpringBoneState,
+    TimelineState,
 };
 use crate::ecs::systems::spring_bone_bake_systems::release_spring_bake_source;
 #[cfg(feature = "auto-rig")]
@@ -111,8 +112,8 @@ unsafe fn release_meshes(
     }
 }
 
-pub(super) fn deselect_entities(world: &World, entities: &[Entity]) {
-    let Some(mut hierarchy) = world.get_resource_mut::<HierarchyState>() else {
+pub fn deselect_entities(world: &World, entities: &[Entity]) {
+    let Some(mut hierarchy) = world.get_resource_mut::<EntitySelection>() else {
         return;
     };
 

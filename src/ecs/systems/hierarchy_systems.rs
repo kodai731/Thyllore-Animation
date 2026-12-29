@@ -1,5 +1,5 @@
 use crate::ecs::component::{BoneEntity, EditorDisplay, EntityIcon, SkeletonBones};
-use crate::ecs::resource::{HierarchyDisplayMode, HierarchyState};
+use crate::ecs::resource::{EntitySelection, HierarchyDisplayMode, HierarchyState};
 use crate::ecs::world::{Children, Entity, Name, Parent, World};
 
 #[derive(Clone, Debug)]
@@ -67,11 +67,13 @@ fn find_hierarchy_roots(world: &World, display_mode: HierarchyDisplayMode) -> Ve
     }
 }
 
-pub fn query_hierarchy_tree(world: &World, state: &HierarchyState) -> Vec<HierarchyEntry> {
+pub fn query_hierarchy_tree(world: &World) -> Vec<HierarchyEntry> {
+    let state = world.resource::<HierarchyState>();
+    let selection = world.resource::<EntitySelection>();
     let mut entries = Vec::new();
 
     for entity in find_hierarchy_roots(world, state.display_mode) {
-        collect_hierarchy_entries(world, state, entity, 0, &mut entries);
+        collect_hierarchy_entries(world, &selection, entity, 0, &mut entries);
     }
 
     if !state.search_filter.is_empty() {
@@ -84,7 +86,7 @@ pub fn query_hierarchy_tree(world: &World, state: &HierarchyState) -> Vec<Hierar
 
 fn collect_hierarchy_entries(
     world: &World,
-    state: &HierarchyState,
+    selection: &EntitySelection,
     entity: Entity,
     depth: usize,
     entries: &mut Vec<HierarchyEntry>,
@@ -104,7 +106,7 @@ fn collect_hierarchy_entries(
     let shown_children = find_children_shown_in_hierarchy(world, entity);
     let has_children = !shown_children.is_empty();
 
-    let selected = hierarchy_is_selected(state, entity);
+    let selected = hierarchy_is_selected(selection, entity);
 
     entries.push(HierarchyEntry {
         entity,
@@ -118,7 +120,7 @@ fn collect_hierarchy_entries(
 
     if expanded {
         for child in shown_children {
-            collect_hierarchy_entries(world, state, child, depth + 1, entries);
+            collect_hierarchy_entries(world, selection, child, depth + 1, entries);
         }
     }
 }
@@ -159,7 +161,7 @@ pub fn collapse_entity(world: &mut World, entity: Entity) {
     }
 }
 
-pub fn hierarchy_select(state: &mut HierarchyState, entity: Entity) {
+pub fn hierarchy_select(state: &mut EntitySelection, entity: Entity) {
     state.selected_entity = Some(entity);
     state.selection_anchor = Some(entity);
     state.multi_selection.clear();
@@ -178,13 +180,13 @@ pub fn hierarchy_reveal_entity(world: &mut World, entity: Entity) {
     world.resource_mut::<HierarchyState>().scroll_to_selected = true;
 }
 
-pub fn hierarchy_deselect_all(state: &mut HierarchyState) {
+pub fn hierarchy_deselect_all(state: &mut EntitySelection) {
     state.selected_entity = None;
     state.selection_anchor = None;
     state.multi_selection.clear();
 }
 
-pub fn hierarchy_toggle_selection(state: &mut HierarchyState, entity: Entity) {
+pub fn hierarchy_toggle_selection(state: &mut EntitySelection, entity: Entity) {
     if state.multi_selection.contains(&entity) {
         state.multi_selection.remove(&entity);
         if state.selected_entity == Some(entity) {
@@ -199,7 +201,7 @@ pub fn hierarchy_toggle_selection(state: &mut HierarchyState, entity: Entity) {
     }
 }
 
-pub fn hierarchy_is_selected(state: &HierarchyState, entity: Entity) -> bool {
+pub fn hierarchy_is_selected(state: &EntitySelection, entity: Entity) -> bool {
     state.multi_selection.contains(&entity)
 }
 
@@ -248,6 +250,7 @@ mod tests {
             .with_editor_display(EntityIcon::Empty, false)
             .build();
         world.insert_resource(HierarchyState::default());
+        world.insert_resource(EntitySelection::default());
         (world, root, middle, leaf)
     }
 
@@ -255,15 +258,14 @@ mod tests {
     fn reveal_entity_expands_every_ancestor_and_requests_scroll() {
         let (mut world, root, middle, leaf) = create_world_with_nested_entities();
 
-        hierarchy_select(&mut world.resource_mut::<HierarchyState>(), leaf);
+        hierarchy_select(&mut world.resource_mut::<EntitySelection>(), leaf);
         hierarchy_reveal_entity(&mut world, leaf);
 
-        let state = world.resource::<HierarchyState>();
-        let rows = query_hierarchy_tree(&world, &state);
+        let rows = query_hierarchy_tree(&world);
         let visible: Vec<Entity> = rows.iter().map(|row| row.entity).collect();
         assert_eq!(visible, vec![root, middle, leaf]);
         assert!(rows[2].selected);
-        assert!(state.scroll_to_selected);
+        assert!(world.resource::<HierarchyState>().scroll_to_selected);
     }
 
     #[test]
@@ -272,8 +274,7 @@ mod tests {
 
         hierarchy_reveal_entity(&mut world, middle);
 
-        let state = world.resource::<HierarchyState>();
-        let rows = query_hierarchy_tree(&world, &state);
+        let rows = query_hierarchy_tree(&world);
         assert!(rows.iter().all(|row| row.entity != leaf));
     }
 
@@ -321,13 +322,13 @@ mod tests {
             },
         );
         world.insert_resource(HierarchyState::default());
+        world.insert_resource(EntitySelection::default());
 
         (model, mesh, bones)
     }
 
     fn visible_rows(world: &World) -> Vec<Entity> {
-        let state = world.resource::<HierarchyState>();
-        query_hierarchy_tree(world, &state)
+        query_hierarchy_tree(world)
             .iter()
             .map(|row| row.entity)
             .collect()

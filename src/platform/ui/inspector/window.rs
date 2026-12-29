@@ -1,5 +1,5 @@
 use crate::asset::AssetStorage;
-use crate::ecs::resource::{HierarchyState, LayoutSnapshot};
+use crate::ecs::resource::{EntitySelection, LayoutSnapshot};
 use crate::ecs::systems::collect_inspector_data;
 use crate::ecs::world::World;
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -23,7 +23,7 @@ fn inspector_form(
         position: [layout.inspector_x, 0.0],
         size: [layout.inspector_width, layout.main_height],
     };
-    let hierarchy_state = world.resource::<HierarchyState>().clone();
+    let hierarchy_state = world.resource::<EntitySelection>().clone();
 
     let target_sections = match inspector_target(world, &hierarchy_state) {
         Some(InspectorTarget::Entity(entity)) => {

@@ -164,7 +164,7 @@ mod tests {
     use crate::asset::SkeletonAsset;
     use crate::ecs::component::{ImportedModel, SpringBakeSource};
     use crate::ecs::resource::EditHistory;
-    use crate::ecs::resource::{HierarchyState, HistoryCommand, TimelineState};
+    use crate::ecs::resource::{EntitySelection, HistoryCommand, TimelineState};
     use crate::ecs::systems::edit_history_systems::test_support::apply_history;
     use crate::ecs::systems::{clip_library_register_and_activate, clip_schedule_add_instance};
     use crate::ecs::world::Children;
@@ -198,7 +198,7 @@ mod tests {
             let mut world = World::new();
             world.insert_resource(EditHistory::new(8));
             world.insert_resource(ClipLibrary::new());
-            world.insert_resource(HierarchyState::default());
+            world.insert_resource(EntitySelection::default());
             world.insert_resource(TimelineState::default());
             let model = world.entity().with_name("model").build();
             let other_model = world.entity().with_name("other").build();

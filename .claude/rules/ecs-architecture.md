@@ -367,8 +367,8 @@ data-blocks: "only data is stored, not UI changes") put on their undo stacks. Th
 
 | # | Question | Derive | Examples |
 |---|---|---|---|
-| 1 | Is it what the user authored: would work be lost if it vanished, or would a render or an export of the scene differ? | `Recorded` | component values of scene entities, clips and keys, skeleton edits, constraints, spring setup, avatar setup, render settings, a camera entity |
-| 2 | Is it how the user looks at the document or drives the editor? | `Unrecorded(view)` | viewport camera, selection, expansion, panel layout, the clip or curve on display, playback position and state, tool modes, application preferences |
+| 1 | Is it what the user authored: would work be lost if it vanished, or would a render or an export of the scene differ? | `Recorded` | component values of scene entities, clips and keys, skeleton edits, constraints, spring setup, avatar setup, render settings, a camera entity, the entity selection (`EntitySelection`) |
+| 2 | Is it how the user looks at the document or drives the editor? | `Unrecorded(view)` | viewport camera, expansion, scroll and search of a tree, panel layout, the clip or curve on display, playback position and state, tool modes, application preferences |
 | 3 | Is it computed from state of question 1? | `Unrecorded(derived)` | `GlobalTransform`, pose caches, simulation state, GPU targets |
 | 4 | Is it a message or a job in flight? | `Unrecorded(transient)` | command queues, dialog requests, worker state and responses |
 | 5 | Is it a container whose contents answer question 1 one by one? | `Unrecorded(asset)` | `ClipLibrary`, whose clips are captured by its own journal |
@@ -383,6 +383,11 @@ data-blocks: "only data is stored, not UI changes") put on their undo stacks. Th
 - What leaves the process is not undone and not recorded: writing, overwriting or deleting a file, an export,
   a screenshot, a request sent to a server. The in-memory edit before it is recorded as usual (Unreal does not
   undo asset creation or deletion either).
+- Which entities are selected is recorded although it changes no render: the next edit applies to the selection,
+  so undoing an edit without the selection it was made on leaves the user somewhere else (Blender and Unity
+  record it for the same reason). It is its own resource, apart from the view state of the window that shows
+  it (`HierarchyState`: search, scroll, tab). A removal clears the selection inside its edit scope, so its
+  undo selects the entities again.
 - `Unrecorded(structure)` is not a class to choose: it marks `Parent` and `Children`, which the entries that
   detach and attach entity trees restore.
 - A type that fits two questions takes the earlier one, and a type in doubt is `Recorded`: a step too many

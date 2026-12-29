@@ -1,5 +1,5 @@
 use crate::ecs::component::{AnimationMeta, ClipSchedule};
-use crate::ecs::resource::{AnimationType, ClipLibrary, HierarchyState};
+use crate::ecs::resource::{AnimationType, ClipLibrary, EntitySelection};
 use crate::ecs::systems::compute_crossfade_factor;
 use crate::ecs::systems::find_clip_schedule_owner;
 use crate::ecs::systems::spring_bone_bake_systems::find_clip_model;
@@ -627,7 +627,7 @@ pub fn find_preview_owner(world: &World, clip_id: SourceClipId) -> Option<Entity
 
 /// The entity whose schedule the selection names, otherwise the only skeletal schedule.
 pub fn find_selected_schedule_owner(world: &World) -> Option<Entity> {
-    if let Some(selected) = world.resource::<HierarchyState>().selected_entity {
+    if let Some(selected) = world.resource::<EntitySelection>().selected_entity {
         return find_clip_schedule_owner(world, selected);
     }
 
@@ -1238,7 +1238,7 @@ mod preview_owner_tests {
 
     fn make_world(schedule_count: usize) -> World {
         let mut world = World::new();
-        world.insert_resource(HierarchyState::default());
+        world.insert_resource(EntitySelection::default());
         for _ in 0..schedule_count {
             world
                 .entity()
@@ -1277,7 +1277,7 @@ mod preview_owner_tests {
         let mut library = ClipLibrary::default();
         library.adopt_clip_of_model(1, models[0]);
         world.insert_resource(library);
-        world.insert_resource(HierarchyState {
+        world.insert_resource(EntitySelection {
             selected_entity: Some(models[1]),
             ..Default::default()
         });

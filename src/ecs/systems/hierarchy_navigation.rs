@@ -1,5 +1,5 @@
 use crate::ecs::component::EditorDisplay;
-use crate::ecs::resource::HierarchyState;
+use crate::ecs::resource::{EntitySelection, HierarchyState};
 use crate::ecs::systems::{
     collapse_entity, collapse_or_ascend, expand_entity, expand_or_descend,
     find_children_shown_in_hierarchy, hierarchy_select, move_row, query_hierarchy_tree,
@@ -45,17 +45,12 @@ fn navigate_rows(
     navigation: TreeNavigation,
     page_rows: usize,
 ) -> Option<Entity> {
-    let entries = {
-        let state = world.resource::<HierarchyState>();
-        query_hierarchy_tree(world, &state)
-    };
+    let entries = query_hierarchy_tree(world);
     let rows: Vec<TreeRow> = entries.iter().map(entity_tree_row).collect();
-    let current = {
-        let state = world.resource::<HierarchyState>();
-        state
-            .selected_entity
-            .and_then(|entity| entries.iter().position(|entry| entry.entity == entity))
-    };
+    let current = world
+        .resource::<EntitySelection>()
+        .selected_entity
+        .and_then(|entity| entries.iter().position(|entry| entry.entity == entity));
 
     match navigation {
         TreeNavigation::Move(tree_move) => move_row(&rows, current, tree_move, page_rows)
@@ -119,7 +114,7 @@ fn entity_tree_row(entry: &HierarchyEntry) -> TreeRow {
 
 fn select_entity_row(world: &World, entries: &[HierarchyEntry], index: usize) -> Entity {
     let entity = entries[index].entity;
-    let mut state = world.resource_mut::<HierarchyState>();
+    let mut state = world.resource_mut::<EntitySelection>();
     hierarchy_select(&mut state, entity);
     entity
 }
@@ -130,7 +125,7 @@ fn extend_entity_selection(
     current: Option<usize>,
     target: usize,
 ) -> Entity {
-    let mut state = world.resource_mut::<HierarchyState>();
+    let mut state = world.resource_mut::<EntitySelection>();
     let anchor = state
         .selection_anchor
         .and_then(|anchor| entries.iter().position(|entry| entry.entity == anchor))
@@ -178,7 +173,7 @@ fn set_subtree_expanded(world: &mut World, root: Entity, expansion: SubtreeExpan
 
 fn select_all_entities(world: &World, entries: &[HierarchyEntry]) -> Option<Entity> {
     let first = entries.first()?;
-    let mut state = world.resource_mut::<HierarchyState>();
+    let mut state = world.resource_mut::<EntitySelection>();
     let active = state
         .selected_entity
         .filter(|entity| entries.iter().any(|entry| entry.entity == *entity))

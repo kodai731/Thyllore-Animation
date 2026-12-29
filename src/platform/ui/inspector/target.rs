@@ -1,4 +1,4 @@
-use crate::ecs::resource::HierarchyState;
+use crate::ecs::resource::EntitySelection;
 use crate::ecs::systems::displayed_bone_id;
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::BoneId;
@@ -9,7 +9,7 @@ pub(super) enum InspectorTarget {
     Bone(BoneId),
 }
 
-pub(super) fn inspector_target(world: &World, state: &HierarchyState) -> Option<InspectorTarget> {
+pub(super) fn inspector_target(world: &World, state: &EntitySelection) -> Option<InspectorTarget> {
     let selected_entity = state.selected_entity?;
 
     Some(match displayed_bone_id(world, selected_entity) {
@@ -33,8 +33,8 @@ mod tests {
         world
     }
 
-    fn selecting(entity: Entity) -> HierarchyState {
-        let mut state = HierarchyState::default();
+    fn selecting(entity: Entity) -> EntitySelection {
+        let mut state = EntitySelection::default();
         hierarchy_select(&mut state, entity);
         state
     }
@@ -72,6 +72,6 @@ mod tests {
     fn nothing_selected_targets_nothing() {
         let world = world_displaying_skeleton(1);
 
-        assert_eq!(inspector_target(&world, &HierarchyState::default()), None);
+        assert_eq!(inspector_target(&world, &EntitySelection::default()), None);
     }
 }

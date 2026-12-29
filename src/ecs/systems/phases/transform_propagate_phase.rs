@@ -62,7 +62,7 @@ fn sync_displayed_skeleton(world: &mut crate::ecs::world::World) {
 mod tests {
     use super::*;
     use crate::ecs::component::{motion_path_position, MotionPath};
-    use crate::ecs::resource::{FrameClock, HierarchyState};
+    use crate::ecs::resource::{EntitySelection, FrameClock};
     use crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test;
     use crate::ecs::systems::sync_motion_paths;
     use crate::ecs::world::GlobalTransform;
@@ -111,7 +111,7 @@ mod tests {
         let mut world = world_showing_skeleton(1);
         spawn_model_with_skeleton(&mut world, 4);
         let selected_model = spawn_model_with_skeleton(&mut world, 7);
-        let mut hierarchy = HierarchyState::default();
+        let mut hierarchy = EntitySelection::default();
         hierarchy.selected_entity = Some(selected_model);
         world.insert_resource(hierarchy);
 
@@ -138,7 +138,7 @@ mod tests {
                 node_animation_scale: 0.01,
             },
         );
-        let mut hierarchy = HierarchyState::default();
+        let mut hierarchy = EntitySelection::default();
         hierarchy.selected_entity = Some(node_animated_model);
         world.insert_resource(hierarchy);
 
@@ -166,10 +166,10 @@ mod tests {
         world.resource_mut::<BoneGizmoData>().visible = false;
         spawn_model_with_skeleton(&mut world, 4);
         let selected_model = spawn_model_with_skeleton(&mut world, 7);
-        world.insert_resource(HierarchyState::default());
+        world.insert_resource(EntitySelection::default());
 
         sync_displayed_skeleton(&mut world);
-        world.resource_mut::<HierarchyState>().selected_entity = Some(selected_model);
+        world.resource_mut::<EntitySelection>().selected_entity = Some(selected_model);
         sync_displayed_skeleton(&mut world);
 
         let bone_gizmo = world.resource::<BoneGizmoData>();
@@ -182,10 +182,10 @@ mod tests {
         let mut world = world_showing_skeleton(1);
         spawn_model_with_skeleton(&mut world, 4);
         let selected_model = spawn_model_with_skeleton(&mut world, 7);
-        world.insert_resource(HierarchyState::default());
+        world.insert_resource(EntitySelection::default());
 
         sync_displayed_skeleton(&mut world);
-        world.resource_mut::<HierarchyState>().selected_entity = Some(selected_model);
+        world.resource_mut::<EntitySelection>().selected_entity = Some(selected_model);
         sync_displayed_skeleton(&mut world);
 
         assert!(world.resource::<BoneGizmoData>().shows_skeleton());

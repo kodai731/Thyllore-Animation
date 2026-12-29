@@ -1,8 +1,8 @@
 use crate::ecs::component::{ClipSchedule, StructureLocked};
 use crate::ecs::resource::{DetachedEntities, EntityRemovalCommand, EntityRemovalQueue};
 use crate::ecs::systems::model_load_systems::{
-    attach_entity_trees, check_entity_trees_attachable, collect_entity_trees, detach_entity_trees,
-    find_clips_leaving_with,
+    attach_entity_trees, check_entity_trees_attachable, collect_entity_trees, deselect_entities,
+    detach_entity_trees, find_clips_leaving_with,
 };
 use crate::ecs::systems::{note_edit, scene_without_history, ClipScheduleEdit};
 use crate::ecs::world::{Entity, World};
@@ -30,10 +30,6 @@ pub fn remove_entity_trees(world: &World, roots: &[Entity]) {
 /// Detaches the trees under `roots` and records the removal as one edit: the schedules of the entities
 /// that stay lose the clips that leave, then the trees leave with what they own.
 pub fn apply_entity_tree_removal(scene: &mut SceneEdit, roots: &[Entity]) {
-    scene_without_history(scene, |scene| detach_removable_trees(scene, roots));
-}
-
-fn detach_removable_trees(scene: &mut SceneEdit, roots: &[Entity]) {
     let removable_roots: Vec<Entity> = roots
         .iter()
         .copied()
@@ -44,13 +40,21 @@ fn detach_removable_trees(scene: &mut SceneEdit, roots: &[Entity]) {
         return;
     }
 
+    let leaving_entities = collect_entity_trees(scene.world, &removable_roots);
+    deselect_entities(scene.world, &leaving_entities);
+    scene_without_history(scene, |scene| {
+        detach_removable_trees(scene, &removable_roots)
+    });
+}
+
+fn detach_removable_trees(scene: &mut SceneEdit, removable_roots: &[Entity]) {
     let mut removal = HistoryGroup::new(REMOVAL_DESCRIPTION);
-    for schedule_edit in unschedule_leaving_clips(scene.world, &removable_roots) {
+    for schedule_edit in unschedule_leaving_clips(scene.world, removable_roots) {
         removal.push(schedule_edit);
     }
     removal.push(EntityPresence::detach(
         scene,
-        &removable_roots,
+        removable_roots,
         REMOVAL_DESCRIPTION,
     ));
 
@@ -187,7 +191,7 @@ mod tests {
     use crate::ecs::component::SpringBakeSource;
     use crate::ecs::resource::EditHistory;
     use crate::ecs::resource::{
-        ClipLibrary, ClipOrigin, HierarchyState, HistoryCommand, TimelineState,
+        ClipLibrary, ClipOrigin, EntitySelection, HistoryCommand, TimelineState,
     };
     use crate::ecs::systems::{
         apply_history_command, clip_library_register_and_activate, clip_schedule_add_instance,
@@ -254,7 +258,7 @@ mod tests {
             world.insert_resource(EditHistory::new(max_history));
             world.insert_resource(EntityRemovalQueue::default());
             world.insert_resource(ClipLibrary::new());
-            world.insert_resource(HierarchyState::default());
+            world.insert_resource(EntitySelection::default());
             world.insert_resource(TimelineState::default());
 
             Self {
@@ -462,12 +466,32 @@ mod tests {
     fn a_removed_entity_leaves_the_selection() {
         let mut scene = RemovalScene::new(8);
         let prop = scene.world.entity().with_name("prop").build();
-        hierarchy_select(&mut scene.world.resource_mut::<HierarchyState>(), prop);
+        hierarchy_select(&mut scene.world.resource_mut::<EntitySelection>(), prop);
 
         scene.remove(&[prop]);
 
         assert_eq!(
-            scene.world.resource::<HierarchyState>().selected_entity,
+            scene.world.resource::<EntitySelection>().selected_entity,
+            None
+        );
+    }
+
+    #[test]
+    fn undo_of_a_removal_selects_the_removed_entity_again() {
+        let mut scene = RemovalScene::new(8);
+        let prop = scene.world.entity().with_name("prop").build();
+        hierarchy_select(&mut scene.world.resource_mut::<EntitySelection>(), prop);
+
+        crate::ecs::systems::open_edit_scope(&mut scene.world);
+        scene.remove(&[prop]);
+        crate::ecs::systems::close_edit_scope(&mut scene.world, REMOVAL_DESCRIPTION);
+        scene.undo();
+        let selected_after_undo = scene.world.resource::<EntitySelection>().selected_entity;
+        scene.redo();
+
+        assert_eq!(selected_after_undo, Some(prop));
+        assert_eq!(
+            scene.world.resource::<EntitySelection>().selected_entity,
             None
         );
     }

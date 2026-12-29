@@ -2,9 +2,7 @@ use imgui::{Condition, Key};
 
 use super::key_modifier::{current_key_modifier, KeyModifier};
 use crate::asset::AssetStorage;
-use crate::ecs::resource::{
-    CommandPaletteSession, CommandPaletteState, HierarchyState, UiWidgetState,
-};
+use crate::ecs::resource::{CommandPaletteSession, CommandPaletteState, UiWidgetState};
 use crate::ecs::systems::phases::event_dispatch::camera::CameraEvent;
 use crate::ecs::systems::phases::event_dispatch::hierarchy::HierarchyEvent;
 use crate::ecs::systems::{query_hierarchy_tree, CameraMotion};
@@ -125,8 +123,7 @@ fn collect_palette_items(world: &World) -> Vec<PaletteItem> {
             send: binding.send,
         });
 
-    let hierarchy_state = world.resource::<HierarchyState>();
-    let entities = query_hierarchy_tree(world, &hierarchy_state)
+    let entities = query_hierarchy_tree(world)
         .into_iter()
         .map(|entry| PaletteItem::Entity {
             name: entry.name,

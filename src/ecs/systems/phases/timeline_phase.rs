@@ -11,7 +11,7 @@ use crate::ecs::systems::inference_actor_systems::{
 #[cfg(feature = "ml")]
 use crate::ml::FeedbackSenderHandle;
 
-use crate::ecs::resource::{ClipLibrary, FrameClock, HierarchyState, TimelineState};
+use crate::ecs::resource::{ClipLibrary, EntitySelection, FrameClock, TimelineState};
 use crate::ecs::systems::batch_run_systems::batch_apply_pending_anim_edits;
 use crate::ecs::systems::clip_library_sync_playable_assets;
 use crate::ecs::systems::motion_path_sync;
@@ -40,7 +40,7 @@ fn update_timeline(ctx: &mut FrameContext) {
     }
 
     let selected_entity = {
-        let hierarchy_state = ctx.world.resource::<HierarchyState>();
+        let hierarchy_state = ctx.world.resource::<EntitySelection>();
         hierarchy_state.selected_entity
     };
 

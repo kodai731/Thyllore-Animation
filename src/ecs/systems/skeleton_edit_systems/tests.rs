@@ -413,12 +413,12 @@ fn four_bone_skeleton(skeleton_id: SkeletonId) -> Skeleton {
 fn skeleton_edit_world(skeleton_ids: &[SkeletonId]) -> (World, AssetStorage) {
     use crate::asset::SkeletonAsset;
     use crate::ecs::component::{SkeletonBoneTable, SkeletonBones};
-    use crate::ecs::resource::{AssetEditQueue, HierarchyState, UiToast};
+    use crate::ecs::resource::{AssetEditQueue, EntitySelection, UiToast};
 
     let mut world = World::new();
     world.insert_resource(ClipLibrary::new());
     world.insert_resource(EditHistory::default());
-    world.insert_resource(HierarchyState::default());
+    world.insert_resource(EntitySelection::default());
     world.insert_resource(AssetEditQueue::default());
     world.insert_resource(UiToast::default());
 
@@ -455,9 +455,9 @@ fn bone_names(assets: &AssetStorage, skeleton_id: SkeletonId) -> Vec<String> {
 
 fn selected_bone_name(world: &World, assets: &AssetStorage, skeleton_id: SkeletonId) -> String {
     use crate::ecs::component::BoneEntity;
-    use crate::ecs::resource::HierarchyState;
+    use crate::ecs::resource::EntitySelection;
 
-    let selected = world.resource::<HierarchyState>().selected_entity.unwrap();
+    let selected = world.resource::<EntitySelection>().selected_entity.unwrap();
     let bone = world.get_component::<BoneEntity>(selected).unwrap().clone();
     assert_eq!(bone.skeleton_id, skeleton_id);
 
@@ -470,7 +470,7 @@ fn select_bone_named(
     skeleton_id: SkeletonId,
     name: &str,
 ) {
-    use crate::ecs::resource::HierarchyState;
+    use crate::ecs::resource::EntitySelection;
     use crate::ecs::systems::{find_bone_entity, hierarchy_select};
 
     let bone_id = assets
@@ -478,7 +478,7 @@ fn select_bone_named(
         .unwrap()
         .bone_name_to_id[name];
     let entity = find_bone_entity(world, skeleton_id, bone_id).unwrap();
-    hierarchy_select(&mut world.resource_mut::<HierarchyState>(), entity);
+    hierarchy_select(&mut world.resource_mut::<EntitySelection>(), entity);
 }
 
 fn undo_skeleton_edit(
@@ -528,7 +528,7 @@ fn undoing_a_reparent_that_renumbered_bones_keeps_the_same_bone_selected() {
 
 #[test]
 fn undoing_an_added_bone_drops_its_selection() {
-    use crate::ecs::resource::HierarchyState;
+    use crate::ecs::resource::EntitySelection;
 
     let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
     let mut graphics = GraphicsResources::default();
@@ -546,7 +546,7 @@ fn undoing_an_added_bone_drops_its_selection() {
 
     undo_skeleton_edit(&mut world, &mut assets, &mut graphics);
 
-    assert_eq!(world.resource::<HierarchyState>().selected_entity, None);
+    assert_eq!(world.resource::<EntitySelection>().selected_entity, None);
 }
 
 #[test]

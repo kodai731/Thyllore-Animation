@@ -4,7 +4,7 @@ use crate::asset::AssetStorage;
 use crate::ecs::component::{
     scalar_channel_domains, scalar_domain_for_entity, ClipSchedule, ScalarChannelDomain,
 };
-use crate::ecs::resource::{ClipLibrary, HierarchyState};
+use crate::ecs::resource::{ClipLibrary, EntitySelection};
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::{
     clip_recalculate_duration, curve_sample, curve_set_key, ClipInstance, EditableAnimationClip,
@@ -113,7 +113,7 @@ pub fn resolve_selected_scalar_entity(
     world: &World,
 ) -> Option<(Entity, &'static ScalarChannelDomain)> {
     let selected = world
-        .get_resource::<HierarchyState>()
+        .get_resource::<EntitySelection>()
         .and_then(|state| state.selected_entity);
 
     if let Some(entity) = selected {

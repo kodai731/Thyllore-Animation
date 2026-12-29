@@ -311,6 +311,7 @@ crate::batch_action!(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ecs::resource::EntitySelection;
 
     #[test]
     fn add_bone_parses_parent_name_and_offset() {
@@ -407,14 +408,15 @@ mod tests {
         let second_model =
             spawn_model_with_bones(&mut world, &mut assets, &["root", "tail", "arm"]);
         world.insert_resource(HierarchyState::default());
+        world.insert_resource(EntitySelection::default());
 
         assert_eq!(find_active_bone_named(&world, &assets, "arm"), None);
 
-        world.resource_mut::<HierarchyState>().selected_entity = Some(first_model);
+        world.resource_mut::<EntitySelection>().selected_entity = Some(first_model);
         assert_eq!(find_active_bone_named(&world, &assets, "arm"), Some(1));
         assert_eq!(find_active_bone_named(&world, &assets, "tail"), None);
 
-        world.resource_mut::<HierarchyState>().selected_entity = Some(second_model);
+        world.resource_mut::<EntitySelection>().selected_entity = Some(second_model);
         assert_eq!(find_active_bone_named(&world, &assets, "arm"), Some(2));
     }
 

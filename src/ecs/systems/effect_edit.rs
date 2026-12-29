@@ -1,6 +1,6 @@
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
-use crate::ecs::resource::HierarchyState;
+use crate::ecs::resource::EntitySelection;
 use crate::ecs::storage::Component;
 use crate::ecs::world::{Entity, Resource, Transform, World};
 use crate::hooks::scene::SceneOwner;
@@ -39,7 +39,7 @@ pub fn apply_effect_preset<E: EffectPreset>(world: &mut World, target: Entity, n
 
 pub fn resolve_selected_effect<C: Component>(world: &World) -> Option<Entity> {
     let selected = world
-        .get_resource::<HierarchyState>()
+        .get_resource::<EntitySelection>()
         .and_then(|state| state.selected_entity);
 
     if let Some(entity) = selected {
@@ -86,7 +86,7 @@ mod tests {
     use super::{resolve_selected_effect, EffectEdit, EffectPreset};
     use crate::asset::AssetStorage;
     use crate::ecs::events::UiCommand;
-    use crate::ecs::resource::HierarchyState;
+    use crate::ecs::resource::EntitySelection;
     use crate::ecs::world::{Entity, World};
     use crate::scene::test_support::ProbeOwner;
     use thyllore_vulkan_core::resource::GraphicsResources;
@@ -98,7 +98,7 @@ mod tests {
     }
 
     fn select(world: &mut World, entity: Option<Entity>) {
-        world.insert_resource(HierarchyState {
+        world.insert_resource(EntitySelection {
             selected_entity: entity,
             ..Default::default()
         });

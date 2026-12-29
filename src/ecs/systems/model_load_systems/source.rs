@@ -5,7 +5,7 @@ use anyhow::Result;
 use super::entities::{find_entity_name, model_display_name, GENERATED_MODEL_NAME};
 use crate::asset::{AssetStorage, MeshAsset};
 use crate::ecs::component::{GeneratedGlb, ImportedModel, ModelLoadMark, ModelSource};
-use crate::ecs::resource::{HierarchyState, SceneLoadCommand, SceneLoadQueue, SceneState};
+use crate::ecs::resource::{EntitySelection, SceneLoadCommand, SceneLoadQueue, SceneState};
 use crate::ecs::storage::Component;
 use crate::ecs::world::{Children, Entity, MeshRef, Parent, World};
 use crate::hooks::scene::{entities_with, spawn_scene_owner};
@@ -97,7 +97,7 @@ pub fn loaded_model_entities(world: &World) -> Vec<Entity> {
 pub fn find_active_model_entity(world: &World) -> Option<Entity> {
     let models = loaded_model_entities(world);
     let selected_model = world
-        .get_resource::<HierarchyState>()
+        .get_resource::<EntitySelection>()
         .and_then(|hierarchy| hierarchy.selected_entity)
         .and_then(|selected| find_model_holding(world, &models, selected));
 

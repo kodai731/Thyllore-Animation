@@ -1,6 +1,6 @@
 use super::*;
 use crate::ecs::component::{EditorDisplay, EntityIcon, Icon, WindTornadoEffect};
-use crate::ecs::resource::{HierarchyState, PickRay, WindRenderSettings};
+use crate::ecs::resource::{EntitySelection, PickRay, WindRenderSettings};
 use crate::ecs::systems::effect_edit::resolve_selected_effect;
 use crate::ecs::systems::effect_time::{resolve_effect_time, EffectTimeSources, TimelineSample};
 use crate::ecs::world::{GlobalTransform, Name, Transform, World};
@@ -32,7 +32,7 @@ fn selected_wind_wins_over_the_first_wind() {
         Some(first)
     );
 
-    let mut hierarchy = HierarchyState::default();
+    let mut hierarchy = EntitySelection::default();
     hierarchy.selected_entity = Some(second);
     world.insert_resource(hierarchy);
     assert_eq!(

@@ -255,7 +255,7 @@ fn apply_view_event(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::resource::HierarchyState;
+    use crate::ecs::resource::EntitySelection;
     use crate::ecs::systems::clip_library_register_and_activate;
     use crate::ecs::systems::find_entity_clip_id;
     use crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test;
@@ -374,7 +374,7 @@ mod tests {
     }
 
     fn select_entity(world: &mut World, entity: Entity) {
-        world.insert_resource(HierarchyState {
+        world.insert_resource(EntitySelection {
             selected_entity: Some(entity),
             ..Default::default()
         });
@@ -426,7 +426,7 @@ mod tests {
     fn selected_user_clip_is_scheduled_nowhere_without_an_active_model() {
         let mut scene = two_models_playing_their_own_clips();
         let user_clip = register_clip(&scene.world, &mut scene.assets, "user");
-        scene.world.insert_resource(HierarchyState::default());
+        scene.world.insert_resource(EntitySelection::default());
 
         dispatch_timeline_events(
             &[TimelineEvent::SelectClip(user_clip)],

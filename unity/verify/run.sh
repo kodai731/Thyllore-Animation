@@ -21,7 +21,8 @@ MODEL_FBX="$WORK_DIR/$MODEL_NAME.fbx"
 SIDECAR_JSON="$WORK_DIR/$MODEL_NAME.avatar.json"
 UNITY_EXPORT_DIR="$WORK_DIR/${MODEL_NAME}_unity"
 EXPRESSION_NAME="happy"
-SPRING_BONE_PREFIX="Left_braid"
+SPRING_ROOT_ROLE="Head"
+SPRING_MIN_JOINTS=2
 ENGINE_FRAME_COUNT=30
 
 ENGINE_EDITS=(
@@ -42,7 +43,7 @@ ENGINE_EDITS=(
     "14:morph_weight=mouth_smile:0.2"
     "14:key_morph_weights"
 
-    "16:add_spring_chains=$SPRING_BONE_PREFIX"
+    "16:use_existing_bones_as_springs=$SPRING_ROOT_ROLE,min_joints=$SPRING_MIN_JOINTS"
     "16:export_unity_avatar"
 
     "18:dump_morph_track_samples"
@@ -110,7 +111,21 @@ build_rig() {
 edit_in_engine() {
     echo "editing blend shapes in the engine"
     local scene_file="$WORK_DIR/$MODEL_NAME.scene.ron"
-    printf '(\n    version: 8,\n    model: (\n        path: "%s",\n    ),\n)\n' "$MODEL_FBX" >"$scene_file"
+    cat >"$scene_file" <<SCENE
+(
+    version: 10,
+    entities: [
+        (
+            name: "$MODEL_NAME",
+            components: {
+                "model_source": (
+                    path: "$MODEL_FBX",
+                ),
+            },
+        ),
+    ],
+)
+SCENE
     rm -rf "$UNITY_EXPORT_DIR" "$SIDECAR_JSON"
 
     local edit_args=()

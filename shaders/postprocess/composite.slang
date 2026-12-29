@@ -34,7 +34,7 @@ struct SceneData {
 
 [[vk::binding(4, 0)]] ConstantBuffer<SceneData> sceneData;
 
-[[vk::binding(5, 0)]] Sampler2D<uint4> objectIDSampler;
+[[vk::binding(5, 0)]] Sampler2D<uint> objectIDSampler;
 
 struct SelectionData {
     uint4 selectedIDs[32];
@@ -149,7 +149,7 @@ float4 fragmentMain(Varyings input, out float fragDepth : SV_Depth) : SV_Target0
         return float4(0.0, normalizedDepth, 0.0, 1.0);
     }
     else if (pc.debugMode == 7) {
-        uint objectID = objectIDSampler.Sample(fragTexCoord).r;
+        uint objectID = objectIDSampler.Sample(fragTexCoord);
         if (objectID == 0u) {
             return float4(0.0, 0.0, 0.0, 1.0);
         } else {
@@ -160,7 +160,7 @@ float4 fragmentMain(Varyings input, out float fragDepth : SV_Depth) : SV_Target0
         }
     }
     else if (pc.debugMode == 8) {
-        uint objectID = objectIDSampler.Sample(fragTexCoord).r;
+        uint objectID = objectIDSampler.Sample(fragTexCoord);
 
         if (selection.selectedCount > 0u && objectID == selection.selectedIDs[0].x) {
             return float4(1.0, 0.5, 0.0, 1.0);

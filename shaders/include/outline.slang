@@ -7,13 +7,13 @@ public interface IPixelClass {
 }
 
 public bool detectClassEdge<Class : IPixelClass>(
-    Class pixelClass, Sampler2D<uint4> idImage, float2 uv, float2 texelSize, float width) {
-    bool centerInside = pixelClass.contains(idImage.Sample(uv).r);
+    Class pixelClass, Sampler2D<uint> idImage, float2 uv, float2 texelSize, float width) {
+    bool centerInside = pixelClass.contains(idImage.Sample(uv));
     for (int dy = -1; dy <= 1; dy++) {
         for (int dx = -1; dx <= 1; dx++) {
             if (dx == 0 && dy == 0) continue;
             float2 offset = float2(float(dx), float(dy)) * texelSize * width;
-            if (pixelClass.contains(idImage.Sample(uv + offset).r) != centerInside) {
+            if (pixelClass.contains(idImage.Sample(uv + offset)) != centerInside) {
                 return true;
             }
         }

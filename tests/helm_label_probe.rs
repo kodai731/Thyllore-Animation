@@ -1,4 +1,5 @@
 #![cfg(test)]
+#![cfg(feature = "ml")]
 
 //! Measurement probe, not a regression test: how paraphrased gesture sentences with side /
 //! count words score against the pose table's labels under different query and label

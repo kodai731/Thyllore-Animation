@@ -1,4 +1,5 @@
 #![cfg(test)]
+#![cfg(feature = "ml")]
 
 //! E2E integration test: text → ONNX encoder → router index → dispatch → command.
 //!

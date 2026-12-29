@@ -1,0 +1,18 @@
+FROM ubuntu:26.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libvulkan1 mesa-vulkan-drivers vulkan-tools vulkan-validationlayers \
+        libx11-6 libx11-xcb1 libxext6 libxcursor1 libxrandr2 libxi6 libxinerama1 \
+        libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-xkb1 \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN userdel --remove ubuntu 2>/dev/null; \
+    groupadd --gid 1000 dev \
+    && useradd --uid 1000 --gid 1000 --create-home --shell /bin/bash dev
+
+USER dev
+WORKDIR /work
+CMD ["bash"]

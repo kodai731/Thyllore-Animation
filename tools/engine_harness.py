@@ -7,6 +7,8 @@ import shlex
 from pathlib import Path
 
 DOOD_IMAGE = "thyllore-screenshot-harness:local"
+DEFAULT_HOST_DISPLAY = ":0"
+DEFAULT_HOST_XAUTHORITY = "/run/user/1000/gdm/Xauthority"
 
 
 def repo_root() -> Path:
@@ -64,6 +66,16 @@ def linked_worktree_parent_root() -> str | None:
     return None
 
 
+def host_display_arguments() -> list[str]:
+    display = os.environ.get("DISPLAY") or DEFAULT_HOST_DISPLAY
+    xauthority = os.environ.get("XAUTHORITY") or DEFAULT_HOST_XAUTHORITY
+    return [
+        "-v", "/tmp/.X11-unix:/tmp/.X11-unix",
+        "-v", f"{xauthority}:/xauth:ro",
+        "-e", "XAUTHORITY=/xauth", "-e", f"DISPLAY={display}",
+    ]
+
+
 def dood_wrap(command: list[str]) -> list[str]:
     root = str(repo_root())
     ort = "vendor/onnxruntime/onnxruntime-linux-x64-1.23.2/lib/libonnxruntime.so"
@@ -77,9 +89,7 @@ def dood_wrap(command: list[str]) -> list[str]:
 
     return [
         "docker", "run", "--rm", "--entrypoint", "bash", "--hostname", "kodai-computer",
-        *mounts, "-v", "/tmp/.X11-unix:/tmp/.X11-unix",
-        "-v", "/run/user/1000/gdm/Xauthority:/xauth:ro",
-        "-e", "XAUTHORITY=/xauth", "-e", "DISPLAY=:1",
+        *mounts, *host_display_arguments(),
         "-e", "WINIT_X11_SCALE_FACTOR=1",
         "--device", "/dev/dri", "--group-add", "992", "-w", root,
         DOOD_IMAGE, "-c", inner,

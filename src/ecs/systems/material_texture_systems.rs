@@ -241,9 +241,17 @@ mod tests {
             )
         });
         let state_after = edited_textures(&world).clone();
-        apply_history(&mut world, &mut AssetStorage::default(), HistoryCommand::Undo);
+        apply_history(
+            &mut world,
+            &mut AssetStorage::default(),
+            HistoryCommand::Undo,
+        );
         let state_after_undo = edited_textures(&world).clone();
-        apply_history(&mut world, &mut AssetStorage::default(), HistoryCommand::Redo);
+        apply_history(
+            &mut world,
+            &mut AssetStorage::default(),
+            HistoryCommand::Redo,
+        );
 
         assert_ne!(state_after, state_before);
         assert_eq!(state_after_undo, state_before);

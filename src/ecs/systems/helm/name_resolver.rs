@@ -5,9 +5,9 @@
 //! logic. Ambiguity is reported rather than guessed: acting on the wrong object
 //! is worse than asking.
 
+use crate::ecs::component::StructureLocked;
 use crate::ecs::world::{Entity, Name, World};
 use crate::helm::components::route::Route;
-use crate::scene::find_scene_owner_entities;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NameResolution {
@@ -27,13 +27,8 @@ pub fn resolve_entity_by_name(world: &World, requested: &str) -> NameResolution 
     resolve_named_entity(world, requested, NameMatch::WholeOrPart, |_| true)
 }
 
-/// Resolves an entity whose whole name is the requested one, whatever its letter case.
-pub fn resolve_entity_by_whole_name(world: &World, requested: &str) -> NameResolution {
-    resolve_named_entity(world, requested, NameMatch::Whole, |_| true)
-}
-
-/// Like `resolve_entity_by_whole_name`, among `candidates` only: an entity outside them never makes
-/// the name ambiguous, and a candidate that only contains the name is not it.
+/// Resolves a candidate whose whole name is the requested one, whatever its letter case: an entity
+/// outside `candidates` never makes the name ambiguous, and a candidate that only contains the name is not it.
 pub fn resolve_entity_by_whole_name_among(
     world: &World,
     requested: &str,
@@ -107,15 +102,23 @@ pub fn read_entity_name(world: &World, entity: Entity) -> Option<String> {
 /// The names the object slot of `route` is filled from.
 pub fn list_object_slot_names(world: &World, route: Route) -> Vec<String> {
     if matches!(route, Route::DeleteObject) {
-        return list_scene_held_entity_names(world);
+        return list_removable_entity_names(world);
     }
     list_entity_names(world)
 }
 
-/// The names a removal can mean: one per entity the scene holds, so two such entities of one name
-/// stay two candidates.
-fn list_scene_held_entity_names(world: &World) -> Vec<String> {
-    let mut names: Vec<String> = find_scene_owner_entities(world)
+/// The named entities a removal can take: every one whose existence does not mirror an asset's structure.
+pub fn find_removable_entities(world: &World) -> Vec<Entity> {
+    world
+        .iter_components::<Name>()
+        .map(|(entity, _)| entity)
+        .filter(|entity| !world.has_component::<StructureLocked>(*entity))
+        .collect()
+}
+
+/// One name per removable entity, so two such entities of one name stay two candidates.
+fn list_removable_entity_names(world: &World) -> Vec<String> {
+    let mut names: Vec<String> = find_removable_entities(world)
         .into_iter()
         .filter_map(|entity| read_entity_name(world, entity))
         .collect();
@@ -277,25 +280,20 @@ mod tests {
     }
 
     #[test]
-    fn the_object_slot_of_a_removal_is_filled_from_scene_held_entities_only() {
-        let mut world = crate::scene::world_with_scene_hooks();
+    fn the_object_slot_of_a_removal_leaves_out_the_entities_that_mirror_an_asset() {
+        let mut world = World::new();
         spawn_named(&mut world, "Hero");
-        for _ in 0..2 {
-            crate::hooks::scene::spawn_scene_owner(
-                &mut world,
-                "Hero",
-                crate::scene::test_support::ProbeOwner::default(),
-            );
-        }
-        spawn_named(&mut world, "Floor");
+        spawn_named(&mut world, "Hero Sword");
+        let bone = spawn_named(&mut world, "Hips");
+        world.insert_component(bone, StructureLocked);
 
         assert_eq!(
             list_object_slot_names(&world, Route::DeleteObject),
-            vec!["Hero", "Hero"]
+            vec!["Hero", "Hero Sword"]
         );
         assert_eq!(
             list_object_slot_names(&world, Route::SelectObject),
-            vec!["Floor", "Hero", "Hero", "Hero"]
+            vec!["Hero", "Hero Sword", "Hips"]
         );
     }
 }

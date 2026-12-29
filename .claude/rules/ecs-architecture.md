@@ -211,6 +211,7 @@ after).
   caller. One queue exists per stage whose order is required, and `App` drains them in that order
   (`src/app/command.rs::apply_queued_commands`): `EntityRemovalQueue` (ids of the scene before any load)
   → `SceneLoadQueue` (model loads, spawns) → `AssetEditQueue` (edits of the loaded model's assets) →
+  `HistoryQueue` (undo and redo, after every edit of the frame) →
   `OutputQueue` (screenshots, dumps, saves, exports, which only read). Inside a queue the order is
   unspecified; a command that needs a new ordering guarantee gets a new queue, not a position in a list
 
@@ -329,6 +330,32 @@ File-dialog requests are not commands: the window sends `DialogRequest` (`src/ec
 Editor windows are the other half: each file in `src/platform/ui/` registers its window with `ui_window!`
 (`src/hooks/ui_window.rs`), reads `LayoutSnapshot` / `ViewportInput` and its own state resource from `World`, and
 sends commands. When to use a hook and when a command is decided in `hierarchy.md`, "Hook or command?".
+
+## Undo History
+
+An undo returns the scene to the state before the edit, ids included. Whether a write is recorded is decided
+by the type and by when it is written, never by the code that edits.
+
+- Every component and resource type derives `thyllore_history_core::Recorded` (`Clone + PartialEq`) or
+  `Unrecorded` with its reason: `view` (viewpoint, selection, panels, playback position), `derived` (rebuilt
+  from other state), `transient` (queues, requests, worker state), `asset` (a container whose contents are
+  recorded one by one, such as `ClipLibrary`). A type with neither cannot be a component or a resource.
+- The storage captures the value of a `Recorded` type before its first write inside an edit scope
+  (`src/ecs/edit_journal.rs`), and the scope closes into one history entry holding only what changed. A scope
+  is one `UiCommand::apply`, the Input phase, one command of an `App` command stage or one dispatch prep hook
+  (`src/ecs/systems/edit_scope.rs`); a command or system never opens one and never calls a record function.
+- The phases whose writes are edits are declared by `FramePhase::writes`. A write of a simulation phase is
+  not recorded, so an edit never happens there; a debug build warns when one changes a saved resource
+  (`report_simulation_writes`).
+- An edit whose other side is more than a value (entities that leave with their GPU meshes, a skeleton edit
+  with its `BoneRemap`, a rewrite of GPU index buffers) builds its own `HistoryEntry` and hands it over with
+  `note_edit`. An entry has one `swap`, which is both its undo and its redo.
+- `without_history` is the only way around the capture: for state another entry of the same scope already
+  holds, and for writes that are not the user's (applying an entry, opening a scene).
+- The scopes of one pointer gesture that wrote the same values stay one entry (`EditGesture`); a widget or a
+  gizmo does nothing for it.
+- The entry trait, the stack, gesture merging and the memory budget are `crates/thyllore-history-core`, which
+  does not know `World`; the entry types that touch the scene are in `src/ecs/resource/editor/history/`.
 
 ## Bones are entities; the skeleton is an asset
 

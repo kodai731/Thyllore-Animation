@@ -521,7 +521,6 @@ fn find_run_failure(error: &DispatchError) -> RunFailure {
         DispatchError::ObjectNameAmbiguous { .. } => RunFailure::ObjectNameAmbiguous,
         DispatchError::NothingSelected
         | DispatchError::NoSpringTarget(_)
-        | DispatchError::ObjectNotHeldByScene(_)
         | DispatchError::ObjectChangedSinceConfirmation(_) => RunFailure::NoTarget,
     }
 }

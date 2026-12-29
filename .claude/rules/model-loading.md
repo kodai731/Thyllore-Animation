@@ -42,17 +42,19 @@ paths:
   (`request_model_reload`: the file is read again while the entity keeps its meshes) and `Failed`. The loader
   removes the mark when it starts (`begin_model_load`).
 - `SceneLoadCommand::LoadModel { entity }` (`src/app/command.rs`) runs `load_scene_model` (`scene_model.rs`)
-  through `App::rebuild_scene` (`src/app/scene_rebuild.rs`). The loader reads the file, releases what an
-  earlier load gave the entity (`release.rs::release_model_contents`: descendants, the GPU meshes and their
-  `MeshAsset`s, skeletons with the undo entries that name them (`EditHistory::forget_skeletons`; every load
-  gives its skeletons new ids), the model's clips, the components a load attached), uploads the meshes and attaches
+  through `App::rebuild_scene` (`src/app/scene_rebuild.rs`). The loader reads the file, takes what an
+  earlier load gave the entity out of the scene into the reload's history entry
+  (`detach.rs::detach_model_contents`: descendants, the GPU meshes and their `MeshAsset`s, skeletons, the
+  model's clips, the components a load attached), uploads the meshes and attaches
   them with the animation (`replace.rs::attach_loaded_model`), runs `ModelLoadHooks`
   (`src/hooks/model_load.rs`) without naming a domain, and rebuilds the acceleration structures. The world is
   never reset: every other entity, the other models included, keeps its id and its contents. The only
   replacement is the reload of the same entity.
-- An entity that leaves the scene releases what it holds (`release_entity_contents`, called by
-  `delete_entities`), so deleting a model frees its GPU meshes, skeletons and clips. A mesh index freed this
-  way is reused by the next upload; code that walks `graphics.meshes` by index skips the free slots.
+- An entity that leaves the scene is detached, not released: the undo history holds what it owned until
+  the entry leaves the history, and only then are its GPU meshes, skeletons and clips freed. The mesh index
+  of a detached mesh stays reserved; one freed for good is reused by the next upload, and code that walks
+  `graphics.meshes` by index skips both kinds of empty slot. `release_entity_contents` remains for contents
+  no entry holds: a failed load and the model a generated mesh replaces.
 - A failed load touches only its own model (`fail_model_load`): a model the user added (`Added`: drop, open
   button, batch `load_model=`) loses its entity, a model the scene file names keeps its `ModelSource` entity
   marked `ModelLoadMark::Failed`, so it is not requested again and saving the scene still names it. The error
@@ -114,30 +116,26 @@ paths:
   every load bakes it into what the file brought (`bake_held_length_scale` → `scale_loaded_model_lengths`,
   after the model load hooks). A clip that stays across a reload (a spring bake, a model clip the user edited)
   already holds the factor, so the load scales only the clips it brought.
-- A reload gives the model's clips new ids. The library keeps the id and name of each clip a release took
-  (`ClipLibrary::take_reloaded_model_clips`), and the load rebinds the schedule edits of the undo history to
-  the clips of the same name (`EditHistory::rebind_released_clips`), clips of one name in the order the file
-  brings them, once the load registered every clip of the model, the one a model without animation is given
-  included; an edit that names a clip the load did not bring back leaves the history. This also covers a
-  deleted model that an undo loads again: an undo or redo of a schedule edit waits while its entity still
-  holds the `ClipScheduleRecord` of that load. The library forgets the released clips of a model that
-  neither the scene nor a removal of the history holds (`ClipLibrary::keep_released_clips_of`).
-- An undo of a clip deletion waits the same way while a schedule that played the clip is still loading. A
-  schedule edit of a model whose load failed (`ModelLoadMark::Failed`) leaves the history instead of waiting,
-  so the entries beneath it stay reachable.
-- The removal of a model records the schedules of the entities that stay and play its clips
-  (`RemovedEntity::schedules_playing_its_clips`). The undo hands them to the model entity as
-  `AwaitedClipSchedules`, and its load writes them back on the ids it gave the clips
-  (`restore_awaited_clip_schedules`). A model removed again before that load holds them still, and the new
-  removal records them from it. A release that takes no clip keeps the clips an earlier release of the model
-  recorded, so that load still finds the ids to rebind. The schedules a removal of the history holds follow
-  a reload of another model like the schedule edits do (`RemovedEntity::rebind_clips`).
-- A removed model keeps the `SpringBake` of a bake clip the user edited (`keep_edited_spring_bake`, a
-  `KeptComponentHook`), its source named as a reload finds it; the undo gives it back and the `spring_bake`
-  model load hook binds the source, or forgets the bake when its clip left the library since.
-- A release is a boundary of the undo history for a scale bake (`EditHistory::forget_model_scales`): the
-  `ModelScaled` entries of the model leave, and with each of them the `ClipModified` entries beneath it in the
-  same stack for the clips it scaled, since those hold the lengths of the other side of the bake.
+- A reload gives the model's clips, skeletons and mesh entities new ids, and it is one entry of the undo
+  history (`reload.rs`): `begin_model_reload` holds the state the load rewrites outside the contents (the
+  `ClipSchedule` of every entity, the model's `ClipScheduleRecord`, `ModelClipRequest` and `SpringBake`),
+  `detach_model_contents` takes the contents of the last load out of the scene, and the group is recorded
+  once the new contents are attached. Its undo puts the former contents back under the ids they had, so no
+  entry of the history is rebound or dropped by a reload. The first load of a model records nothing. A
+  reload that fails after the detach swaps the same group once and the model holds its former contents.
+- An undo or redo waits in `HistoryQueue` only while a model load is pending.
+- The removal of an entity is the same detach for its whole tree (`apply_entity_tree_removal`,
+  `detach_entity_trees`): the entry holds every component of the tree, its GPU meshes with their slots,
+  `MeshAsset`s, skeletons, the model's clips and the clip of an untouched bake as `DetachedEntities`, after
+  the schedule edits of the entities that stay and played the leaving clips. The undo attaches all of it
+  under the same ids in the frame it runs (`attach_entity_trees`); nothing is read from the file again, and
+  what the file never held (constraints, spring setup, mesh visibility, unsaved textures, skeleton edits)
+  comes back with it. State derived from the tree (spring simulation, pose cache, baked humanoid clips) is
+  dropped by the detach and rebuilt on the next frame.
+- Detached contents are released when their entry leaves the history (pushed out by the entry limit or the
+  memory budget of `limit_history_memory`, or dropped with the redo stack): the entry hands them to
+  `EditHistory`, and `App` destroys them after the history commands of the frame
+  (`destroy_released_detached_entities`). Nothing else may drop a `DetachedEntities`.
 - Save scene writes the open scene's own file (`SceneState::current_scene_path`, the default scene without one):
   a `ModelSource` path is relative to that scene's assets directory.
 - The model the editor works on is derived, not stored (`find_active_model_entity`, `source.rs`): the model the

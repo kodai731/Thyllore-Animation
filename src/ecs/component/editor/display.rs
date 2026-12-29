@@ -14,6 +14,22 @@ pub enum EntityIcon {
     Effect(Icon),
 }
 
+impl EntityIcon {
+    pub fn kind_name(self) -> &'static str {
+        match self {
+            Self::Empty => "empty",
+            Self::Model => "model",
+            Self::Mesh => "mesh",
+            Self::Light => "light",
+            Self::Camera => "camera",
+            Self::Grid => "grid",
+            Self::Gizmo => "gizmo",
+            Self::Billboard => "billboard",
+            Self::Effect(_) => "effect",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
 #[unrecorded(view)]
 pub struct EditorDisplay {

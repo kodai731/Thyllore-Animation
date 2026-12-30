@@ -1,6 +1,6 @@
 use glam::{Mat4, Vec2};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum DistanceAttenuation {
     Enabled,
     Disabled,

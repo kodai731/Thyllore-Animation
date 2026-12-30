@@ -1,6 +1,6 @@
 use super::icon::Icon;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, thyllore_history_core::HeldMemory)]
 pub enum EntityIcon {
     #[default]
     Empty,
@@ -30,7 +30,9 @@ impl EntityIcon {
     }
 }
 
-#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[derive(
+    Clone, Debug, Default, thyllore_history_core::Unrecorded, thyllore_history_core::HeldMemory,
+)]
 #[unrecorded(view)]
 pub struct EditorDisplay {
     pub icon: EntityIcon,

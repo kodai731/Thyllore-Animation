@@ -6,7 +6,9 @@ use crate::flame::read_env_wave_jitter;
 use crate::flame::FlameEffect;
 
 /// One independent random table / noise evaluated anywhere in the flame pipeline.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash, thyllore_history_core::HeldMemory,
+)]
 pub enum FieldSourceKind {
     /// 96-mode log-uniform broadband table (fringe-free alone; the unification target).
     ErosionWaveTable,
@@ -48,7 +50,9 @@ impl FieldSourceKind {
 }
 
 /// A look quantity a stochastic source drives.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash, thyllore_history_core::HeldMemory,
+)]
 pub enum FieldTargetKind {
     InteriorErosion,
     SampleCoordinates,
@@ -70,7 +74,7 @@ impl FieldTargetKind {
 }
 
 /// One declared edge: source drives target, gated by parameter.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct FieldInfluence {
     pub source: FieldSourceKind,
     pub target: FieldTargetKind,
@@ -79,7 +83,7 @@ pub struct FieldInfluence {
 }
 
 /// The declared composition for one flame.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::HeldMemory)]
 pub struct FieldManifest {
     pub influences: Vec<FieldInfluence>,
 }

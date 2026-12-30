@@ -15,13 +15,13 @@ use crate::ecs::systems::spring_bone_bake_systems::release_spring_bake_source;
 use crate::ecs::world::{Entity, World};
 use crate::ecs::{GpuSceneContext, SceneEdit, SceneEditFamily};
 use thyllore_anim_core::editable::SourceClipId;
-use thyllore_history_core::{HeldBytes, HistoryEntry, HistoryGroup};
+use thyllore_history_core::{HistoryEntry, HistoryGroup};
 
 const RELOAD_DESCRIPTION: &str = "Reload model";
 
 /// What a load gave a model entity, on the other side of a reload: a swap takes the contents the
 /// model holds out of the scene and puts these back under the ids they had.
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::HeldMemory)]
 struct ModelContents {
     model_entity: Entity,
     other: Option<DetachedEntities>,
@@ -54,13 +54,6 @@ impl HistoryEntry<SceneEditFamily> for ModelContents {
         attach_entity_trees(scene, other);
         self.other = Some(current);
         Ok(())
-    }
-
-    fn held_bytes(&self) -> HeldBytes {
-        self.other
-            .as_ref()
-            .map(DetachedEntities::held_bytes)
-            .unwrap_or_default()
     }
 
     fn take_detached(&mut self) -> Vec<DetachedEntities> {
@@ -251,7 +244,13 @@ mod tests {
     use thyllore_model_core::Skeleton;
     use thyllore_vulkan_core::resource::GraphicsResources;
 
-    #[derive(Clone, Debug, PartialEq, thyllore_history_core::Unrecorded)]
+    #[derive(
+        Clone,
+        Debug,
+        PartialEq,
+        thyllore_history_core::Unrecorded,
+        thyllore_history_core::HeldMemory,
+    )]
     #[unrecorded(transient)]
     struct KeptByModel(u32);
 

@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 anyhow = "1"
+thyllore-history-core = { path = "../thyllore-history-core" }
 glam = "0.34"
 ron = "0.8"
 serde = { version = "1", features = ["derive"] }

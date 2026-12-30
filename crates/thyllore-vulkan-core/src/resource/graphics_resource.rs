@@ -21,7 +21,7 @@ use thyllore_render_core::{MaterialUBO, ObjectUBO};
 use crate::descriptor::{FrameDescriptorSet, MaterialId, MaterialManager, ObjectDescriptorSet};
 use crate::resource::{DetachedMesh, MeshBuffer};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct NodeData {
     pub index: usize,
     pub name: String,

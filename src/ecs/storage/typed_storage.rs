@@ -92,7 +92,7 @@ impl<T: Component> ComponentStorage for TypedStorage<T> {
 
         Some(TakenComponent {
             position,
-            heap_bytes: component.heap_bytes(),
+            held_bytes: component.held_bytes(),
             value: Box::new(component),
         })
     }

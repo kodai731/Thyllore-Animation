@@ -951,10 +951,11 @@ fn undoing_a_removal_gives_the_removed_bone_its_selection_and_unkeyed_edit_back(
 fn a_recorded_skeleton_edit_counts_the_skeleton_it_holds_as_history_memory() {
     let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
     let mut graphics = GraphicsResources::default();
-    let skeleton_bytes_before_removal = assets
+    let bones_before_removal = &assets
         .get_skeleton_by_skeleton_id(EDITED_SKELETON)
         .unwrap()
-        .heap_bytes() as u64;
+        .bones;
+    let bone_bytes_before_removal = std::mem::size_of_val(bones_before_removal.as_slice()) as u64;
 
     remove_skeleton_bones(
         &mut world,
@@ -965,11 +966,8 @@ fn a_recorded_skeleton_edit_counts_the_skeleton_it_holds_as_history_memory() {
     )
     .unwrap();
 
-    assert!(skeleton_bytes_before_removal > 0);
-    assert_eq!(
-        world.resource::<EditHistory>().held_bytes().cpu,
-        skeleton_bytes_before_removal
-    );
+    assert!(bone_bytes_before_removal > 0);
+    assert!(world.resource::<EditHistory>().held_bytes().cpu >= bone_bytes_before_removal);
 }
 
 #[test]

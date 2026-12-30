@@ -7,7 +7,7 @@ use crate::ecs::{SceneEdit, SceneEditFamily};
 use thyllore_history_core::HistoryEntry;
 
 /// An edit of an entity's clip schedule: holds the schedule on the other side of the edit.
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::HeldMemory)]
 pub struct ClipScheduleEdit {
     entity: Entity,
     other: ClipSchedule,

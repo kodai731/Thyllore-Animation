@@ -260,6 +260,7 @@ mod tests {
     use super::*;
     use crate::entry::{HistoryEntry, SceneFamily};
     use crate::gesture::{EditTarget, GestureId, GestureKey};
+    use crate::held_memory::HeldMemory;
 
     type Slots = Vec<i32>;
 
@@ -297,7 +298,9 @@ mod tests {
         fn gesture(&self) -> Option<&GestureKey> {
             self.gesture.as_ref()
         }
+    }
 
+    impl HeldMemory for SlotEdit {
         fn held_bytes(&self) -> HeldBytes {
             self.held
         }
@@ -586,7 +589,9 @@ mod tests {
             self.is_undone = !self.is_undone;
             Ok(())
         }
+    }
 
+    impl HeldMemory for MeasuredEdit {
         fn held_bytes(&self) -> HeldBytes {
             self.measurements.set(self.measurements.get() + 1);
 

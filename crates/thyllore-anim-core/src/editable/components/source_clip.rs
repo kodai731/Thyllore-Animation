@@ -1,7 +1,7 @@
 use super::clip::EditableAnimationClip;
 use super::keyframe::SourceClipId;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct SourceClip {
     pub id: SourceClipId,
     pub editable_clip: EditableAnimationClip,

@@ -148,7 +148,7 @@ fn bake_model_scale(
 }
 
 /// A baked model scale: holds the edit that takes the model to the other side of the bake.
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::HeldMemory)]
 pub struct RecordedModelScale {
     edit_to_other: ModelScaleEdit,
     /// The model entity's scale on the other side of the bake.

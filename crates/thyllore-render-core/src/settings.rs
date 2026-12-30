@@ -36,7 +36,7 @@ impl Default for DepthOfField {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 #[repr(i32)]
 pub enum ToneMapOperator {
     None = 0,
@@ -125,7 +125,7 @@ impl Default for LensEffects {
 }
 
 /// Where the exposure comes from: the scene light, or a histogram of the HDR image.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum ExposureMetering {
     /// No image metering: the exposure is derived from the scene light, so it never reacts to
     /// what is in the frame.

@@ -2,15 +2,17 @@ use anyhow::{ensure, Result};
 
 use crate::ecs::world::Resource;
 use crate::ecs::{SceneEdit, SceneEditFamily};
-use thyllore_history_core::{HeldBytes, HistoryEntry, HistoryPolicy};
+use thyllore_history_core::{HistoryEntry, HistoryPolicy};
 
 /// An edit of one resource: holds the resource on the other side of the edit.
-pub struct ResourceEdit<R> {
+#[derive(thyllore_history_core::HeldMemory)]
+pub struct ResourceEdit<R: HistoryPolicy> {
+    #[held(with = R::snapshot_held_bytes)]
     other: R,
     description: &'static str,
 }
 
-impl<R> std::fmt::Debug for ResourceEdit<R> {
+impl<R: HistoryPolicy> std::fmt::Debug for ResourceEdit<R> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("ResourceEdit")
@@ -20,7 +22,7 @@ impl<R> std::fmt::Debug for ResourceEdit<R> {
     }
 }
 
-impl<R: Resource> ResourceEdit<R> {
+impl<R: Resource + HistoryPolicy> ResourceEdit<R> {
     pub fn holding(other: R, description: &'static str) -> Self {
         Self { other, description }
     }
@@ -43,12 +45,5 @@ impl<R: Resource + HistoryPolicy> HistoryEntry<SceneEditFamily> for ResourceEdit
     fn swap(&mut self, scene: &mut SceneEdit) -> Result<()> {
         std::mem::swap(&mut *scene.world.resource_mut::<R>(), &mut self.other);
         Ok(())
-    }
-
-    fn held_bytes(&self) -> HeldBytes {
-        HeldBytes {
-            cpu: self.other.heap_bytes(),
-            gpu: 0,
-        }
     }
 }

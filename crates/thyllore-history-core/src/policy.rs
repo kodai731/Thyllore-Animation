@@ -1,3 +1,6 @@
+use crate::budget::HeldBytes;
+use crate::held_memory::HeldMemory;
+
 /// Why undo does not cover a type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnrecordedReason {
@@ -28,15 +31,12 @@ pub trait HistoryPolicy: Sized + 'static {
 
     fn is_unchanged_since(&self, before: &Self) -> bool;
 
-    /// The memory the value keeps outside its own struct, which a history entry holding it keeps alive.
-    /// Zero unless the type names a function with `#[history(heap_bytes = path)]`.
-    fn heap_bytes(&self) -> u64 {
-        0
-    }
+    /// What a value `snapshot_for_history` returned holds; an unrecorded type has no snapshot.
+    fn snapshot_held_bytes(snapshot: &Self) -> HeldBytes;
 }
 
 /// A type whose edits become history entries.
-pub trait Recorded: HistoryPolicy + Clone + PartialEq {}
+pub trait Recorded: HistoryPolicy + HeldMemory + Clone + PartialEq {}
 
 /// A type a scene file may hold: an edit undo covers, or a view undo leaves alone.
 pub trait Persisted: HistoryPolicy {}

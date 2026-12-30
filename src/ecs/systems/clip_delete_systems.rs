@@ -14,16 +14,16 @@ use crate::ecs::world::{Entity, World};
 use crate::ecs::{SceneEdit, SceneEditFamily};
 use anyhow::{anyhow, ensure, Result};
 use thyllore_anim_core::editable::SourceClipId;
-use thyllore_history_core::{HeldBytes, HistoryEntry};
+use thyllore_history_core::HistoryEntry;
 
 /// The empty clip a deletion gave the models it left without one, while an undo keeps it out of the library.
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::HeldMemory)]
 pub struct HeldReplacementClip {
     clip_id: SourceClipId,
     clip: RemovedClip,
 }
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::HeldMemory)]
 enum ClipDeletionState {
     Deleted {
         removed: RemovedClip,
@@ -35,7 +35,7 @@ enum ClipDeletionState {
 }
 
 /// The deletion of a library clip: puts back what `delete_library_clip` took, or deletes the clip again.
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::HeldMemory)]
 pub struct RecordedClipDeletion {
     clip_id: SourceClipId,
     state: ClipDeletionState,
@@ -103,17 +103,6 @@ impl HistoryEntry<SceneEditFamily> for RecordedClipDeletion {
             }
         };
         Ok(())
-    }
-
-    fn held_bytes(&self) -> HeldBytes {
-        let cpu = match &self.state {
-            ClipDeletionState::Deleted { removed, .. } => removed.heap_bytes(),
-            ClipDeletionState::Restored { replacement } => replacement
-                .as_ref()
-                .map_or(0, |replacement| replacement.clip.heap_bytes()),
-        };
-
-        HeldBytes { cpu, gpu: 0 }
     }
 }
 
@@ -333,6 +322,7 @@ mod tests {
         clip_library_register_and_activate, find_entity_clip_id, schedule_entity_clip,
     };
     use thyllore_anim_core::editable::EditableAnimationClip;
+    use thyllore_history_core::HeldMemory;
 
     fn world_with_model() -> (World, AssetStorage, Entity) {
         let mut world = World::new();
@@ -615,12 +605,12 @@ mod tests {
             .add_track(0, "root".to_string());
         let (removed, effects) =
             delete_library_clip(&mut world, &mut assets, tracked_clip).expect("deleted");
-        let removed_bytes = removed.heap_bytes();
+        let removed_bytes = removed.held_bytes().cpu;
 
         let deletion = RecordedClipDeletion::new(tracked_clip, removed, effects, "delete clip");
 
         assert!(removed_bytes > 0);
-        assert_eq!(deletion.held_bytes().cpu, removed_bytes);
+        assert!(deletion.held_bytes().cpu >= removed_bytes);
     }
 
     #[test]

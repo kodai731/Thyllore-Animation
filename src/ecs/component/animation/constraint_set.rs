@@ -1,6 +1,6 @@
 use thyllore_anim_core::{ConstraintId, ConstraintType};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct ConstraintEntry {
     pub id: ConstraintId,
     pub constraint: ConstraintType,

@@ -1,6 +1,8 @@
 use crate::lightning::LightningParameterOwner;
 /// Burst schedule, per-burst envelope and the seeded reshaping of the channel over time.
-#[derive(Clone, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone, Debug, PartialEq, thyllore_scene_core::SceneFields, thyllore_history_core::HeldMemory,
+)]
 #[params(tag = LightningParameterOwner, owner = Frame, group = "timing")]
 pub struct LightningTiming {
     /// Seed of the deterministic hash that shapes the channel and the burst jitter

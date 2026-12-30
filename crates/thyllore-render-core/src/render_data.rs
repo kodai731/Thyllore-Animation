@@ -15,7 +15,14 @@ impl ObjectIndex {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, thyllore_history_core::Unrecorded)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    thyllore_history_core::Unrecorded,
+    thyllore_history_core::HeldMemory,
+)]
 #[unrecorded(derived)]
 pub struct MeshHandle {
     pub mesh_id: MeshId,

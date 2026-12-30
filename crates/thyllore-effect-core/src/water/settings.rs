@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum WaterSecondaryRays {
     #[default]
     RayQuery,

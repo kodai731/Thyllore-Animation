@@ -261,7 +261,7 @@ fn expand_bones(world: &mut World, bones: &[BoneEntity]) {
 }
 
 /// What the user left on the bone entities, named by bone so that it outlives them.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct CarriedBoneState {
     selection: CarriedBoneSelection,
     expanded: Vec<BoneEntity>,

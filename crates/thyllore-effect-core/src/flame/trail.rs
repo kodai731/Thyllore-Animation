@@ -1,12 +1,12 @@
 pub const FLAME_TRAIL_CAPACITY: usize = 16;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct FlameTrailSample {
     pub position: [f32; 3],
     pub age_seconds: f32,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct FlameTrailState {
     pub samples: Vec<FlameTrailSample>,
     pub fade_seconds: f32,

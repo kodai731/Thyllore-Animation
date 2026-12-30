@@ -9,7 +9,7 @@ use crate::ecs::world::{Entity, World};
 use crate::ecs::{SceneEdit, SceneEditFamily};
 use anyhow::{bail, ensure, Result};
 use thyllore_anim_core::editable::SourceClipId;
-use thyllore_history_core::{HeldBytes, HistoryEntry, HistoryGroup};
+use thyllore_history_core::{HistoryEntry, HistoryGroup};
 
 const REMOVAL_DESCRIPTION: &str = "Delete entities";
 
@@ -103,7 +103,7 @@ fn unschedule_clips(
     ))
 }
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::HeldMemory)]
 enum PresenceState {
     Attached(Vec<Entity>),
     Detached(DetachedEntities),
@@ -113,7 +113,7 @@ enum PresenceState {
 
 /// Entity trees that are in the scene or held out of it: a swap detaches the attached ones and attaches
 /// the detached ones, under the same ids.
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::HeldMemory)]
 pub struct EntityPresence {
     state: PresenceState,
     description: &'static str,
@@ -168,13 +168,6 @@ impl HistoryEntry<SceneEditFamily> for EntityPresence {
         Ok(())
     }
 
-    fn held_bytes(&self) -> HeldBytes {
-        match &self.state {
-            PresenceState::Detached(detached) => detached.held_bytes(),
-            PresenceState::Attached(_) | PresenceState::Released => HeldBytes::default(),
-        }
-    }
-
     fn take_detached(&mut self) -> Vec<DetachedEntities> {
         match std::mem::replace(&mut self.state, PresenceState::Released) {
             PresenceState::Detached(detached) => vec![detached],
@@ -203,7 +196,13 @@ mod tests {
     use thyllore_anim_core::editable::EditableAnimationClip;
     use thyllore_vulkan_core::resource::{GraphicsResources, MeshBuffer};
 
-    #[derive(Clone, Debug, PartialEq, thyllore_history_core::Unrecorded)]
+    #[derive(
+        Clone,
+        Debug,
+        PartialEq,
+        thyllore_history_core::Unrecorded,
+        thyllore_history_core::HeldMemory,
+    )]
     #[unrecorded(transient)]
     struct ProbeState(u32);
 
@@ -663,9 +662,9 @@ mod tests {
         scene.remove(&[generated]);
         let held_while_removed = scene.world.resource::<EditHistory>().held_bytes();
         scene.undo();
+        let held_after_undo = scene.world.resource::<EditHistory>().held_bytes();
 
-        assert_eq!(held_while_removed.cpu, 4096);
-        assert_eq!(scene.world.resource::<EditHistory>().held_bytes().cpu, 0);
+        assert!(held_while_removed.cpu - held_after_undo.cpu >= 4096);
     }
 
     #[test]

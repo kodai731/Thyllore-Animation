@@ -1,19 +1,19 @@
 use thyllore_anim_core::editable::SourceClipId;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct PoseEntry {
     pub id: SourceClipId,
     pub captured_time: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum PoseSelection {
     Selected,
     NotSelected,
 }
 
 /// A pose taken out of the library with its place in the list, so it can be put back.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct RemovedPose {
     pub index: usize,
     pub entry: PoseEntry,

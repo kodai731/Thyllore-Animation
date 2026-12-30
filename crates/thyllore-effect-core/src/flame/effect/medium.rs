@@ -1,7 +1,14 @@
 use crate::flame::*;
 
 /// Mixing of the medium with ambient air along the erosion carrier.
-#[derive(Clone, Copy, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    thyllore_scene_core::SceneFields,
+    thyllore_history_core::HeldMemory,
+)]
 #[params(tag = ParameterOwner, owner = Style, group = "mix")]
 pub struct FlameMix {
     /// Erosion carrier level (std units, carve-positive) where a parcel starts mixing with ambient air: lower mixes more of the body
@@ -34,7 +41,14 @@ impl Default for FlameMix {
 }
 
 /// Density and temperature response of a parcel to its mixing degree m.
-#[derive(Clone, Copy, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    thyllore_scene_core::SceneFields,
+    thyllore_history_core::HeldMemory,
+)]
 #[params(tag = ParameterOwner, owner = Style, group = "body")]
 pub struct FlameThermal {
     /// Mass curve of a mixing parcel, (1 - m)^a: larger thins the mixed regions faster
@@ -60,7 +74,14 @@ impl Default for FlameThermal {
 
 /// Carve deepening toward the flame's own luminous tip:
 /// relative carve scales as 1 + depth * exp(-mu / reach).
-#[derive(Clone, Copy, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    thyllore_scene_core::SceneFields,
+    thyllore_history_core::HeldMemory,
+)]
 #[params(tag = ParameterOwner, owner = Style)]
 pub struct FlameTipCarve {
     /// Asymptotic extra depth kappa; 0 = uniform depth.
@@ -81,7 +102,14 @@ impl Default for FlameTipCarve {
 }
 
 /// Where and how deep the turbulence carves the soot away.
-#[derive(Clone, Copy, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    thyllore_scene_core::SceneFields,
+    thyllore_history_core::HeldMemory,
+)]
 #[params(tag = ParameterOwner, owner = Style, group = "motion")]
 pub struct FlameCarve {
     #[runtime]

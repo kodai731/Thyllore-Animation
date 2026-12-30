@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Serialize, Deserialize, thyllore_history_core::HeldMemory,
+)]
 pub struct AvatarStats {
     pub triangles: u32,
     pub bones: u32,

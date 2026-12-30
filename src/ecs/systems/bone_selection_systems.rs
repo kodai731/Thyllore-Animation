@@ -134,7 +134,7 @@ fn keep_active_entity_selected(state: &mut EntitySelection) {
 }
 
 /// The bone part of the selection, named by bone instead of by entity so that it outlives the bone entities.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::HeldMemory)]
 pub struct CarriedBoneSelection {
     active: Option<BoneEntity>,
     anchor: Option<BoneEntity>,

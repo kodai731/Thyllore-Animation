@@ -6,6 +6,8 @@ pub struct PendingTransformEdit(pub Transform);
 
 /// The entity's `Transform` is the pending edit the animation phase wrote in a frame that evaluated no
 /// pose for it; once the edit is gone, the entity takes its rest transform.
-#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[derive(
+    Clone, Debug, Default, thyllore_history_core::Unrecorded, thyllore_history_core::HeldMemory,
+)]
 #[unrecorded(derived)]
 pub struct PosedByPendingEdit;

@@ -692,11 +692,23 @@ mod buffer_handle_tests {
 mod components_tests {
     use super::*;
 
-    #[derive(Clone, Debug, PartialEq, thyllore_history_core::Unrecorded)]
+    #[derive(
+        Clone,
+        Debug,
+        PartialEq,
+        thyllore_history_core::Unrecorded,
+        thyllore_history_core::HeldMemory,
+    )]
     #[unrecorded(transient)]
     struct Health(pub i32);
 
-    #[derive(Clone, Debug, PartialEq, thyllore_history_core::Unrecorded)]
+    #[derive(
+        Clone,
+        Debug,
+        PartialEq,
+        thyllore_history_core::Unrecorded,
+        thyllore_history_core::HeldMemory,
+    )]
     #[unrecorded(transient)]
     struct Damage(pub i32);
 

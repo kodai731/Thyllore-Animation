@@ -361,6 +361,39 @@ by the type and by when it is written, never by the code that edits.
 - The entry trait, the stack, gesture merging and the memory budget are `crates/thyllore-history-core`, which
   does not know `World`; the entry types that touch the scene are in `src/ecs/resource/editor/history/`.
 
+### Held memory
+
+What the history keeps alive is measured by the types, never by a function an entry writes.
+
+- `HeldMemory::held_bytes` is the memory a value owns outside its own bytes, as CPU and device bytes. It has
+  no default: `#[derive(HeldMemory)]` adds up every field of a struct or of the enum variant, and a field of
+  a type without `HeldMemory` does not compile. Adding a field therefore counts it or fails the build.
+- `HistoryEntry`, `Recorded` and `Component` require it. `#[derive(Recorded)]` generates it; an
+  `Unrecorded` component derives `HeldMemory` itself, because a removed entity takes it into the history.
+  An `Unrecorded` resource needs nothing: no entry ever holds one.
+- A type nested in such a value derives `HeldMemory` in the crate that defines it. Numbers, `glam` values,
+  `String`, `Box`, `Option`, tuples, arrays and the std collections are measured by
+  `thyllore-history-core` (`held_memory.rs`).
+- A field is left out only by its declaration: `#[held(skip = "reason")]` for memory the history does not
+  keep alive (a value shared with the scene), `#[held(with = path)]` for a type that cannot implement the
+  trait. A hand-written `impl HeldMemory` is for a leaf the derive cannot see into (`DetachedMesh`: device
+  buffers; `TakenComponent`: a component behind `dyn Any`, measured when it is taken).
+
+```rust
+// Good: the declaration is the whole measure
+#[derive(Debug, thyllore_history_core::HeldMemory)]
+pub struct ClipEdit {
+    clip_id: SourceClipId,
+    other: ClipRevision,
+    description: &'static str,
+}
+
+// Bad: a sum beside the fields, which the next field is missing from
+fn held_bytes(&self) -> HeldBytes {
+    HeldBytes { cpu: self.other.clip.heap_bytes() as u64, gpu: 0 }
+}
+```
+
 ### What undo covers
 
 Undo covers the document and nothing else. A new type is classified by the first question below that it

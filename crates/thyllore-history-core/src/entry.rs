@@ -3,8 +3,8 @@ use std::fmt::Debug;
 
 use anyhow::Result;
 
-use crate::budget::HeldBytes;
 use crate::gesture::GestureKey;
+use crate::held_memory::HeldMemory;
 
 /// Names the state a history edits; `Scene` is that state as borrowed while one entry is applied.
 pub trait SceneFamily: 'static {
@@ -15,7 +15,7 @@ pub trait SceneFamily: 'static {
 }
 
 /// One step of a linear history: it holds the state on the other side of an edit and trades it with the live state.
-pub trait HistoryEntry<Family: SceneFamily>: Debug + Any {
+pub trait HistoryEntry<Family: SceneFamily>: Debug + Any + HeldMemory {
     fn description(&self) -> &'static str;
 
     /// Fails when `swap` would miss one of its targets, before anything is written.
@@ -25,10 +25,6 @@ pub trait HistoryEntry<Family: SceneFamily>: Debug + Any {
 
     fn gesture(&self) -> Option<&GestureKey> {
         None
-    }
-
-    fn held_bytes(&self) -> HeldBytes {
-        HeldBytes::default()
     }
 
     /// Hands over what the entry keeps out of the scene, once the entry left the history.

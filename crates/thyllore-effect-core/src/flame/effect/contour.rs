@@ -1,7 +1,14 @@
 use crate::flame::*;
 
 /// Contour and radiative-transfer options of the erosion chain.
-#[derive(Clone, Copy, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    thyllore_scene_core::SceneFields,
+    thyllore_history_core::HeldMemory,
+)]
 #[params(tag = ParameterOwner, owner = Style)]
 pub struct FlameContour {
     #[persist]

@@ -238,7 +238,7 @@ fn generate_rig_rust(rig: &RigDefinition) -> String {
 
 fn write_role_enum(out: &mut String, names: &[&str]) {
     out.push_str(
-        "#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize)]\n\
+        "#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize, thyllore_history_core::HeldMemory)]\n\
          pub enum HumanoidRole {\n",
     );
     for name in names {

@@ -1,3 +1,4 @@
+use thyllore_history_core::{HeldBytes, HeldMemory};
 use vulkanalia::prelude::v1_0::*;
 
 use crate::core::RRDevice;
@@ -19,17 +20,20 @@ impl DetachedMesh {
     pub fn mesh_index(&self) -> usize {
         self.mesh_index
     }
+}
 
-    /// The vertex and index buffers, the skinning streams and palettes, and the texture image.
-    pub fn gpu_bytes(&self) -> u64 {
-        self.buffer.vertex_and_index_bytes()
-            + self.buffer.skin_buffer_bytes()
-            + self.buffer.image_memory_bytes
-    }
+impl HeldMemory for DetachedMesh {
+    /// Device: the vertex and index buffers, the skinning streams and palettes, and the texture image.
+    fn held_bytes(&self) -> HeldBytes {
+        let vertex_and_index_bytes = self.buffer.vertex_and_index_bytes();
+        let base_vertex_bytes = std::mem::size_of_val(self.buffer.base_vertices.as_slice()) as u64;
 
-    pub fn cpu_bytes(&self) -> u64 {
-        self.buffer.vertex_and_index_bytes()
-            + std::mem::size_of_val(self.buffer.base_vertices.as_slice()) as u64
+        HeldBytes {
+            cpu: vertex_and_index_bytes + base_vertex_bytes,
+            gpu: vertex_and_index_bytes
+                + self.buffer.skin_buffer_bytes()
+                + self.buffer.image_memory_bytes,
+        }
     }
 }
 
@@ -74,7 +78,12 @@ mod tests {
             material_layout: vk::DescriptorSetLayout::null(),
         };
 
-        assert_eq!(detached.gpu_bytes(), index_bytes + 4096);
-        assert_eq!(detached.cpu_bytes(), index_bytes);
+        assert_eq!(
+            detached.held_bytes(),
+            HeldBytes {
+                cpu: index_bytes,
+                gpu: index_bytes + 4096,
+            }
+        );
     }
 }

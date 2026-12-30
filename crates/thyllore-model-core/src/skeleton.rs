@@ -4,7 +4,7 @@ use std::collections::HashMap;
 pub type BoneId = u32;
 pub type SkeletonId = u32;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct Bone {
     pub id: BoneId,
     pub name: String,
@@ -29,7 +29,7 @@ impl Default for Bone {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct Skeleton {
     pub id: SkeletonId,
     pub name: String,
@@ -62,17 +62,6 @@ impl Skeleton {
             root_bone_ids: Vec::new(),
             root_transform: Mat4::IDENTITY,
         }
-    }
-
-    /// The memory the skeleton's bones take.
-    pub fn heap_bytes(&self) -> usize {
-        let bone_heap_bytes: usize = self
-            .bones
-            .iter()
-            .map(|bone| bone.name.len() + std::mem::size_of_val(bone.children.as_slice()))
-            .sum();
-
-        std::mem::size_of_val(self.bones.as_slice()) + bone_heap_bytes
     }
 
     pub fn add_bone(&mut self, name: &str, parent_id: Option<BoneId>) -> BoneId {

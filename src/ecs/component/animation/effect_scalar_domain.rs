@@ -126,7 +126,15 @@ mod tests {
         Frame,
     }
 
-    #[derive(Clone, Debug, Default, PartialEq, SceneFields, thyllore_history_core::Unrecorded)]
+    #[derive(
+        Clone,
+        Debug,
+        Default,
+        PartialEq,
+        SceneFields,
+        thyllore_history_core::Unrecorded,
+        thyllore_history_core::HeldMemory,
+    )]
     #[scene(key = "test_probe_params", tag = ProbeOwnerTag, owner = Frame, tags = PROBE_TAGS, snapshot = probe_snapshot, scalars = PROBE_SCALARS, ui = PROBE_UI, overwrite = overwrite_probe)]
     #[unrecorded(derived)]
     pub(super) struct ProbeParams {
@@ -140,7 +148,7 @@ mod tests {
         pub time: f32,
     }
 
-    #[derive(Clone, Debug, Default, PartialEq, SceneFields)]
+    #[derive(Clone, Debug, Default, PartialEq, SceneFields, thyllore_history_core::HeldMemory)]
     #[params(tag = ProbeOwnerTag, owner = Frame, group = "wind")]
     pub(super) struct ProbeWind {
         #[persist(curve, scalars, debug_range = (-1.0, 1.0))]

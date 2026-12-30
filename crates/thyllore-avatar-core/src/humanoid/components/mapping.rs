@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use super::role::HumanoidRole;
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct HumanoidMapping {
     pub by_role: BTreeMap<HumanoidRole, usize>,
 }
@@ -30,7 +30,7 @@ pub enum StoredRig {
     Generic,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct UnresolvedRole {
     pub role: HumanoidRole,
 }

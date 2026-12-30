@@ -1,7 +1,7 @@
 use crate::stats::components::stats::AvatarStats;
 use crate::vrchat::rank_thresholds::{PlatformThresholds, RankBounds, RankThresholds};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, thyllore_history_core::HeldMemory)]
 pub enum PerformanceRank {
     Excellent,
     Good,
@@ -10,21 +10,21 @@ pub enum PerformanceRank {
     VeryPoor,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum Platform {
     #[default]
     Pc,
     Quest,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct RankItem {
     pub stat: &'static str,
     pub value: u64,
     pub rank: PerformanceRank,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct RankReport {
     pub items: Vec<RankItem>,
     pub overall: PerformanceRank,

@@ -5,12 +5,14 @@ use crate::ecs::world::Entity;
 use super::component_storage::TakenComponent;
 
 /// One component taken out of its storage, of the type `type_id` names, from `position` in its iteration order.
+#[derive(thyllore_history_core::HeldMemory)]
 pub struct DetachedComponent {
     pub(super) type_id: TypeId,
     pub(super) taken: TakenComponent,
 }
 
 /// Every component an entity carried, held outside the world until the entity is attached again under its id.
+#[derive(thyllore_history_core::HeldMemory)]
 #[must_use]
 pub struct DetachedEntity {
     pub(crate) entity: Entity,
@@ -20,14 +22,6 @@ pub struct DetachedEntity {
 impl DetachedEntity {
     pub fn entity(&self) -> Entity {
         self.entity
-    }
-
-    /// The memory the components keep outside their own structs.
-    pub fn heap_bytes(&self) -> u64 {
-        self.components
-            .iter()
-            .map(|component| component.taken.heap_bytes)
-            .sum()
     }
 }
 

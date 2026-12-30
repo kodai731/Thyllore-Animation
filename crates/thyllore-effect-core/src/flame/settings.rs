@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum FlameShadingMode {
     #[default]
     Analytic,
@@ -62,7 +62,7 @@ impl std::str::FromStr for FlameShadingMode {
 /// replaces the flame color with a colormap of the selected quantity, sampled
 /// at the max-density node along each ray (Emission Total integrates instead).
 /// History blending is bypassed so the display is the raw current-frame value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum FlameDebugView {
     Off,
     ShapedNoise,

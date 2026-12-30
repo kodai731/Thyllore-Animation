@@ -12,7 +12,7 @@ pub struct ClipScheduleRecord {
 }
 
 /// Enum fields are held by name: a scene value cannot carry a unit variant.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, thyllore_history_core::HeldMemory)]
 pub struct ClipInstanceRecord {
     pub clip: ScheduledClipRef,
     pub track: usize,
@@ -31,7 +31,9 @@ pub struct ClipInstanceRecord {
 
 /// A clip named as the scene finds it again: by its file, by name when it was never saved, or by
 /// name among the clips the entity's own model file brings.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thyllore_history_core::HeldMemory,
+)]
 pub struct ScheduledClipRef {
     pub clip: String,
     #[serde(default)]
@@ -50,7 +52,7 @@ pub struct ScheduledClipRef {
 }
 
 /// A group names its instances by their position in `ClipScheduleRecord::instances`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, thyllore_history_core::HeldMemory)]
 pub struct ClipGroupRecord {
     pub name: String,
     pub instances: Vec<usize>,

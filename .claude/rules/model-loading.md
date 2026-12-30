@@ -143,17 +143,13 @@ paths:
   what the file never held (constraints, spring setup, mesh visibility, unsaved textures, skeleton edits)
   comes back with it. State derived from the tree (spring simulation, pose cache, baked humanoid clips) is
   dropped by the detach and rebuilt on the next frame.
-- What an entry keeps alive is its `held_bytes`: a detached mesh counts its vertex and index buffers, its
-  skinning streams and palettes and its texture image as device memory, and the skeletons, clips and
-  components of detached entities, the value of a `ComponentEdit` or a `ResourceEdit`, the clip of a
-  `ClipEdit` or a removed `ClipPresence`, the snapshot of a `RecordedSkeletonEdit` and the masks of a
-  `HiddenMaskEdit` count as CPU memory (`heap_bytes` of the clip, the track, the curve and the skeleton).
-  A component or resource that keeps much memory outside its own struct names the function that
-  measures it with `#[history(heap_bytes = path)]` beside its `Recorded` / `Unrecorded` derive
-  (`GeneratedGlb`, `ImportedFbx`); without it the value counts as zero.
-  An entry type that holds a copy of scene data implements `held_bytes`; the default of zero is only for
-  entries that hold one small value. The history measures an entry when it is pushed and after each
-  swap, never per frame.
+- What an entry keeps alive is its `HeldMemory::held_bytes` (`ecs-architecture.md`, "Held memory"): the sum
+  of every field of the entry, so the skeletons, clips and components of detached entities, the value of a
+  `ComponentEdit` or a `ResourceEdit`, the clip of a `ClipEdit`, the snapshot of a `RecordedSkeletonEdit` and
+  the masks of a `HiddenMaskEdit` count as CPU memory without the entry naming them. A detached mesh is the
+  one hand-written measure (`DetachedMesh`): its vertex and index buffers, its skinning streams and palettes
+  and its texture image count as device memory. The history measures an entry when it is pushed and after
+  each swap, never per frame.
 - GPU work an entry leaves for a mesh (a vertex upload, a hidden mask: `SceneGpuWork`) leaves with the
   mesh when it is detached before `App` did the work, and returns with it (`DetachedEntities`).
 - Detached contents are released when their entry leaves the history (pushed out by the entry limit or the

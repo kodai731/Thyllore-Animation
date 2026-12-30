@@ -4340,6 +4340,7 @@ dependencies = [
  "tempfile",
  "thyllore-anim-core",
  "thyllore-file-format-core",
+ "thyllore-history-core",
  "thyllore-importer-core",
  "thyllore-math-core",
  "thyllore-model-core",
@@ -4417,6 +4418,7 @@ version = "0.0.1"
 dependencies = [
  "glam 0.34.2",
  "thyllore-anim-core",
+ "thyllore-history-core",
  "thyllore-math-core",
  "thyllore-model-core",
 ]
@@ -4448,6 +4450,7 @@ name = "thyllore-history-core"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "glam 0.34.2",
  "thyllore-history-derive",
 ]
 
@@ -4543,6 +4546,7 @@ name = "thyllore-model-core"
 version = "0.0.1"
 dependencies = [
  "glam 0.34.2",
+ "thyllore-history-core",
  "thyllore-math-core",
 ]
 

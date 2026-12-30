@@ -51,7 +51,7 @@ impl fmt::Display for SkeletonEditError {
 impl std::error::Error for SkeletonEditError {}
 
 /// Where every bone of the skeleton before an edit ended up afterwards.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub struct BoneRemap {
     old_to_new: Vec<Option<BoneId>>,
 }

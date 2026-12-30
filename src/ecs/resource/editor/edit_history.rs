@@ -10,7 +10,7 @@ use thyllore_vulkan_core::core::RRDevice;
 use thyllore_vulkan_core::resource::GpuResource;
 
 /// What deleting a clip changed besides the library, so an undo puts all of it back.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::HeldMemory)]
 pub struct ClipDeletionEffects {
     pub schedules: Vec<(Entity, ClipSchedule)>,
     pub selected_clip: Option<SourceClipId>,

@@ -136,7 +136,7 @@ pub enum NamedSkeletonEdit {
 }
 
 /// A uniform factor baked into the lengths of one model and of the clips that model brought or baked.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct ModelScaleEdit {
     pub model: Entity,
     pub factor: f32,

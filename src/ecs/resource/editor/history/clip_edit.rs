@@ -3,10 +3,10 @@ use anyhow::{anyhow, ensure, Result};
 use crate::ecs::resource::{ClipLibrary, ClipRevision};
 use crate::ecs::{SceneEdit, SceneEditFamily};
 use thyllore_anim_core::editable::SourceClipId;
-use thyllore_history_core::{HeldBytes, HistoryEntry};
+use thyllore_history_core::HistoryEntry;
 
 /// An edit of a clip's keys: holds the revision on the other side of the edit.
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::HeldMemory)]
 pub struct ClipEdit {
     clip_id: SourceClipId,
     other: ClipRevision,
@@ -51,12 +51,5 @@ impl HistoryEntry<SceneEditFamily> for ClipEdit {
         let other = std::mem::replace(&mut self.other, current);
         library.restore_revision(self.clip_id, other);
         Ok(())
-    }
-
-    fn held_bytes(&self) -> HeldBytes {
-        HeldBytes {
-            cpu: self.other.clip.heap_bytes() as u64,
-            gpu: 0,
-        }
     }
 }

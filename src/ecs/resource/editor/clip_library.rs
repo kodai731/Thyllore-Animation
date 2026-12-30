@@ -5,13 +5,13 @@ use crate::ecs::world::Entity;
 use thyllore_anim_core::editable::{EditableAnimationClip, SourceClip, SourceClipId};
 
 /// One load of a model entity; the clips it brought are that model's until the entity loads again or leaves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub struct ModelLoad {
     owner: Entity,
     serial: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum ClipOrigin {
     Model(ModelLoad),
     /// A bake produced the clip and it is still as baked.
@@ -19,20 +19,16 @@ pub enum ClipOrigin {
     User,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct RemovedClip {
     pub source: SourceClip,
     pub origin: ClipOrigin,
 }
 
-impl RemovedClip {
-    pub fn heap_bytes(&self) -> u64 {
-        self.source.editable_clip.heap_bytes() as u64
-    }
-}
+impl RemovedClip {}
 
 /// A clip and whose clip it is, as an edit found it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct ClipRevision {
     pub clip: EditableAnimationClip,
     pub origin: ClipOrigin,
@@ -64,7 +60,7 @@ struct ClipJournal {
 
 /// The clips of one model and the load that owns them, taken out of the library under their ids.
 #[must_use]
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::HeldMemory)]
 pub struct DetachedModelClips {
     owner: Entity,
     live_load: Option<ModelLoad>,
@@ -79,10 +75,6 @@ impl DetachedModelClips {
 
     pub fn holds_nothing(&self) -> bool {
         self.live_load.is_none() && self.brought_clips.is_none() && self.clips.is_empty()
-    }
-
-    pub fn heap_bytes(&self) -> u64 {
-        self.clips.iter().map(|(_, clip)| clip.heap_bytes()).sum()
     }
 }
 

@@ -1,7 +1,14 @@
 use crate::flame::*;
 
 /// Erosion noise of the medium.
-#[derive(Clone, Copy, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    thyllore_scene_core::SceneFields,
+    thyllore_history_core::HeldMemory,
+)]
 #[params(tag = ParameterOwner, owner = Style, group = "noise")]
 pub struct FlameNoise {
     #[persist(curve, debug_range = (0.0, 1.5), ui(label = "Noise Amp", primary, min = 0.0, max = 3.0))]

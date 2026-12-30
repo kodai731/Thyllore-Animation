@@ -5,7 +5,7 @@ use crate::BoneId;
 use super::curve::{PropertyCurve, PropertyType};
 use super::keyframe::CurveId;
 
-#[derive(PartialEq, Clone, Debug, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Debug, Serialize, Deserialize, thyllore_history_core::HeldMemory)]
 pub struct BoneTrack {
     pub bone_id: BoneId,
     pub bone_name: String,
@@ -97,13 +97,6 @@ impl BoneTrack {
 
     pub fn total_keyframe_count(&self) -> usize {
         self.all_curves().iter().map(|c| c.keyframe_count()).sum()
-    }
-
-    /// The memory the track keeps outside its own struct.
-    pub fn heap_bytes(&self) -> usize {
-        let key_bytes: usize = self.all_curves().iter().map(|c| c.heap_bytes()).sum();
-
-        key_bytes + self.bone_name.len()
     }
 
     pub fn has_translation_keyframes(&self) -> bool {

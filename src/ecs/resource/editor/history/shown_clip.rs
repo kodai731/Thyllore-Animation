@@ -7,7 +7,7 @@ use thyllore_history_core::HistoryEntry;
 
 /// The clip the timeline showed on the other side of an edit that changed what a model plays, so the
 /// clip on display stays the clip the model plays.
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::HeldMemory)]
 pub struct ShownClip {
     other: Option<SourceClipId>,
     description: &'static str,

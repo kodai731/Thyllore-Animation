@@ -11,7 +11,7 @@ use super::setup::{
     SpringColliderGroupId, SpringColliderId,
 };
 
-#[derive(Clone, Debug, PartialEq, SceneFields)]
+#[derive(Clone, Debug, PartialEq, SceneFields, thyllore_history_core::HeldMemory)]
 #[params(tag = thyllore_scene_core::SingleOwner, owner = Component)]
 pub struct CapsuleFitParams {
     /// Skin weight under which a vertex does not count toward its bone's capsule

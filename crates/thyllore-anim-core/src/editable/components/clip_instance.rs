@@ -2,7 +2,7 @@ use super::blend::{BlendMode, EaseType};
 use super::extrapolation::Extrapolation;
 use super::keyframe::{ClipInstanceId, ClipTrackIndex, SourceClipId};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct ClipInstance {
     pub instance_id: ClipInstanceId,
     pub source_id: SourceClipId,

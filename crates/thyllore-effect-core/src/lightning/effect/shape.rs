@@ -4,7 +4,9 @@ use thyllore_scene_core::{SnapshotValues, UiCondition};
 
 pub const LIGHTNING_MAX_WAYPOINTS: usize = 8;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Serialize, Deserialize, thyllore_history_core::HeldMemory,
+)]
 #[serde(tag = "kind")]
 pub enum LightningSource {
     #[default]
@@ -28,7 +30,9 @@ pub static END_FOLLOWS_TARGET: UiCondition = UiCondition {
 };
 
 /// Geometry of the main channel: where it starts and ends, and how it is subdivided.
-#[derive(Clone, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone, Debug, PartialEq, thyllore_scene_core::SceneFields, thyllore_history_core::HeldMemory,
+)]
 #[params(tag = LightningParameterOwner, owner = Frame, group = "shape")]
 pub struct LightningShape {
     /// End point of the main strike relative to the effect origin

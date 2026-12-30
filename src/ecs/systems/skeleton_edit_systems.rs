@@ -31,7 +31,7 @@ use thyllore_anim_core::editable::{track_change_parent_frame, ParentFrameChange,
 use thyllore_anim_core::{BoneId, ConstraintType, Skeleton, SkeletonId};
 use thyllore_avatar_core::humanoid::HumanoidMapping;
 use thyllore_exporter_core::fbx::clusters_from_skin_data;
-use thyllore_history_core::{EditTarget, GestureKey, HeldBytes, HistoryEntry};
+use thyllore_history_core::{EditTarget, GestureKey, HistoryEntry};
 use thyllore_vulkan_core::resource::{GraphicsResources, MeshBuffer};
 
 fn skeleton_mut(
@@ -55,7 +55,7 @@ fn bone_name(skeleton: &Skeleton, bone_id: BoneId) -> anyhow::Result<String> {
 
 /// One side of a skeleton edit: the skeleton with what its model holds for it, and what the user
 /// left on its bones (selection, expansion, pending edits), which a bone the other side lacks loses.
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::HeldMemory)]
 struct SkeletonRevision {
     snapshot: SkeletonSnapshot,
     bone_state: CarriedBoneState,
@@ -153,7 +153,7 @@ pub(crate) fn record_skeleton_edit(
 }
 
 /// A finished skeleton edit: holds the skeleton on the other side of the edit.
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::HeldMemory)]
 pub struct RecordedSkeletonEdit {
     other: SkeletonRevision,
     /// Where each bone of the skeleton in the scene is in `other`.
@@ -208,13 +208,6 @@ impl HistoryEntry<SceneEditFamily> for RecordedSkeletonEdit {
 
     fn gesture(&self) -> Option<&GestureKey> {
         self.gesture.as_ref()
-    }
-
-    fn held_bytes(&self) -> HeldBytes {
-        HeldBytes {
-            cpu: self.other.snapshot.heap_bytes() as u64,
-            gpu: 0,
-        }
     }
 }
 

@@ -1,10 +1,10 @@
 use anyhow::Result;
 
-use crate::budget::HeldBytes;
 use crate::entry::{BoxedEntry, HistoryEntry, SceneFamily};
 use crate::gesture::GestureKey;
 
 /// The entries of one edit, in the order the edit made them: they are taken back last first.
+#[derive(thyllore_history_derive::HeldMemory)]
 pub struct HistoryGroup<Family: SceneFamily> {
     entries: Vec<BoxedEntry<Family>>,
     description: &'static str,
@@ -74,13 +74,6 @@ impl<Family: SceneFamily> HistoryEntry<Family> for HistoryGroup<Family> {
         self.gesture.as_ref()
     }
 
-    fn held_bytes(&self) -> HeldBytes {
-        self.entries
-            .iter()
-            .map(|entry| entry.held_bytes())
-            .fold(HeldBytes::default(), |total, held| total + held)
-    }
-
     fn take_detached(&mut self) -> Vec<Family::Detached> {
         self.entries
             .iter_mut()
@@ -101,7 +94,7 @@ mod tests {
         type Detached = &'static str;
     }
 
-    #[derive(Debug)]
+    #[derive(Debug, thyllore_history_derive::HeldMemory)]
     struct Step {
         name: &'static str,
         is_applicable: bool,

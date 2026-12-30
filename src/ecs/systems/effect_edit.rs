@@ -135,7 +135,9 @@ mod tests {
         assert_eq!(resolve_selected_effect::<ProbeOwner>(&world), Some(first));
     }
 
-    #[derive(Debug, PartialEq, thyllore_history_core::Unrecorded)]
+    #[derive(
+        Debug, PartialEq, thyllore_history_core::Unrecorded, thyllore_history_core::HeldMemory,
+    )]
     #[unrecorded(transient)]
     pub(crate) struct AppliedProbePreset(String);
 

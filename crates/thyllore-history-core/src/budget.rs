@@ -25,6 +25,12 @@ impl Add for HeldBytes {
     }
 }
 
+impl std::iter::Sum for HeldBytes {
+    fn sum<Held: Iterator<Item = Self>>(held: Held) -> Self {
+        held.fold(Self::default(), Add::add)
+    }
+}
+
 /// `None` leaves that memory unbounded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HistoryBudget {

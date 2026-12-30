@@ -1,13 +1,13 @@
 use anyhow::{ensure, Result};
 
 use crate::ecs::{SceneEdit, SceneEditFamily};
-use thyllore_history_core::{HeldBytes, HistoryEntry};
+use thyllore_history_core::HistoryEntry;
 
 /// The hidden triangles of each mesh an edit of the hidden mask rewrote, by mesh index.
 pub type MeshMasks = Vec<(usize, Vec<u32>)>;
 
 /// The index buffers a hidden mask edit rewrote: holds their masks on the other side of the edit.
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::HeldMemory)]
 pub struct HiddenMaskEdit {
     applied: MeshMasks,
     other: MeshMasks,
@@ -47,19 +47,5 @@ impl HistoryEntry<SceneEditFamily> for HiddenMaskEdit {
             .extend(self.other.iter().cloned());
         std::mem::swap(&mut self.applied, &mut self.other);
         Ok(())
-    }
-
-    fn held_bytes(&self) -> HeldBytes {
-        let mask_bytes = |masks: &MeshMasks| -> usize {
-            masks
-                .iter()
-                .map(|(_, hidden_triangles)| std::mem::size_of_val(hidden_triangles.as_slice()))
-                .sum()
-        };
-
-        HeldBytes {
-            cpu: (mask_bytes(&self.applied) + mask_bytes(&self.other)) as u64,
-            gpu: 0,
-        }
     }
 }

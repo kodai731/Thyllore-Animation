@@ -18,7 +18,7 @@ const VRM_DEFAULT_STIFFNESS_M_PER_S: f32 = 1.0;
 const VRM_DEFAULT_GRAVITY_M_PER_S: f32 = 0.0;
 
 /// How the joint forces are evaluated: the VRM 1.0 formula, or forces that vanish in the rest pose.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum SpringForceModel {
     #[default]
     Vrm,
@@ -48,7 +48,7 @@ impl SpringForceModel {
 }
 
 /// VRM 1.0 joint forces: both are speeds in metres per second applied every step.
-#[derive(Clone, Copy, Debug, PartialEq, SceneFields)]
+#[derive(Clone, Copy, Debug, PartialEq, SceneFields, thyllore_history_core::HeldMemory)]
 #[params(tag = thyllore_scene_core::SingleOwner, owner = Component)]
 pub struct VrmJointForce {
     /// Speed towards the rest direction (VRM `stiffness`)
@@ -69,7 +69,7 @@ impl Default for VrmJointForce {
 }
 
 /// Rest-relative joint forces: zero in the rest pose, so the authored shape is the equilibrium.
-#[derive(Clone, Copy, Debug, PartialEq, SceneFields)]
+#[derive(Clone, Copy, Debug, PartialEq, SceneFields, thyllore_history_core::HeldMemory)]
 #[params(tag = thyllore_scene_core::SingleOwner, owner = Component)]
 pub struct RestRelativeJointForce {
     /// Bending relaxation D [m²/s]; a strand of length L returns at D / L²
@@ -89,7 +89,7 @@ impl Default for RestRelativeJointForce {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub enum JointForce {
     Vrm(VrmJointForce),
     RestRelative(RestRelativeJointForce),

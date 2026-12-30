@@ -4,7 +4,17 @@ use super::keyframe::{
     BezierHandle, CurveId, EditableKeyframe, InterpolationType, KeyframeId, TangentWeightMode,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    thyllore_history_core::HeldMemory,
+)]
 pub enum PropertyType {
     TranslationX,
     TranslationY,
@@ -55,7 +65,17 @@ impl PropertyType {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    thyllore_history_core::HeldMemory,
+)]
 pub enum CurveExtrapolation {
     #[default]
     Constant,
@@ -64,7 +84,7 @@ pub enum CurveExtrapolation {
     CycleWithOffset,
 }
 
-#[derive(PartialEq, Clone, Debug, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Debug, Serialize, Deserialize, thyllore_history_core::HeldMemory)]
 pub struct PropertyCurve {
     pub id: CurveId,
     pub property_type: PropertyType,
@@ -166,11 +186,6 @@ impl PropertyCurve {
 
     pub fn keyframe_count(&self) -> usize {
         self.keyframes.len()
-    }
-
-    /// The memory the curve keeps outside its own struct.
-    pub fn heap_bytes(&self) -> usize {
-        std::mem::size_of_val(self.keyframes.as_slice())
     }
 
     pub fn has_bezier_keyframes(&self) -> bool {

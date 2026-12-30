@@ -1,18 +1,23 @@
 use std::any::Any;
 
-use thyllore_history_core::HistoryPolicy;
+use thyllore_history_core::{HeldBytes, HeldMemory, HistoryPolicy};
 
 use crate::ecs::world::Entity;
 
-pub trait Component: HistoryPolicy + Any {}
-impl<T: HistoryPolicy + Any> Component for T {}
+pub trait Component: HistoryPolicy + HeldMemory + Any {}
+impl<T: HistoryPolicy + HeldMemory + Any> Component for T {}
 
-/// A component out of its storage, with its place in the storage's iteration order and its
-/// `HistoryPolicy::heap_bytes`.
+/// A component out of its storage, with its place in the storage's iteration order and what it holds.
 pub struct TakenComponent {
     pub(super) position: usize,
-    pub(super) heap_bytes: u64,
+    pub(super) held_bytes: HeldBytes,
     pub(super) value: Box<dyn Any>,
+}
+
+impl HeldMemory for TakenComponent {
+    fn held_bytes(&self) -> HeldBytes {
+        self.held_bytes
+    }
 }
 
 pub trait ComponentStorage: Any {

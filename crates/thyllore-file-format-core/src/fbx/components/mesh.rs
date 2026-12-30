@@ -1,7 +1,7 @@
 use glam::{Mat4, Vec3};
 use thyllore_model_core::MeshMorph;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct ClusterInfo {
     pub bone_name: String,
     pub transform: Mat4,
@@ -11,7 +11,7 @@ pub struct ClusterInfo {
     pub vertex_weights: Vec<f32>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct MeshPart {
     pub mesh_name: String,
     pub local_positions: Vec<Vec3>,
@@ -21,7 +21,7 @@ pub struct MeshPart {
     pub vertex_count: usize,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct FbxData {
     pub positions: Vec<Vec3>,
     pub local_positions: Vec<Vec3>,
@@ -40,31 +40,6 @@ pub struct FbxData {
 }
 
 impl FbxData {
-    /// The memory the mesh's geometry and skin clusters take.
-    pub fn heap_bytes(&self) -> usize {
-        let geometry_bytes = size_of_val(self.positions.as_slice())
-            + size_of_val(self.local_positions.as_slice())
-            + size_of_val(self.normals.as_slice())
-            + size_of_val(self.local_normals.as_slice())
-            + size_of_val(self.indices.as_slice())
-            + size_of_val(self.tex_coords.as_slice());
-        let cluster_bytes: usize = self
-            .clusters
-            .iter()
-            .map(|cluster| {
-                size_of_val(cluster.vertex_indices.as_slice())
-                    + size_of_val(cluster.vertex_weights.as_slice())
-            })
-            .sum();
-        let mesh_part_bytes: usize = self
-            .mesh_parts
-            .iter()
-            .map(|part| size_of_val(part.local_positions.as_slice()))
-            .sum();
-
-        geometry_bytes + cluster_bytes + mesh_part_bytes
-    }
-
     pub fn new() -> Self {
         Self {
             positions: Vec::new(),

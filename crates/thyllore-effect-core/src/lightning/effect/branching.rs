@@ -1,6 +1,8 @@
 use crate::lightning::LightningParameterOwner;
 /// Branch tree grown off the main channel.
-#[derive(Clone, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone, Debug, PartialEq, thyllore_scene_core::SceneFields, thyllore_history_core::HeldMemory,
+)]
 #[params(tag = LightningParameterOwner, owner = Frame, group = "branch")]
 pub struct LightningBranching {
     /// Recursion depth of the branch tree; 0 leaves the main channel alone

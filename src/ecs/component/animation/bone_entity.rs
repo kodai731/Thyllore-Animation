@@ -1,7 +1,7 @@
 use crate::ecs::world::{Entity, Visibility};
 use thyllore_anim_core::{BoneId, SkeletonId};
 
-#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded, thyllore_history_core::HeldMemory)]
 #[unrecorded(derived)]
 pub struct BoneEntity {
     pub skeleton_id: SkeletonId,
@@ -27,7 +27,7 @@ impl BoneEntity {
 }
 
 /// Whether the bone gizmo shows the bone; derived every frame, never a user value like `Visible`.
-#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded, thyllore_history_core::HeldMemory)]
 #[unrecorded(derived)]
 pub struct BoneGizmoVisible(pub Visibility);
 
@@ -37,7 +37,7 @@ impl Default for BoneGizmoVisible {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct SkeletonBoneTable {
     pub skeleton_id: SkeletonId,
     /// Carries `Skeleton::root_transform`; every root bone is its child.
@@ -54,7 +54,9 @@ impl SkeletonBoneTable {
     }
 }
 
-#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[derive(
+    Clone, Debug, Default, thyllore_history_core::Unrecorded, thyllore_history_core::HeldMemory,
+)]
 #[unrecorded(derived)]
 pub struct SkeletonBones {
     pub tables: Vec<SkeletonBoneTable>,

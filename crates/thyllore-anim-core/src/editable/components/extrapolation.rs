@@ -1,7 +1,7 @@
 use super::blend::BlendMode;
 
 /// What a clip instance contributes outside its time range.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum Extrapolation {
     Nothing,
     Hold,

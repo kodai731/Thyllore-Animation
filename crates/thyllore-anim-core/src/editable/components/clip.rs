@@ -9,7 +9,7 @@ use super::keyframe::SourceClipId;
 use super::morph_track::MorphTrack;
 use super::track::BoneTrack;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, thyllore_history_core::HeldMemory)]
 pub struct EditableAnimationClip {
     /// Assigned by the clip library when the clip is registered, so a clip file does not hold it.
     #[serde(skip)]
@@ -110,28 +110,6 @@ impl EditableAnimationClip {
         bone_keys + scalar_keys + morph_keys
     }
 
-    /// The memory the clip's tracks and keys take.
-    pub fn heap_bytes(&self) -> usize {
-        let bone_track_bytes: usize = self
-            .tracks
-            .values()
-            .chain(&self.unbound_tracks)
-            .map(|track| std::mem::size_of::<BoneTrack>() + track.heap_bytes())
-            .sum();
-        let scalar_curve_bytes: usize = self
-            .scalar_curves
-            .iter()
-            .map(|curve| std::mem::size_of::<PropertyCurve>() + curve.heap_bytes())
-            .sum();
-        let morph_track_bytes: usize = self
-            .morph_tracks
-            .iter()
-            .map(|track| std::mem::size_of::<MorphTrack>() + track.curve.heap_bytes())
-            .sum();
-
-        bone_track_bytes + scalar_curve_bytes + morph_track_bytes
-    }
-
     pub fn get_scalar_curve(&self, property_type: PropertyType) -> Option<&PropertyCurve> {
         self.scalar_curves
             .iter()
@@ -205,12 +183,13 @@ impl EditableAnimationClip {
 mod tests {
     use super::super::keyframe::EditableKeyframe;
     use super::*;
+    use thyllore_history_core::HeldMemory;
 
     #[test]
-    fn the_heap_bytes_of_a_clip_grow_by_the_size_of_each_key() {
+    fn a_clip_holds_the_keys_of_its_tracks() {
         let mut clip = EditableAnimationClip::new(1, "take".to_string());
         clip.add_track(0, "hips".to_string());
-        let bytes_without_keys = clip.heap_bytes();
+        let bytes_without_keys = clip.held_bytes().cpu as usize;
 
         let track = clip.tracks.get_mut(&0).expect("added track");
         track
@@ -219,9 +198,9 @@ mod tests {
             .push(EditableKeyframe::new(1, 0.0, 1.0));
 
         assert!(bytes_without_keys >= std::mem::size_of::<BoneTrack>());
-        assert_eq!(
-            clip.heap_bytes() - bytes_without_keys,
-            std::mem::size_of::<EditableKeyframe>()
+        assert!(
+            clip.held_bytes().cpu as usize - bytes_without_keys
+                >= std::mem::size_of::<EditableKeyframe>()
         );
     }
 

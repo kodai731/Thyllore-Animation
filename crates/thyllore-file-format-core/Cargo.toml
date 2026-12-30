@@ -12,6 +12,7 @@ repository = "https://github.com/kodai731/Thyllore-Animation"
 workspace = true
 
 [dependencies]
+thyllore-history-core = { path = "../thyllore-history-core" }
 thyllore-math-core = { path = "../thyllore-math-core" }
 thyllore-model-core = { path = "../thyllore-model-core" }
 thyllore-anim-core = { path = "../thyllore-anim-core" }

@@ -1,6 +1,6 @@
 use glam::{Mat4, Quat};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct BoneNode {
     pub name: String,
     pub parent: Option<String>,

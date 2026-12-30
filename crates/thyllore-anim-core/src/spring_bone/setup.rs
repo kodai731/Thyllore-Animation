@@ -14,7 +14,7 @@ pub type SpringChainId = u32;
 pub type SpringColliderId = u32;
 pub type SpringColliderGroupId = u32;
 
-#[derive(Clone, Debug, PartialEq, SceneFields)]
+#[derive(Clone, Debug, PartialEq, SceneFields, thyllore_history_core::HeldMemory)]
 #[params(tag = thyllore_scene_core::SingleOwner, owner = Component)]
 pub struct SpringJointParam {
     pub bone_id: BoneId,
@@ -79,7 +79,7 @@ pub static SPRING_JOINT_UI_PARAMS: LazyLock<Vec<UiParam>> = LazyLock::new(|| {
     out
 });
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct SpringChain {
     pub id: SpringChainId,
     pub name: String,
@@ -109,7 +109,7 @@ impl Default for SpringChain {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub enum ColliderShape {
     Sphere { radius: f32 },
     Capsule { radius: f32, tail: Vec3 },
@@ -128,7 +128,7 @@ impl ColliderShape {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct SpringColliderDef {
     pub id: SpringColliderId,
     pub bone_id: BoneId,
@@ -137,14 +137,14 @@ pub struct SpringColliderDef {
 }
 
 /// Fitted groups are owned by the body collider fit, which replaces them as a whole; the name is display only.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum ColliderGroupOrigin {
     #[default]
     Authored,
     Fitted,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct SpringColliderGroup {
     pub id: SpringColliderGroupId,
     pub name: String,
@@ -152,7 +152,7 @@ pub struct SpringColliderGroup {
     pub origin: ColliderGroupOrigin,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum SpringCollisionMode {
     #[default]
     VrmCompatible,

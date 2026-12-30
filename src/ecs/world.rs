@@ -161,7 +161,7 @@ impl Transform {
     }
 }
 
-#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded, thyllore_history_core::HeldMemory)]
 #[unrecorded(derived)]
 pub struct GlobalTransform(pub Mat4);
 
@@ -177,7 +177,7 @@ impl GlobalTransform {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum Visibility {
     Shown,
     Hidden,
@@ -208,30 +208,34 @@ impl Default for Visible {
     }
 }
 
-#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded, thyllore_history_core::HeldMemory)]
 #[unrecorded(structure)]
 pub struct Parent(pub Entity);
 
-#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[derive(
+    Clone, Debug, Default, thyllore_history_core::Unrecorded, thyllore_history_core::HeldMemory,
+)]
 #[unrecorded(structure)]
 pub struct Children(pub Vec<Entity>);
 
-#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded, thyllore_history_core::HeldMemory)]
 #[unrecorded(derived)]
 pub struct MeshRef {
     pub mesh_asset_id: AssetId,
     pub object_index: usize,
 }
 
-#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded, thyllore_history_core::HeldMemory)]
 #[unrecorded(derived)]
 pub struct MaterialRef(pub AssetId);
 
-#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded, thyllore_history_core::HeldMemory)]
 #[unrecorded(derived)]
 pub struct SkeletonRef(pub AssetId);
 
-#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[derive(
+    Clone, Debug, Default, thyllore_history_core::Unrecorded, thyllore_history_core::HeldMemory,
+)]
 #[unrecorded(derived)]
 pub struct Animator {
     pub time: f32,
@@ -251,7 +255,9 @@ impl Animator {
     }
 }
 
-#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[derive(
+    Clone, Debug, Default, thyllore_history_core::Unrecorded, thyllore_history_core::HeldMemory,
+)]
 #[unrecorded(derived)]
 pub struct LineRendering {
     pub line_width: f32,
@@ -263,7 +269,9 @@ impl LineRendering {
     }
 }
 
-#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[derive(
+    Clone, Debug, Default, thyllore_history_core::Unrecorded, thyllore_history_core::HeldMemory,
+)]
 #[unrecorded(derived)]
 pub struct BillboardBehavior {
     pub always_face_camera: bool,
@@ -275,11 +283,11 @@ impl BillboardBehavior {
     }
 }
 
-#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded, thyllore_history_core::HeldMemory)]
 #[unrecorded(derived)]
 pub struct NodeRef(pub AssetId);
 
-#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded, thyllore_history_core::HeldMemory)]
 #[unrecorded(derived)]
 pub struct SkinRef {
     pub skeleton_asset_id: AssetId,

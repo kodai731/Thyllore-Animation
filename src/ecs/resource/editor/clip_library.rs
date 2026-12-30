@@ -409,7 +409,8 @@ impl ClipLibrary {
     }
 
     /// Undoing the edit that made a model clip or a bake clip the user's gives the clip its origin back.
-    /// The name and the file a save gave the clip are not part of an edit: the clip keeps the ones it has.
+    /// The name and the file a save gave the clip are not part of an edit: the clip keeps the ones it has,
+    /// and a clip saved to a file of its own since the revision stays the user's.
     pub fn restore_revision(&mut self, id: SourceClipId, revision: ClipRevision) {
         self.capture_before_write(id);
         let Some(source) = self.source_clips.get_mut(&id) else {
@@ -418,11 +419,16 @@ impl ClipLibrary {
 
         let saved_name = std::mem::take(&mut source.editable_clip.name);
         let saved_file = source.editable_clip.source_path.take();
+        let origin = match saved_file == revision.clip.source_path {
+            true => revision.origin,
+            false => ClipOrigin::User,
+        };
+
         source.editable_clip = revision.clip;
         source.editable_clip.name = saved_name;
         source.editable_clip.source_path = saved_file;
         self.dirty_sources.insert(id);
-        self.set_origin(id, revision.origin);
+        self.set_origin(id, origin);
     }
 
     /// A clip of a model the scene no longer holds has no model to go back to and stays the user's.
@@ -595,6 +601,19 @@ mod tests {
         library.restore_revision(CLIP_ID, before);
 
         assert_eq!(library.get(CLIP_ID).expect("clip").source_path, saved_file);
+        assert_eq!(library.origin(CLIP_ID), ClipOrigin::User);
+    }
+
+    #[test]
+    fn restoring_a_revision_keeps_a_bake_clip_saved_since_the_users() {
+        let mut library = library_with_bake_clip();
+        let before = library.revision(CLIP_ID).expect("revision");
+        library.get_mut(CLIP_ID).expect("clip").source_path =
+            Some("animations/clip.anim.ron".to_string());
+
+        library.restore_revision(CLIP_ID, before);
+
+        assert_eq!(library.origin(CLIP_ID), ClipOrigin::User);
     }
 
     #[test]

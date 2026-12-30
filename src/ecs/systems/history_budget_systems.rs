@@ -19,13 +19,14 @@ pub fn limit_history_memory(world: &World, device_memory: Option<DeviceMemoryBud
     );
 }
 
-/// The device usage already counts what the history holds, so that much is free to the history.
+/// The device usage already counts what the history holds: the history may take what the rest leaves.
 fn device_memory_limit(
     memory: DeviceMemoryBudget,
     held_device_bytes: u64,
     share: HistoryMemoryShare,
 ) -> u64 {
-    let free_to_history = memory.free_bytes().saturating_add(held_device_bytes);
+    let used_outside_history = memory.usage_bytes.saturating_sub(held_device_bytes);
+    let free_to_history = memory.budget_bytes.saturating_sub(used_outside_history);
 
     share_of(memory.budget_bytes, share).min(free_to_history)
 }
@@ -80,6 +81,16 @@ mod tests {
         };
 
         assert_eq!(device_memory_limit(crowded_by_history, 500, EIGHTH), 900);
+    }
+
+    #[test]
+    fn the_device_limit_leaves_out_what_the_rest_uses_over_the_budget() {
+        let over_budget = DeviceMemoryBudget {
+            budget_bytes: 8000,
+            usage_bytes: 8500,
+        };
+
+        assert_eq!(device_memory_limit(over_budget, 800, EIGHTH), 300);
     }
 
     #[test]

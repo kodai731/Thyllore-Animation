@@ -1,8 +1,26 @@
 use crate::ecs::resource::{
-    ClipDragType, ClipLibrary, SelectedKeyframe, SelectionModifier, TimelineState, ZoomFit,
+    ClipDragType, ClipLibrary, SelectedKeyframe, SelectionModifier, ShownClip, TimelineState,
+    ZoomFit,
 };
+use crate::ecs::systems::note_edit;
+use crate::ecs::world::World;
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_anim_core::BoneId;
+
+/// Runs an edit that changes which clip a model plays and holds the clip the timeline showed before
+/// it, so the undo shows that clip again.
+pub fn hold_shown_clip_across(
+    world: &mut World,
+    description: &'static str,
+    edit: impl FnOnce(&mut World),
+) {
+    let clip_shown_before = world.resource::<TimelineState>().current_clip_id;
+    edit(world);
+
+    if world.resource::<TimelineState>().current_clip_id != clip_shown_before {
+        note_edit(world, ShownClip::holding(clip_shown_before, description));
+    }
+}
 
 pub fn timeline_select_clip(
     timeline_state: &mut TimelineState,

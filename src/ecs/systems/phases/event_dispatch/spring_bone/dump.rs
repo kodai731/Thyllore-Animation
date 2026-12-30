@@ -5,7 +5,7 @@ use crate::ecs::world::World;
 use std::path::PathBuf;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::EditLabel)]
 pub struct DumpSpringTails {
     pub path: PathBuf,
     pub sample_rate: f32,
@@ -48,7 +48,7 @@ impl UiCommand for DumpSpringTails {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::EditLabel)]
 pub struct DumpSkinnedVertices {
     pub path: PathBuf,
     pub sample_rate: f32,
@@ -140,7 +140,7 @@ impl UiCommand for DumpSkinnedVertices {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::EditLabel)]
 pub struct FitSpringParams {
     pub reference: PathBuf,
     pub sample_rate: f32,

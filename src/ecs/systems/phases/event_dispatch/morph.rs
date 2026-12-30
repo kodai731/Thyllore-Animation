@@ -8,7 +8,7 @@ use crate::ecs::systems::{
 use crate::ecs::world::{Entity, World};
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum MorphEvent {
     SetMorphWeight {
         entity: Entity,

@@ -146,7 +146,8 @@ pub(super) fn commit_expression_presets_view(
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
+#[edit_label("Apply expression preset")]
 pub(super) struct ApplyExpressionPresetCommand {
     preset_index: usize,
 }
@@ -169,7 +170,8 @@ impl UiCommand for ApplyExpressionPresetCommand {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
+#[edit_label("Remove expression preset")]
 pub(super) struct RemoveExpressionPresetCommand {
     preset_index: usize,
 }
@@ -187,7 +189,8 @@ impl UiCommand for RemoveExpressionPresetCommand {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
+#[edit_label("Capture expression preset")]
 pub(super) struct CaptureExpressionPresetCommand {
     entity: Entity,
     name: String,
@@ -207,7 +210,8 @@ impl UiCommand for CaptureExpressionPresetCommand {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
+#[edit_label("Save expression library")]
 pub(super) struct SaveExpressionLibraryCommand;
 
 impl UiCommand for SaveExpressionLibraryCommand {
@@ -221,7 +225,7 @@ impl UiCommand for SaveExpressionLibraryCommand {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub(super) struct NoOpCommand;
 
 impl UiCommand for NoOpCommand {

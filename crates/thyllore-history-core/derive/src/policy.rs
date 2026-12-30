@@ -21,11 +21,14 @@ pub(crate) fn expand_recorded(input: &DeriveInput) -> Result<TokenStream> {
 
     let name = &input.ident;
     let (impl_generics, type_generics, where_clause) = static_generics(&input.generics);
+    let heap_bytes = heap_bytes_method(input)?;
 
     Ok(quote! {
         impl #impl_generics ::thyllore_history_core::HistoryPolicy for #name #type_generics #where_clause {
             const RECORDING: ::thyllore_history_core::Recording =
                 ::thyllore_history_core::Recording::Recorded;
+
+            #heap_bytes
 
             fn snapshot_for_history(&self) -> ::core::option::Option<Self> {
                 ::core::option::Option::Some(::core::clone::Clone::clone(self))
@@ -46,6 +49,7 @@ pub(crate) fn expand_unrecorded(input: &DeriveInput) -> Result<TokenStream> {
     let reason = unrecorded_reason(input)?;
     let name = &input.ident;
     let (impl_generics, type_generics, where_clause) = static_generics(&input.generics);
+    let heap_bytes = heap_bytes_method(input)?;
     let persisted = (reason == "View").then(|| {
         quote! {
             impl #impl_generics ::thyllore_history_core::Persisted for #name #type_generics #where_clause {}
@@ -60,6 +64,8 @@ pub(crate) fn expand_unrecorded(input: &DeriveInput) -> Result<TokenStream> {
                 ::thyllore_history_core::Recording::Unrecorded(
                     ::thyllore_history_core::UnrecordedReason::#reason,
                 );
+
+            #heap_bytes
 
             fn snapshot_for_history(&self) -> ::core::option::Option<Self> {
                 ::core::option::Option::None
@@ -95,6 +101,32 @@ fn unrecorded_reason(input: &DeriveInput) -> Result<syn::Ident> {
                 "the reason is one of view, derived, transient, asset, structure",
             )
         })
+}
+
+/// `#[history(heap_bytes = path)]` names the function that measures the type; without it the trait's zero stands.
+fn heap_bytes_method(input: &DeriveInput) -> Result<Option<TokenStream>> {
+    let Some(attribute) = input
+        .attrs
+        .iter()
+        .find(|attribute| attribute.path().is_ident("history"))
+    else {
+        return Ok(None);
+    };
+
+    let setting: syn::MetaNameValue = attribute.parse_args()?;
+    if !setting.path.is_ident("heap_bytes") {
+        return Err(Error::new(
+            setting.path.span(),
+            "the only history setting is heap_bytes = path::to::function",
+        ));
+    }
+    let measure = &setting.value;
+
+    Ok(Some(quote! {
+        fn heap_bytes(&self) -> u64 {
+            #measure(self) as u64
+        }
+    }))
 }
 
 fn static_generics(

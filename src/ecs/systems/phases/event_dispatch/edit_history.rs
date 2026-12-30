@@ -4,7 +4,7 @@ use crate::ecs::resource::{HistoryCommand, HistoryQueue};
 use crate::ecs::world::World;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum EditHistoryEvent {
     Undo,
     Redo,

@@ -6,11 +6,15 @@ use crate::ecs::world::World;
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum ClipBrowserEvent {
+    #[edit_label("Add clip")]
     CreateEmpty,
+    #[edit_label("Duplicate clip")]
     Duplicate(SourceClipId),
+    #[edit_label("Delete clip")]
     Delete(SourceClipId),
+    #[edit_label("Resample clip")]
     ResampleSelectedModelAnimations { fps: f32 },
 }
 

@@ -8,7 +8,8 @@ use thyllore_avatar_core::material::{
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::{
-    MaterialTextureSaveState, MaterialTextureSlot, MaterialTextureState, SavedMaterialTextures,
+    FailedMaterialTextureSave, MaterialTextureSaveState, MaterialTextureSlot, MaterialTextureState,
+    SavedMaterialTextures,
 };
 use crate::ecs::systems::model_load_systems::{
     find_active_model_entity, loaded_model_entities, model_mesh_indices, model_sidecar_base,
@@ -63,7 +64,7 @@ pub fn sync_material_textures(
             model_entity,
             SavedMaterialTextures {
                 slots: slots.clone(),
-                save_failure: None,
+                failed_save: None,
             },
         );
         world.insert_component(model_entity, MaterialTextureState { slots });
@@ -168,7 +169,7 @@ pub fn save_material_textures(world: &mut World) {
             msg_info!("Saved material textures to {}", remap_path.display());
             SavedMaterialTextures {
                 slots,
-                save_failure: None,
+                failed_save: None,
             }
         }
         Err(error) => {
@@ -176,11 +177,11 @@ pub fn save_material_textures(world: &mut World) {
             msg_error!("{}", reason);
             SavedMaterialTextures {
                 slots: slots_in_file,
-                save_failure: Some(reason),
+                failed_save: Some(FailedMaterialTextureSave { slots, reason }),
             }
         }
     };
-    let is_written = saved.save_failure.is_none();
+    let is_written = saved.failed_save.is_none();
 
     world.insert_component(model_entity, saved);
     if is_written {
@@ -215,7 +216,7 @@ mod tests {
             model_entity,
             SavedMaterialTextures {
                 slots: slots.clone(),
-                save_failure: None,
+                failed_save: None,
             },
         );
         world.insert_component(model_entity, MaterialTextureState { slots });
@@ -320,7 +321,7 @@ mod tests {
             model_entity,
             SavedMaterialTextures {
                 slots: slots_written_to_file,
-                save_failure: None,
+                failed_save: None,
             },
         );
         let save_state_after_save = find_active_material_save_state(&world);
@@ -385,6 +386,39 @@ mod tests {
             find_active_material_save_state(&world),
             MaterialTextureSaveState::SaveFailed { .. }
         ));
+    }
+
+    #[test]
+    fn test_save_failure_is_shown_only_for_the_slots_it_tried_to_write() {
+        let mut world = world_with_model_at(
+            "/missing_material_texture_dir/avatar.fbx",
+            vec![make_slot("skin", None)],
+        );
+        set_material_texture(
+            &mut world,
+            "skin",
+            Some(Path::new("/missing_material_texture_dir/skin.png")),
+        );
+        save_material_textures(&mut world);
+        let save_state_after_failure = find_active_material_save_state(&world);
+
+        set_material_texture(
+            &mut world,
+            "skin",
+            Some(Path::new("/missing_material_texture_dir/other.png")),
+        );
+        let save_state_after_edit = find_active_material_save_state(&world);
+        set_material_texture(&mut world, "skin", None);
+
+        assert!(matches!(
+            save_state_after_failure,
+            MaterialTextureSaveState::SaveFailed { .. }
+        ));
+        assert_eq!(save_state_after_edit, MaterialTextureSaveState::Edited);
+        assert_eq!(
+            find_active_material_save_state(&world),
+            MaterialTextureSaveState::Saved
+        );
     }
 
     #[test]

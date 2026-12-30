@@ -2,7 +2,7 @@ use std::any::Any;
 
 use crate::ecs::world::Entity;
 
-use super::component_storage::{Component, ComponentStorage};
+use super::component_storage::{Component, ComponentStorage, TakenComponent};
 use super::sparse_set::SparseSet;
 
 pub struct TypedStorage<T: Component> {
@@ -86,11 +86,15 @@ impl<T: Component> ComponentStorage for TypedStorage<T> {
         self.data.remove(entity);
     }
 
-    fn take(&mut self, entity: Entity) -> Option<(usize, Box<dyn Any>)> {
+    fn take(&mut self, entity: Entity) -> Option<TakenComponent> {
         let position = self.data.dense_position(entity)?;
         let component = self.data.remove(entity)?;
 
-        Some((position, Box::new(component) as Box<dyn Any>))
+        Some(TakenComponent {
+            position,
+            heap_bytes: component.heap_bytes(),
+            value: Box::new(component),
+        })
     }
 
     fn put(&mut self, entity: Entity, component: Box<dyn Any>, position: usize) {

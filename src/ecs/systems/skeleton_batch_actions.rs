@@ -117,7 +117,7 @@ pub fn resolve_named_skeleton_edit(
     })
 }
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::EditLabel)]
 struct QueueSkeletonEdit(NamedSkeletonEdit);
 
 impl UiCommand for QueueSkeletonEdit {
@@ -254,7 +254,7 @@ fn find_active_bone_named(world: &World, assets: &AssetStorage, name: &str) -> O
         .copied()
 }
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::EditLabel)]
 struct SelectBoneByName(String);
 
 impl UiCommand for SelectBoneByName {

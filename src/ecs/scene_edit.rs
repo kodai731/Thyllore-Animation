@@ -1,5 +1,5 @@
 use crate::asset::AssetStorage;
-use crate::ecs::resource::DetachedEntities;
+use crate::ecs::resource::{DetachedEntities, MeshMasks};
 use crate::ecs::world::World;
 use thyllore_history_core::SceneFamily;
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -18,6 +18,9 @@ pub struct SceneEdit<'a> {
 pub struct SceneGpuWork {
     /// Slots of the graphics mesh list whose vertices an entry rewrote.
     pub stale_vertex_meshes: Vec<usize>,
+    /// The hidden triangles of the mesh slots whose index buffers an entry rewrote, in the order of the
+    /// rewrites.
+    pub stale_hidden_masks: MeshMasks,
     pub acceleration: AccelerationState,
 }
 
@@ -31,7 +34,9 @@ pub enum AccelerationState {
 
 impl SceneGpuWork {
     pub fn is_none(&self) -> bool {
-        self.stale_vertex_meshes.is_empty() && self.acceleration == AccelerationState::Current
+        self.stale_vertex_meshes.is_empty()
+            && self.stale_hidden_masks.is_empty()
+            && self.acceleration == AccelerationState::Current
     }
 }
 

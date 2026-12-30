@@ -11,7 +11,7 @@ use thyllore_anim_core::editable::PropertyType;
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum ScalarCurveEvent {
     AddEffect(&'static str),
     InsertScalarKey {
@@ -25,6 +25,7 @@ pub enum ScalarCurveEvent {
     InsertScalarDebugKeys {
         seed: u64,
     },
+    #[edit_label("Set clip length")]
     ClipSetMinDuration {
         source_id: SourceClipId,
         seconds: f32,

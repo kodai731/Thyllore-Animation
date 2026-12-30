@@ -1,6 +1,5 @@
 use anyhow::{ensure, Result};
 
-use crate::ecs::resource::{OutputCommand, OutputQueue};
 use crate::ecs::{SceneEdit, SceneEditFamily};
 use thyllore_history_core::{HeldBytes, HistoryEntry};
 
@@ -43,11 +42,9 @@ impl HistoryEntry<SceneEditFamily> for HiddenMaskEdit {
 
     fn swap(&mut self, scene: &mut SceneEdit) -> Result<()> {
         scene
-            .world
-            .resource_mut::<OutputQueue>()
-            .push(OutputCommand::ApplyHiddenTriangles {
-                meshes: self.other.clone(),
-            });
+            .gpu_work
+            .stale_hidden_masks
+            .extend(self.other.iter().cloned());
         std::mem::swap(&mut self.applied, &mut self.other);
         Ok(())
     }

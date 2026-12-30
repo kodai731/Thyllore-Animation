@@ -20,10 +20,30 @@ impl<Family: SceneFamily> fmt::Debug for FailedSwap<Family> {
     }
 }
 
+/// An entry on a stack with what it holds, measured when it was pushed and after each swap.
+struct StackedEntry<Family: SceneFamily> {
+    entry: BoxedEntry<Family>,
+    held_bytes: HeldBytes,
+}
+
+impl<Family: SceneFamily> StackedEntry<Family> {
+    fn measuring(entry: BoxedEntry<Family>) -> Self {
+        let held_bytes = entry.held_bytes();
+
+        Self { entry, held_bytes }
+    }
+}
+
+impl<Family: SceneFamily> fmt::Debug for StackedEntry<Family> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.entry.fmt(formatter)
+    }
+}
+
 /// A linear undo / redo history. Entries that leave it are returned, never dropped, so the caller releases what they own.
 pub struct History<Family: SceneFamily> {
-    undo_stack: Vec<BoxedEntry<Family>>,
-    redo_stack: Vec<BoxedEntry<Family>>,
+    undo_stack: Vec<StackedEntry<Family>>,
+    redo_stack: Vec<StackedEntry<Family>>,
     budget: HistoryBudget,
 }
 
@@ -49,14 +69,18 @@ impl<Family: SceneFamily> History<Family> {
 
     #[must_use]
     pub fn push(&mut self, entry: BoxedEntry<Family>) -> Vec<BoxedEntry<Family>> {
-        let mut released: Vec<BoxedEntry<Family>> = self.redo_stack.drain(..).collect();
+        let mut released: Vec<BoxedEntry<Family>> = self
+            .redo_stack
+            .drain(..)
+            .map(|stacked| stacked.entry)
+            .collect();
 
         if self.continues_last_gesture(&entry) {
             released.push(entry);
             return released;
         }
 
-        self.undo_stack.push(entry);
+        self.undo_stack.push(StackedEntry::measuring(entry));
         released.extend(self.release_over_budget());
         released
     }
@@ -76,6 +100,7 @@ impl<Family: SceneFamily> History<Family> {
         self.undo_stack
             .drain(..)
             .chain(self.redo_stack.drain(..))
+            .map(|stacked| stacked.entry)
             .collect()
     }
 
@@ -83,13 +108,13 @@ impl<Family: SceneFamily> History<Family> {
         &mut self,
         scene: &mut Family::Scene<'_>,
     ) -> Result<Option<&'static str>, FailedSwap<Family>> {
-        let Some(entry) = self.undo_stack.pop() else {
+        let Some(stacked) = self.undo_stack.pop() else {
             return Ok(None);
         };
 
-        let swapped = swap_checked(entry, scene)?;
+        let swapped = swap_checked(stacked.entry, scene)?;
         let description = swapped.description();
-        self.redo_stack.push(swapped);
+        self.redo_stack.push(StackedEntry::measuring(swapped));
         Ok(Some(description))
     }
 
@@ -97,13 +122,13 @@ impl<Family: SceneFamily> History<Family> {
         &mut self,
         scene: &mut Family::Scene<'_>,
     ) -> Result<Option<&'static str>, FailedSwap<Family>> {
-        let Some(entry) = self.redo_stack.pop() else {
+        let Some(stacked) = self.redo_stack.pop() else {
             return Ok(None);
         };
 
-        let swapped = swap_checked(entry, scene)?;
+        let swapped = swap_checked(stacked.entry, scene)?;
         let description = swapped.description();
-        self.undo_stack.push(swapped);
+        self.undo_stack.push(StackedEntry::measuring(swapped));
         Ok(Some(description))
     }
 
@@ -116,26 +141,26 @@ impl<Family: SceneFamily> History<Family> {
     }
 
     pub fn undo_description(&self) -> Option<&'static str> {
-        self.undo_stack.last().map(|entry| entry.description())
+        self.next_undo().map(|entry| entry.description())
     }
 
     pub fn redo_description(&self) -> Option<&'static str> {
-        self.redo_stack.last().map(|entry| entry.description())
+        self.next_redo().map(|entry| entry.description())
     }
 
     pub fn entries(&self) -> impl Iterator<Item = &DynEntry<Family>> + '_ {
         self.undo_stack
             .iter()
             .chain(&self.redo_stack)
-            .map(|entry| entry.as_ref())
+            .map(|stacked| stacked.entry.as_ref())
     }
 
     pub fn next_undo(&self) -> Option<&DynEntry<Family>> {
-        self.undo_stack.last().map(|entry| entry.as_ref())
+        self.undo_stack.last().map(|stacked| stacked.entry.as_ref())
     }
 
     pub fn next_redo(&self) -> Option<&DynEntry<Family>> {
-        self.redo_stack.last().map(|entry| entry.as_ref())
+        self.redo_stack.last().map(|stacked| stacked.entry.as_ref())
     }
 
     /// Newest first.
@@ -143,7 +168,7 @@ impl<Family: SceneFamily> History<Family> {
         self.undo_stack
             .iter()
             .rev()
-            .map(|entry| entry.description())
+            .map(|stacked| stacked.entry.description())
     }
 
     /// Next to redo first.
@@ -151,15 +176,11 @@ impl<Family: SceneFamily> History<Family> {
         self.redo_stack
             .iter()
             .rev()
-            .map(|entry| entry.description())
+            .map(|stacked| stacked.entry.description())
     }
 
     pub fn held_bytes(&self) -> HeldBytes {
-        self.undo_stack
-            .iter()
-            .chain(&self.redo_stack)
-            .map(|entry| entry.held_bytes())
-            .fold(HeldBytes::default(), |total, held| total + held)
+        held_by(&self.undo_stack) + held_by(&self.redo_stack)
     }
 
     fn continues_last_gesture(&self, entry: &BoxedEntry<Family>) -> bool {
@@ -167,8 +188,7 @@ impl<Family: SceneFamily> History<Family> {
             return false;
         };
 
-        self.undo_stack
-            .last()
+        self.next_undo()
             .and_then(|last| last.gesture())
             .is_some_and(|last_gesture| last_gesture == gesture)
     }
@@ -180,7 +200,7 @@ impl<Family: SceneFamily> History<Family> {
         let mut released = Vec::new();
 
         while self.undo_stack.len() > self.budget.max_entries.max(1) {
-            released.push(self.undo_stack.remove(0));
+            released.push(self.undo_stack.remove(0).entry);
         }
         while let Some(entry) = self.release_farthest_holder() {
             released.push(entry);
@@ -193,22 +213,26 @@ impl<Family: SceneFamily> History<Family> {
         let excess = self.budget.excess_of(self.held_bytes());
 
         if held_by_all_but_nearest(&self.redo_stack).lowers(excess) {
-            return Some(self.redo_stack.remove(0));
+            return Some(self.redo_stack.remove(0).entry);
         }
         if held_by_all_but_nearest(&self.undo_stack).lowers(excess) {
-            return Some(self.undo_stack.remove(0));
+            return Some(self.undo_stack.remove(0).entry);
         }
         None
     }
 }
 
 /// A stack ends with the entry next to the present.
-fn held_by_all_but_nearest<Family: SceneFamily>(stack: &[BoxedEntry<Family>]) -> HeldBytes {
+fn held_by_all_but_nearest<Family: SceneFamily>(stack: &[StackedEntry<Family>]) -> HeldBytes {
     let farther_entries = stack.split_last().map_or(&[][..], |(_, farther)| farther);
 
-    farther_entries
+    held_by(farther_entries)
+}
+
+fn held_by<Family: SceneFamily>(entries: &[StackedEntry<Family>]) -> HeldBytes {
+    entries
         .iter()
-        .map(|entry| entry.held_bytes())
+        .map(|stacked| stacked.held_bytes)
         .fold(HeldBytes::default(), |total, held| total + held)
 }
 
@@ -227,7 +251,9 @@ fn swap_checked<Family: SceneFamily>(
 #[cfg(test)]
 mod tests {
     use std::any::TypeId;
+    use std::cell::Cell;
     use std::collections::BTreeSet;
+    use std::rc::Rc;
 
     use anyhow::{ensure, Result};
 
@@ -538,5 +564,58 @@ mod tests {
         assert_eq!(history.clear().len(), 2);
         assert!(!history.can_undo());
         assert!(!history.can_redo());
+    }
+
+    /// Holds memory only while its edit is undone, and counts how often it is measured.
+    #[derive(Debug)]
+    struct MeasuredEdit {
+        is_undone: bool,
+        measurements: Rc<Cell<u32>>,
+    }
+
+    impl HistoryEntry<SlotScene> for MeasuredEdit {
+        fn description(&self) -> &'static str {
+            "measured edit"
+        }
+
+        fn check(&self, _: &Slots) -> Result<()> {
+            Ok(())
+        }
+
+        fn swap(&mut self, _: &mut Slots) -> Result<()> {
+            self.is_undone = !self.is_undone;
+            Ok(())
+        }
+
+        fn held_bytes(&self) -> HeldBytes {
+            self.measurements.set(self.measurements.get() + 1);
+
+            HeldBytes {
+                cpu: if self.is_undone { 64 } else { 0 },
+                gpu: 0,
+            }
+        }
+    }
+
+    #[test]
+    fn an_entry_is_measured_when_it_is_pushed_and_after_each_swap_only() {
+        let mut history = unbounded();
+        let mut slots = vec![1];
+        let measurements = Rc::new(Cell::new(0));
+        let _ = history.push(Box::new(MeasuredEdit {
+            is_undone: false,
+            measurements: Rc::clone(&measurements),
+        }));
+
+        let _ = history.set_budget(history.budget());
+        let held_while_applied = history.held_bytes();
+        let measurements_before_undo = measurements.get();
+        assert!(history.undo(&mut slots).is_ok());
+        let _ = history.set_budget(history.budget());
+
+        assert_eq!(held_while_applied, HeldBytes::default());
+        assert_eq!(measurements_before_undo, 1);
+        assert_eq!(history.held_bytes(), HeldBytes { cpu: 64, gpu: 0 });
+        assert_eq!(measurements.get(), 2);
     }
 }

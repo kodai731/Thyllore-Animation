@@ -30,7 +30,7 @@ mod tests {
     use super::*;
     use crate::ecs::events::{UiCommand, UiCommandQueue};
 
-    #[derive(Debug)]
+    #[derive(Debug, thyllore_history_core::EditLabel)]
     enum ProbeUiCommand {
         Ping,
     }

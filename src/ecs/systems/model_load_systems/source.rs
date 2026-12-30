@@ -515,7 +515,7 @@ mod tests {
     #[test]
     fn a_loaded_model_the_user_added_is_one_entry_of_the_history() {
         use crate::ecs::resource::EditHistory;
-        use crate::ecs::systems::model_load_systems::scene_model::record_added_model;
+        use crate::ecs::systems::model_load_systems::scene_model::begin_model_addition;
         use crate::ecs::systems::run_edit_scope;
 
         let mut world = world_with_load_queue();
@@ -524,13 +524,76 @@ mod tests {
 
         run_edit_scope(&mut world, "Add to scene", |world| {
             let load_origin = begin_model_load(world, model_entity);
-            record_added_model(world, model_entity, load_origin);
+            let addition = begin_model_addition(world, load_origin).expect("an added model");
+            addition.record(world, model_entity);
         });
 
         assert_eq!(
             world.resource::<EditHistory>().undo_descriptions(),
             ["Add model"]
         );
+    }
+
+    #[test]
+    fn undo_of_an_added_model_gives_the_user_clips_its_load_rewrote_back() {
+        use crate::asset::AssetStorage;
+        use crate::ecs::resource::{
+            ClipLibrary, EditHistory, EntitySelection, HistoryCommand, TimelineState,
+        };
+        use crate::ecs::systems::edit_history_systems::test_support::apply_history;
+        use crate::ecs::systems::model_load_systems::scene_model::begin_model_addition;
+        use crate::ecs::systems::{
+            clip_library_register_and_activate, run_edit_scope, without_history,
+        };
+        use thyllore_anim_core::editable::EditableAnimationClip;
+
+        let mut world = world_with_load_queue();
+        let mut assets = AssetStorage::default();
+        world.insert_resource(EditHistory::default());
+        world.insert_resource(ClipLibrary::new());
+        world.insert_resource(EntitySelection::default());
+        world.insert_resource(TimelineState::default());
+        let user_clip_id = clip_library_register_and_activate(
+            &mut world.resource_mut::<ClipLibrary>(),
+            &mut assets,
+            EditableAnimationClip::new(0, "user".to_string()),
+        );
+        let duration_before_load = clip_duration(&world, user_clip_id);
+        let model_entity = spawn_model_source(&mut world, "models/avatar/avatar.fbx");
+
+        run_edit_scope(&mut world, "Add to scene", |world| {
+            let load_origin = begin_model_load(world, model_entity);
+            let addition = begin_model_addition(world, load_origin).expect("an added model");
+            without_history(world, |world| {
+                world
+                    .entity()
+                    .with_name("mesh")
+                    .with_parent(model_entity)
+                    .build();
+                let mut library = world.resource_mut::<ClipLibrary>();
+                library
+                    .rebind_mut(user_clip_id)
+                    .expect("user clip")
+                    .duration += 1.0;
+            });
+            addition.record(world, model_entity);
+        });
+        let duration_after_load = clip_duration(&world, user_clip_id);
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+
+        assert_ne!(duration_after_load, duration_before_load);
+        assert_eq!(clip_duration(&world, user_clip_id), duration_before_load);
+        assert!(!world.is_alive(model_entity));
+    }
+
+    fn clip_duration(
+        world: &World,
+        clip_id: thyllore_anim_core::editable::SourceClipId,
+    ) -> Option<f32> {
+        world
+            .resource::<crate::ecs::resource::ClipLibrary>()
+            .get(clip_id)
+            .map(|clip| clip.duration)
     }
 
     #[test]

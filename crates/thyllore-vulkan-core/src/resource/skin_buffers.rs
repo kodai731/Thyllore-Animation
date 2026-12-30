@@ -89,6 +89,14 @@ impl SkinBuffers {
         self.staged_version == Some(version)
     }
 
+    pub(crate) fn allocated_bytes(&self) -> u64 {
+        let stream_bytes =
+            (size_of::<VertexGeometry>() + size_of::<SkinInfluence>()) * self.vertex_capacity;
+        let palette_bytes: u64 = self.palettes.iter().map(|palette| palette.size()).sum();
+
+        stream_bytes as u64 + palette_bytes
+    }
+
     fn palette_len(&self) -> usize {
         self.palettes
             .first()
@@ -165,5 +173,21 @@ impl SkinBuffers {
             influences: rrdevice.buffer_address(self.influences.buffer),
             palette: rrdevice.buffer_address(self.palettes[frame_slot].buffer),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_streams_of_every_vertex_count_as_allocated() {
+        let mut buffers = SkinBuffers::default();
+        buffers.vertex_capacity = 4;
+
+        assert_eq!(
+            buffers.allocated_bytes(),
+            4 * (size_of::<VertexGeometry>() + size_of::<SkinInfluence>()) as u64
+        );
     }
 }

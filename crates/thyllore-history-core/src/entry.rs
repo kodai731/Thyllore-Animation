@@ -37,6 +37,12 @@ pub trait HistoryEntry<Family: SceneFamily>: Debug + Any {
     }
 }
 
+/// What the history calls the edit a command makes; derived with `EditLabel` from the name of the
+/// command or of its variant, unless `#[edit_label("..")]` says otherwise.
+pub trait EditLabel {
+    fn edit_label(&self) -> &'static str;
+}
+
 pub type DynEntry<Family> = dyn HistoryEntry<Family>;
 
 pub type BoxedEntry<Family> = Box<DynEntry<Family>>;

@@ -7,7 +7,7 @@ use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::spring_bone::{ChainRamp, RampEnd, RampScope};
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::EditLabel)]
 pub struct ApplyChainRamp {
     pub entity: Entity,
     pub chain_ids: Vec<SpringChainId>,
@@ -21,7 +21,7 @@ impl UiCommand for ApplyChainRamp {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::EditLabel)]
 pub struct LoadChainRamp {
     pub entity: Entity,
     pub chain_id: SpringChainId,
@@ -34,7 +34,7 @@ impl UiCommand for LoadChainRamp {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::EditLabel)]
 pub struct SetChainRampForm {
     pub ramp: ChainRamp,
     pub scope: RampScope,
@@ -47,7 +47,7 @@ impl UiCommand for SetChainRampForm {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::EditLabel)]
 pub struct ApplyChainColliderGroups {
     pub entity: Entity,
     pub chain_ids: Vec<SpringChainId>,
@@ -66,7 +66,7 @@ impl UiCommand for ApplyChainColliderGroups {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::EditLabel)]
 pub struct LoadChainColliderGroups {
     pub entity: Entity,
     pub chain_id: SpringChainId,
@@ -79,7 +79,7 @@ impl UiCommand for LoadChainColliderGroups {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::EditLabel)]
 pub struct SetChainColliderGroupForm {
     pub group_ids: Vec<SpringColliderGroupId>,
     pub scope: RampScope,
@@ -92,7 +92,7 @@ impl UiCommand for SetChainColliderGroupForm {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::EditLabel)]
 pub struct SetChainRampEnd {
     pub end: RampEnd,
     pub joint: SpringJointParam,

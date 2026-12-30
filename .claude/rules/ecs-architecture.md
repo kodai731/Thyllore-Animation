@@ -354,6 +354,10 @@ by the type and by when it is written, never by the code that edits.
   holds, and for writes that are not the user's (applying an entry, opening a scene).
 - The scopes of one pointer gesture that wrote the same values stay one entry (`EditGesture`); a widget or a
   gizmo does nothing for it.
+- What the history calls an edit is the `EditLabel` of its command: `#[derive(EditLabel)]` reads the name of
+  the command struct or of the enum variant as a sentence (`MoveKeyframes` → `Move keyframes`), and
+  `#[edit_label("..")]` on the struct or the variant replaces a name that does not say what the edit is.
+  `UiCommand` and `AssetEditCommand` require it; there is no table of labels.
 - The entry trait, the stack, gesture merging and the memory budget are `crates/thyllore-history-core`, which
   does not know `World`; the entry types that touch the scene are in `src/ecs/resource/editor/history/`.
 

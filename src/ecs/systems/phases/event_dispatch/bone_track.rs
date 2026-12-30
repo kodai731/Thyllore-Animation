@@ -7,7 +7,7 @@ use crate::ecs::world::World;
 use thyllore_anim_core::BoneId;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::EditLabel)]
 pub struct EnsureBoneTrack {
     pub bone_id: BoneId,
 }

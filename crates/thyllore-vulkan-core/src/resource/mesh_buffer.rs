@@ -140,6 +140,12 @@ impl MeshBuffer {
         (vertex_bytes + index_bytes) as u64
     }
 
+    pub(crate) fn skin_buffer_bytes(&self) -> u64 {
+        self.skin_buffers
+            .as_ref()
+            .map_or(0, SkinBuffers::allocated_bytes)
+    }
+
     pub fn skin_data(&self) -> Option<&SkinData> {
         self.skin_data.as_ref()
     }

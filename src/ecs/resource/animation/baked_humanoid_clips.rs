@@ -14,6 +14,8 @@ pub struct BakedHumanoidClips {
     pub inferred_warned_revisions: HashMap<crate::ecs::world::Entity, u64>,
     pub scan_requested: bool,
     pub last_view: Option<(Option<SourceClipId>, ClipPreview, u32)>,
+    /// The clips the schedules and the preview asked for at the last refresh, each with its model.
+    pub last_needed_keys: HashSet<(SourceClipId, crate::ecs::world::Entity)>,
 }
 
 crate::startup_resource!(BakedHumanoidClips, Editor);

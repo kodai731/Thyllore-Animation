@@ -11,18 +11,21 @@ use crate::helm::components::tool_call::{ShotPreset, SpeedPreset};
 use glam::Vec3;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum CameraRigEvent {
+    #[edit_label("Camera shot")]
     Shot {
         preset: ShotPreset,
         speed: SpeedPreset,
         target: Option<Entity>,
     },
     #[cfg(feature = "ml")]
+    #[edit_label("Camera direction")]
     Direction {
         utterance: String,
         target: Option<Entity>,
     },
+    #[edit_label("Set active camera")]
     SetActive(Option<Entity>),
 }
 

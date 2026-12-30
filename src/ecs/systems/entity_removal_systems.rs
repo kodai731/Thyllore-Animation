@@ -187,6 +187,7 @@ impl HistoryEntry<SceneEditFamily> for EntityPresence {
 mod tests {
     use super::*;
     use crate::asset::{AssetStorage, MeshAsset};
+    use crate::ecs::component::GeneratedGlb;
     use crate::ecs::component::SpringBake;
     use crate::ecs::component::SpringBakeSource;
     use crate::ecs::resource::EditHistory;
@@ -646,6 +647,57 @@ mod tests {
 
         assert!(uploads_after_removal.is_empty());
         assert_eq!(uploads_after_undo, [0]);
+    }
+
+    #[test]
+    fn the_history_holds_the_heap_memory_of_removed_components_until_undo() {
+        let mut scene = RemovalScene::new(8);
+        let generated = scene.world.entity().with_name("generated").build();
+        scene.world.insert_component(
+            generated,
+            GeneratedGlb {
+                bytes: vec![0; 4096],
+            },
+        );
+
+        scene.remove(&[generated]);
+        let held_while_removed = scene.world.resource::<EditHistory>().held_bytes();
+        scene.undo();
+
+        assert_eq!(held_while_removed.cpu, 4096);
+        assert_eq!(scene.world.resource::<EditHistory>().held_bytes().cpu, 0);
+    }
+
+    #[test]
+    fn a_hidden_mask_waiting_for_a_removed_mesh_waits_until_undo_puts_the_mesh_back() {
+        let mut scene = RemovalScene::new(8);
+        scene.graphics.meshes.push(MeshBuffer::default());
+        scene.graphics.mesh_material_ids.push(0);
+        let mesh_asset_id = scene.assets.add_mesh(MeshAsset::default());
+        let mesh_entity = scene
+            .world
+            .entity()
+            .with_name("mesh")
+            .with_mesh(mesh_asset_id, 0)
+            .build();
+        let mask_of_the_mesh = (0, vec![3, 4]);
+        let mask_of_a_staying_mesh = (7, vec![1]);
+
+        let masks_after_removal = {
+            let mut edit = scene.edit();
+            edit.gpu_work.stale_hidden_masks =
+                vec![mask_of_the_mesh.clone(), mask_of_a_staying_mesh.clone()];
+            apply_entity_tree_removal(&mut edit, &[mesh_entity]);
+            edit.gpu_work.stale_hidden_masks
+        };
+        let masks_after_undo = {
+            let mut edit = scene.edit();
+            apply_history_command(&mut edit, HistoryCommand::Undo);
+            edit.gpu_work.stale_hidden_masks
+        };
+
+        assert_eq!(masks_after_removal, [mask_of_a_staying_mesh]);
+        assert_eq!(masks_after_undo, [mask_of_the_mesh]);
     }
 
     #[test]

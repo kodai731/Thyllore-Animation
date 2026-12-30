@@ -39,7 +39,8 @@ paths:
   To load a model, spawn the entity with `spawn_model_source`; never push the command or call the loader.
 - `ModelLoadMark` (`src/ecs/component/model/load_mark.rs`, not persisted) holds what `Children` cannot say:
   `Added` (`spawn_model_source`: the user added the model to the open scene; the addition becomes an entry
-  of the undo history when its load succeeds, `record_added_model`), `ReloadRequested`
+  of the undo history when its load succeeds, `ModelAddition::record`, together with the user clips the
+  load bound to the model's bones as they were before it, `UserClipsBeforeLoad`), `ReloadRequested`
   (`request_model_reload`: the file is read again while the entity keeps its meshes) and `Failed`. The loader
   removes the mark when it starts (`begin_model_load`).
 - `SceneLoadCommand::LoadModel { entity }` (`src/app/command.rs`) runs `load_scene_model` (`scene_model.rs`)
@@ -131,7 +132,7 @@ paths:
   once the new contents are attached. Its undo puts the former contents back under the ids they had, so no
   entry of the history is rebound or dropped by a reload. The first load of a model records no reload (a model the user added records its addition). A
   reload that fails after the detach swaps the same group once and the model holds its former contents,
-  with the bake clip and the user clips as the reload found them (`hold_clips_the_load_rewrote`, shared
+  with the bake clip and the user clips as the reload found them (`into_edit_with_clips_the_load_rewrote`, shared
   with the recorded reload).
 - An undo or redo waits in `HistoryQueue` only while a model load is pending.
 - The removal of an entity is the same detach for its whole tree (`apply_entity_tree_removal`,
@@ -142,12 +143,19 @@ paths:
   what the file never held (constraints, spring setup, mesh visibility, unsaved textures, skeleton edits)
   comes back with it. State derived from the tree (spring simulation, pose cache, baked humanoid clips) is
   dropped by the detach and rebuilt on the next frame.
-- What an entry keeps alive is its `held_bytes`: a detached mesh counts its vertex and index buffers and
-  its texture image as device memory, and the skeletons and clips of detached entities, the clip of a
+- What an entry keeps alive is its `held_bytes`: a detached mesh counts its vertex and index buffers, its
+  skinning streams and palettes and its texture image as device memory, and the skeletons, clips and
+  components of detached entities, the value of a `ComponentEdit` or a `ResourceEdit`, the clip of a
   `ClipEdit` or a removed `ClipPresence`, the snapshot of a `RecordedSkeletonEdit` and the masks of a
   `HiddenMaskEdit` count as CPU memory (`heap_bytes` of the clip, the track, the curve and the skeleton).
+  A component or resource that keeps much memory outside its own struct names the function that
+  measures it with `#[history(heap_bytes = path)]` beside its `Recorded` / `Unrecorded` derive
+  (`GeneratedGlb`, `ImportedFbx`); without it the value counts as zero.
   An entry type that holds a copy of scene data implements `held_bytes`; the default of zero is only for
-  entries that hold one small value.
+  entries that hold one small value. The history measures an entry when it is pushed and after each
+  swap, never per frame.
+- GPU work an entry leaves for a mesh (a vertex upload, a hidden mask: `SceneGpuWork`) leaves with the
+  mesh when it is detached before `App` did the work, and returns with it (`DetachedEntities`).
 - Detached contents are released when their entry leaves the history (pushed out by the entry limit or the
   memory budget of `limit_history_memory`, or dropped with the redo stack). Over the budget, the redo entry
   farthest from the present is released first, then the oldest undo entry; the nearest entry of each stack

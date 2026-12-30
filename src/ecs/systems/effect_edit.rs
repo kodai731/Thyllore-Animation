@@ -51,7 +51,7 @@ pub fn resolve_selected_effect<C: Component>(world: &World) -> Option<Entity> {
     world.entities_with::<C>().first().copied()
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum EffectEdit<E, R> {
     UpdateEffect { entity: Entity, effect: Box<E> },
     ApplyPreset(String),

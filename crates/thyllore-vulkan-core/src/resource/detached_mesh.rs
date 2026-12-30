@@ -20,9 +20,11 @@ impl DetachedMesh {
         self.mesh_index
     }
 
-    /// The vertex and index buffers and the texture image.
+    /// The vertex and index buffers, the skinning streams and palettes, and the texture image.
     pub fn gpu_bytes(&self) -> u64 {
-        self.buffer.vertex_and_index_bytes() + self.buffer.image_memory_bytes
+        self.buffer.vertex_and_index_bytes()
+            + self.buffer.skin_buffer_bytes()
+            + self.buffer.image_memory_bytes
     }
 
     pub fn cpu_bytes(&self) -> u64 {

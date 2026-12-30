@@ -27,6 +27,12 @@ pub trait HistoryPolicy: Sized + 'static {
     fn snapshot_for_history(&self) -> Option<Self>;
 
     fn is_unchanged_since(&self, before: &Self) -> bool;
+
+    /// The memory the value keeps outside its own struct, which a history entry holding it keeps alive.
+    /// Zero unless the type names a function with `#[history(heap_bytes = path)]`.
+    fn heap_bytes(&self) -> u64 {
+        0
+    }
 }
 
 /// A type whose edits become history entries.

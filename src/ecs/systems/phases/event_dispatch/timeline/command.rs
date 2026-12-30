@@ -28,7 +28,7 @@ use super::keyframe::apply_keyframe_edits;
 use super::tangent::apply_tangent_edits;
 use crate::ecs::systems::timeline::keyframe_edit::{ExtrapolationEnd, KeyframeMove};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum TimelineEvent {
     Play,
     Pause,
@@ -116,6 +116,7 @@ pub enum TimelineEvent {
     },
     CaptureBuffer,
     SwapBuffer,
+    #[edit_label("Set bone key")]
     BoneSetKey,
     ZoomIn {
         max_zoom: f32,

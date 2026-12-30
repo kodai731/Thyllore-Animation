@@ -7,7 +7,7 @@ use thyllore_avatar_core::vrchat::Platform;
 
 use crate::asset::AssetStorage;
 use crate::ecs::events::{send_dialog_request, DialogRequest, UiCommand};
-use crate::ecs::resource::OutputQueue;
+use crate::ecs::resource::{AssetEditCommand, AssetEditQueue};
 use crate::ecs::systems::model_load_systems::find_active_model_entity;
 use crate::ecs::systems::{
     compute_hidden_triangles, export_unity_avatar, fit_body_colliders, open_avatar_setup,
@@ -20,7 +20,7 @@ use thyllore_anim_core::BoneId;
 use thyllore_avatar_core::cloth_setup::{ChainGenRequest, ChainGenSettings};
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum AvatarSetupEvent {
     OpenAvatarSetup,
     SetHumanoidRole {
@@ -114,8 +114,8 @@ impl UiCommand for AvatarSetupEvent {
             }
             AvatarSetupEvent::GenerateChainBones { request } => {
                 world
-                    .resource_mut::<OutputQueue>()
-                    .push(crate::ecs::resource::OutputCommand::GenerateChainBones { request });
+                    .resource_mut::<AssetEditQueue>()
+                    .push(AssetEditCommand::GenerateChainBones { request });
             }
             AvatarSetupEvent::SetChainGenSettings { settings } => {
                 set_chain_gen_settings(world, settings)

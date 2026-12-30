@@ -5,7 +5,7 @@ use crate::ecs::world::World;
 use crate::scene::default_scene_path;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum SceneEvent {
     SaveScene,
 }

@@ -2,13 +2,14 @@ use super::event::SpringBoneEvent;
 use crate::asset::AssetStorage;
 use crate::ecs::component::{SpringBake, SpringBakeSource};
 use crate::ecs::resource::{ClipLibrary, TimelineState};
-use crate::ecs::systems::find_active_skeleton;
 use crate::ecs::systems::model_load_systems::find_active_model_with;
 use crate::ecs::systems::spring_bone_bake_systems::discard_spring_bake;
 use crate::ecs::systems::spring_bone_systems::spring_space_for_entity;
+use crate::ecs::systems::{find_active_skeleton, hold_shown_clip_across};
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_anim_core::spring_bone::SpringSpace;
+use thyllore_history_core::EditLabel;
 
 pub(super) fn dispatch_spring_bone_bake_events(
     events: &[SpringBoneEvent],
@@ -17,16 +18,16 @@ pub(super) fn dispatch_spring_bone_bake_events(
 ) {
     for event in events {
         match event {
-            SpringBoneEvent::Bake => {
-                handle_spring_bone_bake(world, assets);
-            }
+            SpringBoneEvent::Bake => hold_shown_clip_across(world, event.edit_label(), |world| {
+                handle_spring_bone_bake(world, assets)
+            }),
             SpringBoneEvent::DiscardBake => {
-                discard_active_spring_bake(world);
+                hold_shown_clip_across(world, event.edit_label(), discard_active_spring_bake)
             }
-            SpringBoneEvent::Rebake => {
+            SpringBoneEvent::Rebake => hold_shown_clip_across(world, event.edit_label(), |world| {
                 discard_active_spring_bake(world);
                 handle_spring_bone_bake(world, assets);
-            }
+            }),
             _ => {}
         }
     }

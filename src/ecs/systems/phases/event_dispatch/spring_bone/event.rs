@@ -16,53 +16,66 @@ use thyllore_anim_core::spring_bone::{JointForce, SpringForceModel};
 use thyllore_anim_core::BoneId;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum SpringBoneEvent {
+    #[edit_label("Bake spring bones")]
     Bake,
+    #[edit_label("Discard spring bake")]
     DiscardBake,
+    #[edit_label("Rebake spring bones")]
     Rebake,
+    #[edit_label("Add spring chain")]
     ChainAdd {
         entity: Entity,
         root_bone_id: BoneId,
         chain_length: u32,
     },
+    #[edit_label("Remove spring chain")]
     ChainRemove {
         entity: Entity,
         chain_id: SpringChainId,
     },
+    #[edit_label("Edit spring chain")]
     ChainUpdate {
         entity: Entity,
         chain_id: SpringChainId,
         chain: SpringChain,
     },
+    #[edit_label("Edit spring joint")]
     JointUpdate {
         entity: Entity,
         chain_id: SpringChainId,
         joint_index: usize,
         joint: SpringJointParam,
     },
+    #[edit_label("Add collider")]
     ColliderAdd {
         entity: Entity,
         bone_id: BoneId,
         shape: ColliderShape,
     },
+    #[edit_label("Remove collider")]
     ColliderRemove {
         entity: Entity,
         collider_id: SpringColliderId,
     },
+    #[edit_label("Edit collider")]
     ColliderUpdate {
         entity: Entity,
         collider_id: SpringColliderId,
         collider: SpringColliderDef,
     },
+    #[edit_label("Add collider group")]
     ColliderGroupAdd {
         entity: Entity,
         name: String,
     },
+    #[edit_label("Remove collider group")]
     ColliderGroupRemove {
         entity: Entity,
         group_id: SpringColliderGroupId,
     },
+    #[edit_label("Edit collider group")]
     ColliderGroupUpdate {
         entity: Entity,
         group_id: SpringColliderGroupId,
@@ -178,7 +191,7 @@ fn dispatch_spring_bone_edit_events(
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::EditLabel)]
 pub struct SetSpringForceModel {
     pub force_model: SpringForceModel,
 }

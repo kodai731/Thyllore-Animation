@@ -17,7 +17,7 @@ use crate::helm::components::tool_call::{ShotPreset, SpeedPreset, SpringTarget};
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::EditLabel)]
 pub enum HelmCommand {
     TakeScreenshot,
     Play,
@@ -40,6 +40,7 @@ pub enum HelmCommand {
         speed: SpeedPreset,
         target: Option<Entity>,
     },
+    #[edit_label("Add clip instance")]
     ClipInstanceAdd {
         entity: Entity,
         source_id: SourceClipId,

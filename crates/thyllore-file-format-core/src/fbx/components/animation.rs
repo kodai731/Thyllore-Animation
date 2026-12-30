@@ -21,3 +21,17 @@ pub struct KeyFrame<T> {
     pub time: f32,
     pub value: T,
 }
+
+impl FbxAnimation {
+    /// The memory the animation's keys take.
+    pub fn heap_bytes(&self) -> usize {
+        self.bone_animations
+            .values()
+            .map(|bone| {
+                size_of_val(bone.translation_keys.as_slice())
+                    + size_of_val(bone.rotation_keys.as_slice())
+                    + size_of_val(bone.scale_keys.as_slice())
+            })
+            .sum()
+    }
+}

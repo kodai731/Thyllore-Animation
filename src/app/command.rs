@@ -1,7 +1,7 @@
 use crate::app::{features::export_actions, App};
 use crate::ecs::resource::{
     AssetEditCommand, ClipLibrary, CommandQueue, EditHistory, EntityRemovalCommand, HistoryCommand,
-    ModelScaleEdit, OutputCommand, SceneLoadCommand,
+    MeshMasks, ModelScaleEdit, OutputCommand, SceneLoadCommand,
 };
 use crate::ecs::systems::model_load_systems::destroy_detached_entities;
 #[cfg(feature = "auto-rig")]
@@ -15,6 +15,7 @@ use crate::ecs::systems::{
     pause_history, resume_history, RecordedModelScale,
 };
 use crate::ecs::{AccelerationState, SceneEdit, SceneGpuWork};
+use thyllore_history_core::EditLabel;
 
 pub(crate) unsafe fn apply_queued_commands(app: &mut App) {
     limit_history_memory(
@@ -32,9 +33,10 @@ pub(crate) unsafe fn apply_queued_commands(app: &mut App) {
     }
 
     for command in take_queued_commands::<AssetEditCommand>(app) {
+        let edit_label = command.edit_label();
         open_edit_scope(&mut app.data.ecs_world);
         apply_asset_edit_command(app, command);
-        close_edit_scope(&mut app.data.ecs_world, "Edit asset");
+        close_edit_scope(&mut app.data.ecs_world, edit_label);
     }
 
     apply_history_commands(app, take_queued_commands::<HistoryCommand>(app));
@@ -275,6 +277,16 @@ unsafe fn apply_asset_edit_command(app: &mut App, command: AssetEditCommand) {
                 Some(&path),
             );
         }
+        AssetEditCommand::GenerateChainBones { request } => {
+            if let Err(e) = generate_and_apply_chain_bones(
+                &mut app.data.ecs_world,
+                &mut app.data.ecs_assets,
+                &mut app.data.graphics_resources,
+                &request,
+            ) {
+                msg_error!("Failed to generate chain bones: {:?}", e);
+            }
+        }
     }
 }
 
@@ -374,17 +386,6 @@ unsafe fn apply_output_command(app: &mut App, command: OutputCommand) {
         OutputCommand::ExportModelGltf { path } => export_actions::export_model_gltf(app, &path),
         OutputCommand::ExportModelFbx { path } => export_actions::export_model_fbx(app, &path),
 
-        OutputCommand::GenerateChainBones { request } => {
-            if let Err(e) = generate_and_apply_chain_bones(
-                &mut app.data.ecs_world,
-                &mut app.data.ecs_assets,
-                &mut app.data.graphics_resources,
-                &request,
-            ) {
-                msg_error!("Failed to generate chain bones: {:?}", e);
-            }
-        }
-
         OutputCommand::ApplyHiddenTriangles { meshes } => {
             if let Err(e) = apply_hidden_triangles(app, meshes) {
                 msg_error!("Failed to apply hidden triangles: {:?}", e);
@@ -447,6 +448,7 @@ unsafe fn finish_scene_gpu_work(app: &mut App, gpu_work: SceneGpuWork) -> anyhow
         .pool
         .clone();
     upload_mesh_vertices(app, &pool, gpu_work.stale_vertex_meshes)?;
+    overwrite_hidden_triangle_indices(app, &pool, &gpu_work.stale_hidden_masks)?;
 
     let (mut gpu, world, assets) = app.data.scene_parts(&app.instance, &app.rrdevice, &pool);
     crate::ecs::systems::rebuild_scene_acceleration(&mut gpu, world, assets)
@@ -473,7 +475,7 @@ unsafe fn apply_model_scale_command(app: &mut App, edit: ModelScaleEdit) -> anyh
         app,
         SceneGpuWork {
             stale_vertex_meshes: scaled_mesh_indices,
-            acceleration: AccelerationState::Current,
+            ..Default::default()
         },
     )?;
 
@@ -500,40 +502,41 @@ unsafe fn upload_mesh_vertices(
     Ok(())
 }
 
-unsafe fn apply_hidden_triangles(
-    app: &mut App,
-    meshes: Vec<(usize, Vec<u32>)>,
-) -> anyhow::Result<()> {
-    use thyllore_avatar_core::cloth_setup::order_visible_triangles_first;
-
+unsafe fn apply_hidden_triangles(app: &mut App, meshes: MeshMasks) -> anyhow::Result<()> {
     app.rrdevice.wait_idle()?;
     let pool = app
         .resource::<thyllore_vulkan_core::core::CommandState>()
         .pool
         .clone();
 
-    let mut total_hidden = 0u32;
-    for (mesh_index, hidden) in &meshes {
-        let mesh = &mut app.data.graphics_resources.meshes[*mesh_index];
-        let (ordered, visible_count) =
-            order_visible_triangles_first(&mesh.vertex_data.indices, hidden);
-        total_hidden += hidden.len() as u32;
-        mesh.index_buffer.overwrite(
-            &app.instance,
-            &app.rrdevice,
-            &pool,
-            &ordered,
-            visible_count,
-        )?;
-    }
+    overwrite_hidden_triangle_indices(app, &pool, &meshes)?;
 
     let (mut gpu, world, assets) = app.data.scene_parts(&app.instance, &app.rrdevice, &pool);
     crate::ecs::systems::rebuild_scene_acceleration(&mut gpu, world, assets)?;
 
+    let total_hidden: usize = meshes.iter().map(|(_, hidden)| hidden.len()).sum();
     msg_info!(
         "Applied hidden triangles to {} meshes ({} triangles hidden)",
         meshes.len(),
         total_hidden
     );
+    Ok(())
+}
+
+/// Orders the index buffer of each mesh so that its hidden triangles are past the drawn range.
+unsafe fn overwrite_hidden_triangle_indices(
+    app: &mut App,
+    pool: &std::rc::Rc<thyllore_vulkan_core::command::RRCommandPool>,
+    meshes: &MeshMasks,
+) -> anyhow::Result<()> {
+    use thyllore_avatar_core::cloth_setup::order_visible_triangles_first;
+
+    for (mesh_index, hidden) in meshes {
+        let mesh = &mut app.data.graphics_resources.meshes[*mesh_index];
+        let (ordered, visible_count) =
+            order_visible_triangles_first(&mesh.vertex_data.indices, hidden);
+        mesh.index_buffer
+            .overwrite(&app.instance, &app.rrdevice, pool, &ordered, visible_count)?;
+    }
     Ok(())
 }

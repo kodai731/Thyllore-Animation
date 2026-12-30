@@ -9,10 +9,13 @@ use thyllore_vulkan_core::resource::GraphicsResources;
 
 use thyllore_anim_core::editable::SourceClipId;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum PoseLibraryEvent {
+    #[edit_label("Save pose")]
     SaveCurrent { name: String },
+    #[edit_label("Apply pose")]
     Apply(SourceClipId),
+    #[edit_label("Delete pose")]
     Delete(SourceClipId),
 }
 

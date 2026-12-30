@@ -121,7 +121,7 @@ fn record_frame_timings(ctx: &mut FrameContext) {
 }
 
 /// Applied on the main thread in the dispatch phase; the reply goes back to the listener thread.
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::EditLabel)]
 pub struct LiveDumpCommand {
     pub request: LiveDumpRequest,
     pub reply: mpsc::Sender<serde_json::Value>,

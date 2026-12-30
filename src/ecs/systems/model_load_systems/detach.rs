@@ -9,8 +9,8 @@ use super::release::{
 use crate::asset::{AssetStorage, MeshAsset, SkeletonAsset};
 use crate::ecs::component::{ImportedModel, SpringBake};
 use crate::ecs::resource::{
-    ClipLibrary, DetachedEntities, DetachedModelClips, DetachedRoot, ParentSlot, PoseApplyCache,
-    RemovedClip, SpringBoneState, TimelineState,
+    ClipLibrary, DetachedEntities, DetachedModelClips, DetachedRoot, MeshMasks, ParentSlot,
+    PoseApplyCache, RemovedClip, SpringBoneState, TimelineState,
 };
 use crate::ecs::storage::DetachedEntity;
 use crate::ecs::world::{Children, Entity, MeshRef, Parent, World};
@@ -82,6 +82,7 @@ pub fn detach_entity_trees(scene: &mut SceneEdit, roots: &[Entity]) -> DetachedE
         entities: detached_entities,
         staying_entity_components: Vec::new(),
         stale_vertex_meshes: take_pending_vertex_uploads(scene, &meshes),
+        stale_hidden_masks: take_pending_hidden_masks(scene, &meshes),
         meshes,
         skeletons,
         model_clips,
@@ -118,6 +119,7 @@ pub(super) fn detach_model_contents(
         entities: detached_entities,
         staying_entity_components: vec![loaded_components],
         stale_vertex_meshes: take_pending_vertex_uploads(scene, &meshes),
+        stale_hidden_masks: take_pending_hidden_masks(scene, &meshes),
         meshes,
         skeletons,
         model_clips,
@@ -222,7 +224,7 @@ fn take_pending_vertex_uploads(
     scene: &mut SceneEdit,
     meshes: &[(MeshAsset, DetachedMesh)],
 ) -> Vec<usize> {
-    let detached_slots: HashSet<usize> = meshes.iter().map(|(_, mesh)| mesh.mesh_index()).collect();
+    let detached_slots = mesh_slots(meshes);
     let pending = std::mem::take(&mut scene.gpu_work.stale_vertex_meshes);
     let (leaving, staying): (Vec<usize>, Vec<usize>) = pending
         .into_iter()
@@ -230,6 +232,25 @@ fn take_pending_vertex_uploads(
 
     scene.gpu_work.stale_vertex_meshes = staying;
     leaving
+}
+
+/// A hidden mask waiting for a mesh that leaves waits with the mesh, until it is back in its slot.
+fn take_pending_hidden_masks(
+    scene: &mut SceneEdit,
+    meshes: &[(MeshAsset, DetachedMesh)],
+) -> MeshMasks {
+    let detached_slots = mesh_slots(meshes);
+    let pending = std::mem::take(&mut scene.gpu_work.stale_hidden_masks);
+    let (leaving, staying): (MeshMasks, MeshMasks) = pending
+        .into_iter()
+        .partition(|(slot, _)| detached_slots.contains(slot));
+
+    scene.gpu_work.stale_hidden_masks = staying;
+    leaving
+}
+
+fn mesh_slots(meshes: &[(MeshAsset, DetachedMesh)]) -> HashSet<usize> {
+    meshes.iter().map(|(_, mesh)| mesh.mesh_index()).collect()
 }
 
 fn detach_skeletons(
@@ -373,6 +394,7 @@ pub fn attach_entity_trees(scene: &mut SceneEdit, detached: DetachedEntities) ->
         staying_entity_components,
         meshes,
         stale_vertex_meshes,
+        stale_hidden_masks,
         skeletons,
         model_clips,
         bake_clips,
@@ -411,6 +433,7 @@ pub fn attach_entity_trees(scene: &mut SceneEdit, detached: DetachedEntities) ->
         .gpu_work
         .stale_vertex_meshes
         .extend(stale_vertex_meshes);
+    scene.gpu_work.stale_hidden_masks.extend(stale_hidden_masks);
     for skeleton_asset in skeletons {
         scene
             .assets

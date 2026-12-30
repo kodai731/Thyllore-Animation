@@ -843,7 +843,12 @@ mod tests {
 
     mod bake_state {
         use super::super::*;
-        use crate::ecs::systems::{clip_library_register_and_activate, clip_schedule_add_instance};
+        use crate::ecs::resource::{EditHistory, HistoryCommand};
+        use crate::ecs::systems::edit_history_systems::test_support::apply_history;
+        use crate::ecs::systems::{
+            clip_library_register_and_activate, clip_schedule_add_instance, hold_shown_clip_across,
+            run_edit_scope,
+        };
 
         fn register_clip(world: &World, assets: &mut AssetStorage, name: &str) -> SourceClipId {
             let clip = EditableAnimationClip::new(0, name.to_string());
@@ -994,6 +999,59 @@ mod tests {
                 world.resource::<TimelineState>().current_clip_id,
                 Some(second_baked_clip_id)
             );
+        }
+
+        fn shown_clip(world: &World) -> Option<SourceClipId> {
+            world.resource::<TimelineState>().current_clip_id
+        }
+
+        #[test]
+        fn undo_of_a_bake_shows_the_clip_the_timeline_showed_before_it() {
+            let mut world = world_with_bake_resources();
+            world.insert_resource(EditHistory::new(8));
+            let mut assets = AssetStorage::default();
+            let source_clip_id = register_clip(&world, &mut assets, "take");
+            world.resource_mut::<TimelineState>().current_clip_id = Some(source_clip_id);
+
+            let baked_clip_id = run_edit_scope(&mut world, "Bake spring bones", |world| {
+                let mut baked_clip_id = None;
+                hold_shown_clip_across(world, "Bake spring bones", |world| {
+                    let clip_id = register_clip(world, &mut assets, "take_spring_baked");
+                    world.resource_mut::<TimelineState>().current_clip_id = Some(clip_id);
+                    baked_clip_id = Some(clip_id);
+                });
+                baked_clip_id
+            });
+            apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+            let shown_after_undo = shown_clip(&world);
+            apply_history(&mut world, &mut assets, HistoryCommand::Redo);
+
+            assert_eq!(shown_after_undo, Some(source_clip_id));
+            assert_eq!(shown_clip(&world), baked_clip_id);
+        }
+
+        #[test]
+        fn undo_of_a_discarded_bake_shows_the_bake_clip_again() {
+            let mut world = world_with_bake_resources();
+            world.insert_resource(EditHistory::new(8));
+            let mut assets = AssetStorage::default();
+            let (baked_model, baked_clip_id) =
+                spawn_model_with_baked_model_clip(&mut world, &mut assets);
+            let source_clip_id = find_clip_named(&world, "take");
+
+            run_edit_scope(&mut world, "Discard spring bake", |world| {
+                hold_shown_clip_across(world, "Discard spring bake", |world| {
+                    discard_spring_bake(world, baked_model)
+                })
+            });
+            let shown_after_discard = shown_clip(&world);
+            apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+            let shown_after_undo = shown_clip(&world);
+            apply_history(&mut world, &mut assets, HistoryCommand::Redo);
+
+            assert_eq!(shown_after_discard, source_clip_id);
+            assert_eq!(shown_after_undo, Some(baked_clip_id));
+            assert_eq!(shown_clip(&world), source_clip_id);
         }
 
         #[test]

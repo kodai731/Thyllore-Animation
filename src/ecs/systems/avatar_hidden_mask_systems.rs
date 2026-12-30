@@ -243,13 +243,11 @@ mod tests {
     }
 
     #[test]
-    fn a_hidden_mask_edit_queues_the_masks_before_on_undo_and_the_applied_ones_on_redo() {
-        use crate::ecs::resource::{OutputCommand, OutputQueue};
+    fn a_hidden_mask_edit_leaves_the_masks_before_on_undo_and_the_applied_ones_on_redo() {
         use crate::ecs::SceneEdit;
         use thyllore_history_core::HistoryEntry;
 
         let mut world = World::new();
-        world.insert_resource(OutputQueue::default());
         let mut assets = AssetStorage::default();
         let mut graphics = GraphicsResources::default();
         let before: MeshMasks = vec![(0, Vec::new())];
@@ -261,17 +259,11 @@ mod tests {
         edit.swap(&mut scene).expect("undo");
         edit.swap(&mut scene).expect("redo");
 
-        let queued: Vec<MeshMasks> = world
-            .resource_mut::<OutputQueue>()
-            .take()
-            .into_iter()
-            .map(|command| match command {
-                OutputCommand::ApplyHiddenTriangles { meshes } => meshes,
-                other => panic!("unexpected output command {other:?}"),
-            })
-            .collect();
         assert!(!is_applicable_without_the_mesh);
-        assert_eq!(queued, vec![before, applied]);
+        assert_eq!(
+            scene.gpu_work.stale_hidden_masks,
+            [before, applied].concat()
+        );
     }
 
     #[test]

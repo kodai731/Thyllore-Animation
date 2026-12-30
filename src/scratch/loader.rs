@@ -93,7 +93,7 @@ pub fn step_scratch_jobs(
     world.insert_resource(host);
 }
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::EditLabel)]
 pub struct LoadScratchJob {
     pub library: PathBuf,
     pub job: String,

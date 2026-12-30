@@ -4,11 +4,12 @@ use anyhow::{bail, ensure, Result};
 
 use super::detach::{attach_entity_trees, check_entity_trees_attachable, detach_model_contents};
 use super::release::{collect_descendants, holds_loaded_contents, unschedule_model_clips};
+use super::rewritten_clips::UserClipsBeforeLoad;
 use crate::asset::AssetStorage;
 use crate::ecs::component::{ClipSchedule, ClipScheduleRecord, ModelClipRequest, SpringBake};
 use crate::ecs::resource::{
-    ClipEdit, ClipLibrary, ClipPresence, ClipRevision, ComponentEdit, DetachedEntities,
-    EntitySelection, RemovedClip, ResourceEdit,
+    ClipLibrary, ClipPresence, ComponentEdit, DetachedEntities, EntitySelection, RemovedClip,
+    ResourceEdit,
 };
 use crate::ecs::systems::spring_bone_bake_systems::release_spring_bake_source;
 use crate::ecs::world::{Entity, World};
@@ -76,8 +77,7 @@ pub(super) struct ModelReload {
     /// The clip of the model's bake as the reload found it: a bake whose source the file no longer
     /// brings is discarded by the load, and the undo needs the clip back.
     bake_clip: Option<(SourceClipId, RemovedClip)>,
-    /// The user clips as the reload found them: the load binds their tracks to the bones it brings.
-    user_clips: Vec<(SourceClipId, ClipRevision)>,
+    user_clips: UserClipsBeforeLoad,
 }
 
 /// `None` for a model that holds nothing a load gave it: its load replaces nothing.
@@ -117,7 +117,7 @@ pub(super) fn begin_model_reload(world: &World, model_entity: Entity) -> Option<
         model_entity,
         edit,
         bake_clip: copy_bake_clip(world, model_entity),
-        user_clips: copy_user_clips(world),
+        user_clips: UserClipsBeforeLoad::copy(world),
     })
 }
 
@@ -148,18 +148,6 @@ fn copy_bake_clip(world: &World, model_entity: Entity) -> Option<(SourceClipId, 
         .copy_for_history(baked_clip_id)?;
 
     Some((baked_clip_id, bake_clip))
-}
-
-fn copy_user_clips(world: &World) -> Vec<(SourceClipId, ClipRevision)> {
-    let Some(library) = world.get_resource::<ClipLibrary>() else {
-        return Vec::new();
-    };
-
-    library
-        .user_clip_ids()
-        .into_iter()
-        .filter_map(|clip_id| Some((clip_id, library.revision(clip_id)?)))
-        .collect()
 }
 
 impl ModelReload {
@@ -196,10 +184,10 @@ impl ModelReload {
     }
 
     /// The new contents are in the scene: the reload becomes an entry of the history.
-    pub(super) fn record(mut self, world: &World) {
-        self.hold_clips_the_load_rewrote(world);
+    pub(super) fn record(self, world: &World) {
+        let edit = self.into_edit_with_clips_the_load_rewrote(world);
 
-        crate::ecs::systems::note_edit(world, self.edit);
+        crate::ecs::systems::note_edit(world, edit);
     }
 
     /// The load gave the model nothing: the scene takes back what the reload replaced.
@@ -212,37 +200,39 @@ impl ModelReload {
         self.take_back_into(&mut SceneEdit::new(world, assets, gpu.graphics))
     }
 
-    fn take_back_into(mut self, scene: &mut SceneEdit) -> Result<()> {
-        self.hold_clips_the_load_rewrote(scene.world);
+    fn take_back_into(self, scene: &mut SceneEdit) -> Result<()> {
+        let mut edit = self.into_edit_with_clips_the_load_rewrote(scene.world);
 
-        self.edit.swap(scene)
+        edit.swap(scene)
     }
 
-    /// Adds the clips that stayed in the library and are no longer as the reload found them: the
-    /// bake clip a load without its source discarded, and the user clips it bound to other bones.
-    fn hold_clips_the_load_rewrote(&mut self, world: &World) {
-        let Some(library) = world.get_resource::<ClipLibrary>() else {
-            return;
+    /// The edit of the reload with the clips that are no longer as the reload found them: the bake
+    /// clip a load without its source discarded, and the user clips it bound to other bones.
+    fn into_edit_with_clips_the_load_rewrote(self, world: &World) -> HistoryGroup<SceneEditFamily> {
+        let mut edit = self.edit;
+        let is_bake_clip_discarded = |baked_clip_id: SourceClipId| {
+            world
+                .get_resource::<ClipLibrary>()
+                .is_some_and(|library| library.get(baked_clip_id).is_none())
         };
 
-        if let Some((baked_clip_id, bake_clip)) = self.bake_clip.take() {
-            if library.get(baked_clip_id).is_none() {
-                self.edit.push(ClipPresence::removed(
+        if let Some((baked_clip_id, bake_clip)) = self.bake_clip {
+            if is_bake_clip_discarded(baked_clip_id) {
+                edit.push(ClipPresence::removed(
                     baked_clip_id,
                     bake_clip,
                     RELOAD_DESCRIPTION,
                 ));
             }
         }
-        for (clip_id, clip_before) in std::mem::take(&mut self.user_clips) {
-            let is_rewritten = library
-                .get(clip_id)
-                .is_some_and(|clip| *clip != clip_before.clip);
-            if is_rewritten {
-                self.edit
-                    .push(ClipEdit::new(clip_id, clip_before, RELOAD_DESCRIPTION));
-            }
+        for clip_edit in self
+            .user_clips
+            .into_edits_of_rewritten_clips(world, RELOAD_DESCRIPTION)
+        {
+            edit.push(clip_edit);
         }
+
+        edit
     }
 }
 

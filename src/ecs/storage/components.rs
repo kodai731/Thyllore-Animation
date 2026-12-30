@@ -118,12 +118,11 @@ impl Components {
         self.storages
             .iter_mut()
             .filter_map(|(type_id, storage)| {
-                let (position, value) = storage.take(entity)?;
+                let taken = storage.take(entity)?;
 
                 Some(DetachedComponent {
                     type_id: *type_id,
-                    position,
-                    value,
+                    taken,
                 })
             })
             .collect()
@@ -138,12 +137,11 @@ impl Components {
         type_ids
             .iter()
             .filter_map(|type_id| {
-                let (position, value) = self.storages.get_mut(type_id)?.take(entity)?;
+                let taken = self.storages.get_mut(type_id)?.take(entity)?;
 
                 Some(DetachedComponent {
                     type_id: *type_id,
-                    position,
-                    value,
+                    taken,
                 })
             })
             .collect()
@@ -156,7 +154,7 @@ impl Components {
                 .storages
                 .get_mut(&component.type_id)
                 .expect("the storage a component was taken from stays registered");
-            storage.put(entity, component.value, component.position);
+            storage.put(entity, component.taken.value, component.taken.position);
         }
     }
 

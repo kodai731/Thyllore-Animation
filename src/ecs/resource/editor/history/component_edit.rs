@@ -3,7 +3,7 @@ use anyhow::{ensure, Result};
 use crate::ecs::storage::Component;
 use crate::ecs::world::{Entity, World};
 use crate::ecs::{SceneEdit, SceneEditFamily};
-use thyllore_history_core::HistoryEntry;
+use thyllore_history_core::{HeldBytes, HistoryEntry};
 
 /// An edit of one component of an entity: holds the component on the other side of the edit, or
 /// `None` when the entity did not carry it there.
@@ -73,5 +73,12 @@ impl<C: Component> HistoryEntry<SceneEditFamily> for ComponentEdit<C> {
             (None, None) => {}
         }
         Ok(())
+    }
+
+    fn held_bytes(&self) -> HeldBytes {
+        HeldBytes {
+            cpu: self.other.as_ref().map_or(0, C::heap_bytes),
+            gpu: 0,
+        }
     }
 }

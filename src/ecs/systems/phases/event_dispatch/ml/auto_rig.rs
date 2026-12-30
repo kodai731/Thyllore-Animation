@@ -5,7 +5,7 @@ use crate::ecs::events::{ModelLoadSource, UiCommand};
 use crate::ecs::world::World;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum AutoRigEvent {
     TextToAnimationGenerate {
         prompt: String,

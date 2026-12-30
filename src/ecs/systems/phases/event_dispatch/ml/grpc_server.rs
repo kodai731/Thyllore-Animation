@@ -12,9 +12,11 @@ const TRAINING_REPO_ENV: &str = "ANIMATION_TRAINING_PATH";
 const TRAINING_REPO_FALLBACK: &str = "../AnimationModelTraining";
 const SERVER_CONFIG_PATH: &str = "configs/server.yaml";
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, thyllore_history_core::EditLabel)]
 pub enum GrpcServerEvent {
+    #[edit_label("Start gRPC server")]
     Start,
+    #[edit_label("Stop gRPC server")]
     Stop,
 }
 

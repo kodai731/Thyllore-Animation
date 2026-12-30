@@ -2,7 +2,7 @@ use anyhow::{ensure, Result};
 
 use crate::ecs::world::Resource;
 use crate::ecs::{SceneEdit, SceneEditFamily};
-use thyllore_history_core::HistoryEntry;
+use thyllore_history_core::{HeldBytes, HistoryEntry, HistoryPolicy};
 
 /// An edit of one resource: holds the resource on the other side of the edit.
 pub struct ResourceEdit<R> {
@@ -26,7 +26,7 @@ impl<R: Resource> ResourceEdit<R> {
     }
 }
 
-impl<R: Resource> HistoryEntry<SceneEditFamily> for ResourceEdit<R> {
+impl<R: Resource + HistoryPolicy> HistoryEntry<SceneEditFamily> for ResourceEdit<R> {
     fn description(&self) -> &'static str {
         self.description
     }
@@ -43,5 +43,12 @@ impl<R: Resource> HistoryEntry<SceneEditFamily> for ResourceEdit<R> {
     fn swap(&mut self, scene: &mut SceneEdit) -> Result<()> {
         std::mem::swap(&mut *scene.world.resource_mut::<R>(), &mut self.other);
         Ok(())
+    }
+
+    fn held_bytes(&self) -> HeldBytes {
+        HeldBytes {
+            cpu: self.other.heap_bytes(),
+            gpu: 0,
+        }
     }
 }

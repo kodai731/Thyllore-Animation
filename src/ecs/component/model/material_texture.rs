@@ -10,23 +10,30 @@ pub struct MaterialTextureSlot {
     pub texture: Option<String>,
 }
 
-/// The slots as the remap file beside the model holds them, and why the last save did not reach it.
+/// The slots as the remap file beside the model holds them, and the last save that did not reach it.
 #[derive(Clone, Debug, Default, PartialEq, thyllore_history_core::Unrecorded)]
 #[unrecorded(derived)]
 pub struct SavedMaterialTextures {
     pub slots: Vec<MaterialTextureSlot>,
-    pub save_failure: Option<String>,
+    pub failed_save: Option<FailedMaterialTextureSave>,
+}
+
+/// A save that did not reach the file: the slots it tried to write and why it failed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FailedMaterialTextureSave {
+    pub slots: Vec<MaterialTextureSlot>,
+    pub reason: String,
 }
 
 impl SavedMaterialTextures {
     /// How `edited` stands against the file.
     pub fn save_state(&self, edited: &MaterialTextureState) -> MaterialTextureSaveState {
-        match &self.save_failure {
-            Some(reason) => MaterialTextureSaveState::SaveFailed {
-                reason: reason.clone(),
+        match &self.failed_save {
+            Some(failed) if failed.slots == edited.slots => MaterialTextureSaveState::SaveFailed {
+                reason: failed.reason.clone(),
             },
-            None if self.slots == edited.slots => MaterialTextureSaveState::Saved,
-            None => MaterialTextureSaveState::Edited,
+            _ if self.slots == edited.slots => MaterialTextureSaveState::Saved,
+            _ => MaterialTextureSaveState::Edited,
         }
     }
 }

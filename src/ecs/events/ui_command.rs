@@ -2,31 +2,17 @@ use crate::asset::AssetStorage;
 use crate::ecs::events::EventQueue;
 use crate::ecs::systems::run_edit_scope;
 use crate::ecs::world::World;
+use thyllore_history_core::EditLabel;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
 /// A UI command applies itself to the world during the event dispatch phase, in the order it was sent.
-pub trait UiCommand: std::fmt::Debug {
+pub trait UiCommand: std::fmt::Debug + EditLabel {
     fn apply(
         self: Box<Self>,
         world: &mut World,
         assets: &mut AssetStorage,
         graphics: &GraphicsResources,
     );
-
-    /// What the history calls the edit this command makes.
-    fn edit_label(&self) -> &'static str {
-        short_type_name::<Self>()
-    }
-}
-
-fn short_type_name<T: ?Sized>() -> &'static str {
-    let full_name = std::any::type_name::<T>();
-    let without_parameters = full_name.split('<').next().unwrap_or(full_name);
-
-    without_parameters
-        .rsplit("::")
-        .next()
-        .unwrap_or(without_parameters)
 }
 
 pub type UiCommandQueue = EventQueue<Box<dyn UiCommand>>;
@@ -54,7 +40,7 @@ pub fn apply_queued_ui_commands(
 mod tests {
     use super::*;
 
-    #[derive(Debug)]
+    #[derive(Debug, thyllore_history_core::EditLabel)]
     struct ProbeCommand(u32);
 
     #[derive(Default, thyllore_history_core::Unrecorded)]
@@ -91,6 +77,20 @@ mod tests {
 
         assert_eq!(applied(&world), vec![1, 2]);
         assert!(world.resource::<UiCommandQueue>().is_empty());
+    }
+
+    #[derive(Debug, thyllore_history_core::EditLabel)]
+    enum ProbeEdit {
+        MoveKeyframes,
+        #[edit_label("Set bone key")]
+        BoneSetKey,
+    }
+
+    #[test]
+    fn test_an_edit_is_named_after_its_variant_unless_the_variant_says_otherwise() {
+        assert_eq!(ProbeEdit::MoveKeyframes.edit_label(), "Move keyframes");
+        assert_eq!(ProbeEdit::BoneSetKey.edit_label(), "Set bone key");
+        assert_eq!(ProbeCommand(1).edit_label(), "Probe command");
     }
 
     #[test]

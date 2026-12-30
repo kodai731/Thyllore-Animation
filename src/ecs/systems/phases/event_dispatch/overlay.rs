@@ -12,7 +12,7 @@ use crate::ecs::world::{Animator, World};
 use crate::hooks::effect_spawn::EffectSpawnHooks;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum OverlayEvent {
     SetBoneGizmoVisible(bool),
     SetWeightHeatmapEnabled(bool),

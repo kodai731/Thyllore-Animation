@@ -5,16 +5,18 @@ use super::clips::restart_batch_playback;
 use super::release::release_model_contents;
 use super::reload::{begin_model_reload, ModelReload};
 use super::replace::{attach_loaded_model, read_model_file, ImportedFile};
+use super::rewritten_clips::UserClipsBeforeLoad;
 use super::source::{begin_model_load, fail_model_load, resolve_model_file, ModelLoadOrigin};
 use crate::asset::AssetStorage;
 use crate::ecs::systems::rebuild_scene_acceleration;
 use crate::ecs::systems::request_played_clip_schedule;
-use crate::ecs::systems::{note_edit, EntityPresence};
+use crate::ecs::systems::{note_edit, scene_without_history, EntityPresence};
 #[cfg(feature = "auto-rig")]
 use crate::ecs::systems::{pause_history, resume_history};
 use crate::ecs::world::{Entity, World};
-use crate::ecs::GpuSceneContext;
+use crate::ecs::{GpuSceneContext, SceneEdit};
 use thyllore_file_format_core::fbx::FbxModel;
+use thyllore_history_core::HistoryEntry;
 use thyllore_importer_core::ModelLoadResult;
 use thyllore_vulkan_core::core::RRSwapchain;
 
@@ -45,6 +47,7 @@ pub unsafe fn load_scene_model(
     };
     load_result.assign_skeleton_ids(|| assets.allocate_skeleton_id());
 
+    let addition = begin_model_addition(world, load_origin);
     let mut reload = begin_model_reload(world, model_entity);
     request_played_model_clip(world, model_entity);
     request_played_clip_schedule(world, model_entity);
@@ -66,14 +69,16 @@ pub unsafe fn load_scene_model(
         world,
         assets,
     );
-    match (&attached, reload) {
-        (Ok(()), Some(reload)) => reload.record(world),
-        (Ok(()), None) => record_added_model(world, model_entity, load_origin),
-        (Err(_), reload) => {
+    match (&attached, reload, addition) {
+        (Ok(()), Some(reload), _) => reload.record(world),
+        (Ok(()), None, Some(addition)) => addition.record(world, model_entity),
+        (Ok(()), None, None) => {}
+        (Err(_), reload, addition) => {
             let failed_load = FailedLoad {
                 model_entity,
                 load_origin,
                 reload,
+                addition,
             };
             undo_failed_load(failed_load, gpu, world, assets)?;
         }
@@ -87,18 +92,51 @@ pub unsafe fn load_scene_model(
     loaded
 }
 
-/// The model the user added is in the scene with its contents: its undo takes the whole tree out.
-pub(super) fn record_added_model(
+/// The load of a model the user added, as one edit: the model's tree, then the user clips the load
+/// bound to the model's bones as they were before it.
+pub(super) struct ModelAddition {
+    user_clips: UserClipsBeforeLoad,
+}
+
+/// `None` for a model the scene already held: its load is not the user's edit.
+pub(super) fn begin_model_addition(
     world: &World,
-    model_entity: Entity,
     load_origin: ModelLoadOrigin,
-) {
+) -> Option<ModelAddition> {
     match load_origin {
-        ModelLoadOrigin::Added => note_edit(
+        ModelLoadOrigin::Added => Some(ModelAddition {
+            user_clips: UserClipsBeforeLoad::copy(world),
+        }),
+        ModelLoadOrigin::InScene => None,
+    }
+}
+
+impl ModelAddition {
+    /// The model is in the scene with its contents: its undo takes the whole tree out.
+    pub(super) fn record(self, world: &World, model_entity: Entity) {
+        note_edit(
             world,
             EntityPresence::attached(vec![model_entity], ADDITION_DESCRIPTION),
-        ),
-        ModelLoadOrigin::InScene => {}
+        );
+        for clip_edit in self
+            .user_clips
+            .into_edits_of_rewritten_clips(world, ADDITION_DESCRIPTION)
+        {
+            note_edit(world, clip_edit);
+        }
+    }
+
+    /// The load gave the scene nothing: the user clips take back the tracks it bound to its bones.
+    fn take_back(self, scene: &mut SceneEdit) -> Result<()> {
+        let mut clip_edits = self
+            .user_clips
+            .into_edits_of_rewritten_clips(scene.world, ADDITION_DESCRIPTION);
+
+        scene_without_history(scene, |scene| {
+            clip_edits
+                .iter_mut()
+                .try_for_each(|clip_edit| clip_edit.swap(scene))
+        })
     }
 }
 
@@ -106,6 +144,7 @@ struct FailedLoad {
     model_entity: Entity,
     load_origin: ModelLoadOrigin,
     reload: Option<ModelReload>,
+    addition: Option<ModelAddition>,
 }
 
 /// What the load attached before it failed leaves; a reload gives the model the contents it replaced back.
@@ -121,7 +160,13 @@ unsafe fn undo_failed_load(
         Some(reload) => reload.take_back(gpu, world, assets),
         None => {
             fail_model_load(world, failed_load.model_entity, failed_load.load_origin);
-            Ok(())
+
+            match failed_load.addition {
+                Some(addition) => {
+                    addition.take_back(&mut SceneEdit::new(world, assets, gpu.graphics))
+                }
+                None => Ok(()),
+            }
         }
     }
 }

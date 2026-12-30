@@ -7,13 +7,16 @@ use thyllore_anim_core::editable::PropertyType;
 use thyllore_anim_core::BoneId;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum CurveSuggestionEvent {
+    #[edit_label("Request curve suggestion")]
     Request {
         bone_id: BoneId,
         property_type: PropertyType,
     },
+    #[edit_label("Accept curve suggestion")]
     Accept,
+    #[edit_label("Dismiss curve suggestion")]
     Dismiss,
 }
 

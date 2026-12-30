@@ -72,7 +72,7 @@ pub enum SceneLoadCommand {
 }
 
 /// Applied after the loads: these edit assets of the model that is loaded.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum AssetEditCommand {
     LoadClipFromFile {
         path: PathBuf,
@@ -108,6 +108,9 @@ pub enum AssetEditCommand {
     EditSkeletonByName(NamedSkeletonEdit),
     ApplyModelScale {
         edit: ModelScaleEdit,
+    },
+    GenerateChainBones {
+        request: ChainGenRequest,
     },
 }
 
@@ -193,9 +196,6 @@ pub enum OutputCommand {
     },
     ExportModelFbx {
         path: PathBuf,
-    },
-    GenerateChainBones {
-        request: ChainGenRequest,
     },
     ApplyHiddenTriangles {
         meshes: Vec<(usize, Vec<u32>)>,

@@ -8,6 +8,7 @@ mod placement;
 mod release;
 mod reload;
 mod replace;
+mod rewritten_clips;
 mod scene_model;
 mod source;
 

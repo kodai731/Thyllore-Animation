@@ -16,6 +16,7 @@ pub struct ImportedModel {
 /// The FBX scene a model was read from, kept for export and for writing edited skins back.
 #[derive(thyllore_history_core::Unrecorded)]
 #[unrecorded(derived)]
+#[history(heap_bytes = ImportedFbx::heap_bytes)]
 pub struct ImportedFbx {
     pub fbx_model: FbxModel,
     graphics_mesh_indices: Vec<usize>,
@@ -28,6 +29,10 @@ impl ImportedFbx {
             fbx_model,
             graphics_mesh_indices,
         }
+    }
+
+    fn heap_bytes(&self) -> usize {
+        self.fbx_model.heap_bytes()
     }
 
     /// Index into `fbx_data` of the graphics mesh uploaded from it, if that mesh came from this model.

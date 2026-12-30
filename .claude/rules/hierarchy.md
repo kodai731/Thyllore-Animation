@@ -271,9 +271,12 @@ instance as a `GpuPrimitive`, plus `effect_data_address(world, ordinal)` for the
 instance block its closest hit shader reads through the hit record), the `gpu_primitive_source!`
 registration and `collect_all(world)`, which the acceleration structure build and the per-frame TLAS
 refresh both call so the instance order is one list (hooks sorted by type name, entities sorted by id).
-`BuiltGpuPrimitives` holds the bounds of each primitive the last build was given; `App` rebuilds the structures after
-the frame's commands when the scene's primitives or their bounds differ (`gpu_primitive_acceleration_state`), so a spawn hook
-or a parameter edit requests nothing.
+`BuiltGpuPrimitives` holds the bounds of each primitive the structures hold an instance of. `App` rebuilds the
+structures after the frame's commands only when a primitive joined or left the scene
+(`gpu_primitive_acceleration_state`); a primitive whose bounds changed keeps its instance, and render prep
+queues a refit of its BLAS and of its hit record for the frame's command buffer (`queue_procedural_refits`,
+`PendingAnimatedMeshUploads::procedural_refits`), so a spawn hook or a parameter edit requests nothing and a
+keyed parameter costs no rebuild.
 The effect trace pass (`shaders/raytracing/`, `raytracing_systems.rs::ensure_effect_trace_pipeline`) is
 shared by every effect: its descriptor set is effect independent and an effect's own data reaches its hit
 shader only through that address, never through an extra descriptor set or push constant.

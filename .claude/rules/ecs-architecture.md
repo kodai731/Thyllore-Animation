@@ -456,10 +456,10 @@ data-blocks: "only data is stored, not UI changes") put on their undo stacks. Th
 - A user edit of an animation-driven entity is a `PendingTransformEdit` on that entity, never a direct
   `Transform` write: the gizmo and the Inspector go through `write_edited_transform`, evaluation uses the
   pending value in place of the curve sample, setting a key removes the edits of the keyed skeleton and
-  starting playback removes all of them. The edit is `Recorded`: an undo takes an un-keyed pose back, and
-  the removal by a set key is undone with the key; the removal by playback is not the user's edit
-  (`without_history`). A bone that loses its edit takes its rest transform until a pose is
-  evaluated for it (`rest_bone_transform`; `PosedByPendingEdit` marks the bones whose `Transform` is their
+  starting playback removes all of them. The edit is `Recorded`: an undo takes an un-keyed pose back, the
+  removal by a set key is undone with the key, and the removal by playback is an edit of its own
+  (`Discard un-keyed poses`), so every entry before it finds the pose it left. A bone that loses its edit
+  takes its rest transform until a pose is evaluated for it (`rest_bone_transform`; `PosedByPendingEdit` marks the bones whose `Transform` is their
   edit, so the animation phase rests one whose edit an undo took). A model with a `ClipSchedule` is posed every frame, from its rest
   pose when no layer poses that time. In a frame that evaluates no pose for a skeleton (no `ClipSchedule`),
   the animation phase writes its pending edits to the bones' `Transform`

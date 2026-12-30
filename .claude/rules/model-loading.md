@@ -49,7 +49,9 @@ paths:
   (`detach.rs::detach_model_contents`: descendants, the GPU meshes and their `MeshAsset`s, skeletons, the
   model's clips, the components a load attached), uploads the meshes and attaches
   them with the animation (`replace.rs::attach_loaded_model`), runs `ModelLoadHooks`
-  (`src/hooks/model_load.rs`) without naming a domain, and rebuilds the acceleration structures. The world is
+  (`src/hooks/model_load.rs`) without naming a domain, and rebuilds the acceleration structures. The load
+  becomes an entry of the history only once that rebuild succeeded (`record_load`); a rebuild that fails is a
+  failed load, and the structures are rebuilt again for the scene the failure leaves. The world is
   never reset: every other entity, the other models included, keeps its id and its contents. The only
   replacement is the reload of the same entity.
 - An entity that leaves the scene is detached, not released: the undo history holds what it owned until
@@ -92,8 +94,9 @@ paths:
 - Selecting a clip (`TimelineEvent::SelectClip`) schedules it on one model: the model whose file brought the
   clip (`ClipLibrary::model_clip_owner`), otherwise the active model. Without either, no schedule changes.
   A selection that changes a schedule is an edit, and its entry also holds the clip the timeline showed
-  (`ShownClip`), so its undo shows the clip the model plays again; a selection that changes no schedule
-  only changes the view and records nothing.
+  before and after it (`ShownClip`), so its undo and its redo show the clip the model plays on their side,
+  whatever was shown in between; a selection that changes no schedule only changes the view and records
+  nothing.
 - A spring bake names the clip it was made from as `SpringBakeSource`. A reload gives the model's clips new
   ids, so `release_spring_bake_source` keeps a released source by name and the `spring_bake` model load hook
   binds it to the reloaded clip of that name; a bake whose source does not come back is discarded

@@ -1,6 +1,7 @@
 use thyllore_vulkan_core::raytracing::ProceduralBounds;
 
-/// The GPU primitives the acceleration structures were last built with, by the bounds each was built in.
+/// The GPU primitives the acceleration structures hold an instance of, by the bounds each instance has or
+/// is owed by the next submitted command buffer.
 #[derive(Clone, Debug, Default, PartialEq, thyllore_history_core::Unrecorded)]
 #[unrecorded(derived)]
 pub struct BuiltGpuPrimitives {

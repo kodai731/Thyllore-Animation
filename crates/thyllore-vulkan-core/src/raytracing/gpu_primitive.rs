@@ -37,6 +37,14 @@ pub struct ProceduralBounds {
     pub max: [f32; 3],
 }
 
+/// A procedural primitive whose box changed since its BLAS was built, at its place among the procedural
+/// primitives of the acceleration structures.
+#[derive(Clone, Debug)]
+pub struct ProceduralRefit {
+    pub procedural_index: usize,
+    pub primitive: GpuPrimitive<'static>,
+}
+
 #[derive(Clone, Debug)]
 pub struct GpuPrimitive<'a> {
     pub geometry: BlasGeometry<'a>,

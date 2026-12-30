@@ -1,3 +1,4 @@
+use thyllore_vulkan_core::raytracing::ProceduralRefit;
 use thyllore_vulkan_core::resource::SkinStreamsUpload;
 use thyllore_vulkan_core::{AnimatedMeshUpload, GeometryUpload};
 
@@ -14,6 +15,7 @@ pub enum InstanceTransforms {
 #[unrecorded(derived)]
 pub struct PendingAnimatedMeshUploads {
     uploads: Vec<AnimatedMeshUpload>,
+    procedural_refits: Vec<ProceduralRefit>,
     pub instance_transforms: InstanceTransforms,
 }
 
@@ -45,6 +47,23 @@ impl PendingAnimatedMeshUploads {
             | GeometryUpload::Skinning(SkinStreamsUpload::Staged)
             | GeometryUpload::StagedVertices => upload.geometry,
         };
+    }
+
+    pub fn procedural_refits(&self) -> &[ProceduralRefit] {
+        &self.procedural_refits
+    }
+
+    /// Keeps one refit per primitive: the box it has last.
+    pub fn queue_procedural_refit(&mut self, refit: ProceduralRefit) {
+        self.procedural_refits
+            .retain(|queued| queued.procedural_index != refit.procedural_index);
+        self.procedural_refits.push(refit);
+    }
+
+    pub fn owes_acceleration_update(&self) -> bool {
+        !self.uploads.is_empty()
+            || !self.procedural_refits.is_empty()
+            || self.instance_transforms == InstanceTransforms::Changed
     }
 }
 

@@ -6,7 +6,7 @@ use thyllore_vulkan_core::descriptor::{
     create_effect_trace_sets, push_constant_range, EFFECT_TRACE,
 };
 use thyllore_vulkan_core::pipeline::{max_ray_recursion_depth, RRRayTracingPipeline};
-use thyllore_vulkan_core::raytracing::{GpuPrimitive, ProceduralBounds, RRBLAS};
+use thyllore_vulkan_core::raytracing::{GpuPrimitive, ProceduralBounds, ProceduralRefit, RRBLAS};
 
 use crate::asset::AssetStorage;
 use crate::ecs::resource::{
@@ -88,6 +88,7 @@ pub fn refresh_tlas_mesh_transforms(ctx: &mut FrameContext) {
     {
         needs_update |= apply_instance_transform(blas, &primitive.model);
     }
+    queue_procedural_refits(ctx.world, &procedural_primitives);
 
     if needs_update {
         ctx.world
@@ -118,19 +119,55 @@ pub unsafe fn rebuild_scene_acceleration(
     gpu.raytracing.bind_ray_query_tlas(gpu.device)
 }
 
-/// The acceleration structures hold one instance per GPU primitive, built in its bounds; a primitive that
-/// joined or left the scene, or whose bounds changed, since they were built makes them stale.
+/// A primitive whose box changed keeps its instance: its BLAS is refitted to the box and its hit record
+/// rewritten with the commands of the frame, without a rebuild of the structures.
+pub fn queue_procedural_refits(world: &World, procedural_primitives: &[GpuPrimitive<'static>]) {
+    let Some(mut built) = world.get_resource_mut::<BuiltGpuPrimitives>() else {
+        return;
+    };
+    if !holds_an_instance_of_each(&built, procedural_primitives) {
+        return;
+    }
+
+    let mut pending = world.resource_mut::<PendingAnimatedMeshUploads>();
+    for (procedural_index, primitive) in procedural_primitives.iter().enumerate() {
+        let bounds = primitive.procedural_bounds();
+        if built.bounds[procedural_index] == bounds {
+            continue;
+        }
+
+        built.bounds[procedural_index] = bounds;
+        pending.queue_procedural_refit(ProceduralRefit {
+            procedural_index,
+            primitive: primitive.clone(),
+        });
+    }
+}
+
+/// The acceleration structures hold one instance per GPU primitive; a primitive that joined or left the
+/// scene since they were built makes them stale. A box that changed does not: the frame refits it.
 pub fn gpu_primitive_acceleration_state(world: &World) -> AccelerationState {
     let Some(built) = world.get_resource::<BuiltGpuPrimitives>() else {
         return AccelerationState::Current;
     };
-    let scene_bounds = gpu_primitive_bounds(&crate::hooks::gpu_primitive::collect_all(world));
+    let scene_primitives = crate::hooks::gpu_primitive::collect_all(world);
 
-    if built.bounds == scene_bounds {
+    if holds_an_instance_of_each(&built, &scene_primitives) {
         AccelerationState::Current
     } else {
         AccelerationState::Stale
     }
+}
+
+fn holds_an_instance_of_each(built: &BuiltGpuPrimitives, primitives: &[GpuPrimitive]) -> bool {
+    built.bounds.len() == primitives.len()
+        && built
+            .bounds
+            .iter()
+            .zip(primitives)
+            .all(|(built_bounds, primitive)| {
+                built_bounds.is_some() == primitive.procedural_bounds().is_some()
+            })
 }
 
 fn gpu_primitive_bounds(primitives: &[GpuPrimitive]) -> Vec<Option<ProceduralBounds>> {

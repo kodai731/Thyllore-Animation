@@ -60,7 +60,7 @@ pub unsafe fn load_scene_model(
         load_result: &load_result,
         fbx_model,
     };
-    let attached = attach_loaded_model(
+    let loaded = attach_loaded_model(
         model_entity,
         imported_file,
         path,
@@ -68,12 +68,16 @@ pub unsafe fn load_scene_model(
         swapchain,
         world,
         assets,
-    );
-    match (&attached, reload, addition) {
-        (Ok(()), Some(reload), _) => reload.record(world),
-        (Ok(()), None, Some(addition)) => addition.record(world, model_entity),
-        (Ok(()), None, None) => {}
-        (Err(_), reload, addition) => {
+    )
+    .and_then(|()| rebuild_scene_acceleration(gpu, world, assets));
+
+    match loaded {
+        Ok(()) => {
+            record_load(world, model_entity, reload, addition);
+            msg_info!("Model loaded: {}", path);
+            Ok(())
+        }
+        Err(load_error) => {
             let failed_load = FailedLoad {
                 model_entity,
                 load_origin,
@@ -81,15 +85,24 @@ pub unsafe fn load_scene_model(
                 addition,
             };
             undo_failed_load(failed_load, gpu, world, assets)?;
+            rebuild_scene_acceleration(gpu, world, assets)?;
+            Err(load_error)
         }
     }
-    let rebuilt = rebuild_scene_acceleration(gpu, world, assets);
+}
 
-    let loaded = attached.and(rebuilt);
-    if loaded.is_ok() {
-        msg_info!("Model loaded: {}", path);
+/// The load is an edit once its contents are in the scene and in the acceleration structures.
+fn record_load(
+    world: &World,
+    model_entity: Entity,
+    reload: Option<ModelReload>,
+    addition: Option<ModelAddition>,
+) {
+    match (reload, addition) {
+        (Some(reload), _) => reload.record(world),
+        (None, Some(addition)) => addition.record(world, model_entity),
+        (None, None) => {}
     }
-    loaded
 }
 
 /// The load of a model the user added, as one edit: the model's tree, then the user clips the load
@@ -152,6 +165,7 @@ struct FailedLoad {
 }
 
 /// What the load attached before it failed leaves; a reload gives the model the contents it replaced back.
+/// The acceleration structures are rebuilt by the caller.
 unsafe fn undo_failed_load(
     failed_load: FailedLoad,
     gpu: &mut GpuSceneContext,
@@ -236,6 +250,7 @@ pub unsafe fn load_generated_mesh(
     );
     resume_history(world);
 
+    let is_scene_changed_since_rebuild = generated.is_err() || !replaced_entities.is_empty();
     let mut scene = SceneEdit::new(world, assets, gpu.graphics);
     match &generated {
         Ok(model_entity) => {
@@ -244,12 +259,15 @@ pub unsafe fn load_generated_mesh(
         }
         Err(_) => addition.take_back(&mut scene)?,
     }
-    let rebuilt = rebuild_scene_acceleration(gpu, world, assets);
+    if is_scene_changed_since_rebuild {
+        rebuild_scene_acceleration(gpu, world, assets)?;
+    }
 
-    generated.and_then(|model_entity| rebuilt.map(|()| model_entity))
+    generated
 }
 
-/// A generated model entity with the contents of `load_result`; an upload that fails leaves no entity.
+/// A generated model entity with the contents of `load_result`, in the acceleration structures; an upload
+/// or a rebuild that fails leaves no entity.
 #[cfg(feature = "auto-rig")]
 unsafe fn attach_generated_model(
     glb_data: &[u8],
@@ -275,7 +293,8 @@ unsafe fn attach_generated_model(
         swapchain,
         world,
         assets,
-    );
+    )
+    .and_then(|()| rebuild_scene_acceleration(gpu, world, assets));
 
     match attached {
         Ok(()) => {

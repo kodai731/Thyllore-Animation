@@ -179,15 +179,15 @@ impl TimelineState {
     }
 
     /// Shows `clip_id` in place of the clip on display, whose key selection and track expansion
-    /// leave with it; returns the clip that was shown.
-    pub fn replace_shown_clip(&mut self, clip_id: Option<SourceClipId>) -> Option<SourceClipId> {
+    /// leave with it.
+    pub fn replace_shown_clip(&mut self, clip_id: Option<SourceClipId>) {
         if self.current_clip_id == clip_id {
-            return clip_id;
+            return;
         }
 
         self.selected_keyframes.clear();
         self.expanded_tracks.clear();
-        std::mem::replace(&mut self.current_clip_id, clip_id)
+        self.current_clip_id = clip_id;
     }
 
     pub fn clear_selection(&mut self) {

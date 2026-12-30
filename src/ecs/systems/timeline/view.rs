@@ -7,8 +7,8 @@ use crate::ecs::world::World;
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_anim_core::BoneId;
 
-/// Runs an edit that changes which clip a model plays and holds the clip the timeline showed before
-/// it, so the undo shows that clip again.
+/// Runs an edit that changes which clip a model plays and holds the clip the timeline showed before and
+/// after it, so the undo and the redo show the clip of their side again.
 pub fn hold_shown_clip_across(
     world: &mut World,
     description: &'static str,
@@ -17,8 +17,12 @@ pub fn hold_shown_clip_across(
     let clip_shown_before = world.resource::<TimelineState>().current_clip_id;
     edit(world);
 
-    if world.resource::<TimelineState>().current_clip_id != clip_shown_before {
-        note_edit(world, ShownClip::holding(clip_shown_before, description));
+    let clip_shown_after = world.resource::<TimelineState>().current_clip_id;
+    if clip_shown_after != clip_shown_before {
+        note_edit(
+            world,
+            ShownClip::across(clip_shown_before, clip_shown_after, description),
+        );
     }
 }
 

@@ -650,13 +650,14 @@ fn a_spawned_water_leaves_the_acceleration_structures_stale_until_they_are_built
 }
 
 #[test]
-fn a_water_whose_radius_changed_leaves_the_acceleration_structures_stale() {
-    use crate::ecs::resource::BuiltGpuPrimitives;
-    use crate::ecs::systems::gpu_primitive_acceleration_state;
+fn a_water_whose_radius_changed_is_refitted_without_a_rebuild_of_the_acceleration_structures() {
+    use crate::ecs::resource::{BuiltGpuPrimitives, PendingAnimatedMeshUploads};
+    use crate::ecs::systems::{gpu_primitive_acceleration_state, queue_procedural_refits};
     use crate::ecs::AccelerationState;
 
     let mut world = World::new();
     world.insert_resource(BuiltGpuPrimitives::default());
+    world.insert_resource(PendingAnimatedMeshUploads::default());
     let water = spawn_default_water(&mut world, DEFAULT_WATER_NAME);
     note_acceleration_built(&world);
 
@@ -664,11 +665,46 @@ fn a_water_whose_radius_changed_leaves_the_acceleration_structures_stale() {
         .get_component_mut::<WaterTorusEffect>(water)
         .expect("the spawned water")
         .major_radius *= 0.5;
+    let scene_primitives = crate::hooks::gpu_primitive::collect_all(&world);
+    queue_procedural_refits(&world, &scene_primitives);
+    let refit_count_of_the_changed_frame = queued_refit_bounds(&world).len();
+    queue_procedural_refits(&world, &scene_primitives);
 
     assert_eq!(
         gpu_primitive_acceleration_state(&world),
-        AccelerationState::Stale
+        AccelerationState::Current
     );
+    assert_eq!(refit_count_of_the_changed_frame, 1);
+    assert_eq!(
+        queued_refit_bounds(&world),
+        vec![scene_primitives[0].procedural_bounds()]
+    );
+}
+
+#[test]
+fn a_water_that_joined_the_scene_is_not_refitted_before_the_rebuild() {
+    use crate::ecs::resource::{BuiltGpuPrimitives, PendingAnimatedMeshUploads};
+    use crate::ecs::systems::queue_procedural_refits;
+
+    let mut world = World::new();
+    world.insert_resource(BuiltGpuPrimitives::default());
+    world.insert_resource(PendingAnimatedMeshUploads::default());
+    spawn_default_water(&mut world, DEFAULT_WATER_NAME);
+
+    queue_procedural_refits(&world, &crate::hooks::gpu_primitive::collect_all(&world));
+
+    assert!(queued_refit_bounds(&world).is_empty());
+}
+
+fn queued_refit_bounds(
+    world: &World,
+) -> Vec<Option<thyllore_vulkan_core::raytracing::ProceduralBounds>> {
+    world
+        .resource::<crate::ecs::resource::PendingAnimatedMeshUploads>()
+        .procedural_refits()
+        .iter()
+        .map(|refit| refit.primitive.procedural_bounds())
+        .collect()
 }
 
 fn note_acceleration_built(world: &World) {

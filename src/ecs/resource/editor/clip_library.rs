@@ -409,13 +409,16 @@ impl ClipLibrary {
     }
 
     /// Undoing the edit that made a model clip or a bake clip the user's gives the clip its origin back.
+    /// The file the clip is saved to is not part of an edit: the clip keeps the one it has.
     pub fn restore_revision(&mut self, id: SourceClipId, revision: ClipRevision) {
         self.capture_before_write(id);
         let Some(source) = self.source_clips.get_mut(&id) else {
             return;
         };
 
+        let saved_file = source.editable_clip.source_path.take();
         source.editable_clip = revision.clip;
+        source.editable_clip.source_path = saved_file;
         self.dirty_sources.insert(id);
         self.set_origin(id, revision.origin);
     }
@@ -578,6 +581,18 @@ mod tests {
 
         assert!(library.is_model_clip(CLIP_ID));
         assert_eq!(library.get(CLIP_ID).expect("clip").duration, 0.0);
+    }
+
+    #[test]
+    fn restoring_a_revision_keeps_the_file_the_clip_was_saved_to_since() {
+        let mut library = library_with_model_clip();
+        let before = library.revision(CLIP_ID).expect("revision");
+        let saved_file = Some("animations/clip.anim.ron".to_string());
+        library.get_mut(CLIP_ID).expect("clip").source_path = saved_file.clone();
+
+        library.restore_revision(CLIP_ID, before);
+
+        assert_eq!(library.get(CLIP_ID).expect("clip").source_path, saved_file);
     }
 
     #[test]

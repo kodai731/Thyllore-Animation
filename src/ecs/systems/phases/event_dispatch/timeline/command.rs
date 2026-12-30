@@ -11,7 +11,7 @@ use crate::ecs::systems::timeline::{
     timeline_toggle_track_expanded, timeline_zoom_in, timeline_zoom_out,
 };
 use crate::ecs::systems::{
-    clip_schedule_switch_source, discard_pending_transform_edits, note_edit, without_history,
+    clip_schedule_switch_source, discard_pending_transform_edits, note_edit,
 };
 use crate::ecs::world::World;
 use thyllore_anim_core::editable::{
@@ -30,6 +30,7 @@ use crate::ecs::systems::timeline::keyframe_edit::{ExtrapolationEnd, KeyframeMov
 
 #[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum TimelineEvent {
+    #[edit_label("Discard un-keyed poses")]
     Play,
     Pause,
     Stop,
@@ -155,9 +156,7 @@ pub(super) fn dispatch_timeline_events(
             TimelineEvent::SelectClip(source_id) => {
                 schedule_selected_clip(world, *source_id, clip_shown_before)
             }
-            TimelineEvent::Play => without_history(world, |world| {
-                discard_pending_transform_edits(world, assets)
-            }),
+            TimelineEvent::Play => discard_pending_transform_edits(world, assets),
             _ => {}
         }
     }
@@ -171,15 +170,19 @@ fn apply_clip_edits(events: &[TimelineEvent], world: &mut World) {
     apply_timeline_events(events, &mut timeline_state, &mut clip_library);
 }
 
-/// A selection that changes what a model plays is an edit, and its undo shows the clip the model
-/// plays again; one that changes no schedule only changes the view.
+/// A selection that changes what a model plays is an edit, and its undo and redo show the clip the model
+/// plays on their side; one that changes no schedule only changes the view.
 fn schedule_selected_clip(
     world: &mut World,
     source_id: SourceClipId,
     clip_shown_before: Option<SourceClipId>,
 ) {
     if retarget_model_schedule(world, source_id) {
-        note_edit(world, ShownClip::holding(clip_shown_before, "Select clip"));
+        let clip_shown_after = world.resource::<TimelineState>().current_clip_id;
+        note_edit(
+            world,
+            ShownClip::across(clip_shown_before, clip_shown_after, "Select clip"),
+        );
     }
 }
 
@@ -483,15 +486,23 @@ mod tests {
         world.resource::<TimelineState>().current_clip_id
     }
 
-    #[test]
-    fn undoing_a_clip_selection_shows_the_clip_the_model_plays_again() {
-        use crate::ecs::resource::{EditHistory, HistoryCommand, HistoryQueue, UiToast};
-        use crate::ecs::systems::edit_history_systems::test_support::apply_history;
+    fn two_models_with_an_edit_history() -> TwoModels {
+        use crate::ecs::resource::{EditHistory, HistoryQueue, UiToast};
 
         let mut scene = two_models_playing_their_own_clips();
         scene.world.insert_resource(EditHistory::new(8));
         scene.world.insert_resource(HistoryQueue::default());
         scene.world.insert_resource(UiToast::default());
+
+        scene
+    }
+
+    #[test]
+    fn undoing_a_clip_selection_shows_the_clip_the_model_plays_again() {
+        use crate::ecs::resource::{EditHistory, HistoryCommand};
+        use crate::ecs::systems::edit_history_systems::test_support::apply_history;
+
+        let mut scene = two_models_with_an_edit_history();
         let user_clip = register_clip(&scene.world, &mut scene.assets, "user");
         let played_clip_id = scene.second_clip;
         select_entity(&mut scene.world, scene.second_model);
@@ -509,5 +520,73 @@ mod tests {
             played_clip(&scene.world, scene.second_model),
             played_clip_id
         );
+    }
+
+    #[test]
+    fn redoing_a_clip_selection_shows_the_selected_clip_whatever_was_shown_before_the_undo() {
+        use crate::ecs::resource::HistoryCommand;
+        use crate::ecs::systems::edit_history_systems::test_support::apply_history;
+
+        let mut scene = two_models_with_an_edit_history();
+        let user_clip = register_clip(&scene.world, &mut scene.assets, "user");
+        let clip_the_other_model_plays = scene.second_clip;
+        scene
+            .world
+            .resource_mut::<ClipLibrary>()
+            .adopt_clip_of_model(clip_the_other_model_plays, scene.second_model);
+        select_entity(&mut scene.world, scene.first_model);
+        select_clip_as_an_edit(&mut scene, user_clip);
+        select_clip_as_an_edit(&mut scene, clip_the_other_model_plays);
+
+        apply_history(&mut scene.world, &mut scene.assets, HistoryCommand::Undo);
+        apply_history(&mut scene.world, &mut scene.assets, HistoryCommand::Redo);
+
+        assert_eq!(shown_clip(&scene.world), Some(user_clip));
+        assert_eq!(played_clip(&scene.world, scene.first_model), user_clip);
+    }
+
+    fn has_pending_edit(world: &World, entity: Entity) -> bool {
+        use crate::ecs::component::PendingTransformEdit;
+
+        world.has_component::<PendingTransformEdit>(entity)
+    }
+
+    #[test]
+    fn the_poses_playback_discards_come_back_with_its_undo_and_leave_with_the_undo_before() {
+        use crate::ecs::component::BoneEntity;
+        use crate::ecs::resource::HistoryCommand;
+        use crate::ecs::systems::edit_history_systems::test_support::apply_history;
+        use crate::ecs::systems::{run_edit_scope, write_edited_transform};
+        use crate::ecs::world::Transform;
+
+        let mut scene = two_models_with_an_edit_history();
+        let bone = scene.world.spawn();
+        scene.world.insert_component(bone, Transform::default());
+        scene.world.insert_component(
+            bone,
+            BoneEntity {
+                skeleton_id: 0,
+                bone_id: 0,
+            },
+        );
+        run_edit_scope(&mut scene.world, "Pose bone", |world| {
+            write_edited_transform(world, bone, Transform::default())
+        });
+        let assets = &scene.assets;
+        run_edit_scope(&mut scene.world, "Discard un-keyed poses", |world| {
+            dispatch_timeline_events(&[TimelineEvent::Play], world, assets)
+        });
+        let is_posed_while_playing = has_pending_edit(&scene.world, bone);
+
+        apply_history(&mut scene.world, &mut scene.assets, HistoryCommand::Undo);
+        let is_posed_after_first_undo = has_pending_edit(&scene.world, bone);
+        apply_history(&mut scene.world, &mut scene.assets, HistoryCommand::Undo);
+        let is_posed_after_second_undo = has_pending_edit(&scene.world, bone);
+        apply_history(&mut scene.world, &mut scene.assets, HistoryCommand::Redo);
+
+        assert!(!is_posed_while_playing);
+        assert!(is_posed_after_first_undo);
+        assert!(!is_posed_after_second_undo);
+        assert!(has_pending_edit(&scene.world, bone));
     }
 }

@@ -119,8 +119,6 @@ pub fn batch_apply_anim_edits(
             } => apply_copilot_extend(world, assets, bone_name, *axis, *time, *frames),
         }
     }
-
-    crate::ecs::systems::request_bake_scan(world);
 }
 
 fn apply_debug_keys(world: &mut World, assets: &mut AssetStorage, seed: u64) {

@@ -1,5 +1,4 @@
 use crate::ecs::resource::TimelineState;
-use crate::ecs::systems::request_bake_scan;
 use crate::ecs::systems::timeline::clip_instance::{
     add_clip_instance, duplicate_clip_instance, modify_clip_instance, move_clip_instance,
     remove_clip_instance, select_clip_instance,
@@ -16,7 +15,6 @@ pub fn apply_clip_instance_events(events: &[ClipInstanceEvent], world: &mut Worl
     }
 
     apply_clip_group_events(events, world);
-    request_bake_scan(world);
 }
 
 fn apply_clip_instance_event(event: &ClipInstanceEvent, world: &mut World) {

@@ -16,7 +16,6 @@ use crate::ecs::systems::model_load_systems::{
     find_active_model_entity, loaded_model_entities, model_mesh_indices,
 };
 use crate::ecs::systems::refresh_after_skeleton_edit;
-use crate::ecs::systems::request_bake_scan;
 use crate::ecs::systems::scale_pending_bone_edit_translations;
 use crate::ecs::systems::spring_bone_bake_systems::find_clip_model;
 use crate::ecs::systems::without_history;
@@ -258,7 +257,6 @@ fn scale_model_lengths(
     scale_model_components(world, edit);
     scale_clips(world, edit);
 
-    request_bake_scan(world);
     for skeleton_id in skeleton_ids {
         refresh_after_skeleton_edit(world, assets, graphics, skeleton_id);
     }
@@ -387,7 +385,7 @@ mod tests {
     use super::*;
     use crate::asset::{MeshAsset, SkeletonAsset};
     use crate::ecs::component::{ClipSchedule, PendingTransformEdit, SpringBake, SpringBakeSource};
-    use crate::ecs::resource::{EntitySelection, RunningSpringSimulation, SpringBoneState};
+    use crate::ecs::resource::EntitySelection;
     use crate::ecs::systems::bone_entity_systems::spawn_skeleton_bones_for_test;
     use crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test;
     use crate::ecs::systems::{
@@ -396,7 +394,6 @@ mod tests {
     };
     use glam::Mat4;
     use thyllore_anim_core::editable::{curve_add_keyframe, EditableAnimationClip, PropertyType};
-    use thyllore_anim_core::spring_bone::SpringSimulation;
     use thyllore_anim_core::Skeleton;
     use thyllore_exporter_core::fbx::{scale_fbx_export_copy, FbxExportCopy};
     use thyllore_model_core::Vertex;
@@ -881,26 +878,10 @@ mod tests {
     }
 
     #[test]
-    fn loaded_model_taking_its_scale_leaves_the_running_springs_and_bones_of_another_model() {
+    fn loaded_model_taking_its_scale_leaves_the_bones_of_another_model() {
         let mut scene = TestScene::new();
         let reloaded = scene.spawn_model(0, 1.0);
         let other = scene.spawn_model(1, 1.0);
-        let running_simulation = RunningSpringSimulation {
-            setup: SpringBoneSetup::default(),
-            simulation: SpringSimulation {
-                chain_states: Vec::new(),
-                collider_shrinks: Vec::new(),
-                max_delta_time: 0.0,
-                frame_count: 3,
-            },
-        };
-        let mut spring_state = SpringBoneState::default();
-        for model in [&reloaded, &other] {
-            spring_state
-                .simulations
-                .insert(model.entity, running_simulation.clone());
-        }
-        scene.world.insert_resource(spring_state);
         scene
             .world
             .insert_component(reloaded.entity, ModelLengthScale { factor: 0.5 });
@@ -916,9 +897,6 @@ mod tests {
             reloaded.entity,
         );
 
-        let simulations = &scene.world.resource::<SpringBoneState>().simulations;
-        assert!(!simulations.contains_key(&reloaded.entity));
-        assert!(simulations.contains_key(&other.entity));
         assert!(other_bone_before.is_some());
         assert_eq!(bone_of(&scene, &other), other_bone_before);
     }

@@ -25,12 +25,6 @@ use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_anim_core::{BoneId, Skeleton};
 
-pub fn request_bake_scan(world: &mut World) {
-    if let Some(mut baked_clips) = world.get_resource_mut::<BakedHumanoidClips>() {
-        baked_clips.scan_requested = true;
-    }
-}
-
 pub fn skeleton_to_retarget_skeleton(skeleton: &Skeleton) -> RetargetSkeleton {
     let bones = skeleton
         .bones
@@ -274,27 +268,11 @@ fn drop_bakes_of_changed_rigs(world: &World, assets: &mut AssetStorage) {
 pub fn refresh_baked_humanoid_clips(world: &mut World, assets: &mut AssetStorage) {
     drop_bakes_of_changed_rigs(world, assets);
 
-    let needed_keys = collect_needed_bake_keys(world);
-    let mut baked_clips = world.resource_mut::<BakedHumanoidClips>();
-    let timeline = world.resource::<TimelineState>();
-    let fps = timeline.snap_settings.frame_rate.round() as u32;
-    let current_view = (timeline.current_clip_id, timeline.preview, fps);
-    drop(timeline);
-
-    if baked_clips.last_view != Some(current_view) {
-        baked_clips.last_view = Some(current_view);
-        baked_clips.scan_requested = true;
-    }
-    if baked_clips.last_needed_keys != needed_keys {
-        baked_clips.last_needed_keys = needed_keys;
-        baked_clips.scan_requested = true;
-    }
-
-    if !baked_clips.scan_requested {
-        return;
-    }
-    baked_clips.scan_requested = false;
-    drop(baked_clips);
+    let fps = world
+        .resource::<TimelineState>()
+        .snap_settings
+        .frame_rate
+        .round() as u32;
 
     for key in collect_keys_to_bake(world, fps) {
         warn_inferred_rig_once(world, key.1);
@@ -593,7 +571,7 @@ mod tests {
     }
 
     #[test]
-    fn refresh_does_not_rescan_when_nothing_changed() {
+    fn refresh_bakes_again_a_needed_clip_whose_bake_was_dropped() {
         use crate::ecs::systems::clip_library_register_and_activate;
         use crate::ecs::systems::clip_schedule_add_instance;
 
@@ -634,16 +612,11 @@ mod tests {
 
         refresh_baked_humanoid_clips(&mut world, &mut assets);
         let baked_count = world.resource::<BakedHumanoidClips>().by_key.len();
-        assert_eq!(baked_count, 0);
-
-        request_bake_scan(&mut world);
-        refresh_baked_humanoid_clips(&mut world, &mut assets);
-        let baked_count = world.resource::<BakedHumanoidClips>().by_key.len();
         assert_eq!(baked_count, 1);
     }
 
     #[test]
-    fn refresh_bakes_a_clip_a_schedule_takes_back_without_a_scan_request() {
+    fn refresh_bakes_a_clip_a_schedule_takes_back() {
         use crate::ecs::systems::clip_library_register_and_activate;
         use crate::ecs::systems::clip_schedule_add_instance;
 

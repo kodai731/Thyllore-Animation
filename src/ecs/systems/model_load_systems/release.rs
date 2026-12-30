@@ -9,8 +9,7 @@ use crate::ecs::component::{
     WithSpringBone,
 };
 use crate::ecs::resource::{
-    BakedHumanoidClips, ClipLibrary, EntitySelection, PoseApplyCache, SpringBoneState,
-    TimelineState,
+    BakedHumanoidClips, ClipLibrary, EntitySelection, PoseApplyCache, TimelineState,
 };
 use crate::ecs::systems::spring_bone_bake_systems::release_spring_bake_source;
 use crate::ecs::world::{Animator, Children, Entity, MeshRef, World};
@@ -219,10 +218,6 @@ pub(super) fn loaded_component_types() -> Vec<TypeId> {
 
 fn remove_loaded_components(model_entity: Entity, world: &mut World) {
     drop(world.detach_components(model_entity, &loaded_component_types()));
-
-    if let Some(mut spring_state) = world.get_resource_mut::<SpringBoneState>() {
-        spring_state.simulations.remove(&model_entity);
-    }
 }
 
 #[cfg(test)]

@@ -110,7 +110,6 @@ pub fn compose_new_clip(
     });
 
     compose_into_clip(world, assets, clip_id, spec)?;
-    crate::ecs::systems::request_bake_scan(world);
     log!("compose_motion: {} -> clip {}", spec, clip_id);
     Ok(clip_id)
 }

@@ -10,7 +10,6 @@ use crate::ecs::systems::find_mesh_morph;
 use crate::ecs::systems::model_load_systems::{
     find_active_model_component, find_active_model_entity, model_sidecar_base,
 };
-use crate::ecs::systems::spring_bone_edit_systems::reset_spring_bone_state;
 use crate::ecs::systems::spring_bone_systems::spring_space_for_entity;
 use crate::ecs::systems::{find_active_skeleton, find_model_skeleton};
 use crate::ecs::world::{Animator, Children, Entity, World};
@@ -127,7 +126,6 @@ pub(crate) fn apply_avatar_sidecar(
         }
         world.insert_component(model_entity, spring_setup);
         world.insert_component(model_entity, WithSpringBone);
-        reset_spring_bone_state(world);
     }
     msg_info!(
         "Applied avatar sidecar {}: {} submesh roles, {} spring chains, {} colliders",

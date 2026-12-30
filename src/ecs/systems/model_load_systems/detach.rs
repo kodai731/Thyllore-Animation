@@ -10,7 +10,7 @@ use crate::asset::{AssetStorage, MeshAsset, SkeletonAsset};
 use crate::ecs::component::{ImportedModel, SpringBake};
 use crate::ecs::resource::{
     ClipLibrary, DetachedEntities, DetachedModelClips, DetachedRoot, MeshMasks, ParentSlot,
-    PoseApplyCache, RemovedClip, SpringBoneState, TimelineState, WeightHeatmapState,
+    PoseApplyCache, RemovedClip, TimelineState, WeightHeatmapState,
 };
 use crate::ecs::storage::DetachedEntity;
 use crate::ecs::world::{Children, Entity, MeshRef, Parent, World};
@@ -73,7 +73,7 @@ pub fn detach_entity_trees(scene: &mut SceneEdit, roots: &[Entity]) -> DetachedE
     let bake_clips = detach_untouched_bake_clips(scene.world, scene.assets, &entities);
     let model_clips = detach_model_clips(scene.world, scene.assets, &entities);
     let timeline_clip = clip_shown_before.filter(|_| find_timeline_clip(scene.world).is_none());
-    forget_derived_state(scene.world, &entities, &meshes);
+    forget_derived_state(scene.world, &meshes);
     let (detached_roots, detached_entities) = leave_scene(scene.world, &entities);
 
     mark_changed_instances_stale(scene, &meshes, primitive_count_before);
@@ -107,7 +107,7 @@ pub(super) fn detach_model_contents(
     let clip_shown_before = find_timeline_clip(scene.world);
     let model_clips = detach_model_clips(scene.world, scene.assets, &model);
     let timeline_clip = clip_shown_before.filter(|_| find_timeline_clip(scene.world).is_none());
-    forget_derived_state(scene.world, &model, &meshes);
+    forget_derived_state(scene.world, &meshes);
     let (detached_roots, detached_entities) = leave_scene(scene.world, &loaded_entities);
     let loaded_components = scene
         .world
@@ -329,13 +329,8 @@ fn detach_model_clips(
     model_clips
 }
 
-/// State computed from the entities, built again when it is next needed.
-fn forget_derived_state(world: &World, entities: &[Entity], meshes: &[(MeshAsset, DetachedMesh)]) {
-    if let Some(mut spring_state) = world.get_resource_mut::<SpringBoneState>() {
-        for entity in entities {
-            spring_state.simulations.remove(entity);
-        }
-    }
+/// State computed from the meshes, built again when it is next needed.
+fn forget_derived_state(world: &World, meshes: &[(MeshAsset, DetachedMesh)]) {
     if let Some(mut pose_apply_cache) = world.get_resource_mut::<PoseApplyCache>() {
         for (_, mesh) in meshes {
             pose_apply_cache.node_cache.remove(&mesh.mesh_index());

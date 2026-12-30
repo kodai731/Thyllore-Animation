@@ -441,6 +441,21 @@ data-blocks: "only data is stored, not UI changes") put on their undo stacks. Th
   which restarts at the time the user's edit holds. A flame's trail is split the same way: `FlameTrail`
   holds what the user sets (enabled, fade time) and `FlameTrailRun` the samples and the time last advanced.
 
+### Derived state follows its inputs
+
+State computed from `Recorded` values is never told that an input changed. An edit, an undo, a redo and a load
+write the input the same way, and none of them knows what was computed from it; the generic
+`ComponentEdit::swap` cannot make the call an edit handler makes.
+
+- A derived value keeps the inputs it was built from and is rebuilt where it is used once they differ:
+  `SpringBoneState::simulation_of` compares the `SpringBoneSetup` and the `Skeleton` a simulation started from.
+- A derived collection is reconciled with what is needed where it is used: `refresh_baked_humanoid_clips`
+  bakes every needed clip that has no bake, and `SpringBoneState::keep_simulations_of` drops the simulations
+  of the models that no longer simulate.
+- Do not add a `reset_*` / `request_*` / `forget_*` call after a write of an input, in an edit handler or in
+  a `HistoryEntry::swap`. The calls that remain (`BakedHumanoidClips::release_source`,
+  `WeightHeatmapState::forget_last_applied`, the hidden mask transfer) predate this rule.
+
 ## Bones are entities; the skeleton is an asset
 
 - The skeleton's structure (parent links, bind pose, names) is the `Skeleton` asset (`Skeleton.bones`), shared

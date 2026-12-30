@@ -4,7 +4,7 @@ use std::collections::HashMap;
 pub type BoneId = u32;
 pub type SkeletonId = u32;
 
-#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct Bone {
     pub id: BoneId,
     pub name: String,
@@ -29,7 +29,7 @@ impl Default for Bone {
     }
 }
 
-#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct Skeleton {
     pub id: SkeletonId,
     pub name: String,

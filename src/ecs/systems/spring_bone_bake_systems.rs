@@ -4,7 +4,7 @@ use crate::asset::AssetStorage;
 use crate::ecs::component::{
     ClipSchedule, ConstraintSet, SpringBake, SpringBakeSource, SpringBoneSetup,
 };
-use crate::ecs::resource::{ClipLibrary, SpringBoneState, TimelineState};
+use crate::ecs::resource::{ClipLibrary, TimelineState};
 use crate::ecs::world::{Entity, World};
 use crate::hooks::model_load::LoadedModel;
 use thyllore_anim_core::editable::{curve_add_keyframe, EditableAnimationClip, SourceClipId};
@@ -368,9 +368,6 @@ pub fn discard_spring_bake(world: &mut World, model_entity: Entity) {
         return;
     };
     world.remove_component::<SpringBake>(model_entity);
-    if let Some(mut spring_state) = world.get_resource_mut::<SpringBoneState>() {
-        spring_state.simulations.remove(&model_entity);
-    }
 
     let source_clip_id = match bake.source {
         SpringBakeSource::Clip(source_clip_id) => Some(source_clip_id),
@@ -413,9 +410,6 @@ pub fn take_spring_bakes_of_clip(
     for model_entity in baked_models {
         if let Some(bake) = world.take_component::<SpringBake>(model_entity) {
             taken_bakes.push((model_entity, bake));
-        }
-        if let Some(mut spring_state) = world.get_resource_mut::<SpringBoneState>() {
-            spring_state.simulations.remove(&model_entity);
         }
     }
 
@@ -912,7 +906,6 @@ mod tests {
             let mut world = World::new();
             world.insert_resource(ClipLibrary::default());
             world.insert_resource(TimelineState::new());
-            world.insert_resource(SpringBoneState::default());
             world
         }
 

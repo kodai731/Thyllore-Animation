@@ -199,7 +199,6 @@ pub struct SetSpringForceModel {
 impl UiCommand for SetSpringForceModel {
     fn apply(self: Box<Self>, world: &mut World, _: &mut AssetStorage, _: &GraphicsResources) {
         use crate::ecs::systems::avatar_setup_systems::find_or_create_spring_bone_setup_entity;
-        use crate::ecs::systems::spring_bone_edit_systems::reset_spring_bone_state;
 
         let Some(entity) = find_or_create_spring_bone_setup_entity(world) else {
             msg_warn!("Spring force model: no animated model entity");
@@ -213,6 +212,5 @@ impl UiCommand for SetSpringForceModel {
                 }
             }
         }
-        reset_spring_bone_state(world);
     }
 }

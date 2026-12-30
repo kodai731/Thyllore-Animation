@@ -18,7 +18,6 @@ use crate::ecs::systems::avatar_setup_systems::{
     refresh_avatar_validation, skeleton_to_bone_inputs,
 };
 use crate::ecs::systems::humanoid_rig_systems::{find_model_rig, rebuild_humanoid_rig};
-use crate::ecs::systems::spring_bone_edit_systems::reset_model_spring_simulation;
 use crate::ecs::systems::{
     copy_bone_state, find_bone_entity, find_clip_scheduler, find_skeleton_owner,
     pending_edit_change_parent_frame, rebuild_model_bone_entities, renumber_bone_state,
@@ -981,8 +980,6 @@ pub fn refresh_after_skeleton_edit(
     let Some(model_entity) = find_skeleton_owner(world, skeleton_id) else {
         return;
     };
-    reset_model_spring_simulation(world, model_entity);
-
     let Some(skeleton) = assets.get_skeleton_by_skeleton_id(skeleton_id) else {
         return;
     };

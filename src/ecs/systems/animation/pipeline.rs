@@ -228,6 +228,40 @@ mod tests {
     }
 
     #[test]
+    fn a_model_that_starts_playing_a_bake_drops_its_running_simulation() {
+        use crate::ecs::component::{SpringBake, SpringBakeSource};
+        use crate::ecs::resource::SpringBoneState;
+
+        let mut world = World::new();
+        world.insert_resource(SpringBoneState::default());
+        let mut assets = AssetStorage::new();
+        let model = playing_spring_model(&mut world, &mut assets, 3);
+        let model_entity = model.entity;
+        let models = [model];
+        let evaluate = |world: &World| {
+            evaluate_blended_animations(&models, world, &assets, 0.016, &mut HashMap::new());
+            world
+                .resource::<SpringBoneState>()
+                .simulations
+                .contains_key(&model_entity)
+        };
+
+        let is_simulated_before_bake = evaluate(&world);
+        world.insert_component(
+            model_entity,
+            SpringBake {
+                baked_clip_id: 1,
+                source: SpringBakeSource::Clip(0),
+                baked_bone_ids: Vec::new(),
+            },
+        );
+        let is_simulated_while_baked = evaluate(&world);
+
+        assert!(is_simulated_before_bake);
+        assert!(!is_simulated_while_baked);
+    }
+
+    #[test]
     fn a_model_no_layer_poses_returns_to_its_rest_pose() {
         let mut world = World::new();
         let owner = world.spawn();

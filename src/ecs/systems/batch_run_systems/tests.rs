@@ -1158,11 +1158,6 @@ fn helm_compose_motion_registers_a_new_clip_and_schedules_it_on_the_target() {
     assert_eq!(schedule.instances.len(), 1);
     assert_eq!(schedule.instances[0].source_id, clip_id);
     assert!((schedule.instances[0].start_time - 0.5).abs() < 1e-6);
-    assert!(
-        world
-            .resource::<crate::ecs::resource::BakedHumanoidClips>()
-            .scan_requested
-    );
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use crate::ecs::component::ClipSchedule;
+use crate::ecs::component::{ClipSchedule, SpringBake};
 use crate::ecs::resource::{DetachedEntities, RemovedPose};
 use crate::ecs::world::Entity;
 use crate::ecs::{SceneEdit, SceneEditFamily};
@@ -16,6 +16,7 @@ pub struct ClipDeletionEffects {
     pub selected_clip: Option<SourceClipId>,
     pub created_clip: Option<SourceClipId>,
     pub pose: Option<RemovedPose>,
+    pub spring_bakes: Vec<(Entity, SpringBake)>,
 }
 
 pub const DEFAULT_MAX_HISTORY: usize = 100;

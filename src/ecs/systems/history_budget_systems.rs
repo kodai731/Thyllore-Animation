@@ -10,15 +10,24 @@ use thyllore_vulkan_core::core::DeviceMemoryBudget;
 /// does not report its budget leaves the device memory of the history unbounded.
 pub fn limit_history_memory(world: &World, device_memory: Option<DeviceMemoryBudget>) {
     let share = *world.resource::<HistoryMemoryShare>();
+    let mut history = world.resource_mut::<EditHistory>();
+    let held_device_bytes = history.held_bytes().gpu;
 
-    world.resource_mut::<EditHistory>().limit_held_memory(
+    history.limit_held_memory(
         read_physical_ram_bytes().map(|ram_bytes| share_of(ram_bytes, share)),
-        device_memory.map(|memory| device_memory_limit(memory, share)),
+        device_memory.map(|memory| device_memory_limit(memory, held_device_bytes, share)),
     );
 }
 
-fn device_memory_limit(memory: DeviceMemoryBudget, share: HistoryMemoryShare) -> u64 {
-    share_of(memory.budget_bytes, share).min(memory.free_bytes())
+/// The device usage already counts what the history holds, so that much is free to the history.
+fn device_memory_limit(
+    memory: DeviceMemoryBudget,
+    held_device_bytes: u64,
+    share: HistoryMemoryShare,
+) -> u64 {
+    let free_to_history = memory.free_bytes().saturating_add(held_device_bytes);
+
+    share_of(memory.budget_bytes, share).min(free_to_history)
 }
 
 fn share_of(bytes: u64, share: HistoryMemoryShare) -> u64 {
@@ -50,7 +59,7 @@ mod tests {
             usage_bytes: 1000,
         };
 
-        assert_eq!(device_memory_limit(roomy, EIGHTH), 1000);
+        assert_eq!(device_memory_limit(roomy, 0, EIGHTH), 1000);
     }
 
     #[test]
@@ -60,7 +69,17 @@ mod tests {
             usage_bytes: 7600,
         };
 
-        assert_eq!(device_memory_limit(crowded, EIGHTH), 400);
+        assert_eq!(device_memory_limit(crowded, 0, EIGHTH), 400);
+    }
+
+    #[test]
+    fn the_device_limit_counts_what_the_history_holds_as_free_to_it() {
+        let crowded_by_history = DeviceMemoryBudget {
+            budget_bytes: 8000,
+            usage_bytes: 7600,
+        };
+
+        assert_eq!(device_memory_limit(crowded_by_history, 500, EIGHTH), 900);
     }
 
     #[test]

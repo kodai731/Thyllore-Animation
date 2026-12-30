@@ -4,6 +4,9 @@ use crate::ecs::resource::{
     BakedHumanoidClips, ClipDeletionEffects, ClipLibrary, PoseLibrary, RemovedClip, RemovedPose,
     TimelineState,
 };
+use crate::ecs::systems::spring_bone_bake_systems::{
+    restore_spring_bakes, take_spring_bakes_of_clip,
+};
 use crate::ecs::systems::timeline::timeline_select_clip;
 use crate::ecs::systems::without_history;
 use crate::ecs::systems::{
@@ -133,6 +136,7 @@ fn delete_clip_with_effects(
         selected_clip,
         created_clip: None,
         pose: take_pose(world, clip_id),
+        spring_bakes: take_spring_bakes_of_clip(world, clip_id),
     };
 
     let was_selected = selected_clip == Some(clip_id);
@@ -177,7 +181,8 @@ fn delete_clip_with_effects(
     Some((removed, effects))
 }
 
-/// Puts back what `delete_library_clip` took: the clip, the schedules that played it and the selection.
+/// Puts back what `delete_library_clip` took: the clip, the schedules that played it, the selection
+/// and the spring bakes of the clip.
 /// Returns the empty clip the deletion created, so deleting again gives the models the same clip.
 pub fn restore_deleted_clip(
     world: &mut World,
@@ -213,6 +218,7 @@ pub fn restore_deleted_clip(
     {
         poses.restore_pose(pose.clone());
     }
+    restore_spring_bakes(world, &effects.spring_bakes);
 
     replacement
 }
@@ -315,6 +321,7 @@ fn schedule_clip_on(world: &mut World, entities: &[Entity], clip_id: SourceClipI
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ecs::component::{SpringBake, SpringBakeSource};
     use crate::ecs::systems::scalar_clip_systems::test_support::spawn_probe_with_clip;
     use crate::ecs::systems::{
         clip_library_register_and_activate, find_entity_clip_id, schedule_entity_clip,
@@ -396,6 +403,47 @@ mod tests {
         );
         assert_eq!(selected_clip(&world), Some(only_clip));
         assert_eq!(find_entity_clip_id(&world, model), Some(only_clip));
+    }
+
+    fn bake_model_into(world: &mut World, model: Entity, baked_clip: SourceClipId) -> SpringBake {
+        let bake = SpringBake {
+            baked_clip_id: baked_clip,
+            source: SpringBakeSource::Clip(baked_clip),
+            baked_bone_ids: Vec::new(),
+        };
+        world.insert_component(model, bake.clone());
+        bake
+    }
+
+    #[test]
+    fn deleting_a_baked_clip_ends_the_bake_and_restoring_it_brings_the_bake_back() {
+        let (mut world, mut assets, model) = world_with_model();
+        let baked_clip = register_clip(&mut world, &mut assets, "take_spring_baked");
+        select_and_schedule(&mut world, model, baked_clip);
+        let bake = bake_model_into(&mut world, model, baked_clip);
+
+        let (removed, effects) =
+            delete_library_clip(&mut world, &mut assets, baked_clip).expect("deleted");
+        assert!(!world.has_component::<SpringBake>(model));
+
+        restore_deleted_clip(&mut world, baked_clip, &removed, &effects);
+        assert_eq!(
+            world.get_component::<SpringBake>(model).as_deref(),
+            Some(&bake)
+        );
+    }
+
+    #[test]
+    fn deleting_another_clip_keeps_the_bake() {
+        let (mut world, mut assets, model) = world_with_model();
+        let baked_clip = register_clip(&mut world, &mut assets, "take_spring_baked");
+        let other_clip = register_clip(&mut world, &mut assets, "other");
+        select_and_schedule(&mut world, model, baked_clip);
+        bake_model_into(&mut world, model, baked_clip);
+
+        delete_library_clip(&mut world, &mut assets, other_clip).expect("deleted");
+
+        assert!(world.has_component::<SpringBake>(model));
     }
 
     #[test]

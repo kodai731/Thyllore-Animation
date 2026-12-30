@@ -5,6 +5,7 @@ use glam::Vec3;
 
 use thyllore_avatar_core::cloth_setup::ChainGenRequest;
 
+use crate::ecs::resource::MeshMasks;
 use crate::ecs::world::Entity;
 use crate::hooks::batch_capture::BatchCapture;
 use thyllore_anim_core::editable::SourceClipId;
@@ -35,19 +36,29 @@ impl<C> CommandQueue<C> {
     }
 }
 
+pub type HiddenMaskTransferQueue = CommandQueue<HiddenMaskTransfer>;
 pub type EntityRemovalQueue = CommandQueue<EntityRemovalCommand>;
 pub type SceneLoadQueue = CommandQueue<SceneLoadCommand>;
 pub type AssetEditQueue = CommandQueue<AssetEditCommand>;
 pub type HistoryQueue = CommandQueue<HistoryCommand>;
 pub type OutputQueue = CommandQueue<OutputCommand>;
 
+crate::startup_resource!(HiddenMaskTransferQueue, Editor);
 crate::startup_resource!(EntityRemovalQueue, Editor);
+
+/// Applied before every edit of the stage: the meshes are in the slots the masks were computed for, and
+/// an undo of the same frame writes its masks after these.
+#[derive(Clone, Debug)]
+pub struct HiddenMaskTransfer {
+    pub meshes: MeshMasks,
+}
+
 crate::startup_resource!(SceneLoadQueue, Editor);
 crate::startup_resource!(AssetEditQueue, Editor);
 crate::startup_resource!(HistoryQueue, Editor);
 crate::startup_resource!(OutputQueue, Editor);
 
-/// Applied first: the entity ids were collected from the scene as it was before any load.
+/// Applied before the loads: the entity ids were collected from the scene as it was before any load.
 #[derive(Clone, Debug)]
 pub enum EntityRemovalCommand {
     /// Each root leaves with the entities under it.
@@ -196,8 +207,5 @@ pub enum OutputCommand {
     },
     ExportModelFbx {
         path: PathBuf,
-    },
-    ApplyHiddenTriangles {
-        meshes: Vec<(usize, Vec<u32>)>,
     },
 }

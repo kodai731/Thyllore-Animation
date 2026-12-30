@@ -5,7 +5,7 @@ use crate::SkeletonId;
 /// Bone influences stored per vertex: the four slots of `bone_indices` / `bone_weights`.
 pub const INFLUENCES_PER_VERTEX: usize = 4;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct SkinData {
     pub skeleton_id: SkeletonId,
     pub bone_indices: Vec<UVec4>,

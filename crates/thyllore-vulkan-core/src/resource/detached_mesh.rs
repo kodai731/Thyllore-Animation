@@ -25,15 +25,15 @@ impl DetachedMesh {
 impl HeldMemory for DetachedMesh {
     /// Device: the vertex and index buffers, the skinning streams and palettes, and the texture image.
     fn held_bytes(&self) -> HeldBytes {
-        let vertex_and_index_bytes = self.buffer.vertex_and_index_bytes();
-        let base_vertex_bytes = std::mem::size_of_val(self.buffer.base_vertices.as_slice()) as u64;
+        let device_bytes = self.buffer.vertex_and_index_bytes()
+            + self.buffer.skin_buffer_bytes()
+            + self.buffer.image_memory_bytes;
 
-        HeldBytes {
-            cpu: vertex_and_index_bytes + base_vertex_bytes,
-            gpu: vertex_and_index_bytes
-                + self.buffer.skin_buffer_bytes()
-                + self.buffer.image_memory_bytes,
-        }
+        self.buffer.cpu_held_bytes()
+            + HeldBytes {
+                cpu: 0,
+                gpu: device_bytes,
+            }
     }
 }
 
@@ -63,6 +63,44 @@ impl Drop for DetachedMesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use thyllore_model_core::{MeshMorph, MorphChannel, SkinData, SparseDelta};
+
+    #[test]
+    fn the_skin_and_the_morph_deltas_of_a_detached_mesh_count_as_cpu_memory() {
+        let mut buffer = MeshBuffer::default();
+        let skin_data = SkinData {
+            bone_weights: vec![glam::Vec4::ONE; 8],
+            ..SkinData::default()
+        };
+        let morph = MeshMorph {
+            source_mesh: String::new(),
+            channels: vec![MorphChannel {
+                name: String::new(),
+                default_weight: 0.0,
+                position_deltas: vec![
+                    SparseDelta {
+                        vertex_index: 0,
+                        delta: [0.0; 3],
+                    };
+                    16
+                ],
+                normal_deltas: Vec::new(),
+            }],
+        };
+        let expected_cpu_bytes = Some(skin_data.clone()).held_bytes().cpu + morph.held_bytes().cpu;
+        buffer.set_skin_data(Some(skin_data));
+        buffer.morph = morph;
+
+        let detached = DetachedMesh {
+            mesh_index: 0,
+            buffer,
+            material: None,
+            material_layout: vk::DescriptorSetLayout::null(),
+        };
+
+        assert!(expected_cpu_bytes > 0);
+        assert_eq!(detached.held_bytes().cpu, expected_cpu_bytes);
+    }
 
     #[test]
     fn the_texture_image_of_a_detached_mesh_counts_as_device_memory() {

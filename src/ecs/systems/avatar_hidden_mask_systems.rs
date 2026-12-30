@@ -9,7 +9,9 @@ use thyllore_avatar_core::vrchat::SidecarHiddenTriangles;
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::AvatarSetupState;
-use crate::ecs::resource::{HiddenMaskEdit, MeshMasks};
+use crate::ecs::resource::{
+    HiddenMaskEdit, HiddenMaskTransfer, HiddenMaskTransferQueue, MeshMasks,
+};
 use crate::ecs::systems::avatar_submesh_role_systems::{
     collect_model_submesh_meshes, skin_geometry_to_model,
 };
@@ -88,7 +90,7 @@ pub fn compute_hidden_triangles(
         world,
         HiddenMaskEdit::new(meshes_before, meshes.clone(), "Compute hidden mask"),
     );
-    push_apply_hidden_triangles(world, meshes);
+    push_hidden_mask_transfer(world, meshes);
 }
 
 /// Every submesh this mask touches or the other mask touches, with its mask here; a submesh this mask
@@ -110,13 +112,13 @@ fn mask_targets(
         .collect()
 }
 
-fn push_apply_hidden_triangles(world: &mut World, meshes: MeshMasks) {
+fn push_hidden_mask_transfer(world: &mut World, meshes: MeshMasks) {
     if meshes.is_empty() {
         return;
     }
     world
-        .resource_mut::<crate::ecs::resource::OutputQueue>()
-        .push(crate::ecs::resource::OutputCommand::ApplyHiddenTriangles { meshes });
+        .resource_mut::<HiddenMaskTransferQueue>()
+        .push(HiddenMaskTransfer { meshes });
 }
 
 /// Restore the hidden triangles a sidecar saved: into the model's setup and onto its skin meshes.
@@ -165,7 +167,7 @@ pub fn restore_hidden_triangles(
     if let Some(state) = world.get_component_mut::<AvatarSetupState>(model_entity) {
         state.hidden_triangles = hidden_triangles;
     }
-    push_apply_hidden_triangles(world, meshes);
+    push_hidden_mask_transfer(world, meshes);
 }
 
 /// The submesh in the model space shared by every skin of its skeleton, or none when it is not skinned.

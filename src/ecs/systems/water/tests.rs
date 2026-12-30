@@ -639,7 +639,7 @@ fn a_spawned_water_leaves_the_acceleration_structures_stale_until_they_are_built
 
     spawn_default_water(&mut world, DEFAULT_WATER_NAME);
     let state_after_the_spawn = gpu_primitive_acceleration_state(&world);
-    world.resource_mut::<BuiltGpuPrimitives>().count = 1;
+    note_acceleration_built(&world);
 
     assert_eq!(state_of_the_empty_scene, AccelerationState::Current);
     assert_eq!(state_after_the_spawn, AccelerationState::Stale);
@@ -647,4 +647,36 @@ fn a_spawned_water_leaves_the_acceleration_structures_stale_until_they_are_built
         gpu_primitive_acceleration_state(&world),
         AccelerationState::Current
     );
+}
+
+#[test]
+fn a_water_whose_radius_changed_leaves_the_acceleration_structures_stale() {
+    use crate::ecs::resource::BuiltGpuPrimitives;
+    use crate::ecs::systems::gpu_primitive_acceleration_state;
+    use crate::ecs::AccelerationState;
+
+    let mut world = World::new();
+    world.insert_resource(BuiltGpuPrimitives::default());
+    let water = spawn_default_water(&mut world, DEFAULT_WATER_NAME);
+    note_acceleration_built(&world);
+
+    world
+        .get_component_mut::<WaterTorusEffect>(water)
+        .expect("the spawned water")
+        .major_radius *= 0.5;
+
+    assert_eq!(
+        gpu_primitive_acceleration_state(&world),
+        AccelerationState::Stale
+    );
+}
+
+fn note_acceleration_built(world: &World) {
+    use crate::ecs::resource::BuiltGpuPrimitives;
+
+    world.resource_mut::<BuiltGpuPrimitives>().bounds =
+        crate::hooks::gpu_primitive::collect_all(world)
+            .iter()
+            .map(|primitive| primitive.procedural_bounds())
+            .collect();
 }

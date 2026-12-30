@@ -17,7 +17,7 @@ pub fn update_weight_heatmap(
         HeatmapApplication::NotApplied
     };
 
-    if &desired == heatmap.last_applied() {
+    if heatmap.last_applied() == Some(&desired) {
         return Vec::new();
     }
 
@@ -302,7 +302,7 @@ mod tests {
         }
         assert_eq!(
             heatmap.last_applied(),
-            &HeatmapApplication::Applied(Some(5))
+            Some(&HeatmapApplication::Applied(Some(5)))
         );
     }
 
@@ -323,7 +323,10 @@ mod tests {
             assert!((vertex.color[0] - 0.2).abs() < 1e-5);
             assert!((vertex.color[3] - 1.0).abs() < 1e-5);
         }
-        assert_eq!(heatmap.last_applied(), &HeatmapApplication::NotApplied);
+        assert_eq!(
+            heatmap.last_applied(),
+            Some(&HeatmapApplication::NotApplied)
+        );
     }
 
     #[test]
@@ -338,6 +341,28 @@ mod tests {
         for vertex in &graphics.meshes[0].vertex_data.vertices {
             assert!((vertex.color[0] - 0.2).abs() < 1e-5);
         }
-        assert_eq!(heatmap.last_applied(), &HeatmapApplication::Applied(None));
+        assert_eq!(
+            heatmap.last_applied(),
+            Some(&HeatmapApplication::Applied(None))
+        );
+    }
+
+    #[test]
+    fn a_mesh_that_joined_with_heatmap_colors_takes_its_base_colors_while_the_heatmap_is_off() {
+        let mut colored_graphics = build_graphics_with_single_skinned_mesh(5);
+        let mut heatmap = WeightHeatmapState::default();
+        heatmap.enabled = true;
+        update_weight_heatmap(&mut colored_graphics, &mut heatmap, Some(5));
+        let mut graphics = GraphicsResources::default();
+        let mut heatmap_of_the_scene = WeightHeatmapState::default();
+
+        graphics.meshes.append(&mut colored_graphics.meshes);
+        heatmap_of_the_scene.forget_last_applied();
+        let changed = update_weight_heatmap(&mut graphics, &mut heatmap_of_the_scene, Some(5));
+
+        assert_eq!(changed, vec![0]);
+        for vertex in &graphics.meshes[0].vertex_data.vertices {
+            assert!((vertex.color[0] - 0.2).abs() < 1e-5);
+        }
     }
 }

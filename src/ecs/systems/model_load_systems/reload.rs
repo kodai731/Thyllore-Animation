@@ -3,7 +3,9 @@ use std::collections::HashSet;
 use anyhow::{bail, ensure, Result};
 
 use super::detach::{attach_entity_trees, check_entity_trees_attachable, detach_model_contents};
-use super::release::{collect_descendants, holds_loaded_contents, unschedule_model_clips};
+use super::release::{
+    collect_descendants, holds_loaded_contents, release_onion_skin, unschedule_model_clips,
+};
 use super::rewritten_clips::UserClipsBeforeLoad;
 use crate::asset::AssetStorage;
 use crate::ecs::component::{ClipSchedule, ClipScheduleRecord, ModelClipRequest, SpringBake};
@@ -151,10 +153,7 @@ impl ModelReload {
         world: &mut World,
         assets: &mut AssetStorage,
     ) -> Result<()> {
-        gpu.device.wait_idle()?;
-        if let Some(mut onion_skin) = gpu.onion_skin.take() {
-            onion_skin.destroy(gpu.device);
-        }
+        release_onion_skin(gpu)?;
 
         self.detach_contents_of(&mut SceneEdit::new(world, assets, gpu.graphics));
         Ok(())

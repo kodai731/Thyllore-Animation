@@ -10,7 +10,7 @@ use crate::asset::{AssetStorage, MeshAsset, SkeletonAsset};
 use crate::ecs::component::{ImportedModel, SpringBake};
 use crate::ecs::resource::{
     ClipLibrary, DetachedEntities, DetachedModelClips, DetachedRoot, MeshMasks, ParentSlot,
-    PoseApplyCache, RemovedClip, SpringBoneState, TimelineState,
+    PoseApplyCache, RemovedClip, SpringBoneState, TimelineState, WeightHeatmapState,
 };
 use crate::ecs::storage::DetachedEntity;
 use crate::ecs::world::{Children, Entity, MeshRef, Parent, World};
@@ -428,6 +428,9 @@ pub fn attach_entity_trees(scene: &mut SceneEdit, detached: DetachedEntities) ->
                 std::mem::forget(unplaced_mesh);
             }
         }
+    }
+    if let Some(mut heatmap) = scene.world.get_resource_mut::<WeightHeatmapState>() {
+        heatmap.forget_last_applied();
     }
     scene
         .gpu_work

@@ -3,7 +3,7 @@ use std::hash::{Hash, Hasher};
 use glam::{Vec2, Vec3, Vec4};
 
 #[repr(C)]
-#[derive(Copy, Clone, Debug, Default)]
+#[derive(Copy, Clone, Debug, Default, thyllore_history_core::HeldMemory)]
 pub struct Vertex {
     pub pos: Vec3,
     pub color: [f32; 4],
@@ -60,7 +60,7 @@ impl Hash for Vertex {
 
 /// The part of a vertex that deformation rewrites and ray tracing intersects.
 #[repr(C)]
-#[derive(Copy, Clone, Debug, Default, PartialEq)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct VertexGeometry {
     pub pos: Vec3,
     pub normal: Vec3,
@@ -102,7 +102,7 @@ pub fn write_vertex_attributes(vertices: &[Vertex], attributes: &mut [VertexAttr
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::HeldMemory)]
 pub struct VertexData {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,

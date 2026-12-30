@@ -7,7 +7,7 @@ use crate::skinning::skin_matrices;
 
 /// One vertex of the influence stream: the palette entries that move it and their weights.
 #[repr(C)]
-#[derive(Copy, Clone, Debug, Default, PartialEq)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct SkinInfluence {
     pub palette_indices: [u32; INFLUENCES_PER_VERTEX],
     pub weights: [f32; INFLUENCES_PER_VERTEX],
@@ -83,7 +83,7 @@ pub fn collect_rest_geometry(skin_data: &SkinData) -> Vec<VertexGeometry> {
 }
 
 /// A skin as palette skinning reads it: one rest vertex and one influence per skinned vertex.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct PackedSkin {
     rest: Vec<VertexGeometry>,
     influences: Vec<SkinInfluence>,

@@ -29,10 +29,7 @@ pub(super) unsafe fn release_model_contents(
     }
     let loaded_entities = collect_descendants(world, model_entity);
 
-    gpu.device.wait_idle()?;
-    if let Some(mut onion_skin) = gpu.onion_skin.take() {
-        onion_skin.destroy(gpu.device);
-    }
+    release_onion_skin(gpu)?;
 
     release_meshes(&loaded_entities, gpu, world, assets);
     deselect_entities(world, &loaded_entities);
@@ -44,6 +41,16 @@ pub(super) unsafe fn release_model_contents(
     release_spring_bake_source(world, model_entity);
     release_model_clips(model_entity, world, assets);
     remove_loaded_components(model_entity, world);
+
+    Ok(())
+}
+
+/// The ghosts are drawn from a mesh of the scene, so they go before a mesh leaves it.
+pub(super) unsafe fn release_onion_skin(gpu: &mut GpuSceneContext) -> Result<()> {
+    gpu.device.wait_idle()?;
+    if let Some(mut onion_skin) = gpu.onion_skin.take() {
+        onion_skin.destroy(gpu.device);
+    }
 
     Ok(())
 }

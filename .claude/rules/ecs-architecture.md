@@ -209,7 +209,8 @@ after).
 - **Commands are queued by stage, not returned**: a dispatcher or system pushes to the `CommandQueue<C>`
   resource of its command type (`src/ecs/resource/app/command.rs`) and never returns commands to its
   caller. One queue exists per stage whose order is required, and `App` drains them in that order
-  (`src/app/command.rs::apply_queued_commands`): `EntityRemovalQueue` (ids of the scene before any load)
+  (`src/app/command.rs::apply_queued_commands`): `HiddenMaskTransferQueue` (index buffer rewrites for the
+  meshes as they are before any edit of the stage) → `EntityRemovalQueue` (ids of the scene before any load)
   → `SceneLoadQueue` (model loads, spawns) → `AssetEditQueue` (edits of the loaded model's assets) →
   `HistoryQueue` (undo and redo, after every edit of the frame) →
   `OutputQueue` (screenshots, dumps, saves, exports, which only read). Inside a queue the order is

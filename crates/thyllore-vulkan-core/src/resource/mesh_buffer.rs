@@ -15,6 +15,7 @@ use crate::resource::{
     SkinStreamsVersion,
 };
 use crate::types::Instance;
+use thyllore_history_core::{HeldBytes, HeldMemory};
 use thyllore_model_core::{
     pack_skin, skin_geometry, write_vertex_attributes, write_vertex_geometry, MeshMorph,
     PackedSkin, SkeletonId, SkinData,
@@ -138,6 +139,44 @@ impl MeshBuffer {
         let index_bytes = std::mem::size_of_val(self.vertex_data.indices.as_slice());
 
         (vertex_bytes + index_bytes) as u64
+    }
+
+    /// Every field is named, so a new one is counted here or stated to own no CPU memory.
+    pub(crate) fn cpu_held_bytes(&self) -> HeldBytes {
+        let Self {
+            geometry_buffer: _,
+            attribute_buffer: _,
+            index_buffer: _,
+            vertex_data,
+            image: _,
+            image_memory: _,
+            image_memory_bytes: _,
+            mip_level: _,
+            image_view: _,
+            sampler: _,
+            render_to_gbuffer: _,
+            object_index: _,
+            skin_data,
+            skin_revision: _,
+            skin_palette,
+            packed_skin,
+            skin_buffers: _,
+            skeleton_id: _,
+            node_index: _,
+            base_vertices,
+            base_colors,
+            morph,
+        } = self;
+
+        vertex_data.held_bytes()
+            + skin_data.held_bytes()
+            + skin_palette.held_bytes()
+            + packed_skin
+                .get()
+                .map_or_else(HeldBytes::default, HeldMemory::held_bytes)
+            + base_vertices.held_bytes()
+            + base_colors.held_bytes()
+            + morph.held_bytes()
     }
 
     pub(crate) fn skin_buffer_bytes(&self) -> u64 {

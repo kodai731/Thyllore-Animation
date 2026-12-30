@@ -6,7 +6,7 @@ use thyllore_vulkan_core::descriptor::{
     create_effect_trace_sets, push_constant_range, EFFECT_TRACE,
 };
 use thyllore_vulkan_core::pipeline::{max_ray_recursion_depth, RRRayTracingPipeline};
-use thyllore_vulkan_core::raytracing::RRBLAS;
+use thyllore_vulkan_core::raytracing::{GpuPrimitive, ProceduralBounds, RRBLAS};
 
 use crate::asset::AssetStorage;
 use crate::ecs::resource::{
@@ -112,25 +112,32 @@ pub unsafe fn rebuild_scene_acceleration(
         &procedural_primitives,
     )?;
     if let Some(mut built) = world.get_resource_mut::<BuiltGpuPrimitives>() {
-        built.count = procedural_primitives.len();
+        built.bounds = gpu_primitive_bounds(&procedural_primitives);
     }
 
     gpu.raytracing.bind_ray_query_tlas(gpu.device)
 }
 
-/// The acceleration structures hold one instance per GPU primitive; a primitive that joined or left the
-/// scene since they were built makes them stale.
+/// The acceleration structures hold one instance per GPU primitive, built in its bounds; a primitive that
+/// joined or left the scene, or whose bounds changed, since they were built makes them stale.
 pub fn gpu_primitive_acceleration_state(world: &World) -> AccelerationState {
     let Some(built) = world.get_resource::<BuiltGpuPrimitives>() else {
         return AccelerationState::Current;
     };
-    let scene_primitive_count = crate::hooks::gpu_primitive::collect_all(world).len();
+    let scene_bounds = gpu_primitive_bounds(&crate::hooks::gpu_primitive::collect_all(world));
 
-    if built.count == scene_primitive_count {
+    if built.bounds == scene_bounds {
         AccelerationState::Current
     } else {
         AccelerationState::Stale
     }
+}
+
+fn gpu_primitive_bounds(primitives: &[GpuPrimitive]) -> Vec<Option<ProceduralBounds>> {
+    primitives
+        .iter()
+        .map(GpuPrimitive::procedural_bounds)
+        .collect()
 }
 
 fn apply_instance_transform(blas: &mut RRBLAS, model: &Mat4) -> bool {

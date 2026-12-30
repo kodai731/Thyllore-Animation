@@ -104,14 +104,18 @@ pub(super) fn begin_model_addition(
     load_origin: ModelLoadOrigin,
 ) -> Option<ModelAddition> {
     match load_origin {
-        ModelLoadOrigin::Added => Some(ModelAddition {
-            user_clips: UserClipsBeforeLoad::copy(world),
-        }),
+        ModelLoadOrigin::Added => Some(ModelAddition::begin(world)),
         ModelLoadOrigin::InScene => None,
     }
 }
 
 impl ModelAddition {
+    fn begin(world: &World) -> Self {
+        Self {
+            user_clips: UserClipsBeforeLoad::copy(world),
+        }
+    }
+
     /// The model is in the scene with its contents: its undo takes the whole tree out.
     pub(super) fn record(self, world: &World, model_entity: Entity) {
         note_edit(
@@ -194,6 +198,7 @@ pub unsafe fn load_generated_mesh(
     world: &mut World,
     assets: &mut AssetStorage,
 ) -> Result<Entity> {
+    use super::release::release_onion_skin;
     use super::source::has_model_glb;
     use crate::ecs::component::GeneratedGlb;
     use crate::ecs::systems::apply_entity_tree_removal;
@@ -214,6 +219,11 @@ pub unsafe fn load_generated_mesh(
     let mut replaced_entities = entities_with::<GeneratedGlb>(world);
     replaced_entities.extend(replaced_model.filter(|model| has_model_glb(world, *model)));
 
+    if !replaced_entities.is_empty() {
+        release_onion_skin(gpu)?;
+    }
+    let addition = ModelAddition::begin(world);
+
     pause_history(world);
     let generated = attach_generated_model(
         glb_data,
@@ -226,15 +236,13 @@ pub unsafe fn load_generated_mesh(
     );
     resume_history(world);
 
-    if let Ok(model_entity) = &generated {
-        note_edit(
-            world,
-            EntityPresence::attached(vec![*model_entity], ADDITION_DESCRIPTION),
-        );
-        apply_entity_tree_removal(
-            &mut SceneEdit::new(world, assets, gpu.graphics),
-            &replaced_entities,
-        );
+    let mut scene = SceneEdit::new(world, assets, gpu.graphics);
+    match &generated {
+        Ok(model_entity) => {
+            addition.record(scene.world, *model_entity);
+            apply_entity_tree_removal(&mut scene, &replaced_entities);
+        }
+        Err(_) => addition.take_back(&mut scene)?,
     }
     let rebuilt = rebuild_scene_acceleration(gpu, world, assets);
 

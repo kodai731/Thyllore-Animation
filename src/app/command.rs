@@ -1,7 +1,7 @@
 use crate::app::{features::export_actions, App};
 use crate::ecs::resource::{
-    AssetEditCommand, ClipLibrary, CommandQueue, EditHistory, EntityRemovalCommand, HistoryCommand,
-    MeshMasks, ModelScaleEdit, OutputCommand, SceneLoadCommand,
+    AssetEditCommand, ClipLibrary, CommandQueue, EditHistory, EntityRemovalCommand,
+    HiddenMaskTransfer, HistoryCommand, MeshMasks, ModelScaleEdit, OutputCommand, SceneLoadCommand,
 };
 use crate::ecs::systems::model_load_systems::destroy_detached_entities;
 #[cfg(feature = "auto-rig")]
@@ -24,6 +24,7 @@ pub(crate) unsafe fn apply_queued_commands(app: &mut App) {
     );
     destroy_released_detached_entities(app);
 
+    apply_hidden_mask_transfers(app, take_queued_commands::<HiddenMaskTransfer>(app));
     apply_entity_removal_commands(app, take_queued_commands::<EntityRemovalCommand>(app));
 
     for command in take_queued_commands::<SceneLoadCommand>(app) {
@@ -64,6 +65,20 @@ unsafe fn rebuild_acceleration_for_changed_gpu_primitives(app: &mut App) {
             "Failed to rebuild the acceleration structures for a new primitive: {:?}",
             e
         );
+    }
+}
+
+unsafe fn apply_hidden_mask_transfers(app: &mut App, transfers: Vec<HiddenMaskTransfer>) {
+    let gpu_work = SceneGpuWork {
+        stale_hidden_masks: transfers
+            .into_iter()
+            .flat_map(|transfer| transfer.meshes)
+            .collect(),
+        ..Default::default()
+    };
+
+    if let Err(e) = finish_scene_gpu_work(app, gpu_work) {
+        msg_error!("Failed to apply hidden triangles: {:?}", e);
     }
 }
 
@@ -385,12 +400,6 @@ unsafe fn apply_output_command(app: &mut App, command: OutputCommand) {
 
         OutputCommand::ExportModelGltf { path } => export_actions::export_model_gltf(app, &path),
         OutputCommand::ExportModelFbx { path } => export_actions::export_model_fbx(app, &path),
-
-        OutputCommand::ApplyHiddenTriangles { meshes } => {
-            if let Err(e) = apply_hidden_triangles(app, meshes) {
-                msg_error!("Failed to apply hidden triangles: {:?}", e);
-            }
-        }
     }
 }
 
@@ -499,27 +508,6 @@ unsafe fn upload_mesh_vertices(
             mesh_index,
         )?;
     }
-    Ok(())
-}
-
-unsafe fn apply_hidden_triangles(app: &mut App, meshes: MeshMasks) -> anyhow::Result<()> {
-    app.rrdevice.wait_idle()?;
-    let pool = app
-        .resource::<thyllore_vulkan_core::core::CommandState>()
-        .pool
-        .clone();
-
-    overwrite_hidden_triangle_indices(app, &pool, &meshes)?;
-
-    let (mut gpu, world, assets) = app.data.scene_parts(&app.instance, &app.rrdevice, &pool);
-    crate::ecs::systems::rebuild_scene_acceleration(&mut gpu, world, assets)?;
-
-    let total_hidden: usize = meshes.iter().map(|(_, hidden)| hidden.len()).sum();
-    msg_info!(
-        "Applied hidden triangles to {} meshes ({} triangles hidden)",
-        meshes.len(),
-        total_hidden
-    );
     Ok(())
 }
 

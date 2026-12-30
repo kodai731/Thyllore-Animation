@@ -920,6 +920,59 @@ fn undoing_a_removal_keeps_the_state_of_a_bone_numbered_past_the_remaining_ones(
 }
 
 #[test]
+fn undoing_a_removal_gives_the_removed_bone_its_selection_and_unkeyed_edit_back() {
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    select_bone_named(&mut world, &assets, EDITED_SKELETON, "tip");
+    edit_bone_translation(&mut world, &assets, EDITED_SKELETON, "tip", Vec3::X);
+    remove_skeleton_bones(
+        &mut world,
+        &mut assets,
+        &mut graphics,
+        EDITED_SKELETON,
+        &[2],
+    )
+    .unwrap();
+    let selected_after_removal = world
+        .resource::<crate::ecs::resource::EntitySelection>()
+        .selected_entity;
+
+    undo_skeleton_edit(&mut world, &mut assets, &mut graphics);
+
+    assert_eq!(selected_after_removal, None);
+    assert_eq!(selected_bone_name(&world, &assets, EDITED_SKELETON), "tip");
+    assert_eq!(
+        edited_bone_translation(&world, &assets, EDITED_SKELETON, "tip"),
+        Some(Vec3::X)
+    );
+}
+
+#[test]
+fn a_recorded_skeleton_edit_counts_the_skeleton_it_holds_as_history_memory() {
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    let skeleton_bytes_before_removal = assets
+        .get_skeleton_by_skeleton_id(EDITED_SKELETON)
+        .unwrap()
+        .heap_bytes() as u64;
+
+    remove_skeleton_bones(
+        &mut world,
+        &mut assets,
+        &mut graphics,
+        EDITED_SKELETON,
+        &[1],
+    )
+    .unwrap();
+
+    assert!(skeleton_bytes_before_removal > 0);
+    assert_eq!(
+        world.resource::<EditHistory>().held_bytes().cpu,
+        skeleton_bytes_before_removal
+    );
+}
+
+#[test]
 fn an_unkeyed_edit_of_a_reparented_bone_follows_the_change_of_parent_frame() {
     let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
     let mut graphics = GraphicsResources::default();

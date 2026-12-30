@@ -110,6 +110,17 @@ pub fn pending_bone_edits(
         .collect()
 }
 
+/// The pending edit of every bone entity, under the bone it belongs to.
+pub fn copy_pending_bone_edits(world: &World) -> Vec<(BoneEntity, PendingTransformEdit)> {
+    world
+        .iter_components::<PendingTransformEdit>()
+        .filter_map(|(entity, edit)| {
+            let bone = world.get_component::<BoneEntity>(entity)?;
+            Some((bone.clone(), edit.clone()))
+        })
+        .collect()
+}
+
 /// Removes the pending edit of every bone entity and returns it under the bone it belongs to.
 pub fn take_pending_bone_edits(world: &mut World) -> Vec<(BoneEntity, PendingTransformEdit)> {
     let edits: Vec<(Entity, BoneEntity, PendingTransformEdit)> = world

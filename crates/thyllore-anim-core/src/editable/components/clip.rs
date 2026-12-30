@@ -110,6 +110,28 @@ impl EditableAnimationClip {
         bone_keys + scalar_keys + morph_keys
     }
 
+    /// The memory the clip's tracks and keys take.
+    pub fn heap_bytes(&self) -> usize {
+        let bone_track_bytes: usize = self
+            .tracks
+            .values()
+            .chain(&self.unbound_tracks)
+            .map(|track| std::mem::size_of::<BoneTrack>() + track.heap_bytes())
+            .sum();
+        let scalar_curve_bytes: usize = self
+            .scalar_curves
+            .iter()
+            .map(|curve| std::mem::size_of::<PropertyCurve>() + curve.heap_bytes())
+            .sum();
+        let morph_track_bytes: usize = self
+            .morph_tracks
+            .iter()
+            .map(|track| std::mem::size_of::<MorphTrack>() + track.curve.heap_bytes())
+            .sum();
+
+        bone_track_bytes + scalar_curve_bytes + morph_track_bytes
+    }
+
     pub fn get_scalar_curve(&self, property_type: PropertyType) -> Option<&PropertyCurve> {
         self.scalar_curves
             .iter()
@@ -181,7 +203,27 @@ impl EditableAnimationClip {
 
 #[cfg(test)]
 mod tests {
+    use super::super::keyframe::EditableKeyframe;
     use super::*;
+
+    #[test]
+    fn the_heap_bytes_of_a_clip_grow_by_the_size_of_each_key() {
+        let mut clip = EditableAnimationClip::new(1, "take".to_string());
+        clip.add_track(0, "hips".to_string());
+        let bytes_without_keys = clip.heap_bytes();
+
+        let track = clip.tracks.get_mut(&0).expect("added track");
+        track
+            .translation_x
+            .keyframes
+            .push(EditableKeyframe::new(1, 0.0, 1.0));
+
+        assert!(bytes_without_keys >= std::mem::size_of::<BoneTrack>());
+        assert_eq!(
+            clip.heap_bytes() - bytes_without_keys,
+            std::mem::size_of::<EditableKeyframe>()
+        );
+    }
 
     #[test]
     fn test_scalar_curve_ids_and_lookup() {

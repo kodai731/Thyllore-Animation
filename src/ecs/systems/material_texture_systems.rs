@@ -7,7 +7,9 @@ use thyllore_avatar_core::material::{
 };
 
 use crate::asset::AssetStorage;
-use crate::ecs::component::{MaterialTextureSaveState, MaterialTextureSlot, MaterialTextureState};
+use crate::ecs::component::{
+    MaterialTextureSaveState, MaterialTextureSlot, MaterialTextureState, SavedMaterialTextures,
+};
 use crate::ecs::systems::model_load_systems::{
     find_active_model_entity, loaded_model_entities, model_mesh_indices, model_sidecar_base,
     request_model_reload,
@@ -49,7 +51,7 @@ pub fn sync_material_textures(
         let model_path = model_sidecar_base(world, model_entity);
         let remap = load_model_texture_remap(&model_path.to_string_lossy());
         let mesh_indices = model_mesh_indices(world, assets, model_entity);
-        let slots = collect_material_names(graphics, &mesh_indices)
+        let slots: Vec<MaterialTextureSlot> = collect_material_names(graphics, &mesh_indices)
             .into_iter()
             .map(|material| MaterialTextureSlot {
                 texture: remap.textures.get(&material).cloned(),
@@ -59,11 +61,26 @@ pub fn sync_material_textures(
 
         world.insert_component(
             model_entity,
-            MaterialTextureState {
-                slots,
-                save_state: MaterialTextureSaveState::Saved,
+            SavedMaterialTextures {
+                slots: slots.clone(),
+                save_failure: None,
             },
         );
+        world.insert_component(model_entity, MaterialTextureState { slots });
+    }
+}
+
+/// Whether the textures of the model the editor works on are as its remap file holds them.
+pub fn find_active_material_save_state(world: &World) -> MaterialTextureSaveState {
+    let Some(model_entity) = find_active_model_entity(world) else {
+        return MaterialTextureSaveState::Saved;
+    };
+    let edited = world.get_component::<MaterialTextureState>(model_entity);
+    let saved = world.get_component::<SavedMaterialTextures>(model_entity);
+
+    match (edited, saved) {
+        (Some(edited), Some(saved)) => saved.save_state(edited),
+        (Some(_), None) | (None, Some(_)) | (None, None) => MaterialTextureSaveState::Saved,
     }
 }
 
@@ -129,27 +146,44 @@ pub fn set_material_texture(world: &mut World, material: &str, texture_file: Opt
         return;
     }
     slot.texture = texture;
-    state.save_state = MaterialTextureSaveState::Edited;
 }
 
 pub fn save_material_textures(world: &mut World) {
-    let Some((model_path, state)) = find_active_material_textures(world) else {
+    let Some(model_entity) = find_active_model_entity(world) else {
         msg_warn!("Cannot save material textures: no model loaded");
         return;
     };
+    let slots = world
+        .get_component::<MaterialTextureState>(model_entity)
+        .map(|state| state.slots.clone())
+        .unwrap_or_default();
+    let slots_in_file = world
+        .get_component::<SavedMaterialTextures>(model_entity)
+        .map(|saved| saved.slots.clone())
+        .unwrap_or_default();
 
-    let remap = build_texture_remap(&state.slots);
-    let remap_path = material_texture_remap_path(&model_path);
-    if let Err(error) = save_material_texture_remap(&remap_path, &remap) {
-        let reason = format!("Cannot write {}: {}", remap_path.display(), error);
-        msg_error!("{}", reason);
-        state.save_state = MaterialTextureSaveState::SaveFailed { reason };
-        return;
-    }
-    msg_info!("Saved material textures to {}", remap_path.display());
-    state.save_state = MaterialTextureSaveState::Saved;
+    let remap_path = material_texture_remap_path(&model_sidecar_base(world, model_entity));
+    let saved = match save_material_texture_remap(&remap_path, &build_texture_remap(&slots)) {
+        Ok(()) => {
+            msg_info!("Saved material textures to {}", remap_path.display());
+            SavedMaterialTextures {
+                slots,
+                save_failure: None,
+            }
+        }
+        Err(error) => {
+            let reason = format!("Cannot write {}: {}", remap_path.display(), error);
+            msg_error!("{}", reason);
+            SavedMaterialTextures {
+                slots: slots_in_file,
+                save_failure: Some(reason),
+            }
+        }
+    };
+    let is_written = saved.save_failure.is_none();
 
-    if let Some(model_entity) = find_active_model_entity(world) {
+    world.insert_component(model_entity, saved);
+    if is_written {
         request_model_reload(world, model_entity);
     }
 }
@@ -179,11 +213,12 @@ mod tests {
         let model_entity = spawn_loaded_model_for_test(&mut world, model_file);
         world.insert_component(
             model_entity,
-            MaterialTextureState {
-                slots,
-                save_state: MaterialTextureSaveState::Saved,
+            SavedMaterialTextures {
+                slots: slots.clone(),
+                save_failure: None,
             },
         );
+        world.insert_component(model_entity, MaterialTextureState { slots });
         world
     }
 
@@ -217,11 +252,14 @@ mod tests {
             state.slots,
             vec![make_slot("skin", Some("../Textures/skin.png"))]
         );
-        assert_eq!(state.save_state, MaterialTextureSaveState::Edited);
+        assert_eq!(
+            find_active_material_save_state(&world),
+            MaterialTextureSaveState::Edited
+        );
     }
 
     #[test]
-    fn a_texture_assigned_in_an_edit_scope_is_undone_with_its_save_state() {
+    fn a_texture_assigned_in_an_edit_scope_is_undone_and_counts_as_saved_again() {
         use crate::asset::AssetStorage;
         use crate::ecs::resource::{EditHistory, HistoryCommand, HistoryQueue, UiToast};
         use crate::ecs::systems::edit_history_systems::test_support::apply_history;
@@ -259,13 +297,57 @@ mod tests {
     }
 
     #[test]
+    fn undoing_an_assignment_the_file_already_holds_leaves_unsaved_changes() {
+        use crate::asset::AssetStorage;
+        use crate::ecs::resource::{EditHistory, HistoryCommand, HistoryQueue, UiToast};
+        use crate::ecs::systems::edit_history_systems::test_support::apply_history;
+        use crate::ecs::systems::run_edit_scope;
+
+        let mut world = make_world(vec![make_slot("skin", None)]);
+        world.insert_resource(EditHistory::new(8));
+        world.insert_resource(HistoryQueue::default());
+        world.insert_resource(UiToast::default());
+        run_edit_scope(&mut world, "assign", |world| {
+            set_material_texture(
+                world,
+                "skin",
+                Some(Path::new("/models/avatar/Textures/skin.png")),
+            )
+        });
+        let model_entity = find_active_model_entity(&world).expect("model");
+        let slots_written_to_file = edited_textures(&world).slots.clone();
+        world.insert_component(
+            model_entity,
+            SavedMaterialTextures {
+                slots: slots_written_to_file,
+                save_failure: None,
+            },
+        );
+        let save_state_after_save = find_active_material_save_state(&world);
+
+        apply_history(
+            &mut world,
+            &mut AssetStorage::default(),
+            HistoryCommand::Undo,
+        );
+
+        assert_eq!(save_state_after_save, MaterialTextureSaveState::Saved);
+        assert_eq!(
+            find_active_material_save_state(&world),
+            MaterialTextureSaveState::Edited
+        );
+    }
+
+    #[test]
     fn test_clearing_an_empty_slot_is_not_an_edit() {
         let mut world = make_world(vec![make_slot("skin", None)]);
 
         set_material_texture(&mut world, "skin", None);
 
-        let state = edited_textures(&world);
-        assert_eq!(state.save_state, MaterialTextureSaveState::Saved);
+        assert_eq!(
+            find_active_material_save_state(&world),
+            MaterialTextureSaveState::Saved
+        );
     }
 
     #[test]
@@ -280,7 +362,10 @@ mod tests {
 
         let state = edited_textures(&world);
         assert_eq!(state.slots, vec![make_slot("skin", None)]);
-        assert_eq!(state.save_state, MaterialTextureSaveState::Saved);
+        assert_eq!(
+            find_active_material_save_state(&world),
+            MaterialTextureSaveState::Saved
+        );
     }
 
     #[test]
@@ -296,9 +381,8 @@ mod tests {
             .iter_components::<crate::ecs::component::ModelLoadMark>()
             .next()
             .is_none());
-        let state = edited_textures(&world);
         assert!(matches!(
-            state.save_state,
+            find_active_material_save_state(&world),
             MaterialTextureSaveState::SaveFailed { .. }
         ));
     }

@@ -3,7 +3,7 @@ use anyhow::{anyhow, ensure, Result};
 use crate::ecs::resource::{ClipLibrary, RemovedClip, TimelineState};
 use crate::ecs::{SceneEdit, SceneEditFamily};
 use thyllore_anim_core::editable::SourceClipId;
-use thyllore_history_core::HistoryEntry;
+use thyllore_history_core::{HeldBytes, HistoryEntry};
 
 #[derive(Debug)]
 enum ClipPresenceState {
@@ -104,6 +104,15 @@ impl HistoryEntry<SceneEditFamily> for ClipPresence {
             }
         };
         Ok(())
+    }
+
+    fn held_bytes(&self) -> HeldBytes {
+        let cpu = match &self.state {
+            ClipPresenceState::Present => 0,
+            ClipPresenceState::Absent { clip, .. } => clip.heap_bytes(),
+        };
+
+        HeldBytes { cpu, gpu: 0 }
     }
 }
 

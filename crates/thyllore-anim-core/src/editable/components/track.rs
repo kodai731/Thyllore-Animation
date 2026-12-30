@@ -99,6 +99,13 @@ impl BoneTrack {
         self.all_curves().iter().map(|c| c.keyframe_count()).sum()
     }
 
+    /// The memory the track keeps outside its own struct.
+    pub fn heap_bytes(&self) -> usize {
+        let key_bytes: usize = self.all_curves().iter().map(|c| c.heap_bytes()).sum();
+
+        key_bytes + self.bone_name.len()
+    }
+
     pub fn has_translation_keyframes(&self) -> bool {
         !self.translation_x.is_empty()
             || !self.translation_y.is_empty()

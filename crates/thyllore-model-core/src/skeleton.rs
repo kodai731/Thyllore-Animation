@@ -64,6 +64,17 @@ impl Skeleton {
         }
     }
 
+    /// The memory the skeleton's bones take.
+    pub fn heap_bytes(&self) -> usize {
+        let bone_heap_bytes: usize = self
+            .bones
+            .iter()
+            .map(|bone| bone.name.len() + std::mem::size_of_val(bone.children.as_slice()))
+            .sum();
+
+        std::mem::size_of_val(self.bones.as_slice()) + bone_heap_bytes
+    }
+
     pub fn add_bone(&mut self, name: &str, parent_id: Option<BoneId>) -> BoneId {
         let id = self.bones.len() as BoneId;
         let bone = Bone {

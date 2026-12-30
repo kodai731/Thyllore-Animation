@@ -2,7 +2,8 @@ use crate::asset::AssetStorage;
 use crate::ecs::component::ClipSchedule;
 use crate::ecs::events::UiCommand;
 use crate::ecs::resource::{
-    ClipLibrary, ClipPreview, CurveTrackRef, SelectedKeyframe, SelectionModifier, TimelineState,
+    ClipLibrary, ClipPreview, CurveTrackRef, SelectedKeyframe, SelectionModifier, ShownClip,
+    TimelineState,
 };
 use crate::ecs::systems::model_load_systems::find_active_model_entity;
 use crate::ecs::systems::timeline::{
@@ -10,7 +11,7 @@ use crate::ecs::systems::timeline::{
     timeline_toggle_track_expanded, timeline_zoom_in, timeline_zoom_out,
 };
 use crate::ecs::systems::{
-    clip_schedule_switch_source, discard_pending_transform_edits, without_history,
+    clip_schedule_switch_source, discard_pending_transform_edits, note_edit, without_history,
 };
 use crate::ecs::world::World;
 use thyllore_anim_core::editable::{
@@ -145,11 +146,14 @@ pub(super) fn dispatch_timeline_events(
     world: &mut World,
     assets: &AssetStorage,
 ) {
+    let clip_shown_before = world.resource::<TimelineState>().current_clip_id;
     apply_clip_edits(events, world);
 
     for event in events {
         match event {
-            TimelineEvent::SelectClip(source_id) => retarget_model_schedule(world, *source_id),
+            TimelineEvent::SelectClip(source_id) => {
+                schedule_selected_clip(world, *source_id, clip_shown_before)
+            }
             TimelineEvent::Play => without_history(world, |world| {
                 discard_pending_transform_edits(world, assets)
             }),
@@ -166,8 +170,21 @@ fn apply_clip_edits(events: &[TimelineEvent], world: &mut World) {
     apply_timeline_events(events, &mut timeline_state, &mut clip_library);
 }
 
-/// Schedules the selected clip on the model whose file brought it, otherwise on the model the editor works on.
-fn retarget_model_schedule(world: &mut World, source_id: SourceClipId) {
+/// A selection that changes what a model plays is an edit, and its undo shows the clip the model
+/// plays again; one that changes no schedule only changes the view.
+fn schedule_selected_clip(
+    world: &mut World,
+    source_id: SourceClipId,
+    clip_shown_before: Option<SourceClipId>,
+) {
+    if retarget_model_schedule(world, source_id) {
+        note_edit(world, ShownClip::holding(clip_shown_before, "Select clip"));
+    }
+}
+
+/// Schedules the selected clip on the model whose file brought it, otherwise on the model the editor
+/// works on; true when a schedule changed.
+fn retarget_model_schedule(world: &mut World, source_id: SourceClipId) -> bool {
     let (duration, clip_owner) = {
         let clip_library = world.resource::<ClipLibrary>();
         let duration = clip_library
@@ -177,11 +194,15 @@ fn retarget_model_schedule(world: &mut World, source_id: SourceClipId) {
     };
 
     let Some(model_entity) = clip_owner.or_else(|| find_active_model_entity(world)) else {
-        return;
+        return false;
     };
-    if let Some(schedule) = world.get_component_mut::<ClipSchedule>(model_entity) {
-        clip_schedule_switch_source(schedule, source_id, duration);
-    }
+    let Some(schedule) = world.get_component_mut::<ClipSchedule>(model_entity) else {
+        return false;
+    };
+    let schedule_before = schedule.clone();
+
+    clip_schedule_switch_source(schedule, source_id, duration);
+    *schedule != schedule_before
 }
 
 /// Applies the transport, view and clip edits; true when the active clip changed.
@@ -445,6 +466,47 @@ mod tests {
         assert_eq!(
             played_clip(&scene.world, scene.second_model),
             scene.second_clip
+        );
+    }
+
+    fn select_clip_as_an_edit(scene: &mut TwoModels, clip_id: SourceClipId) {
+        use crate::ecs::systems::run_edit_scope;
+
+        let assets = &scene.assets;
+        run_edit_scope(&mut scene.world, "Select clip", |world| {
+            dispatch_timeline_events(&[TimelineEvent::SelectClip(clip_id)], world, assets)
+        });
+    }
+
+    fn shown_clip(world: &World) -> Option<SourceClipId> {
+        world.resource::<TimelineState>().current_clip_id
+    }
+
+    #[test]
+    fn undoing_a_clip_selection_shows_the_clip_the_model_plays_again() {
+        use crate::ecs::resource::{EditHistory, HistoryCommand, HistoryQueue, UiToast};
+        use crate::ecs::systems::edit_history_systems::test_support::apply_history;
+
+        let mut scene = two_models_playing_their_own_clips();
+        scene.world.insert_resource(EditHistory::new(8));
+        scene.world.insert_resource(HistoryQueue::default());
+        scene.world.insert_resource(UiToast::default());
+        let user_clip = register_clip(&scene.world, &mut scene.assets, "user");
+        let played_clip_id = scene.second_clip;
+        select_entity(&mut scene.world, scene.second_model);
+        select_clip_as_an_edit(&mut scene, played_clip_id);
+        let is_showing_the_played_clip_an_edit = scene.world.resource::<EditHistory>().can_undo();
+
+        select_clip_as_an_edit(&mut scene, user_clip);
+        let shown_after_selection = shown_clip(&scene.world);
+        apply_history(&mut scene.world, &mut scene.assets, HistoryCommand::Undo);
+
+        assert!(!is_showing_the_played_clip_an_edit);
+        assert_eq!(shown_after_selection, Some(user_clip));
+        assert_eq!(shown_clip(&scene.world), Some(played_clip_id));
+        assert_eq!(
+            played_clip(&scene.world, scene.second_model),
+            played_clip_id
         );
     }
 }

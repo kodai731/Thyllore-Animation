@@ -20,9 +20,9 @@ impl DetachedMesh {
         self.mesh_index
     }
 
-    /// The vertex and index buffers; the texture image is not counted.
+    /// The vertex and index buffers and the texture image.
     pub fn gpu_bytes(&self) -> u64 {
-        self.buffer.vertex_and_index_bytes()
+        self.buffer.vertex_and_index_bytes() + self.buffer.image_memory_bytes
     }
 
     pub fn cpu_bytes(&self) -> u64 {
@@ -51,5 +51,28 @@ impl Drop for DetachedMesh {
         if !self.is_destroyed() {
             crate::resource::warn_dropped_live(self.resource_name());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_texture_image_of_a_detached_mesh_counts_as_device_memory() {
+        let mut buffer = MeshBuffer::default();
+        buffer.vertex_data.indices = vec![0, 1, 2];
+        let index_bytes = std::mem::size_of_val(buffer.vertex_data.indices.as_slice()) as u64;
+        buffer.image_memory_bytes = 4096;
+
+        let detached = DetachedMesh {
+            mesh_index: 0,
+            buffer,
+            material: None,
+            material_layout: vk::DescriptorSetLayout::null(),
+        };
+
+        assert_eq!(detached.gpu_bytes(), index_bytes + 4096);
+        assert_eq!(detached.cpu_bytes(), index_bytes);
     }
 }

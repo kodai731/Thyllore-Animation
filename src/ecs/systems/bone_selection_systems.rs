@@ -156,15 +156,24 @@ impl CarriedBoneSelection {
             selected: self.selected.into_iter().filter_map(renumber).collect(),
         }
     }
+
+    /// The part of the selection on the bones `is_kept` names.
+    pub fn of_bones(self, is_kept: &impl Fn(&BoneEntity) -> bool) -> Self {
+        Self {
+            active: self.active.filter(is_kept),
+            anchor: self.anchor.filter(is_kept),
+            selected: self.selected.into_iter().filter(is_kept).collect(),
+        }
+    }
 }
 
-pub fn take_bone_selection(world: &mut World) -> CarriedBoneSelection {
+pub fn copy_bone_selection(world: &World) -> CarriedBoneSelection {
     let Some(state) = world.get_resource::<EntitySelection>() else {
         return CarriedBoneSelection::default();
     };
     let bone_of = |entity: Entity| world.get_component::<BoneEntity>(entity).cloned();
 
-    let carried = CarriedBoneSelection {
+    CarriedBoneSelection {
         active: state.selected_entity.and_then(bone_of),
         anchor: state.selection_anchor.and_then(bone_of),
         selected: state
@@ -173,8 +182,14 @@ pub fn take_bone_selection(world: &mut World) -> CarriedBoneSelection {
             .copied()
             .filter_map(bone_of)
             .collect(),
-    };
-    drop(state);
+    }
+}
+
+pub fn take_bone_selection(world: &mut World) -> CarriedBoneSelection {
+    if !world.contains_resource::<EntitySelection>() {
+        return CarriedBoneSelection::default();
+    }
+    let carried = copy_bone_selection(world);
 
     deselect_bones(world);
     carried

@@ -44,13 +44,42 @@ impl DetachedEntities {
     }
 
     pub fn held_bytes(&self) -> HeldBytes {
-        self.meshes
+        let mesh_bytes = self
+            .meshes
             .iter()
             .map(|(_, mesh)| HeldBytes {
                 cpu: mesh.cpu_bytes(),
                 gpu: mesh.gpu_bytes(),
             })
-            .fold(HeldBytes::default(), |total, held| total + held)
+            .fold(HeldBytes::default(), |total, held| total + held);
+
+        mesh_bytes
+            + HeldBytes {
+                cpu: self.skeleton_bytes() + self.clip_bytes(),
+                gpu: 0,
+            }
+    }
+
+    fn skeleton_bytes(&self) -> u64 {
+        self.skeletons
+            .iter()
+            .map(|asset| asset.skeleton.heap_bytes() as u64)
+            .sum()
+    }
+
+    fn clip_bytes(&self) -> u64 {
+        let model_clip_bytes: u64 = self
+            .model_clips
+            .iter()
+            .map(DetachedModelClips::heap_bytes)
+            .sum();
+        let bake_clip_bytes: u64 = self
+            .bake_clips
+            .iter()
+            .map(|(_, clip)| clip.heap_bytes())
+            .sum();
+
+        model_clip_bytes + bake_clip_bytes
     }
 }
 

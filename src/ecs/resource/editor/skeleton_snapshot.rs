@@ -26,3 +26,25 @@ pub struct SkeletonSnapshot {
     pub clip_tracks: Vec<(SourceClipId, HashMap<BoneId, BoneTrack>)>,
     pub humanoid_mapping: HumanoidMapping,
 }
+
+impl SkeletonSnapshot {
+    /// The memory of the skeleton, the skin weights and the clip tracks the snapshot holds.
+    pub fn heap_bytes(&self) -> usize {
+        let skin_bytes: usize = self
+            .skins
+            .iter()
+            .map(|skin| {
+                std::mem::size_of_val(skin.bone_indices.as_slice())
+                    + std::mem::size_of_val(skin.bone_weights.as_slice())
+            })
+            .sum();
+        let clip_track_bytes: usize = self
+            .clip_tracks
+            .iter()
+            .flat_map(|(_, tracks)| tracks.values())
+            .map(|track| std::mem::size_of::<BoneTrack>() + track.heap_bytes())
+            .sum();
+
+        self.skeleton.heap_bytes() + skin_bytes + clip_track_bytes
+    }
+}

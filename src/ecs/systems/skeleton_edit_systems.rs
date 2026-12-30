@@ -1,4 +1,5 @@
 use std::any::TypeId;
+use std::collections::HashSet;
 
 use glam::{Mat4, UVec4, Vec3, Vec4};
 use thyllore_model_core::{BoneRemap, SkinData, INFLUENCES_PER_VERTEX};
@@ -19,8 +20,9 @@ use crate::ecs::systems::avatar_setup_systems::{
 use crate::ecs::systems::humanoid_rig_systems::{find_model_rig, rebuild_humanoid_rig};
 use crate::ecs::systems::spring_bone_edit_systems::reset_model_spring_simulation;
 use crate::ecs::systems::{
-    find_bone_entity, find_clip_scheduler, find_skeleton_owner, pending_edit_change_parent_frame,
-    rebuild_model_bone_entities, renumber_bone_state, restore_bone_state, take_bone_state,
+    copy_bone_state, find_bone_entity, find_clip_scheduler, find_skeleton_owner,
+    pending_edit_change_parent_frame, rebuild_model_bone_entities, renumber_bone_state,
+    restore_bone_state, take_bone_state, CarriedBoneState,
 };
 use crate::ecs::systems::{find_gesture_key, note_edit, pause_history, resume_history};
 use crate::ecs::world::{Entity, World};
@@ -29,7 +31,7 @@ use thyllore_anim_core::editable::{track_change_parent_frame, ParentFrameChange,
 use thyllore_anim_core::{BoneId, ConstraintType, Skeleton, SkeletonId};
 use thyllore_avatar_core::humanoid::HumanoidMapping;
 use thyllore_exporter_core::fbx::clusters_from_skin_data;
-use thyllore_history_core::{EditTarget, GestureKey, HistoryEntry};
+use thyllore_history_core::{EditTarget, GestureKey, HeldBytes, HistoryEntry};
 use thyllore_vulkan_core::resource::{GraphicsResources, MeshBuffer};
 
 fn skeleton_mut(
@@ -51,10 +53,59 @@ fn bone_name(skeleton: &Skeleton, bone_id: BoneId) -> anyhow::Result<String> {
         .ok_or_else(|| anyhow::anyhow!("bone {bone_id} not found"))
 }
 
+/// One side of a skeleton edit: the skeleton with what its model holds for it, and what the user
+/// left on its bones (selection, expansion, pending edits), which a bone the other side lacks loses.
+#[derive(Debug)]
+struct SkeletonRevision {
+    snapshot: SkeletonSnapshot,
+    bone_state: CarriedBoneState,
+}
+
+fn capture_skeleton_revision(
+    world: &World,
+    assets: &AssetStorage,
+    graphics: &GraphicsResources,
+    skeleton_id: SkeletonId,
+) -> Option<SkeletonRevision> {
+    let snapshot = capture_skeleton_snapshot(world, assets, graphics, skeleton_id)?;
+    let bone_state = copy_bone_state(world).of_bones(|bone| bone.skeleton_id == skeleton_id);
+
+    Some(SkeletonRevision {
+        snapshot,
+        bone_state,
+    })
+}
+
+/// Restores the snapshot, then gives the bones the scene did not hold the state the revision kept for them.
+fn restore_skeleton_revision(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    graphics: &mut GraphicsResources,
+    revision: SkeletonRevision,
+    bones_in_revision: &BoneRemap,
+) {
+    let bones_the_scene_held: HashSet<BoneId> = (0..bones_in_revision.old_bone_count())
+        .filter_map(|bone_id| bones_in_revision.map(bone_id as BoneId))
+        .collect();
+
+    restore_skeleton_snapshot(
+        world,
+        assets,
+        graphics,
+        revision.snapshot,
+        bones_in_revision,
+    );
+
+    let state_of_returned_bones = revision
+        .bone_state
+        .of_bones(|bone| !bones_the_scene_held.contains(&bone.bone_id));
+    restore_bone_state(world, state_of_returned_bones);
+}
+
 /// A skeleton edit in progress: the state before it and where its steps have moved every bone so far.
 pub(crate) struct SkeletonEdit {
     skeleton_id: SkeletonId,
-    before: SkeletonSnapshot,
+    before: SkeletonRevision,
     remap: BoneRemap,
     gesture: Option<GestureKey>,
 }
@@ -66,9 +117,9 @@ pub(crate) fn begin_skeleton_edit(
     skeleton_id: SkeletonId,
 ) -> anyhow::Result<SkeletonEdit> {
     pause_history(world);
-    let before = capture_skeleton_snapshot(world, assets, graphics, skeleton_id)
+    let before = capture_skeleton_revision(world, assets, graphics, skeleton_id)
         .ok_or_else(|| anyhow::anyhow!("skeleton {skeleton_id} is not loaded"))?;
-    let remap = BoneRemap::identity(before.skeleton.bone_count());
+    let remap = BoneRemap::identity(before.snapshot.skeleton.bone_count());
 
     Ok(SkeletonEdit {
         skeleton_id,
@@ -104,7 +155,7 @@ pub(crate) fn record_skeleton_edit(
 /// A finished skeleton edit: holds the skeleton on the other side of the edit.
 #[derive(Debug)]
 pub struct RecordedSkeletonEdit {
-    other: SkeletonSnapshot,
+    other: SkeletonRevision,
     /// Where each bone of the skeleton in the scene is in `other`.
     bones_in_other: BoneRemap,
     description: &'static str,
@@ -113,7 +164,7 @@ pub struct RecordedSkeletonEdit {
 
 impl RecordedSkeletonEdit {
     pub fn skeleton_id(&self) -> SkeletonId {
-        self.other.skeleton_id
+        self.other.snapshot.skeleton_id
     }
 }
 
@@ -137,15 +188,15 @@ impl HistoryEntry<SceneEditFamily> for RecordedSkeletonEdit {
     fn swap(&mut self, scene: &mut SceneEdit) -> anyhow::Result<()> {
         let skeleton_id = self.skeleton_id();
         let current =
-            capture_skeleton_snapshot(scene.world, scene.assets, scene.graphics, skeleton_id)
+            capture_skeleton_revision(scene.world, scene.assets, scene.graphics, skeleton_id)
                 .ok_or_else(|| anyhow::anyhow!("skeleton {skeleton_id} is not loaded"))?;
         let bones_in_current = self
             .bones_in_other
-            .inverse(self.other.skeleton.bone_count());
+            .inverse(self.other.snapshot.skeleton.bone_count());
 
         let other = std::mem::replace(&mut self.other, current);
         let bones_in_other = std::mem::replace(&mut self.bones_in_other, bones_in_current);
-        restore_skeleton_snapshot(
+        restore_skeleton_revision(
             scene.world,
             scene.assets,
             scene.graphics,
@@ -157,6 +208,13 @@ impl HistoryEntry<SceneEditFamily> for RecordedSkeletonEdit {
 
     fn gesture(&self) -> Option<&GestureKey> {
         self.gesture.as_ref()
+    }
+
+    fn held_bytes(&self) -> HeldBytes {
+        HeldBytes {
+            cpu: self.other.snapshot.heap_bytes() as u64,
+            gpu: 0,
+        }
     }
 }
 
@@ -172,7 +230,7 @@ pub(crate) fn revert_skeleton_edit(
         .map_or(0, |skeleton| skeleton.bone_count());
     let bones_before_edit = edit.remap.inverse(bone_count);
 
-    restore_skeleton_snapshot(world, assets, graphics, edit.before, &bones_before_edit);
+    restore_skeleton_revision(world, assets, graphics, edit.before, &bones_before_edit);
 }
 
 pub fn add_skeleton_bone(

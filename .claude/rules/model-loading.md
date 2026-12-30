@@ -90,6 +90,9 @@ paths:
   (one clip from the start) is still read and never written.
 - Selecting a clip (`TimelineEvent::SelectClip`) schedules it on one model: the model whose file brought the
   clip (`ClipLibrary::model_clip_owner`), otherwise the active model. Without either, no schedule changes.
+  A selection that changes a schedule is an edit, and its entry also holds the clip the timeline showed
+  (`ShownClip`), so its undo shows the clip the model plays again; a selection that changes no schedule
+  only changes the view and records nothing.
 - A spring bake names the clip it was made from as `SpringBakeSource`. A reload gives the model's clips new
   ids, so `release_spring_bake_source` keeps a released source by name and the `spring_bake` model load hook
   binds it to the reloaded clip of that name; a bake whose source does not come back is discarded
@@ -121,12 +124,15 @@ paths:
   already holds the factor, so the load scales only the clips it brought.
 - A reload gives the model's clips, skeletons and mesh entities new ids, and it is one entry of the undo
   history (`reload.rs`): `begin_model_reload` holds the state the load rewrites outside the contents (the
-  `ClipSchedule` of every entity, the model's `ClipScheduleRecord`, `ModelClipRequest` and `SpringBake`, the
-  entity selection, and a copy of the bake clip in case the load discards it),
+  `ClipSchedule` of every entity that stays in the scene, the model's `ClipScheduleRecord`,
+  `ModelClipRequest` and `SpringBake`, the entity selection, a copy of the bake clip in case the load
+  discards it, and the user clips as they are before the load binds their tracks to the new bones),
   `detach_model_contents` takes the contents of the last load out of the scene, and the group is recorded
   once the new contents are attached. Its undo puts the former contents back under the ids they had, so no
   entry of the history is rebound or dropped by a reload. The first load of a model records no reload (a model the user added records its addition). A
-  reload that fails after the detach swaps the same group once and the model holds its former contents.
+  reload that fails after the detach swaps the same group once and the model holds its former contents,
+  with the bake clip and the user clips as the reload found them (`hold_clips_the_load_rewrote`, shared
+  with the recorded reload).
 - An undo or redo waits in `HistoryQueue` only while a model load is pending.
 - The removal of an entity is the same detach for its whole tree (`apply_entity_tree_removal`,
   `detach_entity_trees`): the entry holds every component of the tree, its GPU meshes with their slots,
@@ -136,6 +142,12 @@ paths:
   what the file never held (constraints, spring setup, mesh visibility, unsaved textures, skeleton edits)
   comes back with it. State derived from the tree (spring simulation, pose cache, baked humanoid clips) is
   dropped by the detach and rebuilt on the next frame.
+- What an entry keeps alive is its `held_bytes`: a detached mesh counts its vertex and index buffers and
+  its texture image as device memory, and the skeletons and clips of detached entities, the clip of a
+  `ClipEdit` or a removed `ClipPresence`, the snapshot of a `RecordedSkeletonEdit` and the masks of a
+  `HiddenMaskEdit` count as CPU memory (`heap_bytes` of the clip, the track, the curve and the skeleton).
+  An entry type that holds a copy of scene data implements `held_bytes`; the default of zero is only for
+  entries that hold one small value.
 - Detached contents are released when their entry leaves the history (pushed out by the entry limit or the
   memory budget of `limit_history_memory`, or dropped with the redo stack). Over the budget, the redo entry
   farthest from the present is released first, then the oldest undo entry; the nearest entry of each stack

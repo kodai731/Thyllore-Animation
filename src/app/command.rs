@@ -459,6 +459,10 @@ unsafe fn apply_model_scale_command(app: &mut App, edit: ModelScaleEdit) -> anyh
         &mut app.data.graphics_resources,
         &edit,
     )?;
+    note_edit(
+        &app.data.ecs_world,
+        RecordedModelScale::new(&edit, entity_scale_before, "Apply model scale"),
+    );
 
     let scaled_mesh_indices = crate::ecs::systems::model_load_systems::model_mesh_indices(
         &app.data.ecs_world,
@@ -474,10 +478,6 @@ unsafe fn apply_model_scale_command(app: &mut App, edit: ModelScaleEdit) -> anyh
     )?;
 
     msg_info!("Applied model scale {}", edit.factor);
-    note_edit(
-        &app.data.ecs_world,
-        RecordedModelScale::new(&edit, entity_scale_before, "Apply model scale"),
-    );
     Ok(())
 }
 

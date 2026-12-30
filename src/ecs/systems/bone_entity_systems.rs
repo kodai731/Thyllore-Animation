@@ -7,8 +7,9 @@ use crate::ecs::component::{
     SkeletonBones, StructureLocked,
 };
 use crate::ecs::systems::{
-    collapse_entity, expand_entity, restore_bone_selection, restore_pending_bone_edits,
-    take_bone_selection, take_pending_bone_edits, CarriedBoneSelection,
+    collapse_entity, copy_bone_selection, copy_pending_bone_edits, expand_entity,
+    restore_bone_selection, restore_pending_bone_edits, take_bone_selection,
+    take_pending_bone_edits, CarriedBoneSelection,
 };
 use crate::ecs::world::{Children, Entity, GlobalTransform, Name, Parent, Transform, World};
 use crate::hooks::model_load::LoadedModel;
@@ -222,6 +223,18 @@ fn despawn_bone_entities(world: &mut World, owner: Entity, skeleton_bones: &Skel
     }
 }
 
+fn copy_expanded_bones(world: &World) -> Vec<BoneEntity> {
+    world
+        .iter_components::<BoneEntity>()
+        .filter(|(entity, _)| {
+            world
+                .get_component::<EditorDisplay>(*entity)
+                .is_some_and(|display| display.expanded)
+        })
+        .map(|(_, bone)| bone.clone())
+        .collect()
+}
+
 fn take_expanded_bones(world: &mut World) -> Vec<BoneEntity> {
     let expanded: Vec<(Entity, BoneEntity)> = world
         .iter_components::<BoneEntity>()
@@ -248,6 +261,7 @@ fn expand_bones(world: &mut World, bones: &[BoneEntity]) {
 }
 
 /// What the user left on the bone entities, named by bone so that it outlives them.
+#[derive(Clone, Debug)]
 pub struct CarriedBoneState {
     selection: CarriedBoneSelection,
     expanded: Vec<BoneEntity>,
@@ -272,6 +286,28 @@ impl CarriedBoneState {
                 .filter_map(|(bone, edit)| Some((renumber(bone)?, edit)))
                 .collect(),
         }
+    }
+
+    /// The part of the state on the bones `is_kept` names.
+    pub fn of_bones(self, is_kept: impl Fn(&BoneEntity) -> bool) -> Self {
+        Self {
+            selection: self.selection.of_bones(&is_kept),
+            expanded: self.expanded.into_iter().filter(&is_kept).collect(),
+            pending_edits: self
+                .pending_edits
+                .into_iter()
+                .filter(|(bone, _)| is_kept(bone))
+                .collect(),
+        }
+    }
+}
+
+/// The state as it is on the bone entities, which keep it.
+pub fn copy_bone_state(world: &World) -> CarriedBoneState {
+    CarriedBoneState {
+        selection: copy_bone_selection(world),
+        expanded: copy_expanded_bones(world),
+        pending_edits: copy_pending_bone_edits(world),
     }
 }
 

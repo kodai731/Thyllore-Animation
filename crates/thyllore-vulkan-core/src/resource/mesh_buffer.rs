@@ -35,6 +35,7 @@ pub struct MeshBuffer {
     pub vertex_data: VertexData,
     pub(crate) image: vk::Image,
     pub(crate) image_memory: vk::DeviceMemory,
+    pub(crate) image_memory_bytes: u64,
     pub mip_level: u32,
     pub(crate) image_view: vk::ImageView,
     pub(crate) sampler: vk::Sampler,
@@ -61,6 +62,7 @@ impl Default for MeshBuffer {
             vertex_data: VertexData::default(),
             image: vk::Image::null(),
             image_memory: vk::DeviceMemory::null(),
+            image_memory_bytes: 0,
             mip_level: 0,
             image_view: vk::ImageView::null(),
             sampler: vk::Sampler::null(),
@@ -85,6 +87,7 @@ impl MeshBuffer {
         let mut mesh = Self::default();
         mesh.image = texture.image;
         mesh.image_memory = texture.memory;
+        mesh.image_memory_bytes = texture.memory_bytes;
         mesh.mip_level = texture.mip_levels;
         mesh.image_view = texture.view;
         mesh.sampler = texture.sampler;
@@ -361,6 +364,7 @@ impl MeshBuffer {
         if self.image_memory != vk::DeviceMemory::null() {
             rrdevice.device().free_memory(self.image_memory, None);
             self.image_memory = vk::DeviceMemory::null();
+            self.image_memory_bytes = 0;
         }
     }
 }

@@ -382,7 +382,9 @@ data-blocks: "only data is stored, not UI changes") put on their undo stacks. Th
   at the scene is view.
 - What leaves the process is not undone and not recorded: writing, overwriting or deleting a file, an export,
   a screenshot, a request sent to a server. The in-memory edit before it is recorded as usual (Unreal does not
-  undo asset creation or deletion either).
+  undo asset creation or deletion either). Whether authored state matches its file is therefore never a
+  field of the `Recorded` type: the file's side is its own `Unrecorded(derived)` value and the state is
+  compared with it (`SavedMaterialTextures::save_state`), so an undo across a save shows unsaved changes.
 - Which entities are selected is recorded although it changes no render: the next edit applies to the selection,
   so undoing an edit without the selection it was made on leaves the user somewhere else (Blender and Unity
   record it for the same reason). It is its own resource, apart from the view state of the window that shows
@@ -467,7 +469,9 @@ data-blocks: "only data is stored, not UI changes") put on their undo stacks. Th
   ids are those of the skeleton before the edit. Only the batch command line names bones as text
   (`AssetEditCommand::EditSkeletonByName`), resolved when the edit runs, after the edits queued before it.
   An edit records the `BoneRemap` of its steps (`SkeletonEdit`); undo passes its inverse and redo the remap itself to `restore_skeleton_snapshot`, so the
-  selection, the expansion and the timeline rows stay on the same bones.
+  selection, the expansion and the timeline rows stay on the same bones. Each side of the edit also holds
+  the `CarriedBoneState` of its skeleton (`SkeletonRevision`): a bone the edit removed gets its selection,
+  expansion and pending edit back when the undo returns it (`restore_skeleton_revision`).
 - Bone entities and skeleton roots carry `StructureLocked`: their existence and parent mirror the `Skeleton`
   asset. Generic entity code (selection delete, any future entity reparent) checks the marker and never deletes
   or reparents such an entity by itself; it leaves with its owner (deleting the model entity takes the tree)

@@ -168,6 +168,11 @@ impl PropertyCurve {
         self.keyframes.len()
     }
 
+    /// The memory the curve keeps outside its own struct.
+    pub fn heap_bytes(&self) -> usize {
+        std::mem::size_of_val(self.keyframes.as_slice())
+    }
+
     pub fn has_bezier_keyframes(&self) -> bool {
         self.keyframes
             .iter()

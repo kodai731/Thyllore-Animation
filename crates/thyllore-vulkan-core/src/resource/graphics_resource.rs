@@ -9,7 +9,9 @@ use crate::data::{Vertex, VertexData};
 use crate::descriptor::ReflectedSetLayout;
 use crate::resource::GpuResource;
 use crate::resource::RRIndexBuffer;
-use crate::resource::{create_image_view, create_texture_image_pixel, create_texture_sampler};
+use crate::resource::{
+    create_image_view, create_texture_image_pixel, create_texture_sampler, image_memory_bytes,
+};
 use crate::types::Instance;
 use crate::vulkan::*;
 use glam::{Mat4, Vec3, Vec4};
@@ -252,6 +254,7 @@ impl GraphicsResources {
             source.texture.width,
             source.texture.height,
         )?;
+        mesh.image_memory_bytes = image_memory_bytes(rrdevice, mesh.image);
         mesh.image_view = create_image_view(
             rrdevice,
             mesh.image,

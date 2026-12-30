@@ -25,6 +25,12 @@ pub struct RemovedClip {
     pub origin: ClipOrigin,
 }
 
+impl RemovedClip {
+    pub fn heap_bytes(&self) -> u64 {
+        self.source.editable_clip.heap_bytes() as u64
+    }
+}
+
 /// A clip and whose clip it is, as an edit found it.
 #[derive(Clone, Debug)]
 pub struct ClipRevision {
@@ -73,6 +79,10 @@ impl DetachedModelClips {
 
     pub fn holds_nothing(&self) -> bool {
         self.live_load.is_none() && self.brought_clips.is_none() && self.clips.is_empty()
+    }
+
+    pub fn heap_bytes(&self) -> u64 {
+        self.clips.iter().map(|(_, clip)| clip.heap_bytes()).sum()
     }
 }
 

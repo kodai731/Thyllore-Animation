@@ -12,6 +12,7 @@ use crate::ecs::systems::model_load_systems::{
     loaded_model_entities, model_mesh_indices, model_sidecar_base,
 };
 use crate::ecs::systems::spring_bone_edit_systems::handle_spring_chain_add;
+use crate::ecs::systems::without_history;
 use crate::ecs::systems::{find_active_skeleton, find_model_skeleton};
 use crate::ecs::world::{Animator, Entity, World};
 use glam::Mat4;
@@ -89,9 +90,11 @@ pub fn sync_avatar_setup(world: &mut World, assets: &AssetStorage, graphics: &Gr
         .filter(|entity| !world.has_component::<AvatarSetupState>(*entity))
         .collect();
 
-    for model_entity in unsynced_models {
-        sync_model_avatar_setup(world, assets, graphics, model_entity);
-    }
+    without_history(world, |world| {
+        for model_entity in unsynced_models {
+            sync_model_avatar_setup(world, assets, graphics, model_entity);
+        }
+    });
 }
 
 fn sync_model_avatar_setup(

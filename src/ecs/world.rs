@@ -352,6 +352,20 @@ impl World {
         }
     }
 
+    /// The open scope records `entity`, spawned unrecorded by an earlier scope, as joining the scene.
+    pub(crate) fn adopt_into_edit_scope(&mut self, entity: Entity) {
+        if let Some(journal) = self.journal.get_mut() {
+            journal.adopt_spawned(entity);
+        }
+    }
+
+    /// An entry of the open scope holds the descendants of `owner` and its components of `kinds`.
+    pub(crate) fn hold_contents_in_entry(&mut self, owner: Entity, kinds: Vec<std::any::TypeId>) {
+        if let Some(journal) = self.journal.get_mut() {
+            journal.hold_contents(owner, kinds);
+        }
+    }
+
     /// Hands an entry an edit made by itself to the open scope; without one the entry is given back.
     pub fn note_edit_entry(&self, entry: SceneEntry) -> Option<SceneEntry> {
         match self.journal.borrow_mut().as_mut() {

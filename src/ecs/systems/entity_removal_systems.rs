@@ -35,9 +35,7 @@ pub fn apply_entity_tree_removal(scene: &mut SceneEdit, roots: &[Entity]) {
     }
 }
 
-/// The removal of `apply_entity_tree_removal`, detached and not yet recorded: for a caller that records
-/// it only once the work that follows succeeded, and swaps it back when that work fails.
-pub fn detach_entity_tree_removal(
+fn detach_entity_tree_removal(
     scene: &mut SceneEdit,
     roots: &[Entity],
 ) -> Option<HistoryGroup<SceneEditFamily>> {

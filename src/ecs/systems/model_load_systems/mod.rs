@@ -8,7 +8,6 @@ mod placement;
 mod release;
 mod reload;
 mod replace;
-mod rewritten_clips;
 mod scene_model;
 mod source;
 
@@ -18,6 +17,7 @@ pub use detach::{
 };
 pub use release::deselect_entities;
 pub(crate) use replace::append_meshes_to_entity;
+pub use scene_model::describe_model_load;
 #[cfg(feature = "auto-rig")]
 pub use scene_model::load_generated_mesh;
 pub use scene_model::load_scene_model;

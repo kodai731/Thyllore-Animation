@@ -8,7 +8,7 @@ use crate::ecs::systems::phases::{
     run_view_phase_ecs, SkinningInputs,
 };
 use crate::ecs::systems::{
-    capture_saved_resources, close_edit_scope, open_edit_scope, report_simulation_writes,
+    close_edit_scope, open_edit_scope, report_simulation_writes, watch_simulation_writes,
     PosedNodeMesh, PosedSkinnedMesh,
 };
 use crate::ecs::FrameContext;
@@ -120,7 +120,6 @@ struct Carry {
 pub unsafe fn run_frame(ctx: &mut FrameContext) -> Result<()> {
     let mut stages: Vec<(String, f32)> = Vec::new();
     let mut carry = Carry::default();
-    let mut saved_resources = capture_saved_resources(ctx.world);
 
     for phase in update_phases() {
         let t = std::time::Instant::now();
@@ -131,20 +130,14 @@ pub unsafe fn run_frame(ctx: &mut FrameContext) -> Result<()> {
                 close_edit_scope(ctx.world, phase.edit_label());
                 ran
             }
-            WriteKind::Simulation => run_update_phase(&phase, ctx, &mut carry),
+            WriteKind::Simulation => {
+                let watch = watch_simulation_writes(ctx.world);
+                let ran = run_update_phase(&phase, ctx, &mut carry);
+                report_simulation_writes(ctx.world, phase.name(), watch);
+                ran
+            }
         };
         ran?;
-
-        let saved_resources_after = capture_saved_resources(ctx.world);
-        if phase.writes() == WriteKind::Simulation {
-            report_simulation_writes(
-                ctx.world,
-                phase.name(),
-                &saved_resources,
-                &saved_resources_after,
-            );
-        }
-        saved_resources = saved_resources_after;
 
         stages.push((phase.name().to_string(), t.elapsed().as_secs_f32() * 1000.0));
     }

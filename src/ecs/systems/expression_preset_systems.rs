@@ -13,6 +13,7 @@ use crate::ecs::systems::model_load_systems::{
     loaded_model_entities, model_sidecar_base,
 };
 use crate::ecs::systems::morph_weight_systems::for_each_morph_sibling;
+use crate::ecs::systems::without_history;
 use crate::ecs::world::{Entity, World};
 use thyllore_model_core::MeshMorph;
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -24,11 +25,13 @@ pub fn sync_expression_library(world: &mut World) {
         .filter(|entity| !world.has_component::<ModelExpressionLibrary>(*entity))
         .collect();
 
-    for model_entity in unsynced_models {
-        let library =
-            load_expression_library_or_templates(&model_sidecar_base(world, model_entity));
-        world.insert_component(model_entity, ModelExpressionLibrary { library });
-    }
+    without_history(world, |world| {
+        for model_entity in unsynced_models {
+            let library =
+                load_expression_library_or_templates(&model_sidecar_base(world, model_entity));
+            world.insert_component(model_entity, ModelExpressionLibrary { library });
+        }
+    });
 }
 
 fn find_active_expression_library_mut(world: &mut World) -> Option<&mut ExpressionLibrary> {

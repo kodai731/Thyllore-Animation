@@ -38,9 +38,10 @@ paths:
   queued is logged and does nothing.
   To load a model, spawn the entity with `spawn_model_source`; never push the command or call the loader.
 - `ModelLoadMark` (`src/ecs/component/model/load_mark.rs`, not persisted) holds what `Children` cannot say:
-  `Added` (`spawn_model_source`: the user added the model to the open scene; the addition becomes an entry
-  of the undo history when its load succeeds, `ModelAddition::record`, together with the user clips the
-  load bound to the model's bones as they were before it, `UserClipsBeforeLoad`), `ReloadRequested`
+  `Added` (`spawn_model_source`: the user added the model to the open scene; the entity is spawned
+  unrecorded and the edit scope of its load takes it in, `World::adopt_into_edit_scope`, so a load that
+  succeeds is one entry with everything the load wrote outside the model, such as the user clips it bound
+  to the model's bones), `ReloadRequested`
   (`request_model_reload`: the file is read again while the entity keeps its meshes) and `Failed`. The loader
   removes the mark when it starts (`begin_model_load`).
 - `SceneLoadCommand::LoadModel { entity }` (`src/app/command.rs`) runs `load_scene_model` (`scene_model.rs`)
@@ -50,8 +51,10 @@ paths:
   model's clips, the components a load attached), uploads the meshes and attaches
   them with the animation (`replace.rs::attach_loaded_model`), runs `ModelLoadHooks`
   (`src/hooks/model_load.rs`) without naming a domain, and rebuilds the acceleration structures. The load
-  becomes an entry of the history only once that rebuild succeeded (`record_load`); a rebuild that fails is a
-  failed load, and the structures are rebuilt again for the scene the failure leaves. The world is
+  runs inside the edit scope of its command with the journal capturing (`LoadRecord`: `Addition`, `Reload`;
+  the first load of a model the scene names is `Unrecorded` and runs without history), so the scope's
+  entry holds what the loader and every hook wrote. A rebuild that fails is a failed load: the scope is
+  taken back (`roll_back_edit_scope`) and the structures are rebuilt again for the scene that leaves. The world is
   never reset: every other entity, the other models included, keeps its id and its contents. The only
   replacement is the reload of the same entity.
 - An entity that leaves the scene is detached, not released: the undo history holds what it owned until
@@ -62,18 +65,18 @@ paths:
 - A failed load touches only its own model (`fail_model_load`): a model the user added (`Added`: drop, open
   button, batch `load_model=`) loses its entity, a model the scene file names keeps its `ModelSource` entity
   marked `ModelLoadMark::Failed`, so it is not requested again and saving the scene still names it. The error
-  goes to the message log, and the undo and redo stacks stay as they were. A file without meshes is refused the same way. A failed reload leaves the meshes
-  of the last load in place; a load that fails after the release (the upload) leaves the entity without
-  contents and is handled like a failed first load.
+  goes to the message log, and the undo and redo stacks stay as they were. A file without meshes is refused the same way. A failed reload leaves the model
+  with the contents of the last load: one that fails after they were detached (the upload, the rebuild)
+  takes them back with its edit scope.
 - A generated mesh (`SceneLoadCommand::LoadModelFromMemory`, `load_generated_mesh`) replaces the entities
   that carry `GeneratedGlb` and the model the command names (`replaced_model`: the model an auto-rig result
   was made from) and stands where that model stood (its `Transform`); every other file model stays. The
   replaced entities are detached like a removal (`apply_entity_tree_removal`) in the same edit scope as the
   addition and before the generated model loads, so a user clip only they played is free for it (kept as its
   clip, bound to its bones), and one undo takes the generated model out and puts them back. Bytes that do
-  not parse change nothing. The replacement is recorded only once the generated model stands in the rebuilt
-  structures (`GeneratedReplacement`); an upload or a rebuild that fails puts the replaced entities back,
-  leaves no generated entity and records nothing.
+  not parse change nothing. The removal and the generated model are written into the edit scope of the
+  command; an upload or a rebuild that fails takes the scope back (`roll_back_edit_scope`), which puts the
+  replaced entities back, leaves no generated entity and records nothing.
 - The model clip a model plays is saved with its entity: `ModelClipRequest { clip_name }`
   (`src/ecs/component/model/clip_request.rs`, type key `model_clip`, `clip_request.rs`). A load schedules the
   clip of that name among the clips its file brought, and a reload asks for the clip the model was playing
@@ -130,16 +133,17 @@ paths:
   after the model load hooks). A clip that stays across a reload (a spring bake, a model clip the user edited)
   already holds the factor, so the load scales only the clips it brought.
 - A reload gives the model's clips, skeletons and mesh entities new ids, and it is one entry of the undo
-  history (`reload.rs`): `begin_model_reload` holds the state the load rewrites outside the contents (the
-  `ClipSchedule` of every entity that stays in the scene, the model's `ClipScheduleRecord`,
-  `ModelClipRequest` and `SpringBake`, the entity selection, a copy of the bake clip in case the load
-  discards it, and the user clips as they are before the load binds their tracks to the new bones),
-  `detach_model_contents` takes the contents of the last load out of the scene, and the group is recorded
-  once the new contents are attached. Its undo puts the former contents back under the ids they had, so no
-  entry of the history is rebound or dropped by a reload. The first load of a model records no reload (a model the user added records its addition). A
-  reload that fails after the detach swaps the same group once and the model holds its former contents,
-  with the bake clip and the user clips as the reload found them (`into_edit_with_clips_the_load_rewrote`, shared
-  with the recorded reload).
+  history (`reload.rs`). `detach_replaced_contents` takes the contents of the last load out of the scene as
+  one entry (`ModelContents`) and tells the journal that this entry holds the model's descendants, the
+  components a load attaches (`loaded_component_types`) and the clips its file brings, so the new contents
+  are not recorded a second time. Whatever the load writes outside the contents is captured as it is
+  written, with no list of it anywhere: the entity selection, the `ClipSchedule` of the entities that stay,
+  the model's `ClipScheduleRecord`, `ModelClipRequest` and `SpringBake`, a bake clip the load discards, the
+  user clips it binds to the new bones (`ClipLibrary::rebind_mut` is captured and keeps the origin), and
+  anything a model load hook writes. Its undo puts the former contents back under the ids they had, so no
+  entry of the history is rebound or dropped by a reload. The first load of a model records no reload (a
+  model the user added records its addition). A reload that fails takes the scope back, and the model
+  holds its former contents with the bake clip and the user clips as the reload found them.
 - An undo or redo waits in `HistoryQueue` only while a model load is pending.
 - The removal of an entity is the same detach for its whole tree (`apply_entity_tree_removal`,
   `detach_entity_trees`): the entry holds every component of the tree, its GPU meshes with their slots,

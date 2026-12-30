@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-/// The saved resources a simulation phase was already reported to write, as (phase, type key).
+/// The recorded types a simulation phase was already reported to write, as (phase, type name).
 #[derive(Debug, Default, thyllore_history_core::Unrecorded)]
 #[unrecorded(transient)]
 pub struct SimulationWriteReport {

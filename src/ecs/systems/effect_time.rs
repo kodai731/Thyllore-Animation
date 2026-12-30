@@ -1,7 +1,7 @@
 use crate::ecs::component::EffectClock;
 use crate::ecs::resource::{ClipLibrary, FrameClock, TimelineState};
 use crate::ecs::storage::Component;
-use crate::ecs::systems::{find_entity_clip_id, sampled_scalar_values};
+use crate::ecs::systems::{find_entity_clip_id, sampled_scalar_values, without_history};
 use crate::ecs::world::{Entity, Transform, World};
 use crate::ecs::FrameContext;
 use thyllore_anim_core::editable::EditableAnimationClip;
@@ -32,22 +32,35 @@ pub fn advance_effect_time<E: TimedEffect>(ctx: &mut FrameContext) {
     let time_sources = E::time_sources(ctx.world, ctx.delta_time);
     let world_inputs = E::collect_world_inputs(ctx.world);
 
-    for &entity in &entities {
-        let Some(time) = advance_effect_clock::<E>(ctx.world, entity, time_sources) else {
-            continue;
-        };
-        let Some(effect) = ctx.world.get_component_mut::<E>(entity) else {
-            continue;
-        };
-        *effect.time_mut() = time;
-        effect.apply_world_inputs(world_inputs);
-        if let Some(transform) = inputs.transform_of(entity) {
-            effect.place(transform);
+    without_history(ctx.world, |world| {
+        for &entity in &entities {
+            let Some(time) = advance_effect_clock::<E>(world, entity, time_sources) else {
+                continue;
+            };
+            let Some(effect) = world.get_component_mut::<E>(entity) else {
+                continue;
+            };
+            pose_effect(effect, time, world_inputs, &inputs, entity);
         }
+    });
+}
 
-        for (property_type, value) in inputs.sampled_scalars_of(entity, effect.time()) {
-            effect.apply_scalar(property_type, value);
-        }
+/// What a frame gives an effect: its clock's time, the world inputs, its placement and its keyed scalars.
+fn pose_effect<E: TimedEffect>(
+    effect: &mut E,
+    time: f32,
+    world_inputs: E::WorldInputs,
+    inputs: &EffectEntityInputs,
+    entity: Entity,
+) {
+    *effect.time_mut() = time;
+    effect.apply_world_inputs(world_inputs);
+    if let Some(transform) = inputs.transform_of(entity) {
+        effect.place(transform);
+    }
+
+    for (property_type, value) in inputs.sampled_scalars_of(entity, effect.time()) {
+        effect.apply_scalar(property_type, value);
     }
 }
 

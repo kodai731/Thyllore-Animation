@@ -14,6 +14,8 @@ pub type SceneEntry = BoxedEntry<SceneEditFamily>;
 trait CapturedState {
     fn target(&self) -> EditTarget;
 
+    fn type_name(&self) -> &'static str;
+
     /// `None` when the scope left the value as it found it, or its owner left the scene.
     fn into_entry(self: Box<Self>, world: &World, description: &'static str) -> Option<SceneEntry>;
 }
@@ -24,6 +26,10 @@ struct CapturedComponent<C> {
 }
 
 impl<C: Component> CapturedState for CapturedComponent<C> {
+    fn type_name(&self) -> &'static str {
+        std::any::type_name::<C>()
+    }
+
     fn target(&self) -> EditTarget {
         EditTarget {
             owner: self.entity,
@@ -58,6 +64,10 @@ struct CapturedResource<R> {
 }
 
 impl<R: HistoryPolicy> CapturedState for CapturedResource<R> {
+    fn type_name(&self) -> &'static str {
+        std::any::type_name::<R>()
+    }
+
     fn target(&self) -> EditTarget {
         EditTarget {
             owner: 0,
@@ -81,6 +91,13 @@ enum JournalRecord {
     Noted(SceneEntry),
 }
 
+/// What an entry noted in the scope holds of an entity that stays: its descendants and its components of
+/// `kinds`. The journal keeps no second copy of them.
+struct HeldContents {
+    owner: Entity,
+    kinds: Vec<TypeId>,
+}
+
 /// What one edit scope wrote, in the order of the writes: the values of recorded types before their first
 /// write, the entities it spawned and the entries an edit made by itself.
 #[derive(Default)]
@@ -89,6 +106,7 @@ pub struct EditJournal {
     seen_components: HashSet<(Entity, TypeId)>,
     seen_resources: HashSet<TypeId>,
     spawned: Vec<Entity>,
+    held_contents: Vec<HeldContents>,
     pause_depth: u32,
 }
 
@@ -109,6 +127,23 @@ impl EditJournal {
         self.spawned.push(entity);
     }
 
+    /// An entity an earlier scope spawned without recording it joins the scene in this scope.
+    pub(crate) fn adopt_spawned(&mut self, entity: Entity) {
+        if let Err(position) = self.spawned.binary_search(&entity) {
+            self.spawned.insert(position, entity);
+        }
+    }
+
+    pub(crate) fn hold_contents(&mut self, owner: Entity, kinds: Vec<TypeId>) {
+        self.held_contents.push(HeldContents { owner, kinds });
+    }
+
+    fn is_held_by_entry(&self, entity: Entity, kind: TypeId) -> bool {
+        self.held_contents
+            .iter()
+            .any(|held| held.owner == entity && held.kinds.contains(&kind))
+    }
+
     pub(crate) fn note_entry(&mut self, entry: SceneEntry) {
         self.records.push(JournalRecord::Noted(entry));
     }
@@ -123,7 +158,7 @@ impl EditJournal {
         entity: Entity,
         read_before: impl FnOnce() -> Option<C>,
     ) {
-        if self.is_spawned_here(entity) {
+        if self.is_spawned_here(entity) || self.is_held_by_entry(entity, TypeId::of::<C>()) {
             return;
         }
         if !self.seen_components.insert((entity, TypeId::of::<C>())) {
@@ -160,6 +195,7 @@ impl EditJournal {
                 .into_iter()
                 .filter(|entity| world.is_alive(*entity))
                 .collect(),
+            contents_owners: self.held_contents.iter().map(|held| held.owner).collect(),
             ..ClosedJournal::default()
         };
 
@@ -180,6 +216,30 @@ impl EditJournal {
         }
         closed
     }
+
+    /// What a scope that is no edit wrote: the recorded types it changed, and the entries noted in it.
+    pub(crate) fn close_unrecorded(self, world: &World) -> UnrecordedWrites {
+        let mut writes = UnrecordedWrites::default();
+
+        for record in self.records {
+            match record {
+                JournalRecord::Noted(entry) => writes.noted_entries.push(entry),
+                JournalRecord::Captured(captured) => {
+                    let type_name = captured.type_name();
+                    if captured.into_entry(world, "").is_some() {
+                        writes.changed_types.push(type_name);
+                    }
+                }
+            }
+        }
+        writes
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct UnrecordedWrites {
+    pub(crate) changed_types: Vec<&'static str>,
+    pub(crate) noted_entries: Vec<SceneEntry>,
 }
 
 #[derive(Default)]
@@ -187,5 +247,7 @@ pub struct ClosedJournal {
     pub entries: Vec<SceneEntry>,
     pub targets: BTreeSet<EditTarget>,
     pub spawned: Vec<Entity>,
+    /// The entities whose descendants an entry of the scope holds.
+    pub contents_owners: Vec<Entity>,
     pub has_noted_entries: bool,
 }

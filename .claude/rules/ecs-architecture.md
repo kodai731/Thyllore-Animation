@@ -347,14 +347,28 @@ by the type and by when it is written, never by the code that edits.
   is one `UiCommand::apply`, the Input phase, one command of an `App` command stage or one dispatch prep hook
   (`src/ecs/systems/edit_scope.rs`); a command or system never opens one and never calls a record function.
 - The phases whose writes are edits are declared by `FramePhase::writes`. A write of a simulation phase is
-  not recorded, so an edit never happens there; a debug build warns when one changes a saved resource
-  (`report_simulation_writes`). Edits a batch run asks for (`PendingBatchAnimEdits`) are therefore applied by a
-  dispatch prep hook (`batch_anim_edits`), never by the Timeline phase.
+  not recorded, so an edit never happens there. A debug build runs every simulation phase under a journal
+  that records nothing and warns once for each `Recorded` type, component or resource, the phase changed
+  (`report_simulation_writes`, `src/ecs/systems/world/simulation_write_check.rs`). A simulation system that
+  writes a `Recorded` value by design wraps that write in `without_history`: the pose of the bone entities
+  (`run_animation_phase_ecs`), the time, placement and keyed scalars of an effect (`advance_effect_time`), a
+  companion or a sidecar a per-frame system gives an entity that has none (`ensure_flame_runtime_components`,
+  `sync_avatar_setup`). There is no list of exempt types. Edits a batch run asks for
+  (`PendingBatchAnimEdits`) are applied by a dispatch prep hook (`batch_anim_edits`), never by the Timeline
+  phase.
 - An edit whose other side is more than a value (entities that leave with their GPU meshes, a skeleton edit
   with its `BoneRemap`) builds its own `HistoryEntry` and hands it over with
   `note_edit`. An entry has one `swap`, which is both its undo and its redo.
 - `without_history` is the only way around the capture: for state another entry of the same scope already
-  holds, and for writes that are not the user's (applying an entry, opening a scene).
+  holds, and for writes that are not the user's (applying an entry, opening a scene, a simulation write).
+  A step that runs many domains' code (a model load with its hooks) is never paused as a whole: a domain
+  that writes a recorded value there would be missed. The entry that holds part of what such a step
+  writes says so to the journal instead (`World::hold_contents_in_entry`: the descendants of an entity and
+  its components of the given types; `World::adopt_into_edit_scope`: an entity an earlier scope spawned
+  unrecorded joins the scene in this one), and everything else the step writes is captured.
+- A command that fails after it wrote leaves its writes as an entry the user can undo. Only a command
+  whose contract is that a failure changes nothing takes them back (`roll_back_edit_scope`: the scope's
+  entry is swapped once and released, both stacks stay as they were); today that is a model load.
 - A scope that leaves an entry also holds the clip the timeline showed when it opened and when it closed
   (`ShownClip`, added by `close_edit_scope`), so an undo and a redo show the clip of their side; the clip on
   display stays view state, and a scope that only changes it leaves no entry. An edit never notes it.

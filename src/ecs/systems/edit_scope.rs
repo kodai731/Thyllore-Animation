@@ -2,8 +2,8 @@ use std::any::TypeId;
 use std::collections::BTreeSet;
 
 use crate::ecs::resource::{
-    ClipEdit, ClipLibrary, ClipPresence, ClipRevision, EditGesture, EditHistory, MouseInput,
-    RemovedClip, ShownClip, ShownClipAtScopeOpen, TimelineState,
+    ClipEdit, ClipLibrary, ClipOrigin, ClipPresence, ClipRevision, EditGesture, EditHistory,
+    MouseInput, RemovedClip, ShownClip, ShownClipAtScopeOpen, TimelineState,
 };
 use crate::ecs::systems::EntityPresence;
 use crate::ecs::world::{Entity, Parent, World};
@@ -50,17 +50,81 @@ fn build_shown_clip_entry(
 
 /// Turns what the scope wrote into one entry; a scope that changed nothing leaves the history as it is.
 pub fn close_edit_scope(world: &mut World, description: &'static str) {
-    let shown_at_open = world.remove_resource::<ShownClipAtScopeOpen>();
-    let Some(journal) = world.close_edit_journal() else {
+    let Some(written) = close_scope_journals(world, description) else {
         return;
     };
-    let closed = journal.close(world, description);
+
+    let targets = written.targets;
+    let is_gesture_step = written.is_gesture_step;
+    let mut entries = written.entries;
+    let entry = match entries.len() {
+        1 if written.has_noted_entries => entries.remove(0),
+        _ => {
+            let group = HistoryGroup::of_entries(description, entries);
+            match take_gesture_id(world).filter(|_| is_gesture_step) {
+                Some(gesture) => Box::new(group.with_gesture(GestureKey { gesture, targets })),
+                None => Box::new(group),
+            }
+        }
+    };
+    record_entry(world, entry);
+}
+
+/// Takes back what the open scope wrote, for a command that failed and must leave the scene as it found
+/// it: the history stays as it was, and what the scope added waits for its release like an entry that left.
+pub fn roll_back_edit_scope(scene: &mut SceneEdit) -> anyhow::Result<()> {
+    const ROLL_BACK_DESCRIPTION: &str = "Roll back";
+
+    let shown_at_open = scene
+        .world
+        .get_resource::<ShownClipAtScopeOpen>()
+        .map(|shown| shown.0);
+    let Some(written) = close_scope_journals(scene.world, ROLL_BACK_DESCRIPTION) else {
+        return Ok(());
+    };
+
+    let mut taken_back: SceneEntry = Box::new(HistoryGroup::of_entries(
+        ROLL_BACK_DESCRIPTION,
+        written.entries,
+    ));
+    let swapped = taken_back.swap(scene);
+    if let Some(mut history) = scene.world.get_resource_mut::<EditHistory>() {
+        history.release_entries(vec![taken_back]);
+    }
+    if let (Some(shown_at_open), Some(mut timeline)) = (
+        shown_at_open,
+        scene.world.get_resource_mut::<TimelineState>(),
+    ) {
+        timeline.replace_shown_clip(shown_at_open);
+    }
+
+    swapped
+}
+
+/// What a closed scope left: its entries in the order of the writes, the clip on display included.
+struct WrittenByScope {
+    entries: Vec<SceneEntry>,
+    targets: BTreeSet<EditTarget>,
+    has_noted_entries: bool,
+    is_gesture_step: bool,
+}
+
+/// `None` for a scope that is not open or that changed nothing.
+fn close_scope_journals(world: &mut World, description: &'static str) -> Option<WrittenByScope> {
+    let shown_at_open = world.remove_resource::<ShownClipAtScopeOpen>();
+    let closed = world.close_edit_journal()?.close(world, description);
     let clips_before = world
         .get_resource_mut::<ClipLibrary>()
         .map(|mut clip_library| clip_library.close_journal())
         .unwrap_or_default();
 
-    let spawned_roots = find_spawned_roots(world, &closed.spawned);
+    let contents_owners: Vec<Entity> = closed
+        .spawned
+        .iter()
+        .chain(&closed.contents_owners)
+        .copied()
+        .collect();
+    let spawned_roots = find_spawned_roots(world, &closed.spawned, &closed.contents_owners);
     let is_gesture_step = !closed.has_noted_entries && spawned_roots.is_empty();
     let mut targets = closed.targets;
     let mut entries: Vec<SceneEntry> = Vec::new();
@@ -73,6 +137,9 @@ pub fn close_edit_scope(world: &mut World, description: &'static str) {
     }
     entries.extend(closed.entries);
     for (clip_id, clip_before) in clips_before {
+        if is_clip_held_with_contents(world, clip_id, clip_before.as_ref(), &contents_owners) {
+            continue;
+        }
         let Some(entry) = build_clip_entry(world, clip_id, clip_before, description) else {
             continue;
         };
@@ -84,7 +151,7 @@ pub fn close_edit_scope(world: &mut World, description: &'static str) {
     }
 
     if entries.is_empty() {
-        return;
+        return None;
     }
     let shown_clip_entry = shown_at_open
         .and_then(|shown_at_open| build_shown_clip_entry(world, shown_at_open.0, description));
@@ -92,17 +159,34 @@ pub fn close_edit_scope(world: &mut World, description: &'static str) {
         entries.push(Box::new(shown_clip_entry));
     }
 
-    let entry = match entries.len() {
-        1 if closed.has_noted_entries => entries.remove(0),
-        _ => {
-            let group = HistoryGroup::of_entries(description, entries);
-            match take_gesture_id(world).filter(|_| is_gesture_step) {
-                Some(gesture) => Box::new(group.with_gesture(GestureKey { gesture, targets })),
-                None => Box::new(group),
-            }
-        }
-    };
-    record_entry(world, entry);
+    Some(WrittenByScope {
+        entries,
+        targets,
+        has_noted_entries: closed.has_noted_entries,
+        is_gesture_step,
+    })
+}
+
+/// A clip a model's file brought leaves and returns with the contents of its model, which an entry of
+/// the scope holds.
+fn is_clip_held_with_contents(
+    world: &World,
+    clip_id: SourceClipId,
+    clip_before: Option<&RemovedClip>,
+    contents_owners: &[Entity],
+) -> bool {
+    let owner_before = clip_before.and_then(|clip| match clip.origin {
+        ClipOrigin::Model(load) => Some(load.owner()),
+        ClipOrigin::Bake | ClipOrigin::User => None,
+    });
+    let owner_now = world
+        .get_resource::<ClipLibrary>()
+        .and_then(|clip_library| clip_library.model_clip_owner(clip_id));
+
+    [owner_before, owner_now]
+        .into_iter()
+        .flatten()
+        .any(|owner| contents_owners.contains(&owner))
 }
 
 /// Hands the entry an edit made by itself to the open scope, or to the history when no scope is open.
@@ -112,7 +196,7 @@ pub fn note_edit(world: &World, entry: impl HistoryEntry<SceneEditFamily>) {
     }
 }
 
-fn record_entry(world: &World, entry: SceneEntry) {
+pub(crate) fn record_entry(world: &World, entry: SceneEntry) {
     log!("History entry: {}", entry.description());
     if let Some(mut history) = world.get_resource_mut::<EditHistory>() {
         history.record_boxed(entry);
@@ -191,19 +275,25 @@ fn take_gesture_id(world: &World) -> Option<GestureId> {
     Some(gesture.current)
 }
 
-fn find_spawned_roots(world: &World, spawned: &[Entity]) -> Vec<Entity> {
+/// The spawned entities that hang under no other spawned entity and under no entity whose contents an
+/// entry of the scope holds.
+fn find_spawned_roots(
+    world: &World,
+    spawned: &[Entity],
+    contents_owners: &[Entity],
+) -> Vec<Entity> {
     spawned
         .iter()
         .copied()
         .filter(|entity| {
-            world
-                .get_component::<Parent>(*entity)
-                .is_none_or(|parent| spawned.binary_search(&parent.0).is_err())
+            world.get_component::<Parent>(*entity).is_none_or(|parent| {
+                spawned.binary_search(&parent.0).is_err() && !contents_owners.contains(&parent.0)
+            })
         })
         .collect()
 }
 
-fn build_clip_entry(
+pub(crate) fn build_clip_entry(
     world: &World,
     clip_id: SourceClipId,
     clip_before: Option<RemovedClip>,
@@ -499,6 +589,97 @@ mod tests {
         assert_eq!(clip_library.get(edited_clip).map(|c| c.duration), Some(2.0));
         assert!(clip_library.get(added_clip).is_some());
         assert_eq!(undo_count(&world), 1);
+    }
+
+    fn roll_back(world: &mut World, assets: &mut AssetStorage) {
+        let mut graphics = thyllore_vulkan_core::resource::GraphicsResources::default();
+        roll_back_edit_scope(&mut SceneEdit::new(world, assets, &mut graphics))
+            .expect("the scope is taken back");
+    }
+
+    #[test]
+    fn a_scope_that_is_rolled_back_leaves_the_scene_and_the_history_as_it_found_them() {
+        let (mut world, mut assets) = scope_world();
+        let renamed = spawn_named(&mut world, "before");
+        run_edit_scope(&mut world, "earlier edit", |world| {
+            world.resource_mut::<ProbeSetting>().0 = 2;
+        });
+
+        open_edit_scope(&mut world);
+        rename(&mut world, renamed, "written by the failed command");
+        world.resource_mut::<ProbeSetting>().0 = 3;
+        let spawned = spawn_named(&mut world, "spawned by the failed command");
+        roll_back(&mut world, &mut assets);
+        close_edit_scope(&mut world, "failed command");
+
+        assert_eq!(name_of(&world, renamed).as_deref(), Some("before"));
+        assert_eq!(world.resource::<ProbeSetting>().0, 2);
+        assert!(!world.is_alive(spawned));
+        assert_eq!(
+            world.resource::<EditHistory>().undo_descriptions(),
+            ["earlier edit"]
+        );
+    }
+
+    #[test]
+    fn an_entity_adopted_into_a_scope_leaves_with_its_undo_and_none_of_its_writes_is_an_entry() {
+        let (mut world, mut assets) = scope_world();
+        let adopted = without_history(&mut world, |world| spawn_named(world, "added"));
+
+        run_edit_scope(&mut world, "add", |world| {
+            world.adopt_into_edit_scope(adopted);
+            rename(world, adopted, "loaded");
+        });
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        let is_alive_after_undo = world.is_alive(adopted);
+        apply_history(&mut world, &mut assets, HistoryCommand::Redo);
+
+        assert!(!is_alive_after_undo);
+        assert_eq!(name_of(&world, adopted).as_deref(), Some("loaded"));
+        assert_eq!(undo_count(&world), 1);
+    }
+
+    #[test]
+    fn what_an_entry_holds_of_an_entity_is_not_recorded_a_second_time() {
+        let (mut world, _) = scope_world();
+        let owner = spawn_named(&mut world, "owner");
+
+        run_edit_scope(&mut world, "replace contents", |world| {
+            world.hold_contents_in_entry(owner, vec![TypeId::of::<Name>()]);
+            rename(world, owner, "held by the entry");
+            let child = world.spawn();
+            world.insert_component(child, Parent(owner));
+        });
+
+        assert_eq!(undo_count(&world), 0);
+    }
+
+    #[test]
+    fn a_clip_rebound_in_a_scope_is_undone_to_the_clip_before() {
+        let (mut world, mut assets) = scope_world();
+        let clip_id = clip_library_register_and_activate(
+            &mut world.resource_mut::<ClipLibrary>(),
+            &mut assets,
+            EditableAnimationClip::new(0, "user".to_string()),
+        );
+        let duration_before = world
+            .resource::<ClipLibrary>()
+            .get(clip_id)
+            .map(|c| c.duration);
+
+        run_edit_scope(&mut world, "load", |world| {
+            let mut clip_library = world.resource_mut::<ClipLibrary>();
+            clip_library.rebind_mut(clip_id).expect("clip").duration = 9.0;
+        });
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+
+        assert_eq!(
+            world
+                .resource::<ClipLibrary>()
+                .get(clip_id)
+                .map(|c| c.duration),
+            duration_before
+        );
     }
 
     #[test]

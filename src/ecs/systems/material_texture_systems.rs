@@ -15,6 +15,7 @@ use crate::ecs::systems::model_load_systems::{
     find_active_model_entity, loaded_model_entities, model_mesh_indices, model_sidecar_base,
     request_model_reload,
 };
+use crate::ecs::systems::without_history;
 use crate::ecs::world::{Entity, World};
 use thyllore_vulkan_core::resource::GraphicsResources;
 
@@ -48,27 +49,38 @@ pub fn sync_material_textures(
         .filter(|entity| !world.has_component::<MaterialTextureState>(*entity))
         .collect();
 
-    for model_entity in unsynced_models {
-        let model_path = model_sidecar_base(world, model_entity);
-        let remap = load_model_texture_remap(&model_path.to_string_lossy());
-        let mesh_indices = model_mesh_indices(world, assets, model_entity);
-        let slots: Vec<MaterialTextureSlot> = collect_material_names(graphics, &mesh_indices)
-            .into_iter()
-            .map(|material| MaterialTextureSlot {
-                texture: remap.textures.get(&material).cloned(),
-                material,
-            })
-            .collect();
+    without_history(world, |world| {
+        for model_entity in unsynced_models {
+            read_model_material_textures(world, assets, graphics, model_entity);
+        }
+    });
+}
 
-        world.insert_component(
-            model_entity,
-            SavedMaterialTextures {
-                slots: slots.clone(),
-                failed_save: None,
-            },
-        );
-        world.insert_component(model_entity, MaterialTextureState { slots });
-    }
+fn read_model_material_textures(
+    world: &mut World,
+    assets: &AssetStorage,
+    graphics: &GraphicsResources,
+    model_entity: Entity,
+) {
+    let model_path = model_sidecar_base(world, model_entity);
+    let remap = load_model_texture_remap(&model_path.to_string_lossy());
+    let mesh_indices = model_mesh_indices(world, assets, model_entity);
+    let slots: Vec<MaterialTextureSlot> = collect_material_names(graphics, &mesh_indices)
+        .into_iter()
+        .map(|material| MaterialTextureSlot {
+            texture: remap.textures.get(&material).cloned(),
+            material,
+        })
+        .collect();
+
+    world.insert_component(
+        model_entity,
+        SavedMaterialTextures {
+            slots: slots.clone(),
+            failed_save: None,
+        },
+    );
+    world.insert_component(model_entity, MaterialTextureState { slots });
 }
 
 /// Whether the textures of the model the editor works on are as its remap file holds them.

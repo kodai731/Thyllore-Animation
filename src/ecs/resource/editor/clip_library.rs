@@ -11,6 +11,12 @@ pub struct ModelLoad {
     serial: u64,
 }
 
+impl ModelLoad {
+    pub fn owner(&self) -> Entity {
+        self.owner
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum ClipOrigin {
     Model(ModelLoad),
@@ -159,8 +165,8 @@ impl ClipLibrary {
         }
     }
 
-    /// The clip as `restore` takes it, for an entry that must hold a clip a later step may remove.
-    pub fn copy_for_history(&self, id: SourceClipId) -> Option<RemovedClip> {
+    /// The clip as `restore` takes it.
+    fn copy_for_history(&self, id: SourceClipId) -> Option<RemovedClip> {
         let source = self.source_clips.get(&id)?.clone();
 
         Some(RemovedClip {
@@ -397,6 +403,7 @@ impl ClipLibrary {
 
     /// Binding a clip's tracks to a changed skeleton is not an edit: the clip keeps its origin.
     pub fn rebind_mut(&mut self, id: SourceClipId) -> Option<&mut EditableAnimationClip> {
+        self.capture_before_write(id);
         self.dirty_sources.insert(id);
         self.source_clips.get_mut(&id).map(|s| &mut s.editable_clip)
     }

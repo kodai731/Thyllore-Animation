@@ -6,14 +6,17 @@ use crate::ecs::resource::{
 use crate::ecs::systems::model_load_systems::destroy_detached_entities;
 #[cfg(feature = "auto-rig")]
 use crate::ecs::systems::model_load_systems::load_generated_mesh;
-use crate::ecs::systems::model_load_systems::{confirm_model_load_request, load_scene_model};
+use crate::ecs::systems::model_load_systems::{
+    confirm_model_load_request, describe_model_load, load_scene_model,
+};
 #[cfg(feature = "auto-rig")]
 use crate::ecs::systems::phases::event_dispatch::ml::auto_rig::AutoRigEvent;
 use crate::ecs::systems::{
     apply_entity_tree_removal, apply_history_command, close_edit_scope,
-    generate_and_apply_chain_bones, limit_history_memory, note_edit, open_edit_scope,
-    pause_history, resume_history, MeshMasks, RecordedModelScale,
+    generate_and_apply_chain_bones, limit_history_memory, note_edit, open_edit_scope, MeshMasks,
+    RecordedModelScale,
 };
+use crate::ecs::world::World;
 use crate::ecs::{AccelerationState, SceneEdit, SceneGpuWork};
 use thyllore_history_core::EditLabel;
 
@@ -27,9 +30,10 @@ pub(crate) unsafe fn apply_queued_commands(app: &mut App) {
     apply_entity_removal_commands(app, take_queued_commands::<EntityRemovalCommand>(app));
 
     for command in take_queued_commands::<SceneLoadCommand>(app) {
+        let edit_label = describe_scene_load(&app.data.ecs_world, &command);
         open_edit_scope(&mut app.data.ecs_world);
         apply_scene_load_command(app, command);
-        close_edit_scope(&mut app.data.ecs_world, "Add to scene");
+        close_edit_scope(&mut app.data.ecs_world, edit_label);
     }
 
     for command in take_queued_commands::<AssetEditCommand>(app) {
@@ -143,6 +147,15 @@ fn take_queued_commands<C: 'static>(app: &App) -> Vec<C> {
     app.data.ecs_world.resource_mut::<CommandQueue<C>>().take()
 }
 
+fn describe_scene_load(world: &World, command: &SceneLoadCommand) -> &'static str {
+    match command {
+        SceneLoadCommand::LoadModel { entity } => describe_model_load(world, *entity),
+        #[cfg(feature = "auto-rig")]
+        SceneLoadCommand::LoadModelFromMemory { .. } => "Add generated model",
+        SceneLoadCommand::SpawnDebugPrimitive { .. } => "Add to scene",
+    }
+}
+
 unsafe fn apply_scene_load_command(app: &mut App, command: SceneLoadCommand) {
     match command {
         SceneLoadCommand::LoadModel { entity } => {
@@ -151,11 +164,7 @@ unsafe fn apply_scene_load_command(app: &mut App, command: SceneLoadCommand) {
             }
 
             let loaded = app.rebuild_scene(|gpu, swapchain, world, assets| {
-                pause_history(world);
-                let loaded = load_scene_model(entity, gpu, swapchain, world, assets);
-                resume_history(world);
-
-                loaded
+                load_scene_model(entity, gpu, swapchain, world, assets)
             });
             if let Err(e) = loaded {
                 msg_error!("Failed to load model: {:?}", e);

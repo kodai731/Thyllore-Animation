@@ -173,7 +173,6 @@ pub struct AutoExposure {
     pub high_percent: f32,
     pub min_log_luminance: f32,
     pub log_luminance_range: f32,
-    pub saved_manual_exposure: Option<f32>,
 }
 
 /// Unreal's metered key, 18 % calibration times its 1 EV default bias, is the white level; the
@@ -192,7 +191,6 @@ impl Default for AutoExposure {
             high_percent: 0.9,
             min_log_luminance: -10.0,
             log_luminance_range: 22.0,
-            saved_manual_exposure: None,
         }
     }
 }

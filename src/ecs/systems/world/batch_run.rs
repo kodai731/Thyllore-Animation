@@ -4,7 +4,7 @@ use serde_json::json;
 
 use crate::ecs::resource::{
     AppExit, BatchRun, BatchRunState, Camera, CaptureOutput, CaptureSchedule, FrameClock,
-    ValidationReport,
+    PendingBatchAnimEdits, ValidationReport,
 };
 use crate::ecs::world::World;
 use crate::hooks::batch_capture::CaptureSlot;
@@ -13,7 +13,8 @@ pub fn advance_frame_clock(world: &World) {
     world.resource_mut::<FrameClock>().advance();
 }
 
-/// Asks for a capture once the clock reaches the schedule's next frame.
+/// Asks for a capture once the clock reaches the schedule's next frame and the run's animation
+/// edits, which wait for the model load, are applied.
 pub fn batch_run_request_scheduled_capture(world: &World) {
     let Some(mut batch) = world.get_resource_mut::<BatchRun>() else {
         return;
@@ -27,7 +28,8 @@ pub fn batch_run_request_scheduled_capture(world: &World) {
     else {
         return;
     };
-    if frame >= next_frame {
+    let is_waiting_for_anim_edits = world.contains_resource::<PendingBatchAnimEdits>();
+    if frame >= next_frame && !is_waiting_for_anim_edits {
         batch.state = BatchRunState::CaptureRequested { index: captured };
     }
 }
@@ -193,6 +195,19 @@ mod tests {
                 sequence_dir: None
             })
         );
+    }
+
+    #[test]
+    fn schedule_holds_the_capture_until_the_pending_anim_edits_are_applied() {
+        let mut world = batch_world(single_run(1));
+        world.insert_resource(PendingBatchAnimEdits { edits: Vec::new() });
+
+        run_frame(&world);
+        assert!(requested_capture(&world).is_none());
+
+        world.remove_resource::<PendingBatchAnimEdits>();
+        run_frame(&world);
+        assert!(requested_capture(&world).is_some());
     }
 
     #[test]

@@ -120,6 +120,16 @@ impl ClipLibrary {
             .unwrap_or_default()
     }
 
+    /// True for a clip the open journal found missing: the scope that is open created it.
+    pub fn is_created_in_open_journal(&self, id: SourceClipId) -> bool {
+        self.journal.as_ref().is_some_and(|journal| {
+            journal
+                .clips_before
+                .iter()
+                .any(|(captured_id, clip_before)| *captured_id == id && clip_before.is_none())
+        })
+    }
+
     fn capture_before_write(&mut self, id: SourceClipId) {
         let is_captured = match &self.journal {
             Some(journal) if journal.pause_depth == 0 => journal

@@ -120,6 +120,16 @@ pub fn delete_library_clip(
     })
 }
 
+/// Deletes a clip the open edit scope created: the journals of the scope capture what the deletion
+/// writes, so the scope closes as if the clip had never been there.
+pub fn discard_clip_of_open_scope(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    clip_id: SourceClipId,
+) {
+    delete_clip_with_effects(world, assets, clip_id, None);
+}
+
 /// A model left without a clip takes `held_replacement` under the id it had, or a new empty clip.
 fn delete_clip_with_effects(
     world: &mut World,

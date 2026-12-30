@@ -205,14 +205,12 @@ mod tests {
     #[test]
     fn test_auto_exposure_keeps_runtime_fields_on_overwrite() {
         let mut target = AutoExposure::default();
-        target.saved_manual_exposure = Some(2.0);
         target.min_log_luminance = -5.0;
         let mut loaded = AutoExposure::default();
         loaded.min_ev = 1.5;
 
         target.overwrite_persisted_fields(&loaded);
         assert_eq!(target.min_ev, 1.5);
-        assert_eq!(target.saved_manual_exposure, Some(2.0));
         assert_eq!(target.min_log_luminance, -5.0);
         assert_eq!(AutoExposure::PERSISTED_FIELDS.len(), 9);
     }

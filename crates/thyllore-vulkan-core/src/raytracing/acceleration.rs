@@ -271,6 +271,21 @@ unsafe fn allocate_hit_record_input(
     )
 }
 
+unsafe fn allocate_procedural_refit_input(
+    instance: &Instance,
+    rrdevice: &RRDevice,
+) -> Result<ProceduralRefitInput> {
+    let aabb = allocate_aabb_input(instance, rrdevice)?;
+
+    match allocate_hit_record_input(instance, rrdevice) {
+        Ok(hit_record) => Ok(ProceduralRefitInput { aabb, hit_record }),
+        Err(error) => {
+            destroy_device_buffer(rrdevice.device(), &aabb);
+            Err(error)
+        }
+    }
+}
+
 const HIT_RECORD_SIZE: vk::DeviceSize = std::mem::size_of::<HitShadingRecord>() as vk::DeviceSize;
 
 unsafe fn write_input<T: Copy>(rrdevice: &RRDevice, input: &DeviceBuffer, value: T) -> Result<()> {
@@ -698,10 +713,7 @@ impl RRAccelerationStructure {
         let input = match &blas.refit_inputs[frame_slot] {
             Some(input) => input.clone(),
             None => {
-                let input = ProceduralRefitInput {
-                    aabb: allocate_aabb_input(instance, rrdevice)?,
-                    hit_record: allocate_hit_record_input(instance, rrdevice)?,
-                };
+                let input = allocate_procedural_refit_input(instance, rrdevice)?;
                 blas.refit_inputs[frame_slot] = Some(input.clone());
                 input
             }

@@ -362,59 +362,29 @@ impl App {
     }
 
     fn save_manual_exposure_if_needed(&mut self) {
-        let already_saved = self
-            .data
-            .ecs_world
-            .get_resource::<crate::ecs::resource::AutoExposure>()
-            .map(|ae| ae.saved_manual_exposure.is_some())
-            .unwrap_or(true);
-
-        if already_saved {
+        let world = &self.data.ecs_world;
+        let mut replaced = world.resource_mut::<crate::ecs::resource::ReplacedManualExposure>();
+        if replaced.exposure_value.is_some() {
             return;
         }
 
-        let current_exposure = self
-            .data
-            .ecs_world
+        replaced.exposure_value = world
             .get_resource::<crate::ecs::resource::Exposure>()
-            .map(|e| e.exposure_value)
-            .unwrap_or(1.0);
-
-        if let Some(mut ae) = self
-            .data
-            .ecs_world
-            .get_resource_mut::<crate::ecs::resource::AutoExposure>()
-        {
-            ae.saved_manual_exposure = Some(current_exposure);
-        }
+            .map(|exposure| exposure.exposure_value);
     }
 
     fn restore_manual_exposure_if_needed(&mut self) {
-        let saved = self
-            .data
-            .ecs_world
-            .get_resource::<crate::ecs::resource::AutoExposure>()
-            .and_then(|ae| ae.saved_manual_exposure);
-
-        let restore_value = match saved {
-            Some(v) => v,
-            None => return,
+        let world = &self.data.ecs_world;
+        let replaced = world
+            .resource_mut::<crate::ecs::resource::ReplacedManualExposure>()
+            .exposure_value
+            .take();
+        let Some(manual_exposure_value) = replaced else {
+            return;
         };
 
-        if let Some(mut exposure) = self
-            .data
-            .ecs_world
-            .get_resource_mut::<crate::ecs::resource::Exposure>()
-        {
-            exposure.exposure_value = restore_value;
-        }
-
-        if let Some(mut ae) = self
-            .data
-            .ecs_world
-            .get_resource_mut::<crate::ecs::resource::AutoExposure>()
-        {
-            ae.saved_manual_exposure = None;
+        if let Some(mut exposure) = world.get_resource_mut::<crate::ecs::resource::Exposure>() {
+            exposure.exposure_value = manual_exposure_value;
         }
     }
 

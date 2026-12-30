@@ -8,7 +8,9 @@ use crate::ecs::systems::phases::event_dispatch::clip_instance::ClipInstanceEven
 use crate::ecs::systems::phases::event_dispatch::scalar_curve::{
     dispatch_scalar_clip_events, ScalarCurveEvent,
 };
-use crate::ecs::systems::{delete_library_clip, note_edit, RecordedClipDeletion};
+use crate::ecs::systems::{
+    delete_library_clip, discard_clip_of_open_scope, note_edit, RecordedClipDeletion,
+};
 use crate::ecs::world::World;
 
 use thyllore_anim_core::editable::PropertyType;
@@ -34,6 +36,14 @@ fn remove_clip_by_name(world: &mut World, assets: &mut AssetStorage, name: &str)
     let Some(source_id) = world.resource::<ClipLibrary>().find_source_by_name(name) else {
         return;
     };
+    let is_created_by_open_scope = world
+        .resource::<ClipLibrary>()
+        .is_created_in_open_journal(source_id);
+    if is_created_by_open_scope {
+        discard_clip_of_open_scope(world, assets, source_id);
+        return;
+    }
+
     let Some((removed, effects)) = delete_library_clip(world, assets, source_id) else {
         return;
     };
@@ -324,7 +334,8 @@ mod tests {
     use crate::ecs::resource::{EditHistory, HistoryCommand};
     use crate::ecs::systems::edit_history_systems::test_support::apply_history;
     use crate::ecs::systems::{
-        clip_library_register_and_activate, find_entity_clip_id, schedule_entity_clip,
+        clip_library_register_and_activate, find_entity_clip_id, run_edit_scope,
+        schedule_entity_clip,
     };
     use thyllore_anim_core::editable::EditableAnimationClip;
 
@@ -349,5 +360,27 @@ mod tests {
         apply_history(&mut world, &mut assets, HistoryCommand::Undo);
         assert!(world.resource::<ClipLibrary>().get(replaced_clip).is_some());
         assert_eq!(find_entity_clip_id(&world, model), Some(replaced_clip));
+    }
+
+    #[test]
+    fn undo_leaves_no_clip_that_the_same_scope_created_and_replaced() {
+        let mut world = World::new();
+        let mut assets = AssetStorage::new();
+        world.insert_resource(ClipLibrary::new());
+        world.insert_resource(TimelineState::default());
+        world.insert_resource(EditHistory::new(8));
+
+        run_edit_scope(&mut world, "batch_anim_edits", |world| {
+            apply_new_clip(world, &mut assets, "walk");
+            remove_clip_by_name(world, &mut assets, "walk");
+            apply_new_clip(world, &mut assets, "walk");
+        });
+        assert_eq!(world.resource::<ClipLibrary>().all_clip_ids().count(), 1);
+
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        assert_eq!(world.resource::<ClipLibrary>().all_clip_ids().count(), 0);
+
+        apply_history(&mut world, &mut assets, HistoryCommand::Redo);
+        assert_eq!(world.resource::<ClipLibrary>().all_clip_ids().count(), 1);
     }
 }

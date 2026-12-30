@@ -40,7 +40,8 @@ paths:
 - `ModelLoadMark` (`src/ecs/component/model/load_mark.rs`, not persisted) holds what `Children` cannot say:
   `Added` (`spawn_model_source`: the user added the model to the open scene; the addition becomes an entry
   of the undo history when its load succeeds, `ModelAddition::record`, together with the user clips the
-  load bound to the model's bones as they were before it, `UserClipsBeforeLoad`), `ReloadRequested`
+  load bound to the model's bones as they were before it, `UserClipsBeforeLoad`, and the clip the timeline
+  showed before it, `ShownClip`), `ReloadRequested`
   (`request_model_reload`: the file is read again while the entity keeps its meshes) and `Failed`. The loader
   removes the mark when it starts (`begin_model_load`).
 - `SceneLoadCommand::LoadModel { entity }` (`src/app/command.rs`) runs `load_scene_model` (`scene_model.rs`)
@@ -69,10 +70,11 @@ paths:
   that carry `GeneratedGlb` and the model the command names (`replaced_model`: the model an auto-rig result
   was made from) and stands where that model stood (its `Transform`); every other file model stays. The
   replaced entities are detached like a removal (`apply_entity_tree_removal`) in the same edit scope as the
-  addition, so one undo takes the generated model out and puts them back. Bytes that do not parse change
-  nothing, and an upload that fails leaves no generated entity and replaces nothing. The replacement is
-  recorded only once the structures were rebuilt without the replaced entities (`GeneratedReplacement`); a
-  rebuild that fails there puts them back, takes the generated model out and records nothing.
+  addition and before the generated model loads, so a user clip only they played is free for it (kept as its
+  clip, bound to its bones), and one undo takes the generated model out and puts them back. Bytes that do
+  not parse change nothing. The replacement is recorded only once the generated model stands in the rebuilt
+  structures (`GeneratedReplacement`); an upload or a rebuild that fails puts the replaced entities back,
+  leaves no generated entity and records nothing.
 - The model clip a model plays is saved with its entity: `ModelClipRequest { clip_name }`
   (`src/ecs/component/model/clip_request.rs`, type key `model_clip`, `clip_request.rs`). A load schedules the
   clip of that name among the clips its file brought, and a reload asks for the clip the model was playing

@@ -8,6 +8,7 @@ use super::replace::{attach_loaded_model, read_model_file, ImportedFile};
 use super::rewritten_clips::UserClipsBeforeLoad;
 use super::source::{begin_model_load, fail_model_load, resolve_model_file, ModelLoadOrigin};
 use crate::asset::AssetStorage;
+use crate::ecs::resource::{ShownClip, TimelineState};
 use crate::ecs::systems::rebuild_scene_acceleration;
 use crate::ecs::systems::request_played_clip_schedule;
 use crate::ecs::systems::{note_edit, scene_without_history, EntityPresence};
@@ -15,6 +16,7 @@ use crate::ecs::systems::{note_edit, scene_without_history, EntityPresence};
 use crate::ecs::systems::{pause_history, resume_history};
 use crate::ecs::world::{Entity, World};
 use crate::ecs::{GpuSceneContext, SceneEdit};
+use thyllore_anim_core::editable::SourceClipId;
 use thyllore_file_format_core::fbx::FbxModel;
 use thyllore_history_core::HistoryEntry;
 use thyllore_importer_core::ModelLoadResult;
@@ -105,10 +107,11 @@ fn record_load(
     }
 }
 
-/// The load of a model the user added, as one edit: the model's tree, then the user clips the load
-/// bound to the model's bones as they were before it.
+/// The load of a model the user added, as one edit: the model's tree, the user clips the load bound to
+/// the model's bones as they were before it, then the clip the timeline showed before it.
 pub(super) struct ModelAddition {
     user_clips: UserClipsBeforeLoad,
+    clip_shown_before: Option<SourceClipId>,
 }
 
 /// `None` for a model the scene already held: its load is not the user's edit.
@@ -126,6 +129,7 @@ impl ModelAddition {
     fn begin(world: &World) -> Self {
         Self {
             user_clips: UserClipsBeforeLoad::copy(world),
+            clip_shown_before: find_shown_clip(world),
         }
     }
 
@@ -141,9 +145,22 @@ impl ModelAddition {
         {
             note_edit(world, clip_edit);
         }
+
+        let clip_shown_after = find_shown_clip(world);
+        if clip_shown_after != self.clip_shown_before {
+            note_edit(
+                world,
+                ShownClip::across(
+                    self.clip_shown_before,
+                    clip_shown_after,
+                    ADDITION_DESCRIPTION,
+                ),
+            );
+        }
     }
 
-    /// The load gave the scene nothing: the user clips take back the tracks it bound to its bones.
+    /// The load gave the scene nothing: the user clips take back the tracks it bound to its bones and
+    /// the timeline shows the clip it showed.
     fn take_back(self, scene: &mut SceneEdit) -> Result<()> {
         let mut clip_edits = self
             .user_clips
@@ -153,8 +170,16 @@ impl ModelAddition {
             clip_edits
                 .iter_mut()
                 .try_for_each(|clip_edit| clip_edit.swap(scene))
-        })
+        })?;
+        if let Some(mut timeline) = scene.world.get_resource_mut::<TimelineState>() {
+            timeline.replace_shown_clip(self.clip_shown_before);
+        }
+        Ok(())
     }
+}
+
+fn find_shown_clip(world: &World) -> Option<SourceClipId> {
+    world.get_resource::<TimelineState>()?.current_clip_id
 }
 
 struct FailedLoad {
@@ -202,7 +227,7 @@ unsafe fn read_model_with_meshes(path: &str) -> Result<(ModelLoadResult, Option<
 }
 
 /// Puts an in-memory GLB where `replaced_model` stands, in place of it and of the generated models, as
-/// one edit: the generated model joins the scene, then the models it replaces leave it.
+/// one edit: the models it replaces leave the scene, then the generated model joins it.
 #[cfg(feature = "auto-rig")]
 pub unsafe fn load_generated_mesh(
     glb_data: &[u8],
@@ -236,7 +261,16 @@ pub unsafe fn load_generated_mesh(
     if !replaced_entities.is_empty() {
         release_onion_skin(gpu)?;
     }
-    let addition = ModelAddition::begin(world);
+    let replacement = GeneratedReplacement {
+        addition: ModelAddition::begin(world),
+        selection_before: world
+            .get_resource::<EntitySelection>()
+            .map(|selection| (*selection).clone()),
+        removal: detach_entity_tree_removal(
+            &mut SceneEdit::new(world, assets, gpu.graphics),
+            &replaced_entities,
+        ),
+    };
 
     pause_history(world);
     let generated = attach_generated_model(
@@ -250,49 +284,23 @@ pub unsafe fn load_generated_mesh(
     );
     resume_history(world);
 
-    let model_entity = match generated {
-        Ok(model_entity) => model_entity,
-        Err(load_error) => {
-            addition.take_back(&mut SceneEdit::new(world, assets, gpu.graphics))?;
-            rebuild_scene_acceleration(gpu, world, assets)?;
-            return Err(load_error);
-        }
-    };
-
-    let replacement = GeneratedReplacement {
-        model_entity,
-        addition,
-        selection_before: world
-            .get_resource::<EntitySelection>()
-            .map(|selection| (*selection).clone()),
-        removal: detach_entity_tree_removal(
-            &mut SceneEdit::new(world, assets, gpu.graphics),
-            &replaced_entities,
-        ),
-    };
-    if replacement.removal.is_none() {
-        replacement.record(world);
-        return Ok(model_entity);
-    }
-
-    match rebuild_scene_acceleration(gpu, world, assets) {
-        Ok(()) => {
-            replacement.record(world);
+    match generated {
+        Ok(model_entity) => {
+            replacement.record(world, model_entity);
             Ok(model_entity)
         }
-        Err(rebuild_error) => {
+        Err(load_error) => {
             replacement.take_back(gpu, world, assets)?;
             rebuild_scene_acceleration(gpu, world, assets)?;
-            Err(rebuild_error)
+            Err(load_error)
         }
     }
 }
 
-/// A generated model that stands in the scene while the entities it replaces are held out of it; an
-/// edit only once the acceleration structures were rebuilt without them.
+/// The entities a generated model replaces, held out of the scene while it loads, so the user clips they
+/// played are free for it; an edit only once the generated model stands in the acceleration structures.
 #[cfg(feature = "auto-rig")]
 struct GeneratedReplacement {
-    model_entity: Entity,
     addition: ModelAddition,
     selection_before: Option<crate::ecs::resource::EntitySelection>,
     removal: Option<thyllore_history_core::HistoryGroup<crate::ecs::SceneEditFamily>>,
@@ -300,14 +308,15 @@ struct GeneratedReplacement {
 
 #[cfg(feature = "auto-rig")]
 impl GeneratedReplacement {
-    fn record(self, world: &World) {
-        self.addition.record(world, self.model_entity);
+    fn record(self, world: &World, model_entity: Entity) {
         if let Some(removal) = self.removal {
             note_edit(world, removal);
         }
+        self.addition.record(world, model_entity);
     }
 
-    /// The replaced entities stand in the scene again, selected as they were, and the generated model left it.
+    /// The generated model did not load: the replaced entities stand in the scene again, selected as
+    /// they were.
     unsafe fn take_back(
         self,
         gpu: &mut GpuSceneContext,
@@ -333,9 +342,6 @@ impl GeneratedReplacement {
         if let Some(selection_before) = self.selection_before {
             world.insert_resource(selection_before);
         }
-
-        release_model_contents(self.model_entity, gpu, world, assets)?;
-        world.despawn(self.model_entity);
 
         self.addition
             .take_back(&mut SceneEdit::new(world, assets, gpu.graphics))
@@ -387,5 +393,58 @@ unsafe fn attach_generated_model(
             world.despawn(model_entity);
             Err(error)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ecs::resource::{ClipLibrary, EditHistory, HistoryCommand};
+    use crate::ecs::systems::edit_history_systems::test_support::apply_history;
+    use crate::ecs::systems::{clip_library_register_and_activate, run_edit_scope};
+    use thyllore_anim_core::editable::EditableAnimationClip;
+
+    fn register_clip(world: &World, assets: &mut AssetStorage, name: &str) -> SourceClipId {
+        clip_library_register_and_activate(
+            &mut world.resource_mut::<ClipLibrary>(),
+            assets,
+            EditableAnimationClip::new(0, name.to_string()),
+        )
+    }
+
+    #[test]
+    fn undoing_an_added_model_shows_the_clip_the_timeline_showed_before_it() {
+        let mut world = World::new();
+        let mut assets = AssetStorage::new();
+        world.insert_resource(ClipLibrary::new());
+        world.insert_resource(TimelineState::default());
+        world.insert_resource(EditHistory::new(8));
+        let clip_shown_before = register_clip(&world, &mut assets, "shown before");
+        world.resource_mut::<TimelineState>().current_clip_id = Some(clip_shown_before);
+
+        let addition = ModelAddition::begin(&world);
+        let model_entity = world.entity().with_name("added model").build();
+        let clip_of_added_model = register_clip(&world, &mut assets, "brought by the model");
+        world
+            .resource_mut::<ClipLibrary>()
+            .adopt_clip_of_model(clip_of_added_model, model_entity);
+        world.resource_mut::<TimelineState>().current_clip_id = Some(clip_of_added_model);
+        run_edit_scope(&mut world, ADDITION_DESCRIPTION, |world| {
+            addition.record(world, model_entity);
+        });
+        let clip_shown_after = world.resource::<TimelineState>().current_clip_id;
+
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        assert_eq!(
+            world.resource::<TimelineState>().current_clip_id,
+            Some(clip_shown_before)
+        );
+
+        apply_history(&mut world, &mut assets, HistoryCommand::Redo);
+        assert_ne!(clip_shown_after, Some(clip_shown_before));
+        assert_eq!(
+            world.resource::<TimelineState>().current_clip_id,
+            clip_shown_after
+        );
     }
 }

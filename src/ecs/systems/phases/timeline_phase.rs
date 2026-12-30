@@ -111,7 +111,6 @@ fn sync_editable_clips_to_registry(ctx: &mut FrameContext) {
     for asset_id in removed_assets {
         ctx.assets.animation_clips.remove(&asset_id);
     }
-    crate::ecs::systems::request_bake_scan(ctx.world);
 }
 
 #[cfg(feature = "ml")]

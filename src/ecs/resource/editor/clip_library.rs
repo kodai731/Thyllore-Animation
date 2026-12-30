@@ -130,6 +130,17 @@ impl ClipLibrary {
         })
     }
 
+    /// Takes out of the open journal the clip as it was before the scope wrote it, for an entry that
+    /// answers for the clip from here on; `None` for a clip the scope did not write or created.
+    pub fn take_clip_before_open_journal(&mut self, id: SourceClipId) -> Option<RemovedClip> {
+        let clips_before = &mut self.journal.as_mut()?.clips_before;
+        let position = clips_before
+            .iter()
+            .position(|(captured_id, clip_before)| *captured_id == id && clip_before.is_some())?;
+
+        clips_before.remove(position).1
+    }
+
     fn capture_before_write(&mut self, id: SourceClipId) {
         let is_captured = match &self.journal {
             Some(journal) if journal.pause_depth == 0 => journal

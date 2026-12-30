@@ -10,7 +10,7 @@ use crate::ecs::component::{
     WithSpringBone,
 };
 use crate::ecs::resource::{
-    BoneGizmoData, ClipLibrary, CurveEditorState, CurveEditorTarget, SkeletonSnapshot,
+    BoneGizmoData, ClipLibrary, CurveEditorState, CurveEditorTarget, EditHistory, SkeletonSnapshot,
     SkinSnapshot, TimelineState,
 };
 use crate::ecs::storage::Component;
@@ -24,7 +24,9 @@ use crate::ecs::systems::{
     pending_edit_change_parent_frame, rebuild_model_bone_entities, renumber_bone_state,
     restore_bone_state, take_bone_state, CarriedBoneState,
 };
-use crate::ecs::systems::{find_gesture_key, note_edit, pause_history, resume_history};
+use crate::ecs::systems::{
+    find_gesture_key, note_edit, pause_history, resume_history, without_history,
+};
 use crate::ecs::world::{Entity, World};
 use crate::ecs::{SceneEdit, SceneEditFamily};
 use thyllore_anim_core::editable::{track_change_parent_frame, ParentFrameChange, SourceClipId};
@@ -255,14 +257,44 @@ pub fn set_skeleton_bone_offset(
     bone_id: BoneId,
     local_offset: Vec3,
 ) -> anyhow::Result<()> {
-    let mut edit = begin_skeleton_edit(world, assets, graphics, skeleton_id)?;
-    edit.gesture = find_gesture_key(world, bone_offset_target(skeleton_id, bone_id));
+    let gesture = find_gesture_key(world, bone_offset_target(skeleton_id, bone_id));
+    if is_step_of_recorded_gesture(world, gesture.as_ref()) {
+        return without_history(world, |world| {
+            write_bone_offset(world, assets, graphics, skeleton_id, bone_id, local_offset)
+        });
+    }
 
+    let mut edit = begin_skeleton_edit(world, assets, graphics, skeleton_id)?;
+    edit.gesture = gesture;
+
+    write_bone_offset(world, assets, graphics, skeleton_id, bone_id, local_offset)?;
+    record_skeleton_edit(world, assets, edit, "Move bone");
+    Ok(())
+}
+
+/// The entry of the gesture's first step holds the skeleton before the drag, so a later step copies nothing.
+fn is_step_of_recorded_gesture(world: &World, gesture: Option<&GestureKey>) -> bool {
+    let Some(gesture) = gesture else {
+        return false;
+    };
+
+    world
+        .get_resource::<EditHistory>()
+        .is_some_and(|history| history.is_last_gesture(gesture))
+}
+
+fn write_bone_offset(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    graphics: &GraphicsResources,
+    skeleton_id: SkeletonId,
+    bone_id: BoneId,
+    local_offset: Vec3,
+) -> anyhow::Result<()> {
     let skeleton = skeleton_mut(assets, skeleton_id)?;
     skeleton.set_bone_local_offset(bone_id, local_offset)?;
 
     refresh_after_skeleton_edit(world, assets, graphics, skeleton_id);
-    record_skeleton_edit(world, assets, edit, "Move bone");
     Ok(())
 }
 

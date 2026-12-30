@@ -267,7 +267,6 @@ fn drop_bakes_of_changed_rigs(world: &World, assets: &mut AssetStorage) {
         for asset_id in baked_clips.invalidate_entity(entity) {
             assets.animation_clips.remove(&asset_id);
         }
-        baked_clips.scan_requested = true;
     }
     baked_clips.rig_revisions = rig_revisions;
 }

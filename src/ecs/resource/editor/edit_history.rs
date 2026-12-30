@@ -4,7 +4,7 @@ use crate::ecs::world::Entity;
 use crate::ecs::{SceneEdit, SceneEditFamily};
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_history_core::{
-    BoxedEntry, DynEntry, FailedSwap, HeldBytes, History, HistoryBudget, HistoryEntry,
+    BoxedEntry, DynEntry, FailedSwap, GestureKey, HeldBytes, History, HistoryBudget, HistoryEntry,
 };
 use thyllore_vulkan_core::core::RRDevice;
 use thyllore_vulkan_core::resource::GpuResource;
@@ -55,6 +55,11 @@ impl EditHistory {
     pub fn record_boxed(&mut self, entry: BoxedEntry<SceneEditFamily>) {
         let released = self.entries.push(entry);
         self.release_entries(released);
+    }
+
+    /// True while the entry next to undo already holds the state before `gesture`.
+    pub fn is_last_gesture(&self, gesture: &GestureKey) -> bool {
+        self.entries.is_last_gesture(gesture)
     }
 
     /// Bounds the memory only the history keeps alive; the entries over it leave from the oldest.

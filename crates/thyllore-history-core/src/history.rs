@@ -2,6 +2,7 @@ use std::fmt;
 
 use crate::budget::{HeldBytes, HistoryBudget};
 use crate::entry::{BoxedEntry, DynEntry, SceneFamily};
+use crate::gesture::GestureKey;
 
 /// An entry whose swap failed; it left the history and still owns what it held.
 #[must_use]
@@ -184,10 +185,14 @@ impl<Family: SceneFamily> History<Family> {
     }
 
     fn continues_last_gesture(&self, entry: &BoxedEntry<Family>) -> bool {
-        let Some(gesture) = entry.gesture() else {
-            return false;
-        };
+        entry
+            .gesture()
+            .is_some_and(|gesture| self.is_last_gesture(gesture))
+    }
 
+    /// True while the entry next to undo is a step of `gesture`: a further step of it would stay out of
+    /// the history, so whoever makes that step need not build its entry.
+    pub fn is_last_gesture(&self, gesture: &GestureKey) -> bool {
         self.next_undo()
             .and_then(|last| last.gesture())
             .is_some_and(|last_gesture| last_gesture == gesture)

@@ -44,13 +44,21 @@ fn remove_clip_by_name(world: &mut World, assets: &mut AssetStorage, name: &str)
         return;
     }
 
+    let clip_before_scope = world
+        .resource_mut::<ClipLibrary>()
+        .take_clip_before_open_journal(source_id);
     let Some((removed, effects)) = delete_library_clip(world, assets, source_id) else {
         return;
     };
 
     note_edit(
         world,
-        RecordedClipDeletion::new(source_id, removed, effects, "replace clip"),
+        RecordedClipDeletion::new(
+            source_id,
+            clip_before_scope.unwrap_or(removed),
+            effects,
+            "replace clip",
+        ),
     );
 }
 
@@ -360,6 +368,47 @@ mod tests {
         apply_history(&mut world, &mut assets, HistoryCommand::Undo);
         assert!(world.resource::<ClipLibrary>().get(replaced_clip).is_some());
         assert_eq!(find_entity_clip_id(&world, model), Some(replaced_clip));
+    }
+
+    #[test]
+    fn a_clip_edited_and_replaced_in_one_scope_returns_as_it_was_before_the_edit() {
+        let mut world = World::new();
+        let mut assets = AssetStorage::new();
+        world.insert_resource(ClipLibrary::new());
+        world.insert_resource(TimelineState::default());
+        world.insert_resource(EditHistory::new(8));
+        let duration_before_edit = 1.0;
+        let mut clip = EditableAnimationClip::new(0, "walk".to_string());
+        clip.duration = duration_before_edit;
+        let edited_clip = clip_library_register_and_activate(
+            &mut world.resource_mut::<ClipLibrary>(),
+            &mut assets,
+            clip,
+        );
+
+        run_edit_scope(&mut world, "batch_anim_edits", |world| {
+            if let Some(clip) = world.resource_mut::<ClipLibrary>().get_mut(edited_clip) {
+                clip.duration = 2.0;
+            }
+            remove_clip_by_name(world, &mut assets, "walk");
+            apply_new_clip(world, &mut assets, "walk");
+        });
+        assert!(world.resource::<ClipLibrary>().get(edited_clip).is_none());
+
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        let duration_after_undo = world
+            .resource::<ClipLibrary>()
+            .get(edited_clip)
+            .map(|clip| clip.duration);
+        assert_eq!(duration_after_undo, Some(duration_before_edit));
+        assert_eq!(world.resource::<ClipLibrary>().all_clip_ids().count(), 1);
+
+        apply_history(&mut world, &mut assets, HistoryCommand::Redo);
+        assert!(world.resource::<ClipLibrary>().get(edited_clip).is_none());
+        assert_eq!(world.resource::<ClipLibrary>().all_clip_ids().count(), 1);
+
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        assert!(world.resource::<ClipLibrary>().get(edited_clip).is_some());
     }
 
     #[test]

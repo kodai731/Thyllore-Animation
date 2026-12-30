@@ -16,7 +16,9 @@
 use std::path::PathBuf;
 
 use thyllore_animation::ecs::events::UiCommandQueue;
-use thyllore_animation::ecs::resource::{load_runtime, HelmRuntime, HierarchyState, TimelineState};
+use thyllore_animation::ecs::resource::{
+    load_runtime, EntitySelection, HelmRuntime, TimelineState,
+};
 use thyllore_animation::ecs::systems::helm::dispatcher::dispatch_tool_call;
 use thyllore_animation::ecs::systems::helm::name_resolver::list_entity_names;
 use thyllore_animation::ecs::systems::helm::HelmCommand;
@@ -41,10 +43,10 @@ fn build_world() -> (World, Entity) {
     // Spawn a hero entity and insert Name component
     let hero = world.spawn();
     world.insert_component(hero, Name("Hero".to_string()));
-    // Insert HierarchyState with the hero selected
-    let mut hierarchy = HierarchyState::default();
-    hierarchy.selected_entity = Some(hero);
-    world.insert_resource(hierarchy);
+    world.insert_resource(EntitySelection {
+        selected_entity: Some(hero),
+        ..EntitySelection::default()
+    });
     // Insert TimelineState
     world.insert_resource(TimelineState::default());
     // Insert ClipLibrary

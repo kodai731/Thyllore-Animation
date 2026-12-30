@@ -107,16 +107,13 @@ fn apply_spring_bone_simulation(
         return;
     };
 
-    let simulation = spring_state
-        .simulations
-        .entry(model_entity)
-        .or_insert_with(|| {
-            let rest_globals =
-                compute_pose_global_transforms(skeleton, &create_pose_from_rest(skeleton));
-            let mut simulation = spring_bone_initialize(setup, skeleton, &rest_globals, space);
-            spring_bone_reseat_tails(setup, &mut simulation, skeleton, globals);
-            simulation
-        });
+    let simulation = spring_state.simulation_of(model_entity, setup, || {
+        let rest_globals =
+            compute_pose_global_transforms(skeleton, &create_pose_from_rest(skeleton));
+        let mut simulation = spring_bone_initialize(setup, skeleton, &rest_globals, space);
+        spring_bone_reseat_tails(setup, &mut simulation, skeleton, globals);
+        simulation
+    });
     spring_bone_update(setup, simulation, skeleton, globals, pose, dt, space);
 
     let affected_ids = collect_affected_bone_ids(setup);

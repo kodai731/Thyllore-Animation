@@ -81,6 +81,7 @@ pub fn detach_entity_trees(scene: &mut SceneEdit, roots: &[Entity]) -> DetachedE
         roots: detached_roots,
         entities: detached_entities,
         staying_entity_components: Vec::new(),
+        stale_vertex_meshes: take_pending_vertex_uploads(scene, &meshes),
         meshes,
         skeletons,
         model_clips,
@@ -116,6 +117,7 @@ pub(super) fn detach_model_contents(
         roots: detached_roots,
         entities: detached_entities,
         staying_entity_components: vec![loaded_components],
+        stale_vertex_meshes: take_pending_vertex_uploads(scene, &meshes),
         meshes,
         skeletons,
         model_clips,
@@ -213,6 +215,21 @@ fn detach_meshes(scene: &mut SceneEdit, entities: &[Entity]) -> Vec<(MeshAsset, 
     }
 
     meshes
+}
+
+/// A vertex upload waiting for a mesh that leaves waits with the mesh, until it is back in its slot.
+fn take_pending_vertex_uploads(
+    scene: &mut SceneEdit,
+    meshes: &[(MeshAsset, DetachedMesh)],
+) -> Vec<usize> {
+    let detached_slots: HashSet<usize> = meshes.iter().map(|(_, mesh)| mesh.mesh_index()).collect();
+    let pending = std::mem::take(&mut scene.gpu_work.stale_vertex_meshes);
+    let (leaving, staying): (Vec<usize>, Vec<usize>) = pending
+        .into_iter()
+        .partition(|slot| detached_slots.contains(slot));
+
+    scene.gpu_work.stale_vertex_meshes = staying;
+    leaving
 }
 
 fn detach_skeletons(
@@ -355,6 +372,7 @@ pub fn attach_entity_trees(scene: &mut SceneEdit, detached: DetachedEntities) ->
         entities,
         staying_entity_components,
         meshes,
+        stale_vertex_meshes,
         skeletons,
         model_clips,
         bake_clips,
@@ -389,6 +407,10 @@ pub fn attach_entity_trees(scene: &mut SceneEdit, detached: DetachedEntities) ->
             }
         }
     }
+    scene
+        .gpu_work
+        .stale_vertex_meshes
+        .extend(stale_vertex_meshes);
     for skeleton_asset in skeletons {
         scene
             .assets

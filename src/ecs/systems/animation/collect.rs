@@ -38,7 +38,7 @@ pub(crate) fn collect_animated_entities(
         && world.get_resource::<SpringBoneState>().map_or(false, |s| {
             s.simulations
                 .values()
-                .all(|simulation| simulation.frame_count < 3)
+                .all(|running| running.simulation.frame_count < 3)
         });
 
     for (parent_entity, animator) in world.iter_components::<Animator>() {

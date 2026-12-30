@@ -68,6 +68,11 @@ pub fn compute_hidden_triangles(
     let Some(state) = world.get_component_mut::<AvatarSetupState>(model_entity) else {
         return;
     };
+    if state.hidden_triangles == hidden_triangles {
+        msg_info!("The hidden mask is unchanged: {} hidden triangles", total);
+        return;
+    }
+
     let previously_hidden: Vec<SubmeshKey> = state.hidden_triangles.keys().cloned().collect();
     let newly_hidden: Vec<SubmeshKey> = hidden_triangles.keys().cloned().collect();
     let meshes_before = mask_targets(&pairs, &newly_hidden, &state.hidden_triangles);

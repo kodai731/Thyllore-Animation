@@ -11,7 +11,7 @@ use crate::ecs::component::{
     ConstraintSet, ImportedFbx, ImportedModel, ModelLengthScale, SpringBoneSetup,
 };
 use crate::ecs::resource::{ClipLibrary, ModelScaleEdit};
-use crate::ecs::systems::humanoid_rig_systems::{find_model_rig, sync_model_humanoid_rig};
+use crate::ecs::systems::humanoid_rig_systems::find_model_rig;
 use crate::ecs::systems::model_load_systems::{
     find_active_model_entity, loaded_model_entities, model_mesh_indices,
 };
@@ -222,7 +222,6 @@ pub fn scale_loaded_model_lengths(
         return false;
     };
 
-    sync_model_humanoid_rig(world, assets, model);
     let edit = ModelScaleEdit {
         model,
         factor,
@@ -388,7 +387,7 @@ mod tests {
     use super::*;
     use crate::asset::{MeshAsset, SkeletonAsset};
     use crate::ecs::component::{ClipSchedule, PendingTransformEdit, SpringBake, SpringBakeSource};
-    use crate::ecs::resource::{EntitySelection, SpringBoneState};
+    use crate::ecs::resource::{EntitySelection, RunningSpringSimulation, SpringBoneState};
     use crate::ecs::systems::bone_entity_systems::spawn_skeleton_bones_for_test;
     use crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test;
     use crate::ecs::systems::{
@@ -886,11 +885,14 @@ mod tests {
         let mut scene = TestScene::new();
         let reloaded = scene.spawn_model(0, 1.0);
         let other = scene.spawn_model(1, 1.0);
-        let running_simulation = SpringSimulation {
-            chain_states: Vec::new(),
-            collider_shrinks: Vec::new(),
-            max_delta_time: 0.0,
-            frame_count: 3,
+        let running_simulation = RunningSpringSimulation {
+            setup: SpringBoneSetup::default(),
+            simulation: SpringSimulation {
+                chain_states: Vec::new(),
+                collider_shrinks: Vec::new(),
+                max_delta_time: 0.0,
+                frame_count: 3,
+            },
         };
         let mut spring_state = SpringBoneState::default();
         for model in [&reloaded, &other] {

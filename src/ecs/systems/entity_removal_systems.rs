@@ -620,6 +620,35 @@ mod tests {
     }
 
     #[test]
+    fn a_vertex_upload_waiting_for_a_removed_mesh_waits_until_undo_puts_the_mesh_back() {
+        let mut scene = RemovalScene::new(8);
+        scene.graphics.meshes.push(MeshBuffer::default());
+        scene.graphics.mesh_material_ids.push(0);
+        let mesh_asset_id = scene.assets.add_mesh(MeshAsset::default());
+        let mesh_entity = scene
+            .world
+            .entity()
+            .with_name("mesh")
+            .with_mesh(mesh_asset_id, 0)
+            .build();
+
+        let uploads_after_removal = {
+            let mut edit = scene.edit();
+            edit.gpu_work.stale_vertex_meshes.push(0);
+            apply_entity_tree_removal(&mut edit, &[mesh_entity]);
+            edit.gpu_work.stale_vertex_meshes
+        };
+        let uploads_after_undo = {
+            let mut edit = scene.edit();
+            apply_history_command(&mut edit, HistoryCommand::Undo);
+            edit.gpu_work.stale_vertex_meshes
+        };
+
+        assert!(uploads_after_removal.is_empty());
+        assert_eq!(uploads_after_undo, [0]);
+    }
+
+    #[test]
     fn a_removal_that_leaves_the_history_hands_its_entities_over() {
         let mut scene = RemovalScene::new(1);
         let first = scene.world.entity().with_name("first").build();

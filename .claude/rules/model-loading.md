@@ -164,6 +164,9 @@ paths:
   The bone ids of a clip are those of the model that brought it, otherwise of the entity that plays it
   (`find_clip_scheduler`): a rig sync rebinds a user clip only when no other entity plays it, and a scale bake
   takes the humanoid bones of each clip from that model's rig.
+  The rig of a loaded model is built by its model load hook (`humanoid_rig`), before the load is recorded, so
+  the entry of a reload holds the user clips the rig bound to the new bones; the animation phase's
+  `sync_humanoid_rig` only covers a rig that was invalidated since.
   `find_active_model_file` / `_component` / `_nodes`, `find_active_skeleton` and `find_active_model_rig` read
   through it; sidecars, the expression library, the texture remap and exports key on that model's file. Code
   that must cover every model iterates `loaded_model_entities`, never "the first" model or skeleton.

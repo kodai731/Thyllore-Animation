@@ -14,7 +14,14 @@ use crate::ecs::world::{Entity, World};
 use crate::ecs::{SceneEdit, SceneEditFamily};
 use anyhow::{anyhow, ensure, Result};
 use thyllore_anim_core::editable::SourceClipId;
-use thyllore_history_core::HistoryEntry;
+use thyllore_history_core::{HeldBytes, HistoryEntry};
+
+/// The empty clip a deletion gave the models it left without one, while an undo keeps it out of the library.
+#[derive(Debug)]
+pub struct HeldReplacementClip {
+    clip_id: SourceClipId,
+    clip: RemovedClip,
+}
 
 #[derive(Debug)]
 enum ClipDeletionState {
@@ -22,7 +29,9 @@ enum ClipDeletionState {
         removed: RemovedClip,
         effects: ClipDeletionEffects,
     },
-    Restored,
+    Restored {
+        replacement: Option<HeldReplacementClip>,
+    },
 }
 
 /// The deletion of a library clip: puts back what `delete_library_clip` took, or deletes the clip again.
@@ -70,7 +79,7 @@ impl HistoryEntry<SceneEditFamily> for RecordedClipDeletion {
                 "the library already holds a clip {}",
                 self.clip_id
             ),
-            ClipDeletionState::Restored => {
+            ClipDeletionState::Restored { .. } => {
                 ensure!(is_in_library, "clip {} is not in the library", self.clip_id)
             }
         }
@@ -78,19 +87,33 @@ impl HistoryEntry<SceneEditFamily> for RecordedClipDeletion {
     }
 
     fn swap(&mut self, scene: &mut SceneEdit) -> Result<()> {
-        self.state = match &self.state {
-            ClipDeletionState::Deleted { removed, effects } => {
-                restore_deleted_clip(scene.world, self.clip_id, removed, effects);
-                ClipDeletionState::Restored
-            }
-            ClipDeletionState::Restored => {
-                let (removed, effects) =
-                    delete_library_clip(scene.world, scene.assets, self.clip_id)
-                        .ok_or_else(|| anyhow!("clip {} is not in the library", self.clip_id))?;
+        let restored_without_replacement = ClipDeletionState::Restored { replacement: None };
+
+        self.state = match std::mem::replace(&mut self.state, restored_without_replacement) {
+            ClipDeletionState::Deleted { removed, effects } => ClipDeletionState::Restored {
+                replacement: restore_deleted_clip(scene.world, self.clip_id, &removed, &effects),
+            },
+            ClipDeletionState::Restored { replacement } => {
+                let clip_id = self.clip_id;
+                let (removed, effects) = without_history(scene.world, |world| {
+                    delete_clip_with_effects(world, scene.assets, clip_id, replacement)
+                })
+                .ok_or_else(|| anyhow!("clip {} is not in the library", clip_id))?;
                 ClipDeletionState::Deleted { removed, effects }
             }
         };
         Ok(())
+    }
+
+    fn held_bytes(&self) -> HeldBytes {
+        let cpu = match &self.state {
+            ClipDeletionState::Deleted { removed, .. } => removed.heap_bytes(),
+            ClipDeletionState::Restored { replacement } => replacement
+                .as_ref()
+                .map_or(0, |replacement| replacement.clip.heap_bytes()),
+        };
+
+        HeldBytes { cpu, gpu: 0 }
     }
 }
 
@@ -101,14 +124,16 @@ pub fn delete_library_clip(
     clip_id: SourceClipId,
 ) -> Option<(RemovedClip, ClipDeletionEffects)> {
     without_history(world, |world| {
-        delete_clip_with_effects(world, assets, clip_id)
+        delete_clip_with_effects(world, assets, clip_id, None)
     })
 }
 
+/// A model left without a clip takes `held_replacement` under the id it had, or a new empty clip.
 fn delete_clip_with_effects(
     world: &mut World,
     assets: &mut AssetStorage,
     clip_id: SourceClipId,
+    held_replacement: Option<HeldReplacementClip>,
 ) -> Option<(RemovedClip, ClipDeletionEffects)> {
     let selected_clip = world.resource::<TimelineState>().current_clip_id;
     let removed = world.resource_mut::<ClipLibrary>().remove(clip_id)?;
@@ -136,11 +161,18 @@ fn delete_clip_with_effects(
         Some(successor) => Some(successor),
         None if models_without_clip.is_empty() => None,
         None => {
-            let created = clip_library_register_empty_model_clip(
-                &mut world.resource_mut::<ClipLibrary>(),
-                assets,
-                models_without_clip[0],
-            );
+            let mut library = world.resource_mut::<ClipLibrary>();
+            let created = match held_replacement {
+                Some(replacement) => {
+                    library.restore(replacement.clip_id, replacement.clip);
+                    replacement.clip_id
+                }
+                None => clip_library_register_empty_model_clip(
+                    &mut library,
+                    assets,
+                    models_without_clip[0],
+                ),
+            };
             effects.created_clip = Some(created);
             Some(created)
         }
@@ -157,19 +189,26 @@ fn delete_clip_with_effects(
 }
 
 /// Puts back what `delete_library_clip` took: the clip, the schedules that played it and the selection.
+/// Returns the empty clip the deletion created, so deleting again gives the models the same clip.
 pub fn restore_deleted_clip(
     world: &mut World,
     clip_id: SourceClipId,
     removed: &RemovedClip,
     effects: &ClipDeletionEffects,
-) {
-    {
+) -> Option<HeldReplacementClip> {
+    let replacement = {
         let mut library = world.resource_mut::<ClipLibrary>();
-        if let Some(created_clip) = effects.created_clip {
-            library.remove(created_clip);
-        }
+        let replacement = effects.created_clip.and_then(|created_clip| {
+            let clip = library.remove(created_clip)?;
+            Some(HeldReplacementClip {
+                clip_id: created_clip,
+                clip,
+            })
+        });
         library.restore(clip_id, removed.clone());
-    }
+
+        replacement
+    };
 
     for (entity, schedule_before) in &effects.schedules {
         let restored = keep_instances_of_library_clips(world, schedule_before);
@@ -185,6 +224,8 @@ pub fn restore_deleted_clip(
     {
         poses.restore_pose(pose.clone());
     }
+
+    replacement
 }
 
 fn release_baked_clips(world: &World, assets: &mut AssetStorage, clip_id: SourceClipId) {
@@ -520,6 +561,66 @@ mod tests {
             world.resource::<EditHistory>().undo_description(),
             Some("delete clip")
         );
+    }
+
+    #[test]
+    fn redo_of_a_deletion_gives_the_model_the_replacement_clip_under_the_id_it_had() {
+        use crate::ecs::resource::{EditHistory, HistoryCommand};
+        use crate::ecs::systems::edit_history_systems::test_support::apply_history;
+
+        let (mut world, mut assets, model) = world_with_model();
+        world.insert_resource(EditHistory::new(8));
+        let only_clip = register_clip(&mut world, &mut assets, "only");
+        select_and_schedule(&mut world, model, only_clip);
+        let (removed, effects) =
+            delete_library_clip(&mut world, &mut assets, only_clip).expect("deleted");
+        let replacement_clip = effects.created_clip.expect("an empty clip was created");
+        let schedule_after_deletion = world.get_component::<ClipSchedule>(model).cloned();
+        world
+            .resource_mut::<EditHistory>()
+            .record(RecordedClipDeletion::new(
+                only_clip,
+                removed,
+                effects,
+                "delete clip",
+            ));
+
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        let is_replacement_in_library_after_undo = world
+            .resource::<ClipLibrary>()
+            .get(replacement_clip)
+            .is_some();
+        apply_history(&mut world, &mut assets, HistoryCommand::Redo);
+
+        assert!(!is_replacement_in_library_after_undo);
+        assert!(world
+            .resource::<ClipLibrary>()
+            .get(replacement_clip)
+            .is_some());
+        assert_eq!(selected_clip(&world), Some(replacement_clip));
+        assert_eq!(
+            world.get_component::<ClipSchedule>(model).cloned(),
+            schedule_after_deletion
+        );
+    }
+
+    #[test]
+    fn a_recorded_deletion_holds_the_bytes_of_the_clip_it_keeps_out_of_the_library() {
+        let (mut world, mut assets, _) = world_with_model();
+        let tracked_clip = register_clip(&mut world, &mut assets, "tracked");
+        world
+            .resource_mut::<ClipLibrary>()
+            .get_mut(tracked_clip)
+            .expect("clip")
+            .add_track(0, "root".to_string());
+        let (removed, effects) =
+            delete_library_clip(&mut world, &mut assets, tracked_clip).expect("deleted");
+        let removed_bytes = removed.heap_bytes();
+
+        let deletion = RecordedClipDeletion::new(tracked_clip, removed, effects, "delete clip");
+
+        assert!(removed_bytes > 0);
+        assert_eq!(deletion.held_bytes().cpu, removed_bytes);
     }
 
     #[test]

@@ -107,6 +107,7 @@ use crate::ecs::systems::model_load_systems::{
     model_sidecar_base,
 };
 use crate::ecs::world::{Entity, World};
+use crate::hooks::model_load::LoadedModel;
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_anim_core::SkeletonId;
 
@@ -116,6 +117,17 @@ pub fn sync_humanoid_rig(world: &mut World, assets: &AssetStorage) {
         sync_model_humanoid_rig(world, assets, model_entity);
     }
 }
+
+/// A load builds the model's rig before it is recorded, so a reload holds the user clips it binds to the new bones.
+fn sync_humanoid_rig_of_loaded_model(
+    world: &mut World,
+    assets: &AssetStorage,
+    loaded: &LoadedModel,
+) {
+    sync_model_humanoid_rig(world, assets, loaded.entity);
+}
+
+crate::model_load_hook!("humanoid_rig", Rig, sync_humanoid_rig_of_loaded_model);
 
 pub(crate) fn sync_model_humanoid_rig(
     world: &mut World,
@@ -371,6 +383,34 @@ mod tests {
             revision_after_second, 1,
             "second sync should not increment revision (idempotent)"
         );
+    }
+
+    #[test]
+    fn a_loaded_model_has_its_rig_once_the_load_hooks_ran() {
+        use crate::hooks::model_load::{LoadedModel, ModelLoadHooks};
+        use thyllore_importer_core::ModelLoadResult;
+
+        let temp_dir = tempfile::tempdir().expect("failed to create temp dir");
+        let (fbx_path, _) = copy_test_humanoid_fixture(temp_dir.path());
+        let (mut world, assets) = test_humanoid_world(&fbx_path);
+        let model_entity = find_active_model_entity(&world).expect("the fixture holds a model");
+        let hooks = ModelLoadHooks::collect().expect("hook names are unique");
+        let rig_hook = hooks
+            .ordered()
+            .find(|hook| hook.name == "humanoid_rig")
+            .expect("the rig registers a model load hook");
+
+        (rig_hook.apply)(
+            &mut world,
+            &assets,
+            &LoadedModel {
+                entity: model_entity,
+                load_result: &ModelLoadResult::default(),
+            },
+        );
+
+        assert_eq!(test_model_rig(&world).revision, 1);
+        assert!(find_model_rig(&world, model_entity).is_some());
     }
 
     #[test]

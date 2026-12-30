@@ -40,8 +40,28 @@ pub(crate) unsafe fn apply_queued_commands(app: &mut App) {
     apply_history_commands(app, take_queued_commands::<HistoryCommand>(app));
     destroy_released_detached_entities(app);
 
+    rebuild_acceleration_for_changed_gpu_primitives(app);
+
     for command in take_queued_commands::<OutputCommand>(app) {
         apply_output_command(app, command);
+    }
+}
+
+/// A GPU primitive a UI command of this frame spawned has no instance in the acceleration structures yet.
+unsafe fn rebuild_acceleration_for_changed_gpu_primitives(app: &mut App) {
+    if !app.data.raytracing.has_valid_tlas() {
+        return;
+    }
+
+    let gpu_work = SceneGpuWork {
+        acceleration: crate::ecs::systems::gpu_primitive_acceleration_state(&app.data.ecs_world),
+        ..Default::default()
+    };
+    if let Err(e) = finish_scene_gpu_work(app, gpu_work) {
+        msg_error!(
+            "Failed to rebuild the acceleration structures for a new primitive: {:?}",
+            e
+        );
     }
 }
 

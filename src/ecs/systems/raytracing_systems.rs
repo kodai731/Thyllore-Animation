@@ -9,9 +9,11 @@ use thyllore_vulkan_core::pipeline::{max_ray_recursion_depth, RRRayTracingPipeli
 use thyllore_vulkan_core::raytracing::RRBLAS;
 
 use crate::asset::AssetStorage;
-use crate::ecs::resource::{EffectTraceGpuState, InstanceTransforms, PendingAnimatedMeshUploads};
+use crate::ecs::resource::{
+    BuiltGpuPrimitives, EffectTraceGpuState, InstanceTransforms, PendingAnimatedMeshUploads,
+};
 use crate::ecs::world::{GlobalTransform, MeshRef, World};
-use crate::ecs::{FrameContext, GpuSceneContext};
+use crate::ecs::{AccelerationState, FrameContext, GpuSceneContext};
 use thyllore_vulkan_core::types::Instance;
 
 pub fn collect_mesh_transforms(world: &World, assets: &AssetStorage) -> Vec<Mat4> {
@@ -109,7 +111,26 @@ pub unsafe fn rebuild_scene_acceleration(
         &mesh_transforms,
         &procedural_primitives,
     )?;
+    if let Some(mut built) = world.get_resource_mut::<BuiltGpuPrimitives>() {
+        built.count = procedural_primitives.len();
+    }
+
     gpu.raytracing.bind_ray_query_tlas(gpu.device)
+}
+
+/// The acceleration structures hold one instance per GPU primitive; a primitive that joined or left the
+/// scene since they were built makes them stale.
+pub fn gpu_primitive_acceleration_state(world: &World) -> AccelerationState {
+    let Some(built) = world.get_resource::<BuiltGpuPrimitives>() else {
+        return AccelerationState::Current;
+    };
+    let scene_primitive_count = crate::hooks::gpu_primitive::collect_all(world).len();
+
+    if built.count == scene_primitive_count {
+        AccelerationState::Current
+    } else {
+        AccelerationState::Stale
+    }
 }
 
 fn apply_instance_transform(blas: &mut RRBLAS, model: &Mat4) -> bool {

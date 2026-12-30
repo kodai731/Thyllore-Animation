@@ -626,3 +626,25 @@ fn removing_a_water_and_undoing_it_leave_the_acceleration_structures_stale() {
     assert_eq!(acceleration_after_removal, AccelerationState::Stale);
     assert_eq!(undo.gpu_work.acceleration, AccelerationState::Stale);
 }
+
+#[test]
+fn a_spawned_water_leaves_the_acceleration_structures_stale_until_they_are_built_with_it() {
+    use crate::ecs::resource::BuiltGpuPrimitives;
+    use crate::ecs::systems::gpu_primitive_acceleration_state;
+    use crate::ecs::AccelerationState;
+
+    let mut world = World::new();
+    world.insert_resource(BuiltGpuPrimitives::default());
+    let state_of_the_empty_scene = gpu_primitive_acceleration_state(&world);
+
+    spawn_default_water(&mut world, DEFAULT_WATER_NAME);
+    let state_after_the_spawn = gpu_primitive_acceleration_state(&world);
+    world.resource_mut::<BuiltGpuPrimitives>().count = 1;
+
+    assert_eq!(state_of_the_empty_scene, AccelerationState::Current);
+    assert_eq!(state_after_the_spawn, AccelerationState::Stale);
+    assert_eq!(
+        gpu_primitive_acceleration_state(&world),
+        AccelerationState::Current
+    );
+}

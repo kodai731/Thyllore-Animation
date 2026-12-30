@@ -215,9 +215,9 @@ pub unsafe fn load_generated_mesh(
     use super::release::release_onion_skin;
     use super::source::has_model_glb;
     use crate::ecs::component::GeneratedGlb;
-    use crate::ecs::systems::apply_entity_tree_removal;
+    use crate::ecs::resource::EntitySelection;
+    use crate::ecs::systems::detach_entity_tree_removal;
     use crate::ecs::world::Transform;
-    use crate::ecs::SceneEdit;
     use crate::hooks::scene::entities_with;
 
     log!("Loading generated mesh from GLB ({} bytes)", glb_data.len());
@@ -250,20 +250,96 @@ pub unsafe fn load_generated_mesh(
     );
     resume_history(world);
 
-    let is_scene_changed_since_rebuild = generated.is_err() || !replaced_entities.is_empty();
-    let mut scene = SceneEdit::new(world, assets, gpu.graphics);
-    match &generated {
-        Ok(model_entity) => {
-            addition.record(scene.world, *model_entity);
-            apply_entity_tree_removal(&mut scene, &replaced_entities);
+    let model_entity = match generated {
+        Ok(model_entity) => model_entity,
+        Err(load_error) => {
+            addition.take_back(&mut SceneEdit::new(world, assets, gpu.graphics))?;
+            rebuild_scene_acceleration(gpu, world, assets)?;
+            return Err(load_error);
         }
-        Err(_) => addition.take_back(&mut scene)?,
-    }
-    if is_scene_changed_since_rebuild {
-        rebuild_scene_acceleration(gpu, world, assets)?;
+    };
+
+    let replacement = GeneratedReplacement {
+        model_entity,
+        addition,
+        selection_before: world
+            .get_resource::<EntitySelection>()
+            .map(|selection| (*selection).clone()),
+        removal: detach_entity_tree_removal(
+            &mut SceneEdit::new(world, assets, gpu.graphics),
+            &replaced_entities,
+        ),
+    };
+    if replacement.removal.is_none() {
+        replacement.record(world);
+        return Ok(model_entity);
     }
 
-    generated
+    match rebuild_scene_acceleration(gpu, world, assets) {
+        Ok(()) => {
+            replacement.record(world);
+            Ok(model_entity)
+        }
+        Err(rebuild_error) => {
+            replacement.take_back(gpu, world, assets)?;
+            rebuild_scene_acceleration(gpu, world, assets)?;
+            Err(rebuild_error)
+        }
+    }
+}
+
+/// A generated model that stands in the scene while the entities it replaces are held out of it; an
+/// edit only once the acceleration structures were rebuilt without them.
+#[cfg(feature = "auto-rig")]
+struct GeneratedReplacement {
+    model_entity: Entity,
+    addition: ModelAddition,
+    selection_before: Option<crate::ecs::resource::EntitySelection>,
+    removal: Option<thyllore_history_core::HistoryGroup<crate::ecs::SceneEditFamily>>,
+}
+
+#[cfg(feature = "auto-rig")]
+impl GeneratedReplacement {
+    fn record(self, world: &World) {
+        self.addition.record(world, self.model_entity);
+        if let Some(removal) = self.removal {
+            note_edit(world, removal);
+        }
+    }
+
+    /// The replaced entities stand in the scene again, selected as they were, and the generated model left it.
+    unsafe fn take_back(
+        self,
+        gpu: &mut GpuSceneContext,
+        world: &mut World,
+        assets: &mut AssetStorage,
+    ) -> Result<()> {
+        pause_history(world);
+        let taken_back = self.take_back_without_history(gpu, world, assets);
+        resume_history(world);
+
+        taken_back
+    }
+
+    unsafe fn take_back_without_history(
+        self,
+        gpu: &mut GpuSceneContext,
+        world: &mut World,
+        assets: &mut AssetStorage,
+    ) -> Result<()> {
+        if let Some(mut removal) = self.removal {
+            removal.swap(&mut SceneEdit::new(world, assets, gpu.graphics))?;
+        }
+        if let Some(selection_before) = self.selection_before {
+            world.insert_resource(selection_before);
+        }
+
+        release_model_contents(self.model_entity, gpu, world, assets)?;
+        world.despawn(self.model_entity);
+
+        self.addition
+            .take_back(&mut SceneEdit::new(world, assets, gpu.graphics))
+    }
 }
 
 /// A generated model entity with the contents of `load_result`, in the acceleration structures; an upload

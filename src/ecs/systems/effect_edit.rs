@@ -1,4 +1,5 @@
 use crate::asset::AssetStorage;
+use crate::ecs::component::EffectClock;
 use crate::ecs::events::UiCommand;
 use crate::ecs::resource::EntitySelection;
 use crate::ecs::storage::Component;
@@ -12,10 +13,12 @@ pub trait EffectPreset: SceneOwner + Clone {
     fn applied(name: &str) -> Self::Applied;
 }
 
+/// The clock of the entity restarts at the time the written effect holds.
 pub fn apply_effect_update<E: SceneOwner>(world: &mut World, entity: Entity, effect: E) {
     if !world.has_component::<E>(entity) {
         return;
     }
+    world.remove_component::<EffectClock>(entity);
 
     let (translation, rotation) = effect.placement();
     if let Some(transform) = world.get_component_mut::<Transform>(entity) {

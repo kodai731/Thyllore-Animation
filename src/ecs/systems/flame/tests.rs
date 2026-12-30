@@ -200,7 +200,7 @@ fn reloading_scene_entities_replaces_the_flame_and_its_clip() {
 fn a_batch_run_defers_the_wall_probe_dump_to_the_capture_frame() {
     let overrides = wall_probe_overrides(&["--batch-screenshot", "/tmp/out.png"]);
     let mut world = World::new();
-    crate::ecs::systems::apply_engine_overrides(&mut world, &mut AssetStorage::new(), &overrides);
+    crate::ecs::systems::apply_engine_overrides(&mut world, &overrides);
 
     assert!(world.contains_resource::<BatchRun>());
     assert!(world.contains_resource::<FlameWallProbeCapture>());
@@ -211,7 +211,7 @@ fn without_a_batch_run_the_wall_probe_dump_goes_through_the_event_queue() {
     let overrides = wall_probe_overrides(&[]);
     let mut world = World::new();
     world.insert_resource(UiCommandQueue::default());
-    crate::ecs::systems::apply_engine_overrides(&mut world, &mut AssetStorage::new(), &overrides);
+    crate::ecs::systems::apply_engine_overrides(&mut world, &overrides);
 
     assert!(world.get_resource::<BatchRun>().is_none());
     assert!(world.get_resource::<FlameWallProbeCapture>().is_none());

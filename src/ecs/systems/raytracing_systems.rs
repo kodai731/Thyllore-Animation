@@ -112,11 +112,19 @@ pub unsafe fn rebuild_scene_acceleration(
         &mesh_transforms,
         &procedural_primitives,
     )?;
-    if let Some(mut built) = world.get_resource_mut::<BuiltGpuPrimitives>() {
-        built.bounds = gpu_primitive_bounds(&procedural_primitives);
-    }
+    note_acceleration_rebuilt(world, &procedural_primitives);
 
     gpu.raytracing.bind_ray_query_tlas(gpu.device)
+}
+
+/// The rebuilt structures hold every primitive with the box it has now, so no refit queued before is owed.
+pub(crate) fn note_acceleration_rebuilt(world: &World, procedural_primitives: &[GpuPrimitive]) {
+    if let Some(mut built) = world.get_resource_mut::<BuiltGpuPrimitives>() {
+        built.bounds = gpu_primitive_bounds(procedural_primitives);
+    }
+    if let Some(mut pending) = world.get_resource_mut::<PendingAnimatedMeshUploads>() {
+        pending.discard_procedural_refits();
+    }
 }
 
 /// A primitive whose box changed keeps its instance: its BLAS is refitted to the box and its hit record

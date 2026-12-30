@@ -696,6 +696,29 @@ fn a_water_that_joined_the_scene_is_not_refitted_before_the_rebuild() {
     assert!(queued_refit_bounds(&world).is_empty());
 }
 
+#[test]
+fn a_refit_that_was_never_submitted_is_dropped_by_a_rebuild_of_the_acceleration_structures() {
+    use crate::ecs::resource::{BuiltGpuPrimitives, PendingAnimatedMeshUploads};
+    use crate::ecs::systems::queue_procedural_refits;
+
+    let mut world = World::new();
+    world.insert_resource(BuiltGpuPrimitives::default());
+    world.insert_resource(PendingAnimatedMeshUploads::default());
+    let water = spawn_default_water(&mut world, DEFAULT_WATER_NAME);
+    note_acceleration_built(&world);
+    world
+        .get_component_mut::<WaterTorusEffect>(water)
+        .expect("the spawned water")
+        .major_radius *= 0.5;
+    queue_procedural_refits(&world, &crate::hooks::gpu_primitive::collect_all(&world));
+    let refit_count_before_the_rebuild = queued_refit_bounds(&world).len();
+
+    note_acceleration_built(&world);
+
+    assert_eq!(refit_count_before_the_rebuild, 1);
+    assert!(queued_refit_bounds(&world).is_empty());
+}
+
 fn queued_refit_bounds(
     world: &World,
 ) -> Vec<Option<thyllore_vulkan_core::raytracing::ProceduralBounds>> {
@@ -708,11 +731,48 @@ fn queued_refit_bounds(
 }
 
 fn note_acceleration_built(world: &World) {
-    use crate::ecs::resource::BuiltGpuPrimitives;
+    crate::ecs::systems::note_acceleration_rebuilt(
+        world,
+        &crate::hooks::gpu_primitive::collect_all(world),
+    );
+}
 
-    world.resource_mut::<BuiltGpuPrimitives>().bounds =
-        crate::hooks::gpu_primitive::collect_all(world)
-            .iter()
-            .map(|primitive| primitive.procedural_bounds())
-            .collect();
+#[test]
+fn a_free_running_water_keeps_its_time_when_its_component_is_put_back_as_it_was() {
+    use crate::ecs::systems::apply_effect_update;
+    use crate::ecs::systems::effect_time::{advance_effect_clock, EffectTimeSources};
+
+    let free_running = EffectTimeSources {
+        batch_fixed_time: None,
+        fixed_step_time: None,
+        timeline: None,
+        delta_time: 0.5,
+        free_run_when_paused: true,
+    };
+    let mut world = World::new();
+    let water = spawn_default_water(&mut world, DEFAULT_WATER_NAME);
+    let effect_before_the_edit = world
+        .get_component::<WaterTorusEffect>(water)
+        .expect("the spawned water")
+        .clone();
+    let advance = |world: &mut World| {
+        advance_effect_clock::<WaterTorusEffect>(world, water, free_running).expect("water time")
+    };
+
+    let time_after_two_frames = [advance(&mut world), advance(&mut world)][1];
+    world.insert_component(water, effect_before_the_edit.clone());
+    let time_after_the_undo = advance(&mut world);
+    apply_effect_update(
+        &mut world,
+        water,
+        WaterTorusEffect {
+            time: 10.0,
+            ..effect_before_the_edit
+        },
+    );
+    let time_after_the_user_set_it = advance(&mut world);
+
+    assert_eq!(time_after_two_frames, 1.0);
+    assert_eq!(time_after_the_undo, 1.5);
+    assert_eq!(time_after_the_user_set_it, 10.5);
 }

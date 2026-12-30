@@ -1,6 +1,6 @@
 use anyhow::{anyhow, ensure, Result};
 
-use crate::ecs::resource::{ClipLibrary, RemovedClip, TimelineState};
+use crate::ecs::resource::{BakedHumanoidClips, ClipLibrary, RemovedClip, TimelineState};
 use crate::ecs::{SceneEdit, SceneEditFamily};
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_history_core::HistoryEntry;
@@ -85,6 +85,10 @@ impl HistoryEntry<SceneEditFamily> for ClipPresence {
                 let was_shown_in_timeline = timeline
                     .as_mut()
                     .is_some_and(|timeline| timeline.stop_showing_clip(self.clip_id));
+                if let Some(mut baked_clips) = scene.world.get_resource_mut::<BakedHumanoidClips>()
+                {
+                    baked_clips.release_source(self.clip_id, scene.assets);
+                }
 
                 ClipPresenceState::Absent {
                     clip,
@@ -177,5 +181,47 @@ mod tests {
             world.resource::<TimelineState>().current_clip_id,
             Some(clip_id)
         );
+    }
+
+    #[test]
+    fn undo_of_an_added_clip_releases_what_was_baked_from_it() {
+        use crate::asset::AnimationClipAsset;
+        use crate::ecs::resource::BakedHumanoidClip;
+        use thyllore_anim_core::editable::clip_to_animation;
+
+        let mut world = World::new();
+        let mut assets = AssetStorage::default();
+        world.insert_resource(EditHistory::new(8));
+        let mut library = ClipLibrary::new();
+        let clip_id = clip_library_register_and_activate(
+            &mut library,
+            &mut assets,
+            EditableAnimationClip::new(0, "resampled".to_string()),
+        );
+        world.insert_resource(library);
+        let baked_clip = EditableAnimationClip::new(0, "baked".to_string());
+        let baked_asset_id = assets.add_animation_clip(AnimationClipAsset {
+            id: 0,
+            clip: clip_to_animation(&baked_clip),
+        });
+        let model_entity = world.spawn();
+        let mut baked_clips = BakedHumanoidClips::default();
+        baked_clips.by_key.insert(
+            (clip_id, model_entity),
+            BakedHumanoidClip {
+                fps: 30,
+                asset_id: baked_asset_id,
+                clip: baked_clip,
+            },
+        );
+        world.insert_resource(baked_clips);
+        world
+            .resource_mut::<EditHistory>()
+            .record(ClipPresence::added(clip_id, "resample"));
+
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+
+        assert!(world.resource::<BakedHumanoidClips>().by_key.is_empty());
+        assert!(!assets.animation_clips.contains_key(&baked_asset_id));
     }
 }

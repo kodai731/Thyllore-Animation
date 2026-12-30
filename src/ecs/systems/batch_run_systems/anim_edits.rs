@@ -38,6 +38,8 @@ fn remove_clip_by_name(world: &mut World, assets: &mut AssetStorage, name: &str)
     delete_library_clip(world, assets, source_id);
 }
 
+crate::dispatch_prep_hook!("batch_anim_edits", batch_apply_pending_anim_edits);
+
 /// The edits wait for the scene's model, whose skeleton and clips they may name.
 pub fn batch_apply_pending_anim_edits(world: &mut World, assets: &mut AssetStorage) {
     if is_model_load_pending(world) {

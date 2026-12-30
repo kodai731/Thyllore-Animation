@@ -1,4 +1,3 @@
-use crate::asset::AssetStorage;
 use crate::ecs::resource::{
     BatchPickRequest, BatchPlayback, BatchRun, Camera, ExposureDumpSink, FrameClock,
     GpuTimingsSink, PendingBatchAnimEdits, ScheduledBatchActions, TimelineState,
@@ -7,16 +6,11 @@ use crate::ecs::systems::find_best_clip;
 use crate::ecs::world::World;
 use glam::Vec3;
 
-use super::anim_edits::batch_apply_anim_edits;
 use super::batch_action::BatchAction;
 use super::cli_resolve::{BatchCameraPose, EngineCliOverrides};
 use super::debug_actions::batch_apply_debug_actions;
 
-pub fn apply_engine_overrides(
-    world: &mut World,
-    assets: &mut AssetStorage,
-    overrides: &EngineCliOverrides,
-) {
+pub fn apply_engine_overrides(world: &mut World, overrides: &EngineCliOverrides) {
     if let Some(batch_run) = &overrides.batch_run {
         world.insert_resource(batch_run.clone());
         world.insert_resource(FrameClock::fixed(FrameClock::BATCH_DELTA_SECONDS));
@@ -34,13 +28,9 @@ pub fn apply_engine_overrides(
         world.insert_resource(BatchPickRequest::new(pixel));
     }
     if !overrides.anim_edits.is_empty() {
-        if overrides.scene_path.is_some() {
-            world.insert_resource(PendingBatchAnimEdits {
-                edits: overrides.anim_edits.clone(),
-            });
-        } else {
-            batch_apply_anim_edits(world, assets, &overrides.anim_edits);
-        }
+        world.insert_resource(PendingBatchAnimEdits {
+            edits: overrides.anim_edits.clone(),
+        });
     }
 
     let actions: Vec<&dyn BatchAction> = overrides.debug_actions.iter().map(Box::as_ref).collect();

@@ -190,7 +190,7 @@ fn apply_engine_overrides_inserts_the_batch_run_and_applies_registered_actions()
     .unwrap();
     let mut world = World::new();
     world.insert_resource(DebugViewState::default());
-    apply_engine_overrides(&mut world, &mut AssetStorage::new(), &overrides);
+    apply_engine_overrides(&mut world, &overrides);
 
     assert_eq!(world.resource::<BatchRun>().capture.first_frame, 7);
     assert!(world.resource::<DebugViewState>().black_background);
@@ -1226,4 +1226,29 @@ fn pending_anim_edits_wait_for_the_model_load() {
 
     assert_eq!(count_scalar_keys(&world), 1);
     assert!(!world.contains_resource::<PendingBatchAnimEdits>());
+}
+
+#[test]
+fn pending_anim_edits_are_applied_by_a_dispatch_prep_hook_and_become_one_history_entry() {
+    use crate::ecs::resource::EditHistory;
+    use crate::hooks::dispatch_prep::{
+        run_dispatch_prep_hooks, DispatchPrepHook, DispatchPrepHooks,
+    };
+
+    let registered_hooks = DispatchPrepHooks::collect().expect("dispatch prep hooks");
+    let anim_edit_hooks: Vec<DispatchPrepHook> = registered_hooks
+        .ordered()
+        .into_iter()
+        .filter(|hook| hook.name == "batch_anim_edits")
+        .collect();
+    let (mut world, mut assets) = world_with_pending_probe_key();
+    world.insert_resource(DispatchPrepHooks::from_hooks(anim_edit_hooks).expect("hooks"));
+
+    run_dispatch_prep_hooks(&mut world, &mut assets);
+
+    assert_eq!(count_scalar_keys(&world), 1);
+    assert_eq!(
+        world.resource::<EditHistory>().undo_descriptions(),
+        ["batch_anim_edits"]
+    );
 }

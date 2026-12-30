@@ -30,6 +30,17 @@ pub fn remove_entity_trees(world: &World, roots: &[Entity]) {
 /// Detaches the trees under `roots` and records the removal as one edit: the schedules of the entities
 /// that stay lose the clips that leave, then the trees leave with what they own.
 pub fn apply_entity_tree_removal(scene: &mut SceneEdit, roots: &[Entity]) {
+    if let Some(removal) = detach_entity_tree_removal(scene, roots) {
+        note_edit(scene.world, removal);
+    }
+}
+
+/// The removal of `apply_entity_tree_removal`, detached and not yet recorded: for a caller that records
+/// it only once the work that follows succeeded, and swaps it back when that work fails.
+pub fn detach_entity_tree_removal(
+    scene: &mut SceneEdit,
+    roots: &[Entity],
+) -> Option<HistoryGroup<SceneEditFamily>> {
     let removable_roots: Vec<Entity> = roots
         .iter()
         .copied()
@@ -37,17 +48,21 @@ pub fn apply_entity_tree_removal(scene: &mut SceneEdit, roots: &[Entity]) {
         .filter(|root| !scene.world.has_component::<StructureLocked>(*root))
         .collect();
     if removable_roots.is_empty() {
-        return;
+        return None;
     }
 
     let leaving_entities = collect_entity_trees(scene.world, &removable_roots);
     deselect_entities(scene.world, &leaving_entities);
-    scene_without_history(scene, |scene| {
+
+    Some(scene_without_history(scene, |scene| {
         detach_removable_trees(scene, &removable_roots)
-    });
+    }))
 }
 
-fn detach_removable_trees(scene: &mut SceneEdit, removable_roots: &[Entity]) {
+fn detach_removable_trees(
+    scene: &mut SceneEdit,
+    removable_roots: &[Entity],
+) -> HistoryGroup<SceneEditFamily> {
     let mut removal = HistoryGroup::new(REMOVAL_DESCRIPTION);
     for schedule_edit in unschedule_leaving_clips(scene.world, removable_roots) {
         removal.push(schedule_edit);
@@ -58,7 +73,7 @@ fn detach_removable_trees(scene: &mut SceneEdit, removable_roots: &[Entity]) {
         REMOVAL_DESCRIPTION,
     ));
 
-    note_edit(scene.world, removal);
+    removal
 }
 
 /// Takes the clips that leave with `roots` out of the schedules of the entities that stay.

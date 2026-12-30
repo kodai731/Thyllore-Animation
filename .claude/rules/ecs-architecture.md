@@ -347,7 +347,8 @@ by the type and by when it is written, never by the code that edits.
   (`src/ecs/systems/edit_scope.rs`); a command or system never opens one and never calls a record function.
 - The phases whose writes are edits are declared by `FramePhase::writes`. A write of a simulation phase is
   not recorded, so an edit never happens there; a debug build warns when one changes a saved resource
-  (`report_simulation_writes`).
+  (`report_simulation_writes`). Edits a batch run asks for (`PendingBatchAnimEdits`) are therefore applied by a
+  dispatch prep hook (`batch_anim_edits`), never by the Timeline phase.
 - An edit whose other side is more than a value (entities that leave with their GPU meshes, a skeleton edit
   with its `BoneRemap`, a rewrite of GPU index buffers) builds its own `HistoryEntry` and hands it over with
   `note_edit`. An entry has one `swap`, which is both its undo and its redo.
@@ -434,6 +435,10 @@ data-blocks: "only data is stored, not UI changes") put on their undo stacks. Th
   costs one key press, a step missing loses work.
 - The class is stated only by the derive on the type. An edit path never decides it by skipping the record,
   and `without_history` is not a way to make an authored value view state.
+- Simulation state that an authored component mirrors is its own `Unrecorded(derived)` component: the
+  running time of an effect is `EffectClock` (`advance_effect_time` writes it into the effect's `time` every
+  frame), so an undo that puts the effect back does not rewind it. `apply_effect_update` removes the clock,
+  which restarts at the time the user's edit holds.
 
 ## Bones are entities; the skeleton is an asset
 

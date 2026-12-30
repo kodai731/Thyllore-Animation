@@ -102,6 +102,34 @@ impl HitShadingTable {
         Ok(())
     }
 
+    /// Records the copy of one record from `staged_record` into the table: the device orders it after
+    /// the reads of the frames submitted before, which a write through the mapping is not.
+    pub(crate) unsafe fn record_staged_record_copy(
+        &self,
+        rrdevice: &RRDevice,
+        command_buffer: vk::CommandBuffer,
+        staged_record: vk::Buffer,
+        record_index: usize,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            record_index < self.capacity,
+            "hit shading record {} exceeds the table of {}",
+            record_index,
+            self.capacity
+        );
+        let record_size = std::mem::size_of::<HitShadingRecord>() as vk::DeviceSize;
+        let region = vk::BufferCopy::builder()
+            .src_offset(0)
+            .dst_offset(record_index as vk::DeviceSize * record_size)
+            .size(record_size);
+
+        rrdevice
+            .device()
+            .cmd_copy_buffer(command_buffer, staged_record, self.buffer, &[region]);
+
+        Ok(())
+    }
+
     /// Destroy the underlying buffer and memory.
     pub unsafe fn destroy(mut self, rrdevice: &RRDevice) {
         if self.buffer != vk::Buffer::null() {

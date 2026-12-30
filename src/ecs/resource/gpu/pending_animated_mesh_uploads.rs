@@ -60,6 +60,11 @@ impl PendingAnimatedMeshUploads {
         self.procedural_refits.push(refit);
     }
 
+    /// A refit names its primitive by its place among the instances, which a rebuild assigns anew.
+    pub fn discard_procedural_refits(&mut self) {
+        self.procedural_refits.clear();
+    }
+
     pub fn owes_acceleration_update(&self) -> bool {
         !self.uploads.is_empty()
             || !self.procedural_refits.is_empty()

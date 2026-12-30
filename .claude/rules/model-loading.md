@@ -70,7 +70,9 @@ paths:
   was made from) and stands where that model stood (its `Transform`); every other file model stays. The
   replaced entities are detached like a removal (`apply_entity_tree_removal`) in the same edit scope as the
   addition, so one undo takes the generated model out and puts them back. Bytes that do not parse change
-  nothing, and an upload that fails leaves no generated entity and replaces nothing.
+  nothing, and an upload that fails leaves no generated entity and replaces nothing. The replacement is
+  recorded only once the structures were rebuilt without the replaced entities (`GeneratedReplacement`); a
+  rebuild that fails there puts them back, takes the generated model out and records nothing.
 - The model clip a model plays is saved with its entity: `ModelClipRequest { clip_name }`
   (`src/ecs/component/model/clip_request.rs`, type key `model_clip`, `clip_request.rs`). A load schedules the
   clip of that name among the clips its file brought, and a reload asks for the clip the model was playing
@@ -106,7 +108,8 @@ paths:
   user edited or saved to a clip file stays as a user clip. Which of the two it is, is the clip's origin in
   `ClipLibrary` (`ClipOrigin::Bake` until `get_mut` hands the clip out, given back by undo of an edit), never
   a flag an edit path sets. A save from the clip browser (`clip_library_update_save_metadata`) goes through
-  `get_mut` on purpose, for a bake clip as for a model clip: a clip with a file of its own is the user's. A
+  `get_mut` on purpose, for a bake clip as for a model clip: a clip with a file of its own is the user's. The
+  name and the file a save gave a clip are not part of an edit, so `restore_revision` keeps both. A
   change that is not an edit (binding tracks to a rig or a changed skeleton) uses `rebind_mut`, and an edit
   that may change nothing uses `edit_clip`, which gives the origin back.
 - A solo preview poses the clip's own model (`find_clip_model`: the model whose file brought the clip or that

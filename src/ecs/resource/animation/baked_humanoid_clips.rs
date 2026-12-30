@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::asset::AssetId;
+use crate::asset::{AssetId, AssetStorage};
 use crate::ecs::resource::ClipPreview;
 use thyllore_anim_core::editable::{EditableAnimationClip, SourceClipId};
 
@@ -42,6 +42,13 @@ impl BakedHumanoidClips {
             }
         }
         asset_ids.into_iter().collect()
+    }
+
+    /// Drops what was baked from a clip that left the library, with the playable assets of the bakes.
+    pub fn release_source(&mut self, source_id: SourceClipId, assets: &mut AssetStorage) {
+        for asset_id in self.invalidate_source(source_id) {
+            assets.animation_clips.remove(&asset_id);
+        }
     }
 
     pub fn invalidate_entity(&mut self, entity: crate::ecs::world::Entity) -> Vec<AssetId> {

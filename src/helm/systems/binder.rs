@@ -128,7 +128,7 @@ fn resolve_object_name(
 }
 
 /// True when `name` stands in the utterance without being part of a longer word: "hero" is in
-/// "delete hero", not in "delete herosword" or "delete hero.001", and "椅子" is not in "長椅子".
+/// "delete hero", not in "delete herosword" or "delete hero.001", and "椅子" is in "椅子削除", not in "長椅子".
 fn contains_whole_name(utterance: &str, name: &str) -> bool {
     utterance.match_indices(name).any(|(start, matched)| {
         let text_before = &utterance[..start];
@@ -141,16 +141,26 @@ fn contains_whole_name(utterance: &str, name: &str) -> bool {
                 find_neighbour(text_before.chars().rev(), script).and_then(word_script)
                     == Some(script)
             });
-        let runs_on_after = name
-            .chars()
-            .next_back()
-            .and_then(word_script)
-            .is_some_and(|script| {
-                find_neighbour(text_after.chars(), script).and_then(word_script) == Some(script)
-            });
+        let runs_on_after = !starts_with_removal_word(text_after)
+            && name
+                .chars()
+                .next_back()
+                .and_then(word_script)
+                .is_some_and(|script| {
+                    find_neighbour(text_after.chars(), script).and_then(word_script) == Some(script)
+                });
 
         !runs_on_before && !runs_on_after
     })
+}
+
+/// The words for a removal that follow a name without a particle and in the script a name may end in.
+const REMOVAL_WORDS: [&str; 3] = ["削除", "消去", "デリート"];
+
+fn starts_with_removal_word(text_after_name: &str) -> bool {
+    REMOVAL_WORDS
+        .iter()
+        .any(|word| text_after_name.starts_with(word))
 }
 
 /// The character a name edge of `script` meets, walking away from the name: ASCII names continue
@@ -372,9 +382,28 @@ mod tests {
     }
 
     #[test]
+    fn delete_object_binds_a_name_the_removal_word_or_a_middle_dot_follows_directly() {
+        let cases: &[(&str, &[&str], &str)] = &[
+            ("椅子削除", &["椅子"], "椅子"),
+            ("椅子消去", &["椅子", "長椅子"], "椅子"),
+            ("テーブルデリート", &["テーブル"], "テーブル"),
+            ("テーブル・椅子を削除", &["テーブル"], "テーブル"),
+        ];
+
+        for (utterance, scene_names, expected) in cases {
+            assert_eq!(
+                bind(Route::DeleteObject, utterance, scene_names),
+                BindOutcome::Call(ToolCall::DeleteObject(ObjectName(expected.to_string()))),
+                "{utterance}"
+            );
+        }
+    }
+
+    #[test]
     fn delete_object_never_binds_a_name_inside_a_longer_japanese_word() {
         let cases: &[(&str, &[&str])] = &[
             ("長椅子を削除", &["椅子"]),
+            ("長椅子削除", &["椅子"]),
             ("サイドテーブルを消して", &["テーブル"]),
         ];
 

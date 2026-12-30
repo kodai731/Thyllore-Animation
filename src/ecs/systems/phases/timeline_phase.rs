@@ -12,7 +12,6 @@ use crate::ecs::systems::inference_actor_systems::{
 use crate::ml::FeedbackSenderHandle;
 
 use crate::ecs::resource::{ClipLibrary, EntitySelection, FrameClock, TimelineState};
-use crate::ecs::systems::batch_run_systems::batch_apply_pending_anim_edits;
 use crate::ecs::systems::clip_library_sync_playable_assets;
 use crate::ecs::systems::motion_path_sync;
 use crate::ecs::systems::refresh_baked_humanoid_clips;
@@ -66,7 +65,6 @@ fn update_timeline(ctx: &mut FrameContext) {
     sync_timeline_to_all_animators(ctx);
 
     sync_editable_clips_to_registry(ctx);
-    batch_apply_pending_anim_edits(ctx.world, ctx.assets);
     refresh_baked_humanoid_clips(ctx.world, ctx.assets);
 }
 

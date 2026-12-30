@@ -6,7 +6,7 @@
 //! is worse than asking.
 
 use crate::ecs::component::StructureLocked;
-use crate::ecs::world::{Entity, Name, World};
+use crate::ecs::world::{Entity, Name, Parent, World};
 use crate::helm::components::route::Route;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,13 +107,34 @@ pub fn list_object_slot_names(world: &World, route: Route) -> Vec<String> {
     list_entity_names(world)
 }
 
-/// The named entities a removal can take: every one whose existence does not mirror an asset's structure.
+/// The named entities a removal can take: every one whose existence does not mirror an asset's structure,
+/// except one named like an entity it hangs under, which is spoken of through that entity.
 pub fn find_removable_entities(world: &World) -> Vec<Entity> {
     world
         .iter_components::<Name>()
+        .filter(|(entity, _)| !world.has_component::<StructureLocked>(*entity))
+        .filter(|(entity, name)| !is_named_like_a_removable_ancestor(world, *entity, &name.0))
         .map(|(entity, _)| entity)
-        .filter(|entity| !world.has_component::<StructureLocked>(*entity))
         .collect()
+}
+
+fn is_named_like_a_removable_ancestor(world: &World, entity: Entity, name: &str) -> bool {
+    let lowered_name = name.to_lowercase();
+    let mut ancestor = world.get_component::<Parent>(entity).map(|parent| parent.0);
+
+    while let Some(current) = ancestor {
+        let is_same_name = world
+            .get_component::<Name>(current)
+            .is_some_and(|ancestor_name| ancestor_name.0.to_lowercase() == lowered_name);
+        if is_same_name && !world.has_component::<StructureLocked>(current) {
+            return true;
+        }
+        ancestor = world
+            .get_component::<Parent>(current)
+            .map(|parent| parent.0);
+    }
+
+    false
 }
 
 /// One name per removable entity, so two such entities of one name stay two candidates.
@@ -294,6 +315,22 @@ mod tests {
         assert_eq!(
             list_object_slot_names(&world, Route::SelectObject),
             vec!["Hero", "Hero Sword", "Hips"]
+        );
+    }
+
+    #[test]
+    fn a_removal_names_a_model_through_its_root_when_a_mesh_under_it_has_the_same_name() {
+        let mut world = World::new();
+        let model = spawn_named(&mut world, "Body");
+        let mesh = spawn_named(&mut world, "body");
+        world.insert_component(mesh, Parent(model));
+        let other_mesh = spawn_named(&mut world, "Hair");
+        world.insert_component(other_mesh, Parent(model));
+
+        assert_eq!(find_removable_entities(&world), vec![model, other_mesh]);
+        assert_eq!(
+            list_object_slot_names(&world, Route::DeleteObject),
+            vec!["Body", "Hair"]
         );
     }
 }

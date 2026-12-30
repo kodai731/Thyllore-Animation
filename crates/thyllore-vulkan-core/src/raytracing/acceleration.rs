@@ -17,8 +17,7 @@ pub struct RRBLAS {
     pub(crate) buffer_memory: Option<vk::DeviceMemory>,
     pub(crate) device_address: vk::DeviceAddress,
     update_scratch: Option<DeviceBuffer>,
-    /// The box a refit of a procedural BLAS reads, one per frame slot.
-    refit_aabb_inputs: [Option<DeviceBuffer>; FRAMES_IN_FLIGHT],
+    refit_inputs: [Option<ProceduralRefitInput>; FRAMES_IN_FLIGHT],
     pub(crate) transform: vk::TransformMatrixKHR,
 }
 
@@ -81,6 +80,14 @@ impl DeviceBuffer {
     fn buffer_size(&self) -> vk::DeviceSize {
         self.size
     }
+}
+
+/// What the refit of a procedural BLAS reads in one frame slot: the box, and the hit record the
+/// frame's commands copy into the hit shading table.
+#[derive(Clone, Debug)]
+struct ProceduralRefitInput {
+    aabb: DeviceBuffer,
+    hit_record: DeviceBuffer,
 }
 
 #[derive(Clone, Debug)]
@@ -251,17 +258,29 @@ unsafe fn allocate_aabb_input(instance: &Instance, rrdevice: &RRDevice) -> Resul
     )
 }
 
-unsafe fn write_aabb_input(
+unsafe fn allocate_hit_record_input(
+    instance: &Instance,
     rrdevice: &RRDevice,
-    input: &DeviceBuffer,
-    aabb: vk::AabbPositionsKHR,
-) -> Result<()> {
-    let mapped =
-        rrdevice
-            .device()
-            .map_memory(input.memory, 0, AABB_SIZE, vk::MemoryMapFlags::empty())?
-            as *mut vk::AabbPositionsKHR;
-    mapped.write(aabb);
+) -> Result<DeviceBuffer> {
+    allocate_device_buffer(
+        instance,
+        rrdevice,
+        HIT_RECORD_SIZE,
+        vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+        vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+    )
+}
+
+const HIT_RECORD_SIZE: vk::DeviceSize = std::mem::size_of::<HitShadingRecord>() as vk::DeviceSize;
+
+unsafe fn write_input<T: Copy>(rrdevice: &RRDevice, input: &DeviceBuffer, value: T) -> Result<()> {
+    let mapped = rrdevice.device().map_memory(
+        input.memory,
+        0,
+        std::mem::size_of::<T>() as vk::DeviceSize,
+        vk::MemoryMapFlags::empty(),
+    )? as *mut T;
+    mapped.write(value);
     rrdevice.device().unmap_memory(input.memory);
 
     Ok(())
@@ -431,7 +450,7 @@ impl RRAccelerationStructure {
             buffer_memory: Some(as_buffer_memory),
             device_address,
             update_scratch: None,
-            refit_aabb_inputs: Default::default(),
+            refit_inputs: Default::default(),
             transform: vk::TransformMatrixKHR {
                 matrix: AffineRows3x4::IDENTITY.rows,
             },
@@ -502,7 +521,7 @@ impl RRAccelerationStructure {
             buffer_memory: Some(as_buffer_memory),
             device_address,
             update_scratch: None,
-            refit_aabb_inputs: Default::default(),
+            refit_inputs: Default::default(),
             transform: vk::TransformMatrixKHR {
                 matrix: AffineRows3x4::IDENTITY.rows,
             },
@@ -519,7 +538,7 @@ impl RRAccelerationStructure {
             return Ok(None);
         };
         let buf = allocate_aabb_input(instance, rrdevice)?;
-        write_aabb_input(rrdevice, &buf, aabb)?;
+        write_input(rrdevice, &buf, aabb)?;
         let mut blas = Self::create_aabb_blas(instance, rrdevice, rrcommand_pool, &buf.buffer, 1)?;
         destroy_device_buffer(&rrdevice.device(), &buf);
         blas.transform = vk::TransformMatrixKHR {
@@ -667,28 +686,30 @@ impl RRAccelerationStructure {
         )
     }
 
-    /// Refits the BLAS of a procedural primitive to the box it has now.
-    pub(crate) unsafe fn record_procedural_blas_update(
+    /// Writes what the refit of `blas` reads into the buffers of `frame_slot`, which no pending frame reads.
+    unsafe fn write_procedural_refit_input(
         instance: &Instance,
         rrdevice: &RRDevice,
         blas: &mut RRBLAS,
         aabb: vk::AabbPositionsKHR,
+        hit_record: HitShadingRecord,
         frame_slot: usize,
-        command_buffer: vk::CommandBuffer,
-    ) -> Result<()> {
-        let aabb_input = match &blas.refit_aabb_inputs[frame_slot] {
+    ) -> Result<ProceduralRefitInput> {
+        let input = match &blas.refit_inputs[frame_slot] {
             Some(input) => input.clone(),
             None => {
-                let input = allocate_aabb_input(instance, rrdevice)?;
-                blas.refit_aabb_inputs[frame_slot] = Some(input.clone());
+                let input = ProceduralRefitInput {
+                    aabb: allocate_aabb_input(instance, rrdevice)?,
+                    hit_record: allocate_hit_record_input(instance, rrdevice)?,
+                };
+                blas.refit_inputs[frame_slot] = Some(input.clone());
                 input
             }
         };
-        write_aabb_input(rrdevice, &aabb_input, aabb)?;
+        write_input(rrdevice, &input.aabb, aabb)?;
+        write_input(rrdevice, &input.hit_record, hit_record)?;
 
-        let geometry = build_aabb_geometry(aabb_input.address);
-
-        Self::record_blas_refit(instance, rrdevice, blas, &geometry, 1, command_buffer)
+        Ok(input)
     }
 
     unsafe fn record_blas_refit(
@@ -918,8 +939,9 @@ impl RRAccelerationStructure {
             if let Some(ref scratch) = blas.update_scratch {
                 destroy_device_buffer(device, scratch);
             }
-            for aabb_input in blas.refit_aabb_inputs.iter().flatten() {
-                destroy_device_buffer(device, aabb_input);
+            for refit_input in blas.refit_inputs.iter().flatten() {
+                destroy_device_buffer(device, &refit_input.aabb);
+                destroy_device_buffer(device, &refit_input.hit_record);
             }
         }
 
@@ -978,7 +1000,8 @@ impl RRAccelerationStructure {
         Ok(())
     }
 
-    /// Refits the BLAS of each primitive to its box and rewrites the record its hit shaders read.
+    /// Refits the BLAS of each primitive to its box and rewrites the record its hit shaders read, both
+    /// with the frame's commands, so a frame still pending reads the box and the record it was recorded with.
     pub(crate) unsafe fn record_procedural_refits(
         &mut self,
         instance: &Instance,
@@ -996,20 +1019,23 @@ impl RRAccelerationStructure {
             let Some(blas) = self.procedural_blas.get_mut(refit.procedural_index) else {
                 continue;
             };
-
-            Self::record_procedural_blas_update(
+            let input = Self::write_procedural_refit_input(
                 instance,
                 rrdevice,
                 blas,
                 aabb,
+                procedural_hit_record(&refit.primitive),
                 frame_slot,
-                command_buffer,
             )?;
+
+            let geometry = build_aabb_geometry(input.aabb.address);
+            Self::record_blas_refit(instance, rrdevice, blas, &geometry, 1, command_buffer)?;
             if let Some(table) = &self.hit_shading_table {
-                table.upload(
+                table.record_staged_record_copy(
                     rrdevice,
+                    command_buffer,
+                    input.hit_record.buffer,
                     first_procedural_record + refit.procedural_index,
-                    &[procedural_hit_record(&refit.primitive)],
                 )?;
             }
         }

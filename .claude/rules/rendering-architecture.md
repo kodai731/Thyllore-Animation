@@ -90,6 +90,11 @@ or only when its content changes (the light gizmo, which then uploads once per s
 at creation is a `StaticMesh` with a single buffer (grid, grid gizmo, billboard); a mesh never records
 which slot it last wrote.
 
+The hit shading table is one buffer every frame slot reads. After the build it is written only by the
+frame's commands: a procedural refit stages its box and its hit record in the buffers of the frame slot
+(`ProceduralRefitInput`) and copies the record into the table next to the BLAS refit
+(`record_procedural_refits`), never through the mapping.
+
 ## Pass order (`src/app/command_recording.rs`)
 
 ```

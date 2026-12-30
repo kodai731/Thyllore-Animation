@@ -222,9 +222,7 @@ fn release_baked_clips(world: &World, assets: &mut AssetStorage, clip_id: Source
         return;
     };
 
-    for asset_id in baked_clips.invalidate_source(clip_id) {
-        assets.animation_clips.remove(&asset_id);
-    }
+    baked_clips.release_source(clip_id, assets);
 }
 
 fn take_pose(world: &World, clip_id: SourceClipId) -> Option<RemovedPose> {

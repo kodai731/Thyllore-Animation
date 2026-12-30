@@ -130,14 +130,20 @@ impl ClipLibrary {
             return;
         }
 
-        let origin = self.origin(id);
-        let clip_before = self.source_clips.get(&id).map(|source| RemovedClip {
-            source: source.clone(),
-            origin,
-        });
+        let clip_before = self.copy_for_history(id);
         if let Some(journal) = &mut self.journal {
             journal.clips_before.push((id, clip_before));
         }
+    }
+
+    /// The clip as `restore` takes it, for an entry that must hold a clip a later step may remove.
+    pub fn copy_for_history(&self, id: SourceClipId) -> Option<RemovedClip> {
+        let source = self.source_clips.get(&id)?.clone();
+
+        Some(RemovedClip {
+            source,
+            origin: self.origin(id),
+        })
     }
 
     /// Puts a clip into the library under `id`, in place of the clip the library held there.

@@ -7,6 +7,13 @@ pub struct HeldBytes {
     pub gpu: u64,
 }
 
+impl HeldBytes {
+    /// Whether releasing this much lowers a memory `excess`.
+    pub fn lowers(&self, excess: HeldBytes) -> bool {
+        (excess.cpu > 0 && self.cpu > 0) || (excess.gpu > 0 && self.gpu > 0)
+    }
+}
+
 impl Add for HeldBytes {
     type Output = Self;
 
@@ -35,10 +42,15 @@ impl HistoryBudget {
         }
     }
 
-    pub fn allows(&self, entry_count: usize, held: HeldBytes) -> bool {
-        let fits_cpu = self.cpu_bytes.map_or(true, |limit| held.cpu <= limit);
-        let fits_gpu = self.gpu_bytes.map_or(true, |limit| held.gpu <= limit);
+    /// What `held` has over the memory limits; zero where it fits.
+    pub fn excess_of(&self, held: HeldBytes) -> HeldBytes {
+        let over = |held_bytes: u64, limit: Option<u64>| {
+            limit.map_or(0, |limit| held_bytes.saturating_sub(limit))
+        };
 
-        entry_count <= self.max_entries && fits_cpu && fits_gpu
+        HeldBytes {
+            cpu: over(held.cpu, self.cpu_bytes),
+            gpu: over(held.gpu, self.gpu_bytes),
+        }
     }
 }

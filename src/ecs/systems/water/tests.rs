@@ -596,3 +596,33 @@ fn engine_overrides_carry_no_water_subsystem_flags() {
     assert!(overrides.batch_play);
     assert!(overrides.debug_actions.is_empty());
 }
+
+#[test]
+fn removing_a_water_and_undoing_it_leave_the_acceleration_structures_stale() {
+    use crate::asset::AssetStorage;
+    use crate::ecs::resource::{
+        ClipLibrary, EditHistory, EntitySelection, HistoryCommand, UiToast,
+    };
+    use crate::ecs::systems::{apply_entity_tree_removal, apply_history_command};
+    use crate::ecs::{AccelerationState, SceneEdit};
+    use thyllore_vulkan_core::resource::GraphicsResources;
+
+    let mut world = World::new();
+    world.insert_resource(EditHistory::default());
+    world.insert_resource(ClipLibrary::new());
+    world.insert_resource(EntitySelection::default());
+    world.insert_resource(TimelineState::default());
+    world.insert_resource(UiToast::default());
+    let mut assets = AssetStorage::default();
+    let mut graphics = GraphicsResources::default();
+    let water = spawn_default_water(&mut world, DEFAULT_WATER_NAME);
+
+    let mut removal = SceneEdit::new(&mut world, &mut assets, &mut graphics);
+    apply_entity_tree_removal(&mut removal, &[water]);
+    let acceleration_after_removal = removal.gpu_work.acceleration;
+    let mut undo = SceneEdit::new(&mut world, &mut assets, &mut graphics);
+    apply_history_command(&mut undo, HistoryCommand::Undo);
+
+    assert_eq!(acceleration_after_removal, AccelerationState::Stale);
+    assert_eq!(undo.gpu_work.acceleration, AccelerationState::Stale);
+}

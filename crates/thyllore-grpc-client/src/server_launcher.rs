@@ -3,6 +3,8 @@ use std::process::{Child, Command};
 const WSL_SERVER_DIR: &str = "/home/kodai/Projects/AnimationModelTraining";
 const CONFIG_PATH: &str = "configs/server.yaml";
 
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct MeshServerProcess {
     child: Child,
 }

@@ -43,6 +43,9 @@ pub struct SkeletonBoneTable {
     /// Carries `Skeleton::root_transform`; every root bone is its child.
     pub root: Entity,
     pub entities: Vec<Entity>,
+    /// The entities of the bones past the last one the skeleton has now, in bone order: a bone that
+    /// takes such an id again takes its entity again.
+    pub spare_entities: Vec<Entity>,
 }
 
 impl SkeletonBoneTable {

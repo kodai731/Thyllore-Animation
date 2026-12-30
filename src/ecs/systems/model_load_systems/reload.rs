@@ -4,10 +4,14 @@ use super::detach::{attach_entity_trees, check_entity_trees_attachable, detach_m
 use super::release::{holds_loaded_contents, unschedule_model_clips};
 use crate::asset::AssetStorage;
 use crate::ecs::component::{ClipSchedule, ClipScheduleRecord, ModelClipRequest, SpringBake};
-use crate::ecs::resource::{ClipLibrary, ComponentEdit, DetachedEntities};
+use crate::ecs::resource::{
+    ClipLibrary, ClipPresence, ComponentEdit, DetachedEntities, EntitySelection, RemovedClip,
+    ResourceEdit,
+};
 use crate::ecs::systems::spring_bone_bake_systems::release_spring_bake_source;
 use crate::ecs::world::{Entity, World};
 use crate::ecs::{GpuSceneContext, SceneEdit, SceneEditFamily};
+use thyllore_anim_core::editable::SourceClipId;
 use thyllore_history_core::{HeldBytes, HistoryEntry, HistoryGroup};
 
 const RELOAD_DESCRIPTION: &str = "Reload model";
@@ -62,10 +66,14 @@ impl HistoryEntry<SceneEditFamily> for ModelContents {
 }
 
 /// The reload of a loaded model as one edit: the state the load rewrites outside the contents as it
-/// was before, then the contents the reload replaced.
+/// was before (the selection, which loses the entities that leave, first), then the contents the
+/// reload replaced.
 pub(super) struct ModelReload {
     model_entity: Entity,
     edit: HistoryGroup<SceneEditFamily>,
+    /// The clip of the model's bake as the reload found it: a bake whose source the file no longer
+    /// brings is discarded by the load, and the undo needs the clip back.
+    bake_clip: Option<(SourceClipId, RemovedClip)>,
 }
 
 /// `None` for a model that holds nothing a load gave it: its load replaces nothing.
@@ -75,6 +83,9 @@ pub(super) fn begin_model_reload(world: &World, model_entity: Entity) -> Option<
     }
 
     let mut edit = HistoryGroup::new(RELOAD_DESCRIPTION);
+    if let Some(selection) = world.get_resource::<EntitySelection>() {
+        edit.push(ResourceEdit::holding(selection.clone(), RELOAD_DESCRIPTION));
+    }
     let mut schedule_entities = world.component_entities::<ClipSchedule>();
     if !schedule_entities.contains(&model_entity) {
         schedule_entities.push(model_entity);
@@ -102,7 +113,22 @@ pub(super) fn begin_model_reload(world: &World, model_entity: Entity) -> Option<
         RELOAD_DESCRIPTION,
     ));
 
-    Some(ModelReload { model_entity, edit })
+    Some(ModelReload {
+        model_entity,
+        edit,
+        bake_clip: copy_bake_clip(world, model_entity),
+    })
+}
+
+fn copy_bake_clip(world: &World, model_entity: Entity) -> Option<(SourceClipId, RemovedClip)> {
+    let baked_clip_id = world
+        .get_component::<SpringBake>(model_entity)?
+        .baked_clip_id;
+    let bake_clip = world
+        .get_resource::<ClipLibrary>()?
+        .copy_for_history(baked_clip_id)?;
+
+    Some((baked_clip_id, bake_clip))
 }
 
 impl ModelReload {
@@ -139,7 +165,20 @@ impl ModelReload {
     }
 
     /// The new contents are in the scene: the reload becomes an entry of the history.
-    pub(super) fn record(self, world: &World) {
+    pub(super) fn record(mut self, world: &World) {
+        if let Some((baked_clip_id, bake_clip)) = self.bake_clip.take() {
+            let is_discarded_by_load = world
+                .get_resource::<ClipLibrary>()
+                .is_some_and(|library| library.get(baked_clip_id).is_none());
+            if is_discarded_by_load {
+                self.edit.push(ClipPresence::removed(
+                    baked_clip_id,
+                    bake_clip,
+                    RELOAD_DESCRIPTION,
+                ));
+            }
+        }
+
         crate::ecs::systems::note_edit(world, self.edit);
     }
 
@@ -164,7 +203,7 @@ mod tests {
     use crate::asset::SkeletonAsset;
     use crate::ecs::component::{ImportedModel, SpringBakeSource};
     use crate::ecs::resource::EditHistory;
-    use crate::ecs::resource::{EntitySelection, HistoryCommand, TimelineState};
+    use crate::ecs::resource::{HistoryCommand, TimelineState};
     use crate::ecs::systems::edit_history_systems::test_support::apply_history;
     use crate::ecs::systems::{clip_library_register_and_activate, clip_schedule_add_instance};
     use crate::ecs::world::Children;
@@ -374,6 +413,28 @@ mod tests {
     }
 
     #[test]
+    fn undo_of_a_reload_selects_the_mesh_that_was_selected_before_it() {
+        use crate::ecs::systems::hierarchy_systems::hierarchy_select;
+
+        let mut scene = ReloadScene::new();
+        let first = scene.load_contents(1);
+        hierarchy_select(
+            &mut scene.world.resource_mut::<EntitySelection>(),
+            first.mesh_entity,
+        );
+        scene.reload(2);
+        let selected_after_reload = scene.world.resource::<EntitySelection>().selected_entity;
+
+        scene.apply(HistoryCommand::Undo);
+
+        assert_eq!(selected_after_reload, None);
+        assert_eq!(
+            scene.world.resource::<EntitySelection>().selected_entity,
+            Some(first.mesh_entity)
+        );
+    }
+
+    #[test]
     fn redo_of_a_reload_gives_the_reloaded_contents_back_under_their_ids() {
         let mut scene = ReloadScene::new();
         let first = scene.load_contents(1);
@@ -406,6 +467,55 @@ mod tests {
         assert_eq!(scene.scheduled_clip_ids(scene.model), [first.clip_id]);
         assert_eq!(scene.scheduled_clip_ids(scene.other_model), [first.clip_id]);
         assert!(!scene.world.resource::<EditHistory>().can_undo());
+    }
+
+    #[test]
+    fn undo_of_a_reload_that_discarded_the_bake_gives_the_baked_clip_back_under_its_id() {
+        use crate::ecs::systems::spring_bone_bake_systems::discard_spring_bake;
+
+        let mut scene = ReloadScene::new();
+        let first = scene.load_contents(1);
+        let baked_clip_id = clip_library_register_and_activate(
+            &mut scene.world.resource_mut::<ClipLibrary>(),
+            &mut scene.assets,
+            EditableAnimationClip::new(0, "take (baked)".to_string()),
+        );
+        scene.world.insert_component(
+            scene.model,
+            SpringBake {
+                baked_clip_id,
+                source: SpringBakeSource::Clip(first.clip_id),
+                baked_bone_ids: Vec::new(),
+            },
+        );
+
+        let reload = scene.begin_reload();
+        scene.load_contents(2);
+        discard_spring_bake(&mut scene.world, scene.model);
+        reload.record(&scene.world);
+        let is_baked_clip_held_after_reload = scene
+            .world
+            .resource::<ClipLibrary>()
+            .get(baked_clip_id)
+            .is_some();
+        scene.apply(HistoryCommand::Undo);
+
+        assert!(!is_baked_clip_held_after_reload);
+        assert_eq!(
+            scene
+                .world
+                .resource::<ClipLibrary>()
+                .get(baked_clip_id)
+                .map(|clip| clip.name.as_str()),
+            Some("take (baked)")
+        );
+        assert_eq!(
+            scene
+                .world
+                .get_component::<SpringBake>(scene.model)
+                .map(|bake| bake.baked_clip_id),
+            Some(baked_clip_id)
+        );
     }
 
     #[test]

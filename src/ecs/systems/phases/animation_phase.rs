@@ -105,7 +105,7 @@ pub fn run_animation_phase_ecs(ctx: &mut FrameContext) -> AnimationUpdates {
         .iter()
         .map(|evaluated| (evaluated.entity, evaluated.skeleton_id))
         .collect();
-    write_pending_edits_of_unposed_bones(ctx.world, &posed_skeletons);
+    write_pending_edits_of_unposed_bones(ctx.world, ctx.assets, &posed_skeletons);
     sub.insert(
         "write_bone_pose".to_string(),
         t.elapsed().as_secs_f32() * 1000.0,

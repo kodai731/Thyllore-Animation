@@ -21,6 +21,8 @@ pub struct PendingMeshRequest {
     pub t2i_model_type: TextToImageModelType,
 }
 
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct TextToMeshState {
     pub status: TextToMeshStatus,
     pub glb_data: Option<Vec<u8>>,

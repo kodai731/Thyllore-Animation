@@ -13,29 +13,9 @@ use crate::ecs::resource::{
     TimelineState,
 };
 use crate::ecs::systems::spring_bone_bake_systems::release_spring_bake_source;
-#[cfg(feature = "auto-rig")]
-use crate::ecs::systems::spring_bone_bake_systems::release_untouched_spring_bake;
 use crate::ecs::world::{Animator, Children, Entity, MeshRef, World};
 use crate::ecs::GpuSceneContext;
 use thyllore_anim_core::editable::SourceClipId;
-
-/// Releases what an entity about to leave the scene for good holds: its own mesh and, for a model, its contents.
-#[cfg(feature = "auto-rig")]
-pub(super) unsafe fn release_entity_contents(
-    entity: Entity,
-    gpu: &mut GpuSceneContext,
-    world: &mut World,
-    assets: &mut AssetStorage,
-) -> Result<()> {
-    release_model_contents(entity, gpu, world, assets)?;
-    release_spring_bake_clip(entity, world);
-
-    if world.has_component::<MeshRef>(entity) {
-        gpu.device.wait_idle()?;
-        release_meshes(&[entity], gpu, world, assets);
-    }
-    Ok(())
-}
 
 /// Takes what a load gave the model entity out of the scene; the entity stays and can load again.
 pub(super) unsafe fn release_model_contents(
@@ -164,13 +144,6 @@ pub(super) fn unschedule_model_clips(
     }
 }
 
-#[cfg(feature = "auto-rig")]
-fn release_spring_bake_clip(model_entity: Entity, world: &mut World) {
-    if let Some(baked_clip_id) = release_untouched_spring_bake(world, model_entity) {
-        deselect_clips(world, &[baked_clip_id]);
-    }
-}
-
 fn unschedule_clips(world: &mut World, released_clip_ids: &[SourceClipId]) {
     for entity in world.component_entities::<ClipSchedule>() {
         let Some(schedule) = world.get_component_mut::<ClipSchedule>(entity) else {
@@ -212,16 +185,10 @@ pub(super) fn deselect_clips(world: &World, released_clip_ids: &[SourceClipId]) 
     let Some(mut timeline) = world.get_resource_mut::<TimelineState>() else {
         return;
     };
-    let shows_released_clip = timeline
-        .current_clip_id
-        .is_some_and(|clip_id| released_clip_ids.contains(&clip_id));
-    if !shows_released_clip {
-        return;
-    }
 
-    timeline.current_clip_id = None;
-    timeline.selected_keyframes.clear();
-    timeline.expanded_tracks.clear();
+    for clip_id in released_clip_ids {
+        timeline.stop_showing_clip(*clip_id);
+    }
 }
 
 /// The components a load gives a model entity; they leave with its contents.

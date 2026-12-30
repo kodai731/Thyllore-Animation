@@ -11,6 +11,8 @@ pub enum AutoRigStatus {
     Error,
 }
 
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct AutoRigState {
     pub status: AutoRigStatus,
     pub rigged_glb_data: Option<Vec<u8>>,

@@ -550,6 +550,7 @@ mod tests {
                     skeleton_id: SKELETON,
                     root,
                     entities: Vec::new(),
+                    spare_entities: Vec::new(),
                 }],
             },
         );

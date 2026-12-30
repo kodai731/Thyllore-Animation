@@ -1,4 +1,5 @@
 use std::any::TypeId;
+use std::collections::BTreeSet;
 
 use crate::ecs::resource::{
     ClipEdit, ClipLibrary, ClipPresence, ClipRevision, EditGesture, EditHistory, MouseInput,
@@ -137,12 +138,22 @@ pub fn advance_edit_gesture(world: &World) {
         .get_resource::<MouseInput>()
         .is_some_and(|mouse| mouse.left_pressed);
 
-    let continues = is_pointer_held || gesture.was_pointer_held;
-    if continues && !gesture.is_continuing {
+    let is_pressed_this_frame = is_pointer_held && !gesture.was_pointer_held;
+    if is_pressed_this_frame {
         gesture.current = GestureId(gesture.current.0 + 1);
     }
-    gesture.is_continuing = continues;
+    gesture.is_continuing = is_pointer_held || gesture.was_pointer_held;
     gesture.was_pointer_held = is_pointer_held;
+}
+
+/// The key of an edit that records itself: its steps within one pointer gesture stay one entry.
+pub(crate) fn find_gesture_key(world: &World, target: EditTarget) -> Option<GestureKey> {
+    let gesture = take_gesture_id(world)?;
+
+    Some(GestureKey {
+        gesture,
+        targets: BTreeSet::from([target]),
+    })
 }
 
 fn take_gesture_id(world: &World) -> Option<GestureId> {
@@ -409,6 +420,24 @@ mod tests {
         assert_eq!(entries_of_the_drag, 1);
         assert_eq!(entries_after_typing, 2);
         assert_eq!(name_of(&world, entity).as_deref(), Some("before the drag"));
+    }
+
+    #[test]
+    fn a_press_on_the_frame_after_a_release_starts_another_gesture() {
+        let (mut world, _) = scope_world();
+        world.insert_resource(MouseInput::default());
+        let entity = spawn_named(&mut world, "before");
+        let hold_pointer_for_a_frame = |world: &mut World, is_held: bool, name: &str| {
+            world.resource_mut::<MouseInput>().left_pressed = is_held;
+            advance_edit_gesture(world);
+            run_edit_scope(world, "drag", |world| rename(world, entity, name));
+        };
+
+        hold_pointer_for_a_frame(&mut world, true, "first drag");
+        hold_pointer_for_a_frame(&mut world, false, "first drag released");
+        hold_pointer_for_a_frame(&mut world, true, "second drag");
+
+        assert_eq!(undo_count(&world), 2);
     }
 
     #[test]

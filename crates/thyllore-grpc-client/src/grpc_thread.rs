@@ -5,6 +5,8 @@ use super::request::{
     GrpcRequest, GrpcResponse, RawAnimationCurve, RawCurveKeyframe, TextToMotionRequest,
 };
 
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct GrpcThreadHandle {
     sender: Option<mpsc::Sender<GrpcRequest>>,
     receiver: mpsc::Receiver<GrpcResponse>,

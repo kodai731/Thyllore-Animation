@@ -206,6 +206,7 @@ mod tests {
                     skeleton_id: 0,
                     root,
                     entities: entities.clone(),
+                    spare_entities: Vec::new(),
                 }],
             },
         );

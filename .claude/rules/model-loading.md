@@ -38,7 +38,8 @@ paths:
   queued is logged and does nothing.
   To load a model, spawn the entity with `spawn_model_source`; never push the command or call the loader.
 - `ModelLoadMark` (`src/ecs/component/model/load_mark.rs`, not persisted) holds what `Children` cannot say:
-  `Added` (`spawn_model_source`: the user added the model to the open scene), `ReloadRequested`
+  `Added` (`spawn_model_source`: the user added the model to the open scene; the addition becomes an entry
+  of the undo history when its load succeeds, `record_added_model`), `ReloadRequested`
   (`request_model_reload`: the file is read again while the entity keeps its meshes) and `Failed`. The loader
   removes the mark when it starts (`begin_model_load`).
 - `SceneLoadCommand::LoadModel { entity }` (`src/app/command.rs`) runs `load_scene_model` (`scene_model.rs`)
@@ -53,18 +54,20 @@ paths:
 - An entity that leaves the scene is detached, not released: the undo history holds what it owned until
   the entry leaves the history, and only then are its GPU meshes, skeletons and clips freed. The mesh index
   of a detached mesh stays reserved; one freed for good is reused by the next upload, and code that walks
-  `graphics.meshes` by index skips both kinds of empty slot. `release_entity_contents` remains for contents
-  no entry holds: a failed load and the model a generated mesh replaces.
+  `graphics.meshes` by index skips both kinds of empty slot. Only a failed load releases contents directly
+  (`fail_model_load`), since no entry holds them.
 - A failed load touches only its own model (`fail_model_load`): a model the user added (`Added`: drop, open
   button, batch `load_model=`) loses its entity, a model the scene file names keeps its `ModelSource` entity
   marked `ModelLoadMark::Failed`, so it is not requested again and saving the scene still names it. The error
-  goes to the message log. A file without meshes is refused the same way. A failed reload leaves the meshes
+  goes to the message log, and the undo and redo stacks stay as they were. A file without meshes is refused the same way. A failed reload leaves the meshes
   of the last load in place; a load that fails after the release (the upload) leaves the entity without
   contents and is handled like a failed first load.
 - A generated mesh (`SceneLoadCommand::LoadModelFromMemory`, `load_generated_mesh`) replaces the entities
   that carry `GeneratedGlb` and the model the command names (`replaced_model`: the model an auto-rig result
-  was made from) and stands where that model stood (its `Transform`); every other file model stays. Bytes
-  that do not parse change nothing, and an upload that fails leaves no generated entity.
+  was made from) and stands where that model stood (its `Transform`); every other file model stays. The
+  replaced entities are detached like a removal (`apply_entity_tree_removal`) in the same edit scope as the
+  addition, so one undo takes the generated model out and puts them back. Bytes that do not parse change
+  nothing, and an upload that fails leaves no generated entity and replaces nothing.
 - The model clip a model plays is saved with its entity: `ModelClipRequest { clip_name }`
   (`src/ecs/component/model/clip_request.rs`, type key `model_clip`, `clip_request.rs`). A load schedules the
   clip of that name among the clips its file brought, and a reload asks for the clip the model was playing
@@ -92,7 +95,7 @@ paths:
   binds it to the reloaded clip of that name; a bake whose source does not come back is discarded
   (`src/ecs/systems/spring_bone_bake_systems.rs`).
 - A baked clip belongs to the model that baked it (its tracks hold that model's bone ids). A model that
-  leaves the scene takes the clip of an untouched bake with it (`release_untouched_spring_bake`); one the
+  leaves the scene takes the clip of an untouched bake with it (`detach_untouched_bake_clips`); one the
   user edited or saved to a clip file stays as a user clip. Which of the two it is, is the clip's origin in
   `ClipLibrary` (`ClipOrigin::Bake` until `get_mut` hands the clip out, given back by undo of an edit), never
   a flag an edit path sets. A save from the clip browser (`clip_library_update_save_metadata`) goes through
@@ -118,10 +121,11 @@ paths:
   already holds the factor, so the load scales only the clips it brought.
 - A reload gives the model's clips, skeletons and mesh entities new ids, and it is one entry of the undo
   history (`reload.rs`): `begin_model_reload` holds the state the load rewrites outside the contents (the
-  `ClipSchedule` of every entity, the model's `ClipScheduleRecord`, `ModelClipRequest` and `SpringBake`),
+  `ClipSchedule` of every entity, the model's `ClipScheduleRecord`, `ModelClipRequest` and `SpringBake`, the
+  entity selection, and a copy of the bake clip in case the load discards it),
   `detach_model_contents` takes the contents of the last load out of the scene, and the group is recorded
   once the new contents are attached. Its undo puts the former contents back under the ids they had, so no
-  entry of the history is rebound or dropped by a reload. The first load of a model records nothing. A
+  entry of the history is rebound or dropped by a reload. The first load of a model records no reload (a model the user added records its addition). A
   reload that fails after the detach swaps the same group once and the model holds its former contents.
 - An undo or redo waits in `HistoryQueue` only while a model load is pending.
 - The removal of an entity is the same detach for its whole tree (`apply_entity_tree_removal`,
@@ -133,7 +137,9 @@ paths:
   comes back with it. State derived from the tree (spring simulation, pose cache, baked humanoid clips) is
   dropped by the detach and rebuilt on the next frame.
 - Detached contents are released when their entry leaves the history (pushed out by the entry limit or the
-  memory budget of `limit_history_memory`, or dropped with the redo stack): the entry hands them to
+  memory budget of `limit_history_memory`, or dropped with the redo stack). Over the budget, the redo entry
+  farthest from the present is released first, then the oldest undo entry; the nearest entry of each stack
+  stays, and an entry that holds nothing is never released for memory: the entry hands them to
   `EditHistory`, and `App` destroys them after the history commands of the frame
   (`destroy_released_detached_entities`). Nothing else may drop a `DetachedEntities`.
 - Save scene writes the open scene's own file (`SceneState::current_scene_path`, the default scene without one):

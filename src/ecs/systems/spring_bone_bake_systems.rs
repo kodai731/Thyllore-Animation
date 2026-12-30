@@ -397,26 +397,6 @@ pub fn discard_spring_bake(world: &mut World, model_entity: Entity) {
     );
 }
 
-/// A model that leaves the scene takes the clip of its bake with it, unless the user edited that clip.
-pub fn release_untouched_spring_bake(
-    world: &mut World,
-    model_entity: Entity,
-) -> Option<SourceClipId> {
-    let baked_clip_id = world
-        .get_component::<SpringBake>(model_entity)
-        .map(|bake| bake.baked_clip_id)?;
-    if !world
-        .resource::<ClipLibrary>()
-        .is_unedited_bake_clip(baked_clip_id)
-    {
-        return None;
-    }
-
-    world.remove_component::<SpringBake>(model_entity);
-    world.resource_mut::<ClipLibrary>().remove(baked_clip_id);
-    Some(baked_clip_id)
-}
-
 /// The model whose bone ids a clip holds by construction: the one whose file brought it or that baked it.
 pub fn find_clip_model(world: &World, clip_id: SourceClipId) -> Option<Entity> {
     let clip_owner = world
@@ -1120,30 +1100,6 @@ mod tests {
                 bake_source(&world, baked_model),
                 Some(SpringBakeSource::Clip(user_clip_id))
             );
-        }
-
-        #[test]
-        fn a_leaving_model_takes_its_untouched_bake_clip_and_leaves_an_edited_one() {
-            let mut world = world_with_bake_resources();
-            let mut assets = AssetStorage::default();
-            let (untouched_model, untouched_clip_id) =
-                spawn_model_with_baked_model_clip(&mut world, &mut assets);
-            let (edited_model, edited_clip_id) =
-                spawn_model_with_baked_model_clip(&mut world, &mut assets);
-            world
-                .resource_mut::<ClipLibrary>()
-                .get_mut(edited_clip_id)
-                .expect("baked clip")
-                .duration = 2.0;
-
-            let released_of_untouched = release_untouched_spring_bake(&mut world, untouched_model);
-            let released_of_edited = release_untouched_spring_bake(&mut world, edited_model);
-
-            assert_eq!(released_of_untouched, Some(untouched_clip_id));
-            assert_eq!(released_of_edited, None);
-            let library = world.resource::<ClipLibrary>();
-            assert!(library.get(untouched_clip_id).is_none());
-            assert!(library.get(edited_clip_id).is_some());
         }
 
         #[test]

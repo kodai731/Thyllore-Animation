@@ -1,6 +1,6 @@
 use anyhow::{anyhow, ensure, Result};
 
-use crate::ecs::resource::{ClipLibrary, RemovedClip};
+use crate::ecs::resource::{ClipLibrary, RemovedClip, TimelineState};
 use crate::ecs::{SceneEdit, SceneEditFamily};
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_history_core::HistoryEntry;
@@ -8,7 +8,10 @@ use thyllore_history_core::HistoryEntry;
 #[derive(Debug)]
 enum ClipPresenceState {
     Present,
-    Absent(RemovedClip),
+    Absent {
+        clip: RemovedClip,
+        was_shown_in_timeline: bool,
+    },
 }
 
 /// The creation of a clip: takes the clip out of the library and puts it back under the same id.
@@ -32,7 +35,10 @@ impl ClipPresence {
     pub fn removed(clip_id: SourceClipId, removed: RemovedClip, description: &'static str) -> Self {
         Self {
             clip_id,
-            state: ClipPresenceState::Absent(removed),
+            state: ClipPresenceState::Absent {
+                clip: removed,
+                was_shown_in_timeline: false,
+            },
             description,
         }
     }
@@ -58,7 +64,7 @@ impl HistoryEntry<SceneEditFamily> for ClipPresence {
             ClipPresenceState::Present => {
                 ensure!(is_in_library, "clip {} is not in the library", self.clip_id)
             }
-            ClipPresenceState::Absent(_) => ensure!(
+            ClipPresenceState::Absent { .. } => ensure!(
                 !is_in_library,
                 "the library already holds a clip {}",
                 self.clip_id
@@ -69,16 +75,31 @@ impl HistoryEntry<SceneEditFamily> for ClipPresence {
 
     fn swap(&mut self, scene: &mut SceneEdit) -> Result<()> {
         let mut library = scene.world.resource_mut::<ClipLibrary>();
+        let mut timeline = scene.world.get_resource_mut::<TimelineState>();
 
         self.state = match std::mem::replace(&mut self.state, ClipPresenceState::Present) {
             ClipPresenceState::Present => {
-                let removed = library
+                let clip = library
                     .remove(self.clip_id)
                     .ok_or_else(|| anyhow!("clip {} is not in the library", self.clip_id))?;
-                ClipPresenceState::Absent(removed)
+                let was_shown_in_timeline = timeline
+                    .as_mut()
+                    .is_some_and(|timeline| timeline.stop_showing_clip(self.clip_id));
+
+                ClipPresenceState::Absent {
+                    clip,
+                    was_shown_in_timeline,
+                }
             }
-            ClipPresenceState::Absent(removed) => {
-                library.restore(self.clip_id, removed);
+            ClipPresenceState::Absent {
+                clip,
+                was_shown_in_timeline,
+            } => {
+                library.restore(self.clip_id, clip);
+                if let Some(timeline) = timeline.as_mut().filter(|_| was_shown_in_timeline) {
+                    timeline.current_clip_id.get_or_insert(self.clip_id);
+                }
+
                 ClipPresenceState::Present
             }
         };
@@ -125,5 +146,36 @@ mod tests {
             Some("added")
         );
         assert!(world.resource::<EditHistory>().can_undo());
+    }
+
+    #[test]
+    fn undo_of_the_clip_the_timeline_shows_clears_the_timeline_and_redo_shows_the_clip_again() {
+        let mut world = World::new();
+        let mut assets = AssetStorage::default();
+        world.insert_resource(EditHistory::new(8));
+        let mut library = ClipLibrary::new();
+        let clip_id = clip_library_register_and_activate(
+            &mut library,
+            &mut assets,
+            EditableAnimationClip::new(0, "baked".to_string()),
+        );
+        world.insert_resource(library);
+        world.insert_resource(TimelineState {
+            current_clip_id: Some(clip_id),
+            ..TimelineState::new()
+        });
+        world
+            .resource_mut::<EditHistory>()
+            .record(ClipPresence::added(clip_id, "bake"));
+
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        let shown_after_undo = world.resource::<TimelineState>().current_clip_id;
+        apply_history(&mut world, &mut assets, HistoryCommand::Redo);
+
+        assert_eq!(shown_after_undo, None);
+        assert_eq!(
+            world.resource::<TimelineState>().current_clip_id,
+            Some(clip_id)
+        );
     }
 }

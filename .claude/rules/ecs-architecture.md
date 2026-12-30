@@ -409,12 +409,18 @@ data-blocks: "only data is stored, not UI changes") put on their undo stacks. Th
 - The pose of a bone is its entity's `Transform` (local to the parent bone) and nowhere else: the animation
   phase writes it (`write_bone_pose`), propagation derives `GlobalTransform`, and skinning, gizmos and every
   reader take the bone's world transform from there (`bone_world_transforms`, `bone_model_transforms`). An
-  edit of the skeleton asset respawns the bone entities (`rebuild_bone_entities`).
+  edit of the skeleton asset respawns the bone entities (`rebuild_bone_entities`), and each bone id takes the
+  entity it had (`SkeletonBoneTable::spare_entities` keeps the entities of bone ids the skeleton lost), so
+  the selection and every history entry that names a bone entity names the same bone once the skeleton is
+  as it was.
 - A user edit of an animation-driven entity is a `PendingTransformEdit` on that entity, never a direct
   `Transform` write: the gizmo and the Inspector go through `write_edited_transform`, evaluation uses the
   pending value in place of the curve sample, setting a key removes the edits of the keyed skeleton and
-  starting playback removes all of them. A bone that loses its edit takes its rest transform until a pose is
-  evaluated for it (`rest_bone_transform`). A model with a `ClipSchedule` is posed every frame, from its rest
+  starting playback removes all of them. The edit is `Recorded`: an undo takes an un-keyed pose back, and
+  the removal by a set key is undone with the key; the removal by playback is not the user's edit
+  (`without_history`). A bone that loses its edit takes its rest transform until a pose is
+  evaluated for it (`rest_bone_transform`; `PosedByPendingEdit` marks the bones whose `Transform` is their
+  edit, so the animation phase rests one whose edit an undo took). A model with a `ClipSchedule` is posed every frame, from its rest
   pose when no layer poses that time. In a frame that evaluates no pose for a skeleton (no `ClipSchedule`),
   the animation phase writes its pending edits to the bones' `Transform`
   (`write_pending_edits_of_unposed_bones`). The meshes of a model are posed from its bone entities every

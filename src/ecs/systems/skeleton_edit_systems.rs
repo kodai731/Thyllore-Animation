@@ -1,3 +1,5 @@
+use std::any::TypeId;
+
 use glam::{Mat4, UVec4, Vec3, Vec4};
 use thyllore_model_core::{BoneRemap, SkinData, INFLUENCES_PER_VERTEX};
 
@@ -20,14 +22,14 @@ use crate::ecs::systems::{
     find_bone_entity, find_clip_scheduler, find_skeleton_owner, pending_edit_change_parent_frame,
     rebuild_model_bone_entities, renumber_bone_state, restore_bone_state, take_bone_state,
 };
-use crate::ecs::systems::{note_edit, pause_history, resume_history};
+use crate::ecs::systems::{find_gesture_key, note_edit, pause_history, resume_history};
 use crate::ecs::world::{Entity, World};
 use crate::ecs::{SceneEdit, SceneEditFamily};
 use thyllore_anim_core::editable::{track_change_parent_frame, ParentFrameChange, SourceClipId};
 use thyllore_anim_core::{BoneId, ConstraintType, Skeleton, SkeletonId};
 use thyllore_avatar_core::humanoid::HumanoidMapping;
 use thyllore_exporter_core::fbx::clusters_from_skin_data;
-use thyllore_history_core::HistoryEntry;
+use thyllore_history_core::{EditTarget, GestureKey, HistoryEntry};
 use thyllore_vulkan_core::resource::{GraphicsResources, MeshBuffer};
 
 fn skeleton_mut(
@@ -54,6 +56,7 @@ pub(crate) struct SkeletonEdit {
     skeleton_id: SkeletonId,
     before: SkeletonSnapshot,
     remap: BoneRemap,
+    gesture: Option<GestureKey>,
 }
 
 pub(crate) fn begin_skeleton_edit(
@@ -71,6 +74,7 @@ pub(crate) fn begin_skeleton_edit(
         skeleton_id,
         before,
         remap,
+        gesture: None,
     })
 }
 
@@ -91,6 +95,7 @@ pub(crate) fn record_skeleton_edit(
             other: edit.before,
             bones_in_other: bones_before_edit,
             description,
+            gesture: edit.gesture,
         },
     );
     resume_history(world);
@@ -103,6 +108,7 @@ pub struct RecordedSkeletonEdit {
     /// Where each bone of the skeleton in the scene is in `other`.
     bones_in_other: BoneRemap,
     description: &'static str,
+    gesture: Option<GestureKey>,
 }
 
 impl RecordedSkeletonEdit {
@@ -147,6 +153,10 @@ impl HistoryEntry<SceneEditFamily> for RecordedSkeletonEdit {
             &bones_in_other,
         );
         Ok(())
+    }
+
+    fn gesture(&self) -> Option<&GestureKey> {
+        self.gesture.as_ref()
     }
 }
 
@@ -194,11 +204,22 @@ pub fn set_skeleton_bone_offset(
     bone_id: BoneId,
     local_offset: Vec3,
 ) -> anyhow::Result<()> {
+    let mut edit = begin_skeleton_edit(world, assets, graphics, skeleton_id)?;
+    edit.gesture = find_gesture_key(world, bone_offset_target(skeleton_id, bone_id));
+
     let skeleton = skeleton_mut(assets, skeleton_id)?;
     skeleton.set_bone_local_offset(bone_id, local_offset)?;
 
     refresh_after_skeleton_edit(world, assets, graphics, skeleton_id);
+    record_skeleton_edit(world, assets, edit, "Move bone");
     Ok(())
+}
+
+fn bone_offset_target(skeleton_id: SkeletonId, bone_id: BoneId) -> EditTarget {
+    EditTarget {
+        owner: (u64::from(skeleton_id) << u32::BITS) | u64::from(bone_id),
+        kind: TypeId::of::<Skeleton>(),
+    }
 }
 
 /// Removes each bone with its subtree as one edit; `bones` are ids of the skeleton before the edit.

@@ -25,14 +25,37 @@ fn bone_transform(pose: &BoneLocalPose) -> Transform {
     }
 }
 
+/// The entities a skeleton's root and bones had before a respawn. The respawn gives each bone id the
+/// entity it had, so whatever names a bone entity (the selection, a history entry) names the same bone
+/// whenever the skeleton is as it was.
+#[derive(Default)]
+struct BoneEntitySlots {
+    root: Option<Entity>,
+    bones: Vec<Entity>,
+}
+
+impl BoneEntitySlots {
+    fn of_table(table: &SkeletonBoneTable) -> Self {
+        Self {
+            root: Some(table.root),
+            bones: table
+                .entities
+                .iter()
+                .chain(&table.spare_entities)
+                .copied()
+                .collect(),
+        }
+    }
+}
+
 fn spawn_skeleton_root(
     world: &mut World,
     owner: Entity,
     owner_global: Mat4,
     skeleton: &Skeleton,
-) -> Entity {
+    root: Entity,
+) {
     let (translation, rotation, scale) = decompose_transform(&skeleton.root_transform);
-    let root = world.spawn();
 
     world.insert_component(root, Name(skeleton.name.clone()));
     world.insert_component(root, StructureLocked);
@@ -52,18 +75,23 @@ fn spawn_skeleton_root(
 
     world.insert_component(root, Parent(owner));
     world.add_child(owner, root);
-
-    root
 }
 
-fn spawn_bone_entities(world: &mut World, owner: Entity, skeleton: &Skeleton) -> SkeletonBoneTable {
+fn spawn_bone_entities(
+    world: &mut World,
+    owner: Entity,
+    skeleton: &Skeleton,
+    slots: BoneEntitySlots,
+) -> SkeletonBoneTable {
     let rest_pose = create_pose_from_rest(skeleton);
     let rest_globals = compute_pose_global_transforms(skeleton, &rest_pose);
     let owner_global = world
         .get_component::<GlobalTransform>(owner)
         .map_or(Mat4::IDENTITY, |global| global.0);
-    let root = spawn_skeleton_root(world, owner, owner_global, skeleton);
+    let root = slots.root.unwrap_or_else(|| world.spawn());
+    spawn_skeleton_root(world, owner, owner_global, skeleton, root);
 
+    let mut slot_entities = slots.bones.into_iter();
     let mut entities: Vec<Entity> = Vec::with_capacity(skeleton.bones.len());
 
     for (bone, (local_pose, rest_global)) in skeleton
@@ -71,7 +99,7 @@ fn spawn_bone_entities(world: &mut World, owner: Entity, skeleton: &Skeleton) ->
         .iter()
         .zip(rest_pose.bone_poses.iter().zip(&rest_globals))
     {
-        let entity = world.spawn();
+        let entity = slot_entities.next().unwrap_or_else(|| world.spawn());
 
         world.insert_component(entity, Name(bone.name.clone()));
 
@@ -98,6 +126,7 @@ fn spawn_bone_entities(world: &mut World, owner: Entity, skeleton: &Skeleton) ->
         skeleton_id: skeleton.id,
         root,
         entities,
+        spare_entities: slot_entities.collect(),
     }
 }
 
@@ -132,7 +161,7 @@ fn spawn_skeleton_bones(
     let tables = skeleton_ids
         .iter()
         .filter_map(|skeleton_id| assets.get_skeleton_by_skeleton_id(*skeleton_id))
-        .map(|skeleton| spawn_bone_entities(world, owner, skeleton))
+        .map(|skeleton| spawn_bone_entities(world, owner, skeleton, BoneEntitySlots::default()))
         .collect();
 
     world.insert_component(owner, SkeletonBones { tables });
@@ -272,8 +301,8 @@ pub fn renumber_bone_state(
     restore_bone_state(world, state);
 }
 
-/// Respawns the bone entities of every skeleton; a bone whose id still exists keeps its selection, its
-/// expansion and its pending edit.
+/// Respawns the bone entities of every skeleton; a bone whose id still exists keeps its entity, its
+/// selection, its expansion and its pending edit.
 pub fn rebuild_bone_entities(world: &mut World, assets: &AssetStorage) {
     let carried_state = take_bone_state(world);
 
@@ -303,12 +332,17 @@ fn respawn_bone_entities(world: &mut World, assets: &AssetStorage, owner: Entity
     };
     despawn_bone_entities(world, owner, &skeleton_bones);
 
-    let skeleton_ids: Vec<SkeletonId> = skeleton_bones
+    let tables = skeleton_bones
         .tables
         .iter()
-        .map(|table| table.skeleton_id)
+        .filter_map(|table| {
+            let skeleton = assets.get_skeleton_by_skeleton_id(table.skeleton_id)?;
+            let slots = BoneEntitySlots::of_table(table);
+
+            Some(spawn_bone_entities(world, owner, skeleton, slots))
+        })
         .collect();
-    spawn_skeleton_bones(world, assets, owner, &skeleton_ids);
+    world.insert_component(owner, SkeletonBones { tables });
 }
 
 /// The transform a bone entity is spawned with: its rest pose local to the parent bone.
@@ -451,7 +485,7 @@ mod tests {
         let owner = world.spawn();
         let skeleton = make_skeleton(3);
 
-        let result = spawn_bone_entities(&mut world, owner, &skeleton);
+        let result = spawn_bone_entities(&mut world, owner, &skeleton, BoneEntitySlots::default());
 
         assert_eq!(result.entities.len(), 3);
 
@@ -495,7 +529,7 @@ mod tests {
         skeleton.bones[1].children = vec![0];
         skeleton.root_bone_ids = vec![1];
 
-        let table = spawn_bone_entities(&mut world, owner, &skeleton);
+        let table = spawn_bone_entities(&mut world, owner, &skeleton, BoneEntitySlots::default());
 
         let child_listed_first = table.entities[0];
         let parent_listed_second = table.entities[1];
@@ -517,7 +551,12 @@ mod tests {
         let mut world = World::new();
         let owner = world.spawn();
 
-        let table = spawn_bone_entities(&mut world, owner, &make_skeleton(2));
+        let table = spawn_bone_entities(
+            &mut world,
+            owner,
+            &make_skeleton(2),
+            BoneEntitySlots::default(),
+        );
 
         for entity in table.entities.iter().copied().chain([table.root]) {
             assert!(world.has_component::<StructureLocked>(entity));
@@ -536,7 +575,7 @@ mod tests {
         skeleton.root_transform = Mat4::from_scale(Vec3::splat(100.0));
         skeleton.bones[0].children = vec![1];
         skeleton.bones[1].local_transform = Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0));
-        let table = spawn_bone_entities(&mut world, owner, &skeleton);
+        let table = spawn_bone_entities(&mut world, owner, &skeleton, BoneEntitySlots::default());
         world.insert_component(
             owner,
             SkeletonBones {
@@ -577,7 +616,7 @@ mod tests {
                 .into_iter()
                 .collect();
         }
-        let table = spawn_bone_entities(world, owner, &skeleton);
+        let table = spawn_bone_entities(world, owner, &skeleton, BoneEntitySlots::default());
         world.insert_component(
             owner,
             SkeletonBones {
@@ -617,7 +656,7 @@ mod tests {
     }
 
     #[test]
-    fn rebuild_replaces_bone_entities_with_the_edited_skeleton() {
+    fn rebuild_keeps_the_entity_of_each_remaining_bone_and_takes_out_the_removed_one() {
         let mut world = World::new();
         let mut assets = AssetStorage::default();
         let (owner, mut skeleton) = spawn_owner_with_chain(&mut world, Vec3::ZERO);
@@ -635,10 +674,12 @@ mod tests {
         rebuild_bone_entities(&mut world, &assets);
 
         let rebuilt = world.get_component::<SkeletonBones>(owner).unwrap().tables[0].clone();
-        assert_eq!(rebuilt.entities.len(), 2);
-        assert!(old_entities
+        assert_eq!(rebuilt.entities, old_entities[..2]);
+        assert_eq!(rebuilt.spare_entities, old_entities[2..]);
+        assert!(rebuilt
+            .spare_entities
             .iter()
-            .all(|entity| !world.has_component::<BoneEntity>(*entity)));
+            .all(|entity| !world.is_alive(*entity)));
         assert_eq!(
             world.get_component::<Children>(owner).unwrap().0,
             vec![rebuilt.root]
@@ -745,7 +786,7 @@ mod tests {
         let owner = world.spawn();
         let skeleton = make_skeleton(3);
 
-        let result = spawn_bone_entities(&mut world, owner, &skeleton);
+        let result = spawn_bone_entities(&mut world, owner, &skeleton, BoneEntitySlots::default());
 
         for (i, bone) in skeleton.bones.iter().enumerate() {
             let entity = result.entity(bone.id);

@@ -173,22 +173,43 @@ impl<Family: SceneFamily> History<Family> {
             .is_some_and(|last_gesture| last_gesture == gesture)
     }
 
-    /// The newest undo entry stays even when it alone exceeds the budget.
+    /// Entries over the entry limit leave from the oldest. Memory over the budget is given back by the
+    /// redo entries farthest from the present, then by the oldest undo entries, and only while that
+    /// lowers the excess. The entry next to the present stays on both sides, whatever it holds.
     fn release_over_budget(&mut self) -> Vec<BoxedEntry<Family>> {
         let mut released = Vec::new();
 
-        while !self.budget.allows(self.undo_stack.len(), self.held_bytes()) {
-            if self.undo_stack.len() > 1 {
-                released.push(self.undo_stack.remove(0));
-            } else if !self.redo_stack.is_empty() {
-                released.push(self.redo_stack.remove(0));
-            } else {
-                break;
-            }
+        while self.undo_stack.len() > self.budget.max_entries.max(1) {
+            released.push(self.undo_stack.remove(0));
+        }
+        while let Some(entry) = self.release_farthest_holder() {
+            released.push(entry);
         }
 
         released
     }
+
+    fn release_farthest_holder(&mut self) -> Option<BoxedEntry<Family>> {
+        let excess = self.budget.excess_of(self.held_bytes());
+
+        if held_by_all_but_nearest(&self.redo_stack).lowers(excess) {
+            return Some(self.redo_stack.remove(0));
+        }
+        if held_by_all_but_nearest(&self.undo_stack).lowers(excess) {
+            return Some(self.undo_stack.remove(0));
+        }
+        None
+    }
+}
+
+/// A stack ends with the entry next to the present.
+fn held_by_all_but_nearest<Family: SceneFamily>(stack: &[BoxedEntry<Family>]) -> HeldBytes {
+    let farther_entries = stack.split_last().map_or(&[][..], |(_, farther)| farther);
+
+    farther_entries
+        .iter()
+        .map(|entry| entry.held_bytes())
+        .fold(HeldBytes::default(), |total, held| total + held)
 }
 
 fn swap_checked<Family: SceneFamily>(
@@ -414,6 +435,59 @@ mod tests {
         assert_eq!(push_holding(&mut history, 500, "huge"), ["small"]);
 
         assert_eq!(history.undo_description(), Some("huge"));
+    }
+
+    fn gpu_budget(gpu_bytes: u64) -> HistoryBudget {
+        HistoryBudget {
+            max_entries: 100,
+            cpu_bytes: None,
+            gpu_bytes: Some(gpu_bytes),
+        }
+    }
+
+    #[test]
+    fn entries_that_hold_nothing_stay_when_only_the_newest_exceeds_the_budget() {
+        let mut history = History::new(gpu_budget(100));
+        let _ = push_holding(&mut history, 0, "small edit");
+        let _ = push_holding(&mut history, 0, "another small edit");
+
+        assert!(push_holding(&mut history, 500, "huge").is_empty());
+
+        assert_eq!(history.undo_descriptions().count(), 3);
+    }
+
+    #[test]
+    fn an_undone_entry_over_the_budget_stays_redoable_and_releases_no_undo_entry() {
+        let mut history = History::new(gpu_budget(100));
+        let mut slots = vec![0];
+        let _ = push_holding(&mut history, 0, "small edit");
+        let _ = push_holding(&mut history, 500, "huge");
+        assert!(history.undo(&mut slots).is_ok());
+
+        let released = history.set_budget(gpu_budget(100));
+
+        assert!(released.is_empty());
+        assert_eq!(history.redo_description(), Some("huge"));
+        assert_eq!(history.undo_description(), Some("small edit"));
+    }
+
+    #[test]
+    fn memory_over_the_budget_is_given_back_by_the_farthest_redo_entry_first() {
+        let mut history = unbounded();
+        let mut slots = vec![0];
+        let _ = push_holding(&mut history, 60, "oldest");
+        let _ = push_holding(&mut history, 60, "middle");
+        let _ = push_holding(&mut history, 60, "undone first");
+        let _ = push_holding(&mut history, 60, "undone last");
+        assert!(history.undo(&mut slots).is_ok());
+        assert!(history.undo(&mut slots).is_ok());
+
+        let released = history.set_budget(gpu_budget(200));
+
+        assert_eq!(released.len(), 1);
+        assert_eq!(released[0].description(), "undone last");
+        assert_eq!(history.redo_description(), Some("undone first"));
+        assert_eq!(history.undo_descriptions().count(), 2);
     }
 
     #[test]

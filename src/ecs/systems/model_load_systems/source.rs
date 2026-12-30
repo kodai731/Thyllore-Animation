@@ -7,22 +7,26 @@ use crate::asset::{AssetStorage, MeshAsset};
 use crate::ecs::component::{GeneratedGlb, ImportedModel, ModelLoadMark, ModelSource};
 use crate::ecs::resource::{EntitySelection, SceneLoadCommand, SceneLoadQueue, SceneState};
 use crate::ecs::storage::Component;
+use crate::ecs::systems::without_history;
 use crate::ecs::world::{Children, Entity, MeshRef, Parent, World};
 use crate::hooks::scene::{entities_with, spawn_scene_owner};
 use thyllore_vulkan_core::resource::NodeData;
 
-/// Adds the entity of a model file to the scene; its meshes are loaded by the next dispatch.
+/// Adds the entity of a model file to the scene; its meshes are loaded by the next dispatch, and the
+/// load that succeeds records the addition.
 pub fn spawn_model_source(world: &mut World, model_file: &str) -> Entity {
     let source_path = express_for_scene(world, Path::new(model_file));
 
-    let model_entity = spawn_scene_owner(
-        world,
-        &model_display_name(model_file, "model"),
-        ModelSource::new(&source_path.to_string_lossy()),
-    );
-    world.insert_component(model_entity, ModelLoadMark::Added);
+    without_history(world, |world| {
+        let model_entity = spawn_scene_owner(
+            world,
+            &model_display_name(model_file, "model"),
+            ModelSource::new(&source_path.to_string_lossy()),
+        );
+        world.insert_component(model_entity, ModelLoadMark::Added);
 
-    model_entity
+        model_entity
+    })
 }
 
 /// Whether the load serves a model the user just added or one the scene already holds.
@@ -486,6 +490,47 @@ mod tests {
         fail_model_load(&mut world, added_entity, load_origin);
 
         assert!(entities_with::<ModelSource>(&world).is_empty());
+    }
+
+    #[test]
+    fn a_model_whose_load_fails_leaves_the_history_as_it_was() {
+        use crate::ecs::resource::EditHistory;
+        use crate::ecs::systems::run_edit_scope;
+
+        let mut world = world_with_load_queue();
+        world.insert_resource(EditHistory::default());
+        let model_entity = run_edit_scope(&mut world, "Load model", |world| {
+            spawn_model_source(world, "models/missing/missing.fbx")
+        });
+
+        run_edit_scope(&mut world, "Add to scene", |world| {
+            let load_origin = begin_model_load(world, model_entity);
+            fail_model_load(world, model_entity, load_origin);
+        });
+
+        assert!(!world.is_alive(model_entity));
+        assert!(!world.resource::<EditHistory>().can_undo());
+    }
+
+    #[test]
+    fn a_loaded_model_the_user_added_is_one_entry_of_the_history() {
+        use crate::ecs::resource::EditHistory;
+        use crate::ecs::systems::model_load_systems::scene_model::record_added_model;
+        use crate::ecs::systems::run_edit_scope;
+
+        let mut world = world_with_load_queue();
+        world.insert_resource(EditHistory::default());
+        let model_entity = spawn_model_source(&mut world, "models/avatar/avatar.fbx");
+
+        run_edit_scope(&mut world, "Add to scene", |world| {
+            let load_origin = begin_model_load(world, model_entity);
+            record_added_model(world, model_entity, load_origin);
+        });
+
+        assert_eq!(
+            world.resource::<EditHistory>().undo_descriptions(),
+            ["Add model"]
+        );
     }
 
     #[test]

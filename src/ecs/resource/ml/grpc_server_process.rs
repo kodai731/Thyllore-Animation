@@ -1,6 +1,8 @@
 use std::fs::File;
 use std::process::{Child, Command, Stdio};
 
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct GrpcServerProcess {
     child: Option<Child>,
     pub last_error: Option<String>,

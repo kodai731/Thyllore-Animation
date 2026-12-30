@@ -165,6 +165,19 @@ impl TimelineState {
         self.selected_keyframes.remove(keyframe);
     }
 
+    /// Stops showing `clip_id`, with the key selection and the track expansion made on it; false when
+    /// the timeline shows another clip.
+    pub fn stop_showing_clip(&mut self, clip_id: SourceClipId) -> bool {
+        if self.current_clip_id != Some(clip_id) {
+            return false;
+        }
+
+        self.current_clip_id = None;
+        self.selected_keyframes.clear();
+        self.expanded_tracks.clear();
+        true
+    }
+
     pub fn clear_selection(&mut self) {
         self.selected_keyframes.clear();
     }

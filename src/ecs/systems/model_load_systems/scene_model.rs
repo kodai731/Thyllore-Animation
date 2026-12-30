@@ -9,11 +9,16 @@ use super::source::{begin_model_load, fail_model_load, resolve_model_file, Model
 use crate::asset::AssetStorage;
 use crate::ecs::systems::rebuild_scene_acceleration;
 use crate::ecs::systems::request_played_clip_schedule;
+use crate::ecs::systems::{note_edit, EntityPresence};
+#[cfg(feature = "auto-rig")]
+use crate::ecs::systems::{pause_history, resume_history};
 use crate::ecs::world::{Entity, World};
 use crate::ecs::GpuSceneContext;
 use thyllore_file_format_core::fbx::FbxModel;
 use thyllore_importer_core::ModelLoadResult;
 use thyllore_vulkan_core::core::RRSwapchain;
+
+const ADDITION_DESCRIPTION: &str = "Add model";
 
 /// Loads the file of one model entity in place of what an earlier load gave it; other entities stay.
 pub unsafe fn load_scene_model(
@@ -63,7 +68,7 @@ pub unsafe fn load_scene_model(
     );
     match (&attached, reload) {
         (Ok(()), Some(reload)) => reload.record(world),
-        (Ok(()), None) => {}
+        (Ok(()), None) => record_added_model(world, model_entity, load_origin),
         (Err(_), reload) => {
             let failed_load = FailedLoad {
                 model_entity,
@@ -80,6 +85,21 @@ pub unsafe fn load_scene_model(
         msg_info!("Model loaded: {}", path);
     }
     loaded
+}
+
+/// The model the user added is in the scene with its contents: its undo takes the whole tree out.
+pub(super) fn record_added_model(
+    world: &World,
+    model_entity: Entity,
+    load_origin: ModelLoadOrigin,
+) {
+    match load_origin {
+        ModelLoadOrigin::Added => note_edit(
+            world,
+            EntityPresence::attached(vec![model_entity], ADDITION_DESCRIPTION),
+        ),
+        ModelLoadOrigin::InScene => {}
+    }
 }
 
 struct FailedLoad {
@@ -118,7 +138,8 @@ unsafe fn read_model_with_meshes(path: &str) -> Result<(ModelLoadResult, Option<
     Ok((load_result, fbx_model))
 }
 
-/// Puts an in-memory GLB where `replaced_model` stands, in place of it and of the generated models.
+/// Puts an in-memory GLB where `replaced_model` stands, in place of it and of the generated models, as
+/// one edit: the generated model joins the scene, then the models it replaces leave it.
 #[cfg(feature = "auto-rig")]
 pub unsafe fn load_generated_mesh(
     glb_data: &[u8],
@@ -128,11 +149,11 @@ pub unsafe fn load_generated_mesh(
     world: &mut World,
     assets: &mut AssetStorage,
 ) -> Result<Entity> {
-    use super::entities::{spawn_model_root_entity, GENERATED_MODEL_NAME};
-    use super::release::release_entity_contents;
     use super::source::has_model_glb;
     use crate::ecs::component::GeneratedGlb;
+    use crate::ecs::systems::apply_entity_tree_removal;
     use crate::ecs::world::Transform;
+    use crate::ecs::SceneEdit;
     use crate::hooks::scene::entities_with;
 
     log!("Loading generated mesh from GLB ({} bytes)", glb_data.len());
@@ -145,21 +166,55 @@ pub unsafe fn load_generated_mesh(
         .and_then(|model| world.get_component::<Transform>(model))
         .cloned()
         .unwrap_or_default();
-
     let mut replaced_entities = entities_with::<GeneratedGlb>(world);
     replaced_entities.extend(replaced_model.filter(|model| has_model_glb(world, *model)));
-    replaced_entities.sort_unstable();
-    replaced_entities.dedup();
-    for replaced_entity in replaced_entities {
-        release_entity_contents(replaced_entity, gpu, world, assets)?;
-        world.despawn(replaced_entity);
-    }
 
-    let model_entity = spawn_model_root_entity(GENERATED_MODEL_NAME, replaced_placement, world);
+    pause_history(world);
+    let generated = attach_generated_model(
+        glb_data,
+        &load_result,
+        replaced_placement,
+        gpu,
+        swapchain,
+        world,
+        assets,
+    );
+    resume_history(world);
+
+    if let Ok(model_entity) = &generated {
+        note_edit(
+            world,
+            EntityPresence::attached(vec![*model_entity], ADDITION_DESCRIPTION),
+        );
+        apply_entity_tree_removal(
+            &mut SceneEdit::new(world, assets, gpu.graphics),
+            &replaced_entities,
+        );
+    }
+    let rebuilt = rebuild_scene_acceleration(gpu, world, assets);
+
+    generated.and_then(|model_entity| rebuilt.map(|()| model_entity))
+}
+
+/// A generated model entity with the contents of `load_result`; an upload that fails leaves no entity.
+#[cfg(feature = "auto-rig")]
+unsafe fn attach_generated_model(
+    glb_data: &[u8],
+    load_result: &ModelLoadResult,
+    placement: crate::ecs::world::Transform,
+    gpu: &mut GpuSceneContext,
+    swapchain: &RRSwapchain,
+    world: &mut World,
+    assets: &mut AssetStorage,
+) -> Result<Entity> {
+    use super::entities::{spawn_model_root_entity, GENERATED_MODEL_NAME};
+    use crate::ecs::component::GeneratedGlb;
+
+    let model_entity = spawn_model_root_entity(GENERATED_MODEL_NAME, placement, world);
     let attached = attach_loaded_model(
         model_entity,
         ImportedFile {
-            load_result: &load_result,
+            load_result,
             fbx_model: None,
         },
         GENERATED_MODEL_NAME,
@@ -168,19 +223,21 @@ pub unsafe fn load_generated_mesh(
         world,
         assets,
     );
+
     match attached {
-        Ok(()) => world.insert_component(
-            model_entity,
-            GeneratedGlb {
-                bytes: glb_data.to_vec(),
-            },
-        ),
-        Err(_) => {
+        Ok(()) => {
+            world.insert_component(
+                model_entity,
+                GeneratedGlb {
+                    bytes: glb_data.to_vec(),
+                },
+            );
+            Ok(model_entity)
+        }
+        Err(error) => {
             release_model_contents(model_entity, gpu, world, assets)?;
             world.despawn(model_entity);
+            Err(error)
         }
     }
-    let rebuilt = rebuild_scene_acceleration(gpu, world, assets);
-
-    attached.and(rebuilt).map(|()| model_entity)
 }

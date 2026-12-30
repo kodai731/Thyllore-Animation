@@ -4433,6 +4433,7 @@ dependencies = [
  "syn",
  "tempfile",
  "thyllore-anim-core",
+ "thyllore-history-core",
  "thyllore-log-core",
  "thyllore-model-core",
  "tokio",

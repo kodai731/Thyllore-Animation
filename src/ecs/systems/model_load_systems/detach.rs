@@ -65,6 +65,7 @@ fn find_untouched_bake_clip(
 /// stay on the device and every id stays theirs until `attach_entity_trees` or `destroy_detached_entities`.
 pub fn detach_entity_trees(scene: &mut SceneEdit, roots: &[Entity]) -> DetachedEntities {
     let entities = collect_entity_trees(scene.world, roots);
+    let primitive_count_before = count_gpu_primitives(scene.world);
 
     let meshes = detach_meshes(scene, &entities);
     let skeletons = detach_skeletons(scene.world, scene.assets, &entities);
@@ -75,9 +76,7 @@ pub fn detach_entity_trees(scene: &mut SceneEdit, roots: &[Entity]) -> DetachedE
     forget_derived_state(scene.world, &entities, &meshes);
     let (detached_roots, detached_entities) = leave_scene(scene.world, &entities);
 
-    if !meshes.is_empty() {
-        scene.gpu_work.acceleration = AccelerationState::Stale;
-    }
+    mark_changed_instances_stale(scene, &meshes, primitive_count_before);
     DetachedEntities {
         roots: detached_roots,
         entities: detached_entities,
@@ -99,6 +98,7 @@ pub(super) fn detach_model_contents(
 ) -> DetachedEntities {
     let loaded_entities = collect_descendants(scene.world, model_entity);
     let model = [model_entity];
+    let primitive_count_before = count_gpu_primitives(scene.world);
 
     let meshes = detach_meshes(scene, &loaded_entities);
     let skeletons = detach_skeletons(scene.world, scene.assets, &model);
@@ -111,9 +111,7 @@ pub(super) fn detach_model_contents(
         .world
         .detach_components(model_entity, &loaded_component_types());
 
-    if !meshes.is_empty() {
-        scene.gpu_work.acceleration = AccelerationState::Stale;
-    }
+    mark_changed_instances_stale(scene, &meshes, primitive_count_before);
     DetachedEntities {
         roots: detached_roots,
         entities: detached_entities,
@@ -123,6 +121,23 @@ pub(super) fn detach_model_contents(
         model_clips,
         bake_clips: Vec::new(),
         timeline_clip,
+    }
+}
+
+fn count_gpu_primitives(world: &World) -> usize {
+    crate::hooks::gpu_primitive::collect_all(world).len()
+}
+
+/// The acceleration structures hold one instance per mesh and per GPU primitive of the scene.
+fn mark_changed_instances_stale(
+    scene: &mut SceneEdit,
+    moved_meshes: &[(MeshAsset, DetachedMesh)],
+    primitive_count_before: usize,
+) {
+    let is_primitive_count_changed = count_gpu_primitives(scene.world) != primitive_count_before;
+
+    if !moved_meshes.is_empty() || is_primitive_count_changed {
+        scene.gpu_work.acceleration = AccelerationState::Stale;
     }
 }
 
@@ -345,6 +360,7 @@ pub fn attach_entity_trees(scene: &mut SceneEdit, detached: DetachedEntities) ->
         bake_clips,
         timeline_clip,
     } = detached;
+    let primitive_count_before = count_gpu_primitives(scene.world);
 
     for entity in entities.into_iter().rev() {
         scene.world.attach_entity(entity);
@@ -358,9 +374,7 @@ pub fn attach_entity_trees(scene: &mut SceneEdit, detached: DetachedEntities) ->
         }
     }
 
-    if !meshes.is_empty() {
-        scene.gpu_work.acceleration = AccelerationState::Stale;
-    }
+    mark_changed_instances_stale(scene, &meshes, primitive_count_before);
     for (mesh_asset, mesh) in meshes {
         match scene.graphics.restore_mesh(mesh) {
             Ok(()) => {

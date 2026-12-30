@@ -105,9 +105,7 @@ pub fn compose_new_clip(
         assets,
         clip,
     );
-    crate::ecs::systems::hold_shown_clip_across(world, "Compose motion", |world| {
-        world.resource_mut::<TimelineState>().current_clip_id = Some(clip_id);
-    });
+    world.resource_mut::<TimelineState>().current_clip_id = Some(clip_id);
 
     compose_into_clip(world, assets, clip_id, spec)?;
     log!("compose_motion: {} -> clip {}", spec, clip_id);

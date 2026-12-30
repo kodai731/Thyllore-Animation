@@ -265,8 +265,26 @@ fn drop_bakes_of_changed_rigs(world: &World, assets: &mut AssetStorage) {
     baked_clips.rig_revisions = rig_revisions;
 }
 
+/// Drops what was baked from a clip that is no longer in the library.
+fn drop_bakes_of_missing_clips(world: &World, assets: &mut AssetStorage) {
+    let clip_library = world.resource::<ClipLibrary>();
+    let mut baked_clips = world.resource_mut::<BakedHumanoidClips>();
+    let missing_source_ids: HashSet<SourceClipId> = baked_clips
+        .by_key
+        .keys()
+        .chain(baked_clips.failed.iter())
+        .map(|(source_id, _)| *source_id)
+        .filter(|source_id| clip_library.get(*source_id).is_none())
+        .collect();
+
+    for source_id in missing_source_ids {
+        baked_clips.release_source(source_id, assets);
+    }
+}
+
 pub fn refresh_baked_humanoid_clips(world: &mut World, assets: &mut AssetStorage) {
     drop_bakes_of_changed_rigs(world, assets);
+    drop_bakes_of_missing_clips(world, assets);
 
     let fps = world
         .resource::<TimelineState>()
@@ -613,6 +631,49 @@ mod tests {
         refresh_baked_humanoid_clips(&mut world, &mut assets);
         let baked_count = world.resource::<BakedHumanoidClips>().by_key.len();
         assert_eq!(baked_count, 1);
+    }
+
+    #[test]
+    fn refresh_drops_the_bakes_of_a_clip_that_left_the_library() {
+        let mut world = World::new();
+        let mut assets = AssetStorage::default();
+        world.insert_resource(ClipLibrary::default());
+        world.insert_resource(TimelineState::default());
+        let model_entity = world.spawn();
+        let clip_that_left: SourceClipId = 7;
+        let baked_clip = EditableAnimationClip::new(0, "baked".to_string());
+        let baked_asset_id = assets.add_animation_clip(AnimationClipAsset {
+            id: 0,
+            clip: clip_to_animation(&baked_clip),
+        });
+        let mut baked_clips = BakedHumanoidClips::default();
+        baked_clips.by_key.insert(
+            (clip_that_left, model_entity),
+            BakedHumanoidClip {
+                fps: 30,
+                asset_id: baked_asset_id,
+                clip: baked_clip,
+            },
+        );
+        baked_clips
+            .failed
+            .insert((clip_that_left + 1, model_entity));
+        baked_clips.rig_revisions.insert(model_entity, 1);
+        world.insert_resource(baked_clips);
+        world.insert_component(
+            model_entity,
+            ModelHumanoidRig {
+                revision: 1,
+                ..ModelHumanoidRig::default()
+            },
+        );
+
+        drop_bakes_of_missing_clips(&world, &mut assets);
+
+        let baked_clips = world.resource::<BakedHumanoidClips>();
+        assert!(baked_clips.by_key.is_empty());
+        assert!(baked_clips.failed.is_empty());
+        assert!(!assets.animation_clips.contains_key(&baked_asset_id));
     }
 
     #[test]

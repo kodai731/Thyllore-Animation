@@ -2,17 +2,14 @@ use crate::asset::AssetStorage;
 use crate::ecs::component::ClipSchedule;
 use crate::ecs::events::UiCommand;
 use crate::ecs::resource::{
-    ClipLibrary, ClipPreview, CurveTrackRef, SelectedKeyframe, SelectionModifier, ShownClip,
-    TimelineState,
+    ClipLibrary, ClipPreview, CurveTrackRef, SelectedKeyframe, SelectionModifier, TimelineState,
 };
 use crate::ecs::systems::model_load_systems::find_active_model_entity;
 use crate::ecs::systems::timeline::{
     timeline_apply_selection, timeline_select_clip, timeline_set_keyframe_selection,
     timeline_toggle_track_expanded, timeline_zoom_in, timeline_zoom_out,
 };
-use crate::ecs::systems::{
-    clip_schedule_switch_source, discard_pending_transform_edits, note_edit,
-};
+use crate::ecs::systems::{clip_schedule_switch_source, discard_pending_transform_edits};
 use crate::ecs::world::World;
 use thyllore_anim_core::editable::{
     BezierHandle, CurveExtrapolation, InterpolationType, KeyframeId, PropertyType, SourceClipId,
@@ -148,13 +145,12 @@ pub(super) fn dispatch_timeline_events(
     world: &mut World,
     assets: &AssetStorage,
 ) {
-    let clip_shown_before = world.resource::<TimelineState>().current_clip_id;
     apply_clip_edits(events, world);
 
     for event in events {
         match event {
             TimelineEvent::SelectClip(source_id) => {
-                schedule_selected_clip(world, *source_id, clip_shown_before)
+                retarget_model_schedule(world, *source_id);
             }
             TimelineEvent::Play => discard_pending_transform_edits(world, assets),
             _ => {}
@@ -170,24 +166,8 @@ fn apply_clip_edits(events: &[TimelineEvent], world: &mut World) {
     apply_timeline_events(events, &mut timeline_state, &mut clip_library);
 }
 
-/// A selection that changes what a model plays is an edit, and its undo and redo show the clip the model
-/// plays on their side; one that changes no schedule only changes the view.
-fn schedule_selected_clip(
-    world: &mut World,
-    source_id: SourceClipId,
-    clip_shown_before: Option<SourceClipId>,
-) {
-    if retarget_model_schedule(world, source_id) {
-        let clip_shown_after = world.resource::<TimelineState>().current_clip_id;
-        note_edit(
-            world,
-            ShownClip::across(clip_shown_before, clip_shown_after, "Select clip"),
-        );
-    }
-}
-
 /// Schedules the selected clip on the model whose file brought it, otherwise on the model the editor
-/// works on; true when a schedule changed.
+/// works on; true when a schedule changed. A selection that changes no schedule only changes the view.
 fn retarget_model_schedule(world: &mut World, source_id: SourceClipId) -> bool {
     let (duration, clip_owner) = {
         let clip_library = world.resource::<ClipLibrary>();

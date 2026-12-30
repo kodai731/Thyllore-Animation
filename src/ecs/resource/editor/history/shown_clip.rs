@@ -5,8 +5,13 @@ use crate::ecs::{SceneEdit, SceneEditFamily};
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_history_core::HistoryEntry;
 
-/// The clip the timeline showed on each side of an edit that changed what a model plays, so the clip on
-/// display stays the clip the model plays whatever was shown in between.
+/// The clip the timeline showed when the open edit scope began; in the world only while a scope is open.
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
+pub struct ShownClipAtScopeOpen(pub Option<SourceClipId>);
+
+/// The clip the timeline showed on each side of an edit, so the undo and the redo show the clip of their
+/// side whatever was shown in between. Every edit scope that leaves an entry adds it by itself.
 #[derive(Debug, thyllore_history_core::HeldMemory)]
 pub struct ShownClip {
     other_side: Option<SourceClipId>,

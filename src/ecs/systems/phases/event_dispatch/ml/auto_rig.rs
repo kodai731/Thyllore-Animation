@@ -323,9 +323,7 @@ pub(super) fn apply_motion_response(
         );
         drop(clip_library);
 
-        crate::ecs::systems::hold_shown_clip_across(world, "Generate motion", |world| {
-            world.resource_mut::<TimelineState>().current_clip_id = Some(new_id);
-        });
+        world.resource_mut::<TimelineState>().current_clip_id = Some(new_id);
 
         let mut state = world.resource_mut::<TextToAnimationState>();
         text_to_animation_mark_done(&mut state);

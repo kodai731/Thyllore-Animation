@@ -99,7 +99,7 @@ pub fn build_track_name_table(
 use thyllore_anim_core::editable::clip_remap_bone_ids;
 
 use crate::asset::AssetStorage;
-use crate::ecs::component::{ImportedModel, ModelHumanoidRig};
+use crate::ecs::component::{allocate_rig_revision, ImportedModel, ModelHumanoidRig};
 use crate::ecs::resource::ClipLibrary;
 use crate::ecs::systems::find_clip_scheduler;
 use crate::ecs::systems::model_load_systems::{
@@ -152,14 +152,11 @@ pub(crate) fn sync_model_humanoid_rig(
         .and_then(|imported_model| imported_model.imported_humanoid.clone());
     let rig = build_humanoid_rig(Path::new(&model_path), skeleton, imported.as_ref());
 
-    let previous_revision = world
-        .get_component::<ModelHumanoidRig>(model_entity)
-        .map_or(0, |model_rig| model_rig.revision);
     world.insert_component(
         model_entity,
         ModelHumanoidRig {
             source_model_path: model_path,
-            revision: previous_revision + 1,
+            revision: allocate_rig_revision(),
             rig,
         },
     );
@@ -358,7 +355,7 @@ mod tests {
     }
 
     #[test]
-    fn sync_is_idempotent_revision_increases_only_once() {
+    fn sync_is_idempotent_and_keeps_the_revision_of_a_synced_rig() {
         let temp_dir = match tempfile::tempdir() {
             Ok(d) => d,
             Err(e) => {
@@ -372,17 +369,10 @@ mod tests {
 
         sync_humanoid_rig(&mut world, &assets);
         let revision_after_first = test_model_rig(&world).revision;
-        assert_eq!(
-            revision_after_first, 1,
-            "first sync should increment revision to 1"
-        );
 
         sync_humanoid_rig(&mut world, &assets);
         let revision_after_second = test_model_rig(&world).revision;
-        assert_eq!(
-            revision_after_second, 1,
-            "second sync should not increment revision (idempotent)"
-        );
+        assert_eq!(revision_after_second, revision_after_first);
     }
 
     #[test]
@@ -409,7 +399,6 @@ mod tests {
             },
         );
 
-        assert_eq!(test_model_rig(&world).revision, 1);
         assert!(find_model_rig(&world, model_entity).is_some());
     }
 
@@ -448,11 +437,10 @@ mod tests {
             .get_component::<ModelHumanoidRig>(second_model)
             .expect("the second model was synced");
         assert!(prop_rig.rig.is_none());
-        assert_eq!(prop_rig.revision, 1);
     }
 
     #[test]
-    fn invalidate_then_sync_increments_revision_again() {
+    fn a_rig_synced_after_an_invalidate_takes_a_new_revision() {
         let temp_dir = match tempfile::tempdir() {
             Ok(d) => d,
             Err(e) => {
@@ -465,7 +453,7 @@ mod tests {
         let (mut world, assets) = test_humanoid_world(&fbx_path);
 
         sync_humanoid_rig(&mut world, &assets);
-        assert_eq!(test_model_rig(&world).revision, 1);
+        let revision_before_invalidate = test_model_rig(&world).revision;
 
         let model_entity = find_active_model_entity(&world).expect("the fixture holds a model");
         invalidate_humanoid_rig(&mut world, model_entity);
@@ -480,10 +468,7 @@ mod tests {
 
         sync_humanoid_rig(&mut world, &assets);
         let revision_after_rebuild = test_model_rig(&world).revision;
-        assert_eq!(
-            revision_after_rebuild, 2,
-            "sync after invalidate should increment revision again"
-        );
+        assert_ne!(revision_after_rebuild, revision_before_invalidate);
     }
 
     #[test]
@@ -608,8 +593,8 @@ mod tests {
         {
             let state = test_model_rig(&world);
             assert!(state.rig.is_none(), "rig should be None for generic model");
-            assert_eq!(state.revision, 1, "revision should be 1 after first sync");
         }
+        let revision_after_first = test_model_rig(&world).revision;
 
         sync_humanoid_rig(&mut world, &assets);
         {
@@ -618,7 +603,7 @@ mod tests {
                 state.rig.is_none(),
                 "rig should still be None after second sync"
             );
-            assert_eq!(state.revision, 1, "revision should stay 1 (idempotent)");
+            assert_eq!(state.revision, revision_after_first);
         }
     }
 

@@ -1,11 +1,10 @@
 use crate::asset::AssetStorage;
 use crate::ecs::component::SpringBake;
 use crate::ecs::events::UiCommand;
+use crate::ecs::systems::find_model_skeleton;
 use crate::ecs::systems::spring_bone_bake_systems::discard_spring_bake;
-use crate::ecs::systems::{find_model_skeleton, hold_shown_clip_across};
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::{BoneId, ConstraintId, ConstraintType};
-use thyllore_history_core::EditLabel;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
 #[derive(Clone, Debug, thyllore_history_core::EditLabel)]
@@ -71,11 +70,9 @@ fn dispatch_debug_constraint_events(
                 create_test_spring_bones(world, assets);
             }
             ConstraintEvent::ClearSpringBones => {
-                hold_shown_clip_across(world, event.edit_label(), |world| {
-                    for baked_model in world.component_entities::<SpringBake>() {
-                        discard_spring_bake(world, baked_model);
-                    }
-                });
+                for baked_model in world.component_entities::<SpringBake>() {
+                    discard_spring_bake(world, baked_model);
+                }
                 clear_spring_bones(world);
             }
             _ => {}

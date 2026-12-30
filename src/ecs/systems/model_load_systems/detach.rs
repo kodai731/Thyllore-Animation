@@ -4,13 +4,12 @@ use anyhow::{ensure, Result};
 
 use super::release::{
     collect_descendants, deselect_clips, deselect_entities, loaded_component_types,
-    release_baked_clips,
 };
 use crate::asset::{AssetStorage, MeshAsset, SkeletonAsset};
 use crate::ecs::component::{ImportedModel, SpringBake};
 use crate::ecs::resource::{
-    ClipLibrary, DetachedEntities, DetachedModelClips, DetachedRoot, MeshMasks, ParentSlot,
-    PoseApplyCache, RemovedClip, TimelineState, WeightHeatmapState,
+    ClipLibrary, DetachedEntities, DetachedModelClips, DetachedRoot, ParentSlot, PoseApplyCache,
+    RemovedClip, TimelineState,
 };
 use crate::ecs::storage::DetachedEntity;
 use crate::ecs::world::{Children, Entity, MeshRef, Parent, World};
@@ -70,8 +69,8 @@ pub fn detach_entity_trees(scene: &mut SceneEdit, roots: &[Entity]) -> DetachedE
     let meshes = detach_meshes(scene, &entities);
     let skeletons = detach_skeletons(scene.world, scene.assets, &entities);
     let clip_shown_before = find_timeline_clip(scene.world);
-    let bake_clips = detach_untouched_bake_clips(scene.world, scene.assets, &entities);
-    let model_clips = detach_model_clips(scene.world, scene.assets, &entities);
+    let bake_clips = detach_untouched_bake_clips(scene.world, &entities);
+    let model_clips = detach_model_clips(scene.world, &entities);
     let timeline_clip = clip_shown_before.filter(|_| find_timeline_clip(scene.world).is_none());
     forget_derived_state(scene.world, &meshes);
     let (detached_roots, detached_entities) = leave_scene(scene.world, &entities);
@@ -82,7 +81,6 @@ pub fn detach_entity_trees(scene: &mut SceneEdit, roots: &[Entity]) -> DetachedE
         entities: detached_entities,
         staying_entity_components: Vec::new(),
         stale_vertex_meshes: take_pending_vertex_uploads(scene, &meshes),
-        stale_hidden_masks: take_pending_hidden_masks(scene, &meshes),
         meshes,
         skeletons,
         model_clips,
@@ -105,7 +103,7 @@ pub(super) fn detach_model_contents(
     let meshes = detach_meshes(scene, &loaded_entities);
     let skeletons = detach_skeletons(scene.world, scene.assets, &model);
     let clip_shown_before = find_timeline_clip(scene.world);
-    let model_clips = detach_model_clips(scene.world, scene.assets, &model);
+    let model_clips = detach_model_clips(scene.world, &model);
     let timeline_clip = clip_shown_before.filter(|_| find_timeline_clip(scene.world).is_none());
     forget_derived_state(scene.world, &meshes);
     let (detached_roots, detached_entities) = leave_scene(scene.world, &loaded_entities);
@@ -119,7 +117,6 @@ pub(super) fn detach_model_contents(
         entities: detached_entities,
         staying_entity_components: vec![loaded_components],
         stale_vertex_meshes: take_pending_vertex_uploads(scene, &meshes),
-        stale_hidden_masks: take_pending_hidden_masks(scene, &meshes),
         meshes,
         skeletons,
         model_clips,
@@ -234,21 +231,6 @@ fn take_pending_vertex_uploads(
     leaving
 }
 
-/// A hidden mask waiting for a mesh that leaves waits with the mesh, until it is back in its slot.
-fn take_pending_hidden_masks(
-    scene: &mut SceneEdit,
-    meshes: &[(MeshAsset, DetachedMesh)],
-) -> MeshMasks {
-    let detached_slots = mesh_slots(meshes);
-    let pending = std::mem::take(&mut scene.gpu_work.stale_hidden_masks);
-    let (leaving, staying): (MeshMasks, MeshMasks) = pending
-        .into_iter()
-        .partition(|(slot, _)| detached_slots.contains(slot));
-
-    scene.gpu_work.stale_hidden_masks = staying;
-    leaving
-}
-
 fn mesh_slots(meshes: &[(MeshAsset, DetachedMesh)]) -> HashSet<usize> {
     meshes.iter().map(|(_, mesh)| mesh.mesh_index()).collect()
 }
@@ -281,7 +263,6 @@ fn detach_skeletons(
 /// The clip of a bake the user did not edit, for each of `entities` that baked one.
 fn detach_untouched_bake_clips(
     world: &World,
-    assets: &mut AssetStorage,
     entities: &[Entity],
 ) -> Vec<(SourceClipId, RemovedClip)> {
     let mut bake_clips = Vec::new();
@@ -296,7 +277,6 @@ fn detach_untouched_bake_clips(
             continue;
         };
 
-        release_baked_clips(entity, world, assets, &[clip_id]);
         deselect_clips(world, &[clip_id]);
         bake_clips.push((clip_id, bake_clip));
     }
@@ -305,11 +285,7 @@ fn detach_untouched_bake_clips(
 }
 
 /// The clips the files of `models` brought, with the load that owns them.
-fn detach_model_clips(
-    world: &World,
-    assets: &mut AssetStorage,
-    models: &[Entity],
-) -> Vec<DetachedModelClips> {
+fn detach_model_clips(world: &World, models: &[Entity]) -> Vec<DetachedModelClips> {
     let mut model_clips = Vec::new();
     let Some(mut library) = world.get_resource_mut::<ClipLibrary>() else {
         return model_clips;
@@ -319,7 +295,6 @@ fn detach_model_clips(
         let clips_of_model = library.detach_model_clips(model);
 
         let left_clip_ids: Vec<SourceClipId> = clips_of_model.clip_ids().collect();
-        release_baked_clips(model, world, assets, &left_clip_ids);
         deselect_clips(world, &left_clip_ids);
         if !clips_of_model.holds_nothing() {
             model_clips.push(clips_of_model);
@@ -389,7 +364,6 @@ pub fn attach_entity_trees(scene: &mut SceneEdit, detached: DetachedEntities) ->
         staying_entity_components,
         meshes,
         stale_vertex_meshes,
-        stale_hidden_masks,
         skeletons,
         model_clips,
         bake_clips,
@@ -424,14 +398,10 @@ pub fn attach_entity_trees(scene: &mut SceneEdit, detached: DetachedEntities) ->
             }
         }
     }
-    if let Some(mut heatmap) = scene.world.get_resource_mut::<WeightHeatmapState>() {
-        heatmap.forget_last_applied();
-    }
     scene
         .gpu_work
         .stale_vertex_meshes
         .extend(stale_vertex_meshes);
-    scene.gpu_work.stale_hidden_masks.extend(stale_hidden_masks);
     for skeleton_asset in skeletons {
         scene
             .assets

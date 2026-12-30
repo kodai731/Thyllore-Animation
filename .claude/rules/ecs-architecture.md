@@ -209,11 +209,12 @@ after).
 - **Commands are queued by stage, not returned**: a dispatcher or system pushes to the `CommandQueue<C>`
   resource of its command type (`src/ecs/resource/app/command.rs`) and never returns commands to its
   caller. One queue exists per stage whose order is required, and `App` drains them in that order
-  (`src/app/command.rs::apply_queued_commands`): `HiddenMaskTransferQueue` (index buffer rewrites for the
-  meshes as they are before any edit of the stage) → `EntityRemovalQueue` (ids of the scene before any load)
+  (`src/app/command.rs::apply_queued_commands`): `EntityRemovalQueue` (ids of the scene before any load)
   → `SceneLoadQueue` (model loads, spawns) → `AssetEditQueue` (edits of the loaded model's assets) →
   `HistoryQueue` (undo and redo, after every edit of the frame) →
-  `OutputQueue` (screenshots, dumps, saves, exports, which only read). Inside a queue the order is
+  `OutputQueue` (screenshots, dumps, saves, exports, which only read). Between the history and the outputs
+  `App` brings the device state that follows the scene up to date (`rewrite_stale_hidden_masks`), with no
+  queue: nothing asks for it. Inside a queue the order is
   unspecified; a command that needs a new ordering guarantee gets a new queue, not a position in a list
 
 ### Adding New Phases
@@ -350,10 +351,13 @@ by the type and by when it is written, never by the code that edits.
   (`report_simulation_writes`). Edits a batch run asks for (`PendingBatchAnimEdits`) are therefore applied by a
   dispatch prep hook (`batch_anim_edits`), never by the Timeline phase.
 - An edit whose other side is more than a value (entities that leave with their GPU meshes, a skeleton edit
-  with its `BoneRemap`, a rewrite of GPU index buffers) builds its own `HistoryEntry` and hands it over with
+  with its `BoneRemap`) builds its own `HistoryEntry` and hands it over with
   `note_edit`. An entry has one `swap`, which is both its undo and its redo.
 - `without_history` is the only way around the capture: for state another entry of the same scope already
   holds, and for writes that are not the user's (applying an entry, opening a scene).
+- A scope that leaves an entry also holds the clip the timeline showed when it opened and when it closed
+  (`ShownClip`, added by `close_edit_scope`), so an undo and a redo show the clip of their side; the clip on
+  display stays view state, and a scope that only changes it leaves no entry. An edit never notes it.
 - The scopes of one pointer gesture that wrote the same values stay one entry (`EditGesture`); a widget or a
   gizmo does nothing for it.
 - What the history calls an edit is the `EditLabel` of its command: `#[derive(EditLabel)]` reads the name of
@@ -450,11 +454,16 @@ write the input the same way, and none of them knows what was computed from it; 
 - A derived value keeps the inputs it was built from and is rebuilt where it is used once they differ:
   `SpringBoneState::simulation_of` compares the `SpringBoneSetup` and the `Skeleton` a simulation started from.
 - A derived collection is reconciled with what is needed where it is used: `refresh_baked_humanoid_clips`
-  bakes every needed clip that has no bake, and `SpringBoneState::keep_simulations_of` drops the simulations
-  of the models that no longer simulate.
+  bakes every needed clip that has no bake and drops the bakes of a clip that left the library or of a rig
+  that was rebuilt (`allocate_rig_revision` gives every build of a rig a revision no rig had), and
+  `SpringBoneState::keep_simulations_of` drops the simulations of the models that no longer simulate.
+- Derived state on the device is the same: a mesh holds what was applied to it, next to the buffers, and
+  travels with it through a detach. `MeshBuffer::hidden_triangles` is what the index buffer hides, compared
+  with `AvatarSetupState::hidden_triangles` once per frame (`find_stale_hidden_masks`);
+  `MeshBuffer::weight_colored_bone` is the bone whose weights the vertex colors show, compared with the
+  heatmap setting (`update_weight_heatmap`).
 - Do not add a `reset_*` / `request_*` / `forget_*` call after a write of an input, in an edit handler or in
-  a `HistoryEntry::swap`. The calls that remain (`BakedHumanoidClips::release_source`,
-  `WeightHeatmapState::forget_last_applied`, the hidden mask transfer) predate this rule.
+  a `HistoryEntry::swap`, and do not queue the rebuild either.
 
 ## Bones are entities; the skeleton is an asset
 

@@ -8,7 +8,7 @@ use super::replace::{attach_loaded_model, read_model_file, ImportedFile};
 use super::rewritten_clips::UserClipsBeforeLoad;
 use super::source::{begin_model_load, fail_model_load, resolve_model_file, ModelLoadOrigin};
 use crate::asset::AssetStorage;
-use crate::ecs::resource::{ShownClip, TimelineState};
+use crate::ecs::resource::TimelineState;
 use crate::ecs::systems::rebuild_scene_acceleration;
 use crate::ecs::systems::request_played_clip_schedule;
 use crate::ecs::systems::{note_edit, scene_without_history, EntityPresence};
@@ -107,8 +107,8 @@ fn record_load(
     }
 }
 
-/// The load of a model the user added, as one edit: the model's tree, the user clips the load bound to
-/// the model's bones as they were before it, then the clip the timeline showed before it.
+/// The load of a model the user added, as one edit: the model's tree and the user clips the load bound to
+/// the model's bones as they were before it.
 pub(super) struct ModelAddition {
     user_clips: UserClipsBeforeLoad,
     clip_shown_before: Option<SourceClipId>,
@@ -144,18 +144,6 @@ impl ModelAddition {
             .into_edits_of_rewritten_clips(world, ADDITION_DESCRIPTION)
         {
             note_edit(world, clip_edit);
-        }
-
-        let clip_shown_after = find_shown_clip(world);
-        if clip_shown_after != self.clip_shown_before {
-            note_edit(
-                world,
-                ShownClip::across(
-                    self.clip_shown_before,
-                    clip_shown_after,
-                    ADDITION_DESCRIPTION,
-                ),
-            );
         }
     }
 
@@ -422,14 +410,14 @@ mod tests {
         let clip_shown_before = register_clip(&world, &mut assets, "shown before");
         world.resource_mut::<TimelineState>().current_clip_id = Some(clip_shown_before);
 
-        let addition = ModelAddition::begin(&world);
-        let model_entity = world.entity().with_name("added model").build();
-        let clip_of_added_model = register_clip(&world, &mut assets, "brought by the model");
-        world
-            .resource_mut::<ClipLibrary>()
-            .adopt_clip_of_model(clip_of_added_model, model_entity);
-        world.resource_mut::<TimelineState>().current_clip_id = Some(clip_of_added_model);
         run_edit_scope(&mut world, ADDITION_DESCRIPTION, |world| {
+            let addition = ModelAddition::begin(world);
+            let model_entity = world.entity().with_name("added model").build();
+            let clip_of_added_model = register_clip(world, &mut assets, "brought by the model");
+            world
+                .resource_mut::<ClipLibrary>()
+                .adopt_clip_of_model(clip_of_added_model, model_entity);
+            world.resource_mut::<TimelineState>().current_clip_id = Some(clip_of_added_model);
             addition.record(world, model_entity);
         });
         let clip_shown_after = world.resource::<TimelineState>().current_clip_id;

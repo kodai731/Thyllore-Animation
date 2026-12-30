@@ -1,7 +1,7 @@
 use crate::app::{features::export_actions, App};
 use crate::ecs::resource::{
-    AssetEditCommand, ClipLibrary, CommandQueue, EditHistory, EntityRemovalCommand,
-    HiddenMaskTransfer, HistoryCommand, MeshMasks, ModelScaleEdit, OutputCommand, SceneLoadCommand,
+    AssetEditCommand, ClipLibrary, CommandQueue, EditHistory, EntityRemovalCommand, HistoryCommand,
+    ModelScaleEdit, OutputCommand, SceneLoadCommand,
 };
 use crate::ecs::systems::model_load_systems::destroy_detached_entities;
 #[cfg(feature = "auto-rig")]
@@ -12,7 +12,7 @@ use crate::ecs::systems::phases::event_dispatch::ml::auto_rig::AutoRigEvent;
 use crate::ecs::systems::{
     apply_entity_tree_removal, apply_history_command, close_edit_scope,
     generate_and_apply_chain_bones, limit_history_memory, note_edit, open_edit_scope,
-    pause_history, resume_history, RecordedModelScale,
+    pause_history, resume_history, MeshMasks, RecordedModelScale,
 };
 use crate::ecs::{AccelerationState, SceneEdit, SceneGpuWork};
 use thyllore_history_core::EditLabel;
@@ -24,7 +24,6 @@ pub(crate) unsafe fn apply_queued_commands(app: &mut App) {
     );
     destroy_released_detached_entities(app);
 
-    apply_hidden_mask_transfers(app, take_queued_commands::<HiddenMaskTransfer>(app));
     apply_entity_removal_commands(app, take_queued_commands::<EntityRemovalCommand>(app));
 
     for command in take_queued_commands::<SceneLoadCommand>(app) {
@@ -43,6 +42,7 @@ pub(crate) unsafe fn apply_queued_commands(app: &mut App) {
     apply_history_commands(app, take_queued_commands::<HistoryCommand>(app));
     destroy_released_detached_entities(app);
 
+    rewrite_stale_hidden_masks(app);
     rebuild_acceleration_for_changed_gpu_primitives(app);
 
     for command in take_queued_commands::<OutputCommand>(app) {
@@ -68,18 +68,32 @@ unsafe fn rebuild_acceleration_for_changed_gpu_primitives(app: &mut App) {
     }
 }
 
-unsafe fn apply_hidden_mask_transfers(app: &mut App, transfers: Vec<HiddenMaskTransfer>) {
-    let gpu_work = SceneGpuWork {
-        stale_hidden_masks: transfers
-            .into_iter()
-            .flat_map(|transfer| transfer.meshes)
-            .collect(),
-        ..Default::default()
-    };
+/// The index buffers follow the avatar setups as the commands of the frame left them.
+unsafe fn rewrite_stale_hidden_masks(app: &mut App) {
+    let stale_masks = crate::ecs::systems::find_stale_hidden_masks(
+        &app.data.ecs_world,
+        &app.data.ecs_assets,
+        &app.data.graphics_resources,
+    );
+    if stale_masks.is_empty() {
+        return;
+    }
 
-    if let Err(e) = finish_scene_gpu_work(app, gpu_work) {
+    if let Err(e) = hide_triangles_of_meshes(app, &stale_masks) {
         msg_error!("Failed to apply hidden triangles: {:?}", e);
     }
+}
+
+unsafe fn hide_triangles_of_meshes(app: &mut App, masks: &MeshMasks) -> anyhow::Result<()> {
+    app.rrdevice.wait_idle()?;
+    let pool = app
+        .resource::<thyllore_vulkan_core::core::CommandState>()
+        .pool
+        .clone();
+    overwrite_hidden_triangle_indices(app, &pool, masks)?;
+
+    let (mut gpu, world, assets) = app.data.scene_parts(&app.instance, &app.rrdevice, &pool);
+    crate::ecs::systems::rebuild_scene_acceleration(&mut gpu, world, assets)
 }
 
 unsafe fn apply_entity_removal_commands(app: &mut App, commands: Vec<EntityRemovalCommand>) {
@@ -457,7 +471,6 @@ unsafe fn finish_scene_gpu_work(app: &mut App, gpu_work: SceneGpuWork) -> anyhow
         .pool
         .clone();
     upload_mesh_vertices(app, &pool, gpu_work.stale_vertex_meshes)?;
-    overwrite_hidden_triangle_indices(app, &pool, &gpu_work.stale_hidden_masks)?;
 
     let (mut gpu, world, assets) = app.data.scene_parts(&app.instance, &app.rrdevice, &pool);
     crate::ecs::systems::rebuild_scene_acceleration(&mut gpu, world, assets)
@@ -525,6 +538,7 @@ unsafe fn overwrite_hidden_triangle_indices(
             order_visible_triangles_first(&mesh.vertex_data.indices, hidden);
         mesh.index_buffer
             .overwrite(&app.instance, &app.rrdevice, pool, &ordered, visible_count)?;
+        mesh.hidden_triangles = hidden.clone();
     }
     Ok(())
 }

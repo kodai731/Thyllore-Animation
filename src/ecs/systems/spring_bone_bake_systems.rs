@@ -873,8 +873,7 @@ mod tests {
         use crate::ecs::resource::{EditHistory, HistoryCommand};
         use crate::ecs::systems::edit_history_systems::test_support::apply_history;
         use crate::ecs::systems::{
-            clip_library_register_and_activate, clip_schedule_add_instance, hold_shown_clip_across,
-            run_edit_scope,
+            clip_library_register_and_activate, clip_schedule_add_instance, run_edit_scope,
         };
 
         fn register_clip(world: &World, assets: &mut AssetStorage, name: &str) -> SourceClipId {
@@ -1040,13 +1039,9 @@ mod tests {
             world.resource_mut::<TimelineState>().current_clip_id = Some(source_clip_id);
 
             let baked_clip_id = run_edit_scope(&mut world, "Bake spring bones", |world| {
-                let mut baked_clip_id = None;
-                hold_shown_clip_across(world, "Bake spring bones", |world| {
-                    let clip_id = register_clip(world, &mut assets, "take_spring_baked");
-                    world.resource_mut::<TimelineState>().current_clip_id = Some(clip_id);
-                    baked_clip_id = Some(clip_id);
-                });
-                baked_clip_id
+                let clip_id = register_clip(world, &mut assets, "take_spring_baked");
+                world.resource_mut::<TimelineState>().current_clip_id = Some(clip_id);
+                Some(clip_id)
             });
             apply_history(&mut world, &mut assets, HistoryCommand::Undo);
             let shown_after_undo = shown_clip(&world);
@@ -1066,9 +1061,7 @@ mod tests {
             let source_clip_id = find_clip_named(&world, "take");
 
             run_edit_scope(&mut world, "Discard spring bake", |world| {
-                hold_shown_clip_across(world, "Discard spring bake", |world| {
-                    discard_spring_bake(world, baked_model)
-                })
+                discard_spring_bake(world, baked_model)
             });
             let shown_after_discard = shown_clip(&world);
             apply_history(&mut world, &mut assets, HistoryCommand::Undo);

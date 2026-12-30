@@ -1,5 +1,5 @@
 use crate::asset::{MeshAsset, SkeletonAsset};
-use crate::ecs::resource::{DetachedModelClips, MeshMasks, RemovedClip};
+use crate::ecs::resource::{DetachedModelClips, RemovedClip};
 use crate::ecs::storage::DetachedEntity;
 use crate::ecs::world::Entity;
 use thyllore_anim_core::editable::SourceClipId;
@@ -31,8 +31,6 @@ pub struct DetachedEntities {
     pub meshes: Vec<(MeshAsset, DetachedMesh)>,
     /// Slots of the detached meshes whose vertices an entry rewrote and the device does not hold yet.
     pub stale_vertex_meshes: Vec<usize>,
-    /// The hidden triangles an entry gave the detached meshes and the device does not hold yet.
-    pub stale_hidden_masks: MeshMasks,
     pub skeletons: Vec<SkeletonAsset>,
     pub model_clips: Vec<DetachedModelClips>,
     /// The clip of a bake the user did not edit leaves with the model that baked it.

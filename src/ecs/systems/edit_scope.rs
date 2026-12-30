@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 
 use crate::ecs::resource::{
     ClipEdit, ClipLibrary, ClipPresence, ClipRevision, EditGesture, EditHistory, MouseInput,
-    RemovedClip,
+    RemovedClip, ShownClip, ShownClipAtScopeOpen, TimelineState,
 };
 use crate::ecs::systems::EntityPresence;
 use crate::ecs::world::{Entity, Parent, World};
@@ -29,10 +29,28 @@ pub fn open_edit_scope(world: &mut World) {
     if let Some(mut clip_library) = world.get_resource_mut::<ClipLibrary>() {
         clip_library.open_journal();
     }
+    world.insert_resource(ShownClipAtScopeOpen(find_shown_clip(world)));
+}
+
+fn find_shown_clip(world: &World) -> Option<SourceClipId> {
+    world.get_resource::<TimelineState>()?.current_clip_id
+}
+
+/// `None` when the scope left the timeline on the clip it showed.
+fn build_shown_clip_entry(
+    world: &World,
+    shown_at_open: Option<SourceClipId>,
+    description: &'static str,
+) -> Option<ShownClip> {
+    let shown_at_close = find_shown_clip(world);
+
+    (shown_at_close != shown_at_open)
+        .then(|| ShownClip::across(shown_at_open, shown_at_close, description))
 }
 
 /// Turns what the scope wrote into one entry; a scope that changed nothing leaves the history as it is.
 pub fn close_edit_scope(world: &mut World, description: &'static str) {
+    let shown_at_open = world.remove_resource::<ShownClipAtScopeOpen>();
     let Some(journal) = world.close_edit_journal() else {
         return;
     };
@@ -65,8 +83,16 @@ pub fn close_edit_scope(world: &mut World, description: &'static str) {
         });
     }
 
+    if entries.is_empty() {
+        return;
+    }
+    let shown_clip_entry = shown_at_open
+        .and_then(|shown_at_open| build_shown_clip_entry(world, shown_at_open.0, description));
+    if let Some(shown_clip_entry) = shown_clip_entry {
+        entries.push(Box::new(shown_clip_entry));
+    }
+
     let entry = match entries.len() {
-        0 => return,
         1 if closed.has_noted_entries => entries.remove(0),
         _ => {
             let group = HistoryGroup::of_entries(description, entries);

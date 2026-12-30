@@ -134,9 +134,9 @@ pub fn run_animation_phase_ecs(ctx: &mut FrameContext) -> AnimationUpdates {
 fn apply_weight_heatmap_update(ctx: &mut FrameContext) -> Vec<usize> {
     let active_bone = crate::ecs::systems::active_selected_bone(ctx.world);
 
-    let Some(mut heatmap) = ctx.world.get_resource_mut::<WeightHeatmapState>() else {
+    let Some(heatmap) = ctx.world.get_resource::<WeightHeatmapState>() else {
         return Vec::new();
     };
 
-    update_weight_heatmap(ctx.graphics, &mut heatmap, active_bone)
+    update_weight_heatmap(ctx.graphics, &heatmap, active_bone)
 }

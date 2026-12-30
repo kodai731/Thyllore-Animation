@@ -9,14 +9,10 @@ use thyllore_avatar_core::vrchat::SidecarHiddenTriangles;
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::AvatarSetupState;
-use crate::ecs::resource::{
-    HiddenMaskEdit, HiddenMaskTransfer, HiddenMaskTransferQueue, MeshMasks,
-};
 use crate::ecs::systems::avatar_submesh_role_systems::{
     collect_model_submesh_meshes, skin_geometry_to_model,
 };
-use crate::ecs::systems::model_load_systems::find_active_model_with;
-use crate::ecs::systems::note_edit;
+use crate::ecs::systems::model_load_systems::{find_active_model_with, loaded_model_entities};
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::Skeleton;
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -75,10 +71,6 @@ pub fn compute_hidden_triangles(
         return;
     }
 
-    let previously_hidden: Vec<SubmeshKey> = state.hidden_triangles.keys().cloned().collect();
-    let newly_hidden: Vec<SubmeshKey> = hidden_triangles.keys().cloned().collect();
-    let meshes_before = mask_targets(&pairs, &newly_hidden, &state.hidden_triangles);
-    let meshes = mask_targets(&pairs, &previously_hidden, &hidden_triangles);
     state.hidden_triangles = hidden_triangles;
 
     msg_info!(
@@ -86,42 +78,65 @@ pub fn compute_hidden_triangles(
         total,
         skin_submeshes.len()
     );
-    note_edit(
-        world,
-        HiddenMaskEdit::new(meshes_before, meshes.clone(), "Compute hidden mask"),
-    );
-    push_hidden_mask_transfer(world, meshes);
 }
 
-/// Every submesh this mask touches or the other mask touches, with its mask here; a submesh this mask
-/// leaves out gets an empty one so its triangles come back.
-fn mask_targets(
-    pairs: &[(SubmeshKey, usize)],
-    hidden_by_other_mask: &[SubmeshKey],
-    hidden_triangles: &BTreeMap<SubmeshKey, Vec<u32>>,
+/// The hidden triangles of mesh slots.
+pub type MeshMasks = Vec<(usize, Vec<u32>)>;
+
+/// The mesh slots whose index buffer hides other triangles than the setup of their model, with the
+/// triangles that setup hides.
+pub fn find_stale_hidden_masks(
+    world: &World,
+    assets: &AssetStorage,
+    graphics: &GraphicsResources,
 ) -> MeshMasks {
-    pairs
+    if !is_any_triangle_hidden(world, graphics) {
+        return Vec::new();
+    }
+
+    loaded_model_entities(world)
+        .into_iter()
+        .flat_map(|model_entity| find_stale_model_masks(world, assets, graphics, model_entity))
+        .collect()
+}
+
+fn is_any_triangle_hidden(world: &World, graphics: &GraphicsResources) -> bool {
+    let is_hidden_by_a_setup = world
+        .iter_components::<AvatarSetupState>()
+        .any(|(_, state)| !state.hidden_triangles.is_empty());
+    let is_hidden_by_an_index_buffer = graphics
+        .meshes
         .iter()
-        .filter(|(key, _)| hidden_by_other_mask.contains(key) || hidden_triangles.contains_key(key))
-        .map(|(key, mesh_index)| {
-            (
-                *mesh_index,
-                hidden_triangles.get(key).cloned().unwrap_or_default(),
-            )
+        .any(|mesh| !mesh.hidden_triangles.is_empty());
+
+    is_hidden_by_a_setup || is_hidden_by_an_index_buffer
+}
+
+fn find_stale_model_masks(
+    world: &World,
+    assets: &AssetStorage,
+    graphics: &GraphicsResources,
+    model_entity: Entity,
+) -> MeshMasks {
+    let state = world.get_component::<AvatarSetupState>(model_entity);
+    let no_triangles = Vec::new();
+
+    collect_model_submesh_meshes(world, assets, graphics, model_entity)
+        .into_iter()
+        .filter_map(|(key, mesh_index)| {
+            let hidden_by_setup = state
+                .as_ref()
+                .and_then(|state| state.hidden_triangles.get(&key))
+                .unwrap_or(&no_triangles);
+            let mesh = graphics.meshes.get(mesh_index)?;
+
+            (mesh.hidden_triangles != *hidden_by_setup)
+                .then(|| (mesh_index, hidden_by_setup.clone()))
         })
         .collect()
 }
 
-fn push_hidden_mask_transfer(world: &mut World, meshes: MeshMasks) {
-    if meshes.is_empty() {
-        return;
-    }
-    world
-        .resource_mut::<HiddenMaskTransferQueue>()
-        .push(HiddenMaskTransfer { meshes });
-}
-
-/// Restore the hidden triangles a sidecar saved: into the model's setup and onto its skin meshes.
+/// Restore the hidden triangles a sidecar saved into the model's setup.
 pub fn restore_hidden_triangles(
     world: &mut World,
     assets: &AssetStorage,
@@ -135,7 +150,6 @@ pub fn restore_hidden_triangles(
     let pairs = collect_model_submesh_meshes(world, assets, graphics, model_entity);
 
     let mut hidden_triangles: BTreeMap<SubmeshKey, Vec<u32>> = BTreeMap::new();
-    let mut meshes: Vec<(usize, Vec<u32>)> = Vec::new();
     for entry in saved {
         let key = SubmeshKey {
             mesh: entry.mesh.clone(),
@@ -160,14 +174,12 @@ pub fn restore_hidden_triangles(
             );
             continue;
         }
-        meshes.push((mesh_index, entry.triangles.clone()));
         hidden_triangles.insert(key, entry.triangles.clone());
     }
 
     if let Some(state) = world.get_component_mut::<AvatarSetupState>(model_entity) {
         state.hidden_triangles = hidden_triangles;
     }
-    push_hidden_mask_transfer(world, meshes);
 }
 
 /// The submesh in the model space shared by every skin of its skeleton, or none when it is not skinned.
@@ -225,56 +237,96 @@ fn build_garment_mask_mesh(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::asset::MeshAsset;
+    use crate::ecs::component::ModelSource;
+    use crate::ecs::world::Children;
 
-    fn key(mesh: &str) -> SubmeshKey {
-        SubmeshKey {
-            mesh: mesh.to_string(),
-            material: "mat".to_string(),
+    const MESH_SLOT: usize = 0;
+
+    struct MaskedModel {
+        world: World,
+        assets: AssetStorage,
+        graphics: GraphicsResources,
+        model_entity: Entity,
+    }
+
+    impl MaskedModel {
+        fn new() -> Self {
+            let mut world = World::new();
+            let mut assets = AssetStorage::default();
+            let mut graphics = GraphicsResources::default();
+            graphics.meshes.push(MeshBuffer::default());
+            graphics.mesh_material_ids.push(0);
+            let mesh_asset_id = assets.add_mesh(MeshAsset {
+                name: "body".to_string(),
+                graphics_mesh_index: MESH_SLOT,
+                ..MeshAsset::default()
+            });
+            let mesh_entity = world.entity().with_mesh(mesh_asset_id, 0).build();
+            let model_entity = world.spawn();
+            world.insert_component(model_entity, ModelSource::new("model.glb"));
+            world.insert_component(model_entity, Children(vec![mesh_entity]));
+            world.insert_component(model_entity, AvatarSetupState::default());
+
+            Self {
+                world,
+                assets,
+                graphics,
+                model_entity,
+            }
+        }
+
+        fn hide_in_setup(&mut self, triangles: &[u32]) {
+            let (key, _) = collect_model_submesh_meshes(
+                &self.world,
+                &self.assets,
+                &self.graphics,
+                self.model_entity,
+            )
+            .remove(0);
+            let state = self
+                .world
+                .get_component_mut::<AvatarSetupState>(self.model_entity)
+                .expect("avatar setup");
+            state.hidden_triangles = [(key, triangles.to_vec())].into();
+        }
+
+        fn stale_masks(&self) -> MeshMasks {
+            find_stale_hidden_masks(&self.world, &self.assets, &self.graphics)
         }
     }
 
     #[test]
-    fn mask_targets_clear_submeshes_the_new_mask_leaves_out() {
-        let pairs = vec![(key("body"), 0), (key("arm"), 1), (key("hair"), 2)];
-        let previously_hidden = vec![key("body"), key("arm")];
-        let hidden: BTreeMap<SubmeshKey, Vec<u32>> = [(key("body"), vec![3, 4])].into();
+    fn a_mesh_that_draws_triangles_its_setup_hides_is_stale() {
+        let mut model = MaskedModel::new();
 
-        let targets = mask_targets(&pairs, &previously_hidden, &hidden);
+        model.hide_in_setup(&[3, 4]);
 
-        assert_eq!(targets, vec![(0, vec![3, 4]), (1, Vec::new())]);
+        assert_eq!(model.stale_masks(), [(MESH_SLOT, vec![3, 4])]);
     }
 
     #[test]
-    fn a_hidden_mask_edit_leaves_the_masks_before_on_undo_and_the_applied_ones_on_redo() {
-        use crate::ecs::SceneEdit;
-        use thyllore_history_core::HistoryEntry;
+    fn a_mesh_that_hides_what_its_setup_hides_is_current() {
+        let mut model = MaskedModel::new();
+        model.hide_in_setup(&[3, 4]);
 
-        let mut world = World::new();
-        let mut assets = AssetStorage::default();
-        let mut graphics = GraphicsResources::default();
-        let before: MeshMasks = vec![(0, Vec::new())];
-        let applied: MeshMasks = vec![(0, vec![3, 4])];
-        let mut edit = HiddenMaskEdit::new(before.clone(), applied.clone(), "mask");
+        model.graphics.meshes[MESH_SLOT].hidden_triangles = vec![3, 4];
 
-        let mut scene = SceneEdit::new(&mut world, &mut assets, &mut graphics);
-        let is_applicable_without_the_mesh = edit.check(&scene).is_ok();
-        edit.swap(&mut scene).expect("undo");
-        edit.swap(&mut scene).expect("redo");
-
-        assert!(!is_applicable_without_the_mesh);
-        assert_eq!(
-            scene.gpu_work.stale_hidden_masks,
-            [before, applied].concat()
-        );
+        assert!(model.stale_masks().is_empty());
     }
 
     #[test]
-    fn mask_targets_with_no_garment_clear_every_previous_mask() {
-        let pairs = vec![(key("body"), 0), (key("arm"), 1)];
-        let previously_hidden = vec![key("arm")];
+    fn a_mesh_that_hides_triangles_its_setup_no_longer_hides_gets_them_back() {
+        let mut model = MaskedModel::new();
+        model.graphics.meshes[MESH_SLOT].hidden_triangles = vec![3, 4];
+        let stale_with_the_setup = model.stale_masks();
 
-        let targets = mask_targets(&pairs, &previously_hidden, &BTreeMap::new());
+        model
+            .world
+            .remove_component::<AvatarSetupState>(model.model_entity);
+        let stale_without_a_setup = model.stale_masks();
 
-        assert_eq!(targets, vec![(1, Vec::new())]);
+        assert_eq!(stale_with_the_setup, [(MESH_SLOT, Vec::new())]);
+        assert_eq!(stale_without_a_setup, [(MESH_SLOT, Vec::new())]);
     }
 }

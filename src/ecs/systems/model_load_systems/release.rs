@@ -8,9 +8,7 @@ use crate::ecs::component::{
     ImportedModel, MaterialTextureState, ModelHumanoidRig, SkeletonBones, SpringBoneSetup,
     WithSpringBone,
 };
-use crate::ecs::resource::{
-    BakedHumanoidClips, ClipLibrary, EntitySelection, PoseApplyCache, TimelineState,
-};
+use crate::ecs::resource::{ClipLibrary, EntitySelection, PoseApplyCache, TimelineState};
 use crate::ecs::systems::spring_bone_bake_systems::release_spring_bake_source;
 use crate::ecs::world::{Animator, Children, Entity, MeshRef, World};
 use crate::ecs::GpuSceneContext;
@@ -38,7 +36,7 @@ pub(super) unsafe fn release_model_contents(
 
     release_skeletons(model_entity, world, assets);
     release_spring_bake_source(world, model_entity);
-    release_model_clips(model_entity, world, assets);
+    release_model_clips(model_entity, world);
     remove_loaded_components(model_entity, world);
 
     Ok(())
@@ -126,7 +124,7 @@ fn release_skeletons(model_entity: Entity, world: &World, assets: &mut AssetStor
 }
 
 /// The clips the file brought leave with the model, out of every schedule that plays them.
-fn release_model_clips(model_entity: Entity, world: &mut World, assets: &mut AssetStorage) {
+fn release_model_clips(model_entity: Entity, world: &mut World) {
     let released_clip_ids = match world.get_resource_mut::<ClipLibrary>() {
         Some(mut library) => library.release_model_clips(model_entity),
         None => Vec::new(),
@@ -134,7 +132,6 @@ fn release_model_clips(model_entity: Entity, world: &mut World, assets: &mut Ass
 
     unschedule_model_clips(world, model_entity, &released_clip_ids);
     deselect_clips(world, &released_clip_ids);
-    release_baked_clips(model_entity, world, assets, &released_clip_ids);
 }
 
 /// Takes the clips that left with the contents of `model_entity` out of every schedule; the model keeps
@@ -166,25 +163,6 @@ fn is_schedule_empty(world: &World, entity: Entity) -> bool {
     world
         .get_component::<ClipSchedule>(entity)
         .is_some_and(|schedule| schedule.instances.is_empty())
-}
-
-pub(super) fn release_baked_clips(
-    model_entity: Entity,
-    world: &World,
-    assets: &mut AssetStorage,
-    released_clip_ids: &[SourceClipId],
-) {
-    let Some(mut baked_clips) = world.get_resource_mut::<BakedHumanoidClips>() else {
-        return;
-    };
-
-    let mut released_asset_ids = baked_clips.invalidate_entity(model_entity);
-    for clip_id in released_clip_ids {
-        released_asset_ids.extend(baked_clips.invalidate_source(*clip_id));
-    }
-    for asset_id in released_asset_ids {
-        assets.animation_clips.remove(&asset_id);
-    }
 }
 
 pub(super) fn deselect_clips(world: &World, released_clip_ids: &[SourceClipId]) {
@@ -254,7 +232,6 @@ mod tests {
         let mut world = World::new();
         let mut assets = AssetStorage::default();
         world.insert_resource(ClipLibrary::default());
-        world.insert_resource(BakedHumanoidClips::default());
         let releasing_model = world.spawn();
         let other_model = world.spawn();
 
@@ -265,15 +242,10 @@ mod tests {
             .adopt_clip_of_model(model_clip_id, releasing_model);
         schedule_clips(&mut world, releasing_model, &[model_clip_id]);
         schedule_clips(&mut world, other_model, &[model_clip_id, user_clip_id]);
-        world
-            .resource_mut::<BakedHumanoidClips>()
-            .failed
-            .insert((model_clip_id, other_model));
 
-        release_model_clips(releasing_model, &mut world, &mut assets);
+        release_model_clips(releasing_model, &mut world);
 
         assert!(!world.has_component::<ClipSchedule>(releasing_model));
         assert_eq!(scheduled_clip_ids(&world, other_model), vec![user_clip_id]);
-        assert!(world.resource::<BakedHumanoidClips>().failed.is_empty());
     }
 }

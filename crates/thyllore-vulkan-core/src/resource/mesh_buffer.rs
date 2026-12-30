@@ -17,7 +17,7 @@ use crate::resource::{
 use crate::types::Instance;
 use thyllore_history_core::{HeldBytes, HeldMemory};
 use thyllore_model_core::{
-    pack_skin, skin_geometry, write_vertex_attributes, write_vertex_geometry, MeshMorph,
+    pack_skin, skin_geometry, write_vertex_attributes, write_vertex_geometry, BoneId, MeshMorph,
     PackedSkin, SkeletonId, SkinData,
 };
 
@@ -33,6 +33,8 @@ pub struct MeshBuffer {
     pub geometry_buffer: RRVertexBuffer,
     pub attribute_buffer: RRVertexBuffer,
     pub index_buffer: RRIndexBuffer,
+    /// The triangles of `vertex_data.indices` the index buffer does not draw.
+    pub hidden_triangles: Vec<u32>,
     pub vertex_data: VertexData,
     pub(crate) image: vk::Image,
     pub(crate) image_memory: vk::DeviceMemory,
@@ -51,6 +53,8 @@ pub struct MeshBuffer {
     pub node_index: Option<usize>,
     pub base_vertices: Vec<Vertex>,
     pub base_colors: Option<Vec<Vec4>>,
+    /// The bone whose skin weights the vertex colors show in place of `base_colors`.
+    pub weight_colored_bone: Option<BoneId>,
     pub morph: MeshMorph,
 }
 
@@ -60,6 +64,7 @@ impl Default for MeshBuffer {
             geometry_buffer: RRVertexBuffer::default(),
             attribute_buffer: RRVertexBuffer::default(),
             index_buffer: RRIndexBuffer::default(),
+            hidden_triangles: Vec::new(),
             vertex_data: VertexData::default(),
             image: vk::Image::null(),
             image_memory: vk::DeviceMemory::null(),
@@ -78,6 +83,7 @@ impl Default for MeshBuffer {
             node_index: None,
             base_vertices: Vec::new(),
             base_colors: None,
+            weight_colored_bone: None,
             morph: MeshMorph::default(),
         }
     }
@@ -147,6 +153,7 @@ impl MeshBuffer {
             geometry_buffer: _,
             attribute_buffer: _,
             index_buffer: _,
+            hidden_triangles,
             vertex_data,
             image: _,
             image_memory: _,
@@ -165,10 +172,12 @@ impl MeshBuffer {
             node_index: _,
             base_vertices,
             base_colors,
+            weight_colored_bone: _,
             morph,
         } = self;
 
         vertex_data.held_bytes()
+            + hidden_triangles.held_bytes()
             + skin_data.held_bytes()
             + skin_palette.held_bytes()
             + packed_skin

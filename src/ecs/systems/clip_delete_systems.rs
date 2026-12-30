@@ -1,8 +1,8 @@
 use crate::asset::AssetStorage;
 use crate::ecs::component::{scalar_domain_for_entity, ClipSchedule};
 use crate::ecs::resource::{
-    BakedHumanoidClips, ClipDeletionEffects, ClipLibrary, ClipSuccession, PoseLibrary, RemovedClip,
-    RemovedPose, SelectionAfterDeletion, TimelineState,
+    ClipDeletionEffects, ClipLibrary, ClipSuccession, PoseLibrary, RemovedClip, RemovedPose,
+    SelectionAfterDeletion, TimelineState,
 };
 use crate::ecs::systems::spring_bone_bake_systems::{
     restore_spring_bakes, take_spring_bakes_of_clip,
@@ -107,7 +107,7 @@ impl HistoryEntry<SceneEditFamily> for RecordedClipDeletion {
             } => {
                 let clip_id = self.clip_id;
                 let (removed, effects) = without_history(scene.world, |world| {
-                    delete_clip_again(world, scene.assets, clip_id, replacement, succession)
+                    delete_clip_again(world, clip_id, replacement, succession)
                 })
                 .ok_or_else(|| anyhow!("clip {} is not in the library", clip_id))?;
                 ClipDeletionState::Deleted { removed, effects }
@@ -144,7 +144,7 @@ fn delete_clip_with_effects(
     assets: &mut AssetStorage,
     clip_id: SourceClipId,
 ) -> Option<(RemovedClip, ClipDeletionEffects)> {
-    let (removed, mut effects) = release_clip(world, assets, clip_id)?;
+    let (removed, mut effects) = release_clip(world, clip_id)?;
 
     let was_selected = effects.selected_clip == Some(clip_id);
     let models_without_clip = find_models_without_clip(world, &effects.schedules);
@@ -194,12 +194,11 @@ fn delete_clip_with_effects(
 /// `held_replacement` returns to the library under the id it had.
 fn delete_clip_again(
     world: &mut World,
-    assets: &mut AssetStorage,
     clip_id: SourceClipId,
     held_replacement: Option<HeldReplacementClip>,
     succession: ClipSuccession,
 ) -> Option<(RemovedClip, ClipDeletionEffects)> {
-    let (removed, mut effects) = release_clip(world, assets, clip_id)?;
+    let (removed, mut effects) = release_clip(world, clip_id)?;
 
     if let Some(replacement) = held_replacement {
         world
@@ -224,12 +223,10 @@ fn delete_clip_again(
 /// Takes the clip out of the library with what belongs to it: its bakes, its pose and its instances.
 fn release_clip(
     world: &mut World,
-    assets: &mut AssetStorage,
     clip_id: SourceClipId,
 ) -> Option<(RemovedClip, ClipDeletionEffects)> {
     let selected_clip = world.resource::<TimelineState>().current_clip_id;
     let removed = world.resource_mut::<ClipLibrary>().remove(clip_id)?;
-    release_baked_clips(world, assets, clip_id);
     let schedules = release_clip_from_schedules(world, clip_id);
 
     let effects = ClipDeletionEffects {
@@ -284,14 +281,6 @@ pub fn restore_deleted_clip(
     restore_spring_bakes(world, &effects.spring_bakes);
 
     replacement
-}
-
-fn release_baked_clips(world: &World, assets: &mut AssetStorage, clip_id: SourceClipId) {
-    let Some(mut baked_clips) = world.get_resource_mut::<BakedHumanoidClips>() else {
-        return;
-    };
-
-    baked_clips.release_source(clip_id, assets);
 }
 
 fn take_pose(world: &World, clip_id: SourceClipId) -> Option<RemovedPose> {
@@ -614,19 +603,6 @@ mod tests {
         let poses = world.resource::<PoseLibrary>();
         assert_eq!(poses.pose_ids(), vec![pose_clip]);
         assert_eq!(poses.poses[0].captured_time, 1.5);
-    }
-
-    #[test]
-    fn deleting_a_baked_clip_releases_its_bakes() {
-        let (mut world, mut assets, model) = world_with_model();
-        let baked_clip = register_clip(&mut world, &mut assets, "baked");
-        let mut baked_clips = BakedHumanoidClips::default();
-        baked_clips.failed.insert((baked_clip, model));
-        world.insert_resource(baked_clips);
-
-        delete_library_clip(&mut world, &mut assets, baked_clip).expect("deleted");
-
-        assert!(world.resource::<BakedHumanoidClips>().failed.is_empty());
     }
 
     #[test]

@@ -40,8 +40,7 @@ paths:
 - `ModelLoadMark` (`src/ecs/component/model/load_mark.rs`, not persisted) holds what `Children` cannot say:
   `Added` (`spawn_model_source`: the user added the model to the open scene; the addition becomes an entry
   of the undo history when its load succeeds, `ModelAddition::record`, together with the user clips the
-  load bound to the model's bones as they were before it, `UserClipsBeforeLoad`, and the clip the timeline
-  showed before it, `ShownClip`), `ReloadRequested`
+  load bound to the model's bones as they were before it, `UserClipsBeforeLoad`), `ReloadRequested`
   (`request_model_reload`: the file is read again while the entity keeps its meshes) and `Failed`. The loader
   removes the mark when it starts (`begin_model_load`).
 - `SceneLoadCommand::LoadModel { entity }` (`src/app/command.rs`) runs `load_scene_model` (`scene_model.rs`)
@@ -97,10 +96,9 @@ paths:
   (one clip from the start) is still read and never written.
 - Selecting a clip (`TimelineEvent::SelectClip`) schedules it on one model: the model whose file brought the
   clip (`ClipLibrary::model_clip_owner`), otherwise the active model. Without either, no schedule changes.
-  A selection that changes a schedule is an edit, and its entry also holds the clip the timeline showed
-  before and after it (`ShownClip`), so its undo and its redo show the clip the model plays on their side,
-  whatever was shown in between; a selection that changes no schedule only changes the view and records
-  nothing.
+  A selection that changes a schedule is an edit, and like every edit its entry holds the clip the timeline
+  showed before and after it (`ShownClip`, `ecs-architecture.md` "Undo History"); a selection that changes no
+  schedule only changes the view and records nothing.
 - A spring bake names the clip it was made from as `SpringBakeSource`. A reload gives the model's clips new
   ids, so `release_spring_bake_source` keeps a released source by name and the `spring_bake` model load hook
   binds it to the reloaded clip of that name; a bake whose source does not come back is discarded
@@ -149,16 +147,17 @@ paths:
   the schedule edits of the entities that stay and played the leaving clips. The undo attaches all of it
   under the same ids in the frame it runs (`attach_entity_trees`); nothing is read from the file again, and
   what the file never held (constraints, spring setup, mesh visibility, unsaved textures, skeleton edits)
-  comes back with it. State derived from the tree (spring simulation, pose cache, baked humanoid clips) is
-  dropped by the detach and rebuilt on the next frame.
+  comes back with it. State derived from the tree (spring simulation, baked humanoid clips, hidden triangles,
+  heatmap colors) follows it by comparison (`ecs-architecture.md` "Derived state follows its inputs"); only
+  the pose cache of the leaving mesh slots is dropped by the detach.
 - What an entry keeps alive is its `HeldMemory::held_bytes` (`ecs-architecture.md`, "Held memory"): the sum
   of every field of the entry, so the skeletons, clips and components of detached entities, the value of a
-  `ComponentEdit` or a `ResourceEdit`, the clip of a `ClipEdit`, the snapshot of a `RecordedSkeletonEdit` and
-  the masks of a `HiddenMaskEdit` count as CPU memory without the entry naming them. A detached mesh is the
+  `ComponentEdit` or a `ResourceEdit`, the clip of a `ClipEdit`, and the snapshot of a `RecordedSkeletonEdit`
+  count as CPU memory without the entry naming them. A detached mesh is the
   one hand-written measure (`DetachedMesh`): its vertex and index buffers, its skinning streams and palettes
   and its texture image count as device memory. The history measures an entry when it is pushed and after
   each swap, never per frame.
-- GPU work an entry leaves for a mesh (a vertex upload, a hidden mask: `SceneGpuWork`) leaves with the
+- GPU work an entry leaves for a mesh (a vertex upload: `SceneGpuWork`) leaves with the
   mesh when it is detached before `App` did the work, and returns with it (`DetachedEntities`).
 - Detached contents are released when their entry leaves the history (pushed out by the entry limit or the
   memory budget of `limit_history_memory`, or dropped with the redo stack). Over the budget, the redo entry

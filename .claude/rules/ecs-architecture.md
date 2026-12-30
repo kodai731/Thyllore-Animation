@@ -438,7 +438,8 @@ data-blocks: "only data is stored, not UI changes") put on their undo stacks. Th
 - Simulation state that an authored component mirrors is its own `Unrecorded(derived)` component: the
   running time of an effect is `EffectClock` (`advance_effect_time` writes it into the effect's `time` every
   frame), so an undo that puts the effect back does not rewind it. `apply_effect_update` removes the clock,
-  which restarts at the time the user's edit holds.
+  which restarts at the time the user's edit holds. A flame's trail is split the same way: `FlameTrail`
+  holds what the user sets (enabled, fade time) and `FlameTrailRun` the samples and the time last advanced.
 
 ## Bones are entities; the skeleton is an asset
 

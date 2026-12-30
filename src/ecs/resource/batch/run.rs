@@ -35,10 +35,6 @@ impl CaptureSchedule {
             output: CaptureOutput::Single(output),
         }
     }
-
-    pub fn frame_of_capture(&self, index: u32) -> u64 {
-        self.first_frame + self.stride as u64 * index as u64
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

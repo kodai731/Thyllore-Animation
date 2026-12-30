@@ -1,5 +1,5 @@
 use crate::flame::*;
-use crate::flame::{FlameTrailSample, FlameTrailState};
+use crate::flame::{FadingFlameTrail, FlameTrailSample};
 use glam::{Mat3, Mat4, Vec3};
 
 /// Build the expanded model matrix for flame trail rendering.
@@ -72,7 +72,7 @@ pub fn build_flame_trail_expanded_matrix(
 /// If count is 0, trailUnitInverse = identity matrix.
 pub fn build_flame_trail_ubo_fields(
     effect: &FlameEffect,
-    trail: &FlameTrailState,
+    trail: FadingFlameTrail,
 ) -> (Mat4, FlameTrailMeta, [[f32; 4]; 4]) {
     let count = trail.samples.len();
 

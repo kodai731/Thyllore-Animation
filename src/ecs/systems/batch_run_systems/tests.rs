@@ -1229,6 +1229,23 @@ fn pending_anim_edits_wait_for_the_model_load() {
 }
 
 #[test]
+fn pending_anim_edits_wait_for_the_commands_sent_before_them() {
+    let (mut world, mut assets) = world_with_pending_probe_key();
+    world.insert_resource(UiCommandQueue::default());
+    batch_apply_debug_actions(&mut world, &[&LoadModel("model.fbx".to_string())]);
+
+    batch_apply_pending_anim_edits(&mut world, &mut assets);
+    assert_eq!(count_scalar_keys(&world), 0);
+    assert!(world.contains_resource::<PendingBatchAnimEdits>());
+
+    drained_command_names(&world);
+    batch_apply_pending_anim_edits(&mut world, &mut assets);
+
+    assert_eq!(count_scalar_keys(&world), 1);
+    assert!(!world.contains_resource::<PendingBatchAnimEdits>());
+}
+
+#[test]
 fn pending_anim_edits_are_applied_by_a_dispatch_prep_hook_and_become_one_history_entry() {
     use crate::ecs::resource::EditHistory;
     use crate::hooks::dispatch_prep::{

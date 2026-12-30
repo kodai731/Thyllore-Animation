@@ -15,9 +15,10 @@ use crate::helm::components::tool_call::{
     ToolCall, VisibilityState,
 };
 use crate::helm::systems::seek::{resolve_seek_time, TimelineContext};
+use crate::scene::find_scene_owner_entities;
 
 use super::name_resolver::{
-    find_removable_entities, list_entity_names, read_entity_name, resolve_entity_by_name,
+    list_entity_names, read_entity_name, resolve_entity_by_name, resolve_entity_by_whole_name,
     resolve_entity_by_whole_name_among, NameResolution,
 };
 
@@ -45,6 +46,7 @@ pub enum DispatchError {
     },
     NothingSelected,
     NoSpringTarget(SpringTarget),
+    ObjectNotHeldByScene(String),
     ObjectChangedSinceConfirmation(String),
 }
 
@@ -78,7 +80,7 @@ pub fn dispatch_tool_call(
             dispatch_visibility_change(world, name, *state)
         }
 
-        ToolCall::DeleteObject(name) => dispatch_removal(world, name),
+        ToolCall::DeleteObject(name) => dispatch_scene_held_removal(world, name),
 
         ToolCall::FocusCamera(target) => dispatch_camera_focus(world, *target),
 
@@ -149,7 +151,7 @@ pub fn find_removal_target(world: &World, call: &ToolCall) -> Option<Entity> {
         return None;
     };
 
-    match resolve_removable_entity(world, name) {
+    match resolve_scene_held_entity(world, name) {
         NameResolution::Resolved(entity) => Some(entity),
         NameResolution::NotFound | NameResolution::Ambiguous(_) => None,
     }
@@ -192,17 +194,23 @@ pub fn dispatch_confirmed_tool_call(
     dispatch_tool_call(world, timeline, call)
 }
 
-fn resolve_removable_entity(world: &World, name: &ObjectName) -> NameResolution {
-    let removable_entities = find_removable_entities(world);
+fn resolve_scene_held_entity(world: &World, name: &ObjectName) -> NameResolution {
+    let scene_owners = find_scene_owner_entities(world);
 
-    resolve_entity_by_whole_name_among(world, name.as_str(), &removable_entities)
+    resolve_entity_by_whole_name_among(world, name.as_str(), &scene_owners)
 }
 
-/// Only the entity whose whole name was confirmed is removed.
-fn dispatch_removal(world: &World, name: &ObjectName) -> DispatchOutcome {
-    let resolution = resolve_removable_entity(world, name);
+/// Only an entity the scene holds can be removed, and only the one whose whole name was confirmed.
+fn dispatch_scene_held_removal(world: &World, name: &ObjectName) -> DispatchOutcome {
+    let resolution = resolve_scene_held_entity(world, name);
 
-    dispatch_resolved_object(world, name, resolution, HelmCommand::RemoveEntity)
+    let names_unheld_entity = resolution == NameResolution::NotFound
+        && resolve_entity_by_whole_name(world, name.as_str()) != NameResolution::NotFound;
+    if names_unheld_entity {
+        return DispatchOutcome::Rejected(DispatchError::ObjectNotHeldByScene(name.0.clone()));
+    }
+
+    dispatch_resolved_object(world, name, resolution, HelmCommand::RemoveSceneHeldEntity)
 }
 
 fn dispatch_compose_motion(
@@ -526,7 +534,7 @@ mod tests {
         let outcome = dispatch(&world, ToolCall::DeleteObject(ObjectName("Probe".into())));
         assert!(matches!(
             expect_command(outcome),
-            HelmCommand::RemoveEntity(entity) if entity == probe
+            HelmCommand::RemoveSceneHeldEntity(entity) if entity == probe
         ));
     }
 
@@ -557,16 +565,19 @@ mod tests {
     }
 
     #[test]
-    fn deleting_never_resolves_the_name_to_an_entity_that_mirrors_an_asset() {
-        let mut world = World::new();
-        let hero = spawn_named(&mut world, "Hero");
-        let bone = spawn_named(&mut world, "Hero");
-        world.insert_component(bone, crate::ecs::component::StructureLocked);
+    fn deleting_resolves_the_name_among_the_entities_the_scene_holds() {
+        let mut world = crate::scene::world_with_scene_hooks();
+        let hero = crate::hooks::scene::spawn_scene_owner(
+            &mut world,
+            "Hero",
+            crate::scene::test_support::ProbeOwner::default(),
+        );
+        spawn_named(&mut world, "Hero");
 
         let outcome = dispatch(&world, ToolCall::DeleteObject(ObjectName("hero".into())));
         assert!(matches!(
             expect_command(outcome),
-            HelmCommand::RemoveEntity(entity) if entity == hero
+            HelmCommand::RemoveSceneHeldEntity(entity) if entity == hero
         ));
     }
 
@@ -586,7 +597,7 @@ mod tests {
 
         assert!(matches!(
             expect_command(outcome),
-            HelmCommand::RemoveEntity(entity) if entity == hero
+            HelmCommand::RemoveSceneHeldEntity(entity) if entity == hero
         ));
     }
 
@@ -617,18 +628,18 @@ mod tests {
     }
 
     #[test]
-    fn deleting_an_object_the_scene_file_does_not_hold_removes_that_entity() {
+    fn deleting_an_object_the_scene_does_not_hold_is_rejected() {
         let mut world = crate::scene::world_with_scene_hooks();
-        let child_mesh = spawn_named(&mut world, "Hero Sword");
+        spawn_named(&mut world, "Hero Sword");
 
         let outcome = dispatch(
             &world,
             ToolCall::DeleteObject(ObjectName("Hero Sword".into())),
         );
-        assert!(matches!(
-            expect_command(outcome),
-            HelmCommand::RemoveEntity(entity) if entity == child_mesh
-        ));
+        assert_eq!(
+            expect_rejection(outcome),
+            DispatchError::ObjectNotHeldByScene("Hero Sword".into())
+        );
     }
 
     #[test]
@@ -865,14 +876,19 @@ mod tests {
     }
 
     #[test]
-    fn deleting_never_takes_an_entity_whose_name_only_contains_the_requested_one() {
-        let mut world = World::new();
-        spawn_named(&mut world, "Heroine");
+    fn deleting_never_takes_a_scene_held_entity_whose_name_only_contains_the_requested_one() {
+        let mut world = crate::scene::world_with_scene_hooks();
+        spawn_named(&mut world, "Hero");
+        crate::hooks::scene::spawn_scene_owner(
+            &mut world,
+            "Heroine",
+            crate::scene::test_support::ProbeOwner::default(),
+        );
 
         let outcome = dispatch(&world, ToolCall::DeleteObject(ObjectName("Hero".into())));
         assert_eq!(
             expect_rejection(outcome),
-            DispatchError::ObjectNotFound("Hero".into())
+            DispatchError::ObjectNotHeldByScene("Hero".into())
         );
     }
 }

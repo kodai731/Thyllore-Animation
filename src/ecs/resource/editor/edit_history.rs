@@ -9,12 +9,29 @@ use thyllore_history_core::{
 use thyllore_vulkan_core::core::RRDevice;
 use thyllore_vulkan_core::resource::GpuResource;
 
+/// Whether deleting a clip moved the timeline to another one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, thyllore_history_core::HeldMemory)]
+pub enum SelectionAfterDeletion {
+    #[default]
+    Unchanged,
+    Moved(Option<SourceClipId>),
+}
+
+/// What a deletion gave the models it left without a clip and the timeline, decided once so that
+/// deleting the clip again gives them the same.
+#[derive(Clone, Debug, Default, thyllore_history_core::HeldMemory)]
+pub struct ClipSuccession {
+    pub schedules: Vec<(Entity, ClipSchedule)>,
+    pub selection: SelectionAfterDeletion,
+}
+
 /// What deleting a clip changed besides the library, so an undo puts all of it back.
 #[derive(Clone, Debug, Default, thyllore_history_core::HeldMemory)]
 pub struct ClipDeletionEffects {
     pub schedules: Vec<(Entity, ClipSchedule)>,
     pub selected_clip: Option<SourceClipId>,
     pub created_clip: Option<SourceClipId>,
+    pub succession: ClipSuccession,
     pub pose: Option<RemovedPose>,
     pub spring_bakes: Vec<(Entity, SpringBake)>,
 }

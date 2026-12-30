@@ -54,7 +54,7 @@ pub fn capture_output_path(schedule: &CaptureSchedule, index: u32) -> PathBuf {
     }
 }
 
-/// Post-render: stores the capture result and either waits for the next frame or completes.
+/// Post-render: stores the capture result and either waits a stride from this frame or completes.
 pub fn batch_run_record_capture(world: &World, saved: Result<String, String>) {
     let Some(mut batch) = world.get_resource_mut::<BatchRun>() else {
         return;
@@ -74,8 +74,9 @@ pub fn batch_run_record_capture(world: &World, saved: Result<String, String>) {
 
     let captured = index + 1;
     if captured < batch.capture.count {
+        let captured_frame = world.resource::<FrameClock>().frame;
         batch.state = BatchRunState::WaitingForFrame {
-            next_frame: batch.capture.frame_of_capture(captured),
+            next_frame: captured_frame + batch.capture.stride as u64,
             captured,
         };
         return;
@@ -312,6 +313,31 @@ mod tests {
         assert_eq!(meta["count"], 2);
         assert_eq!(meta["stride"], 3);
         assert!((meta["fps"].as_f64().unwrap() - 20.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn sequence_keeps_its_stride_after_a_capture_held_back_by_pending_anim_edits() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let mut world = batch_world(BatchRun::new(CaptureSchedule {
+            first_frame: 1,
+            stride: 2,
+            count: 2,
+            output: CaptureOutput::Sequence(temp_dir.path().to_path_buf()),
+        }));
+        world.insert_resource(PendingBatchAnimEdits { edits: Vec::new() });
+
+        run_frame(&world);
+        world.remove_resource::<PendingBatchAnimEdits>();
+        run_frame(&world);
+        batch_run_record_capture(&world, Ok("frame_00.png".to_string()));
+
+        assert_eq!(
+            world.resource::<BatchRun>().state,
+            BatchRunState::WaitingForFrame {
+                next_frame: 4,
+                captured: 1
+            }
+        );
     }
 
     #[test]

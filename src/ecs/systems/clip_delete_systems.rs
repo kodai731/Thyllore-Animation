@@ -1,8 +1,8 @@
 use crate::asset::AssetStorage;
 use crate::ecs::component::{scalar_domain_for_entity, ClipSchedule};
 use crate::ecs::resource::{
-    BakedHumanoidClips, ClipDeletionEffects, ClipLibrary, PoseLibrary, RemovedClip, RemovedPose,
-    TimelineState,
+    BakedHumanoidClips, ClipDeletionEffects, ClipLibrary, ClipSuccession, PoseLibrary, RemovedClip,
+    RemovedPose, SelectionAfterDeletion, TimelineState,
 };
 use crate::ecs::systems::spring_bone_bake_systems::{
     restore_spring_bakes, take_spring_bakes_of_clip,
@@ -34,6 +34,7 @@ enum ClipDeletionState {
     },
     Restored {
         replacement: Option<HeldReplacementClip>,
+        succession: ClipSuccession,
     },
 }
 
@@ -90,16 +91,23 @@ impl HistoryEntry<SceneEditFamily> for RecordedClipDeletion {
     }
 
     fn swap(&mut self, scene: &mut SceneEdit) -> Result<()> {
-        let restored_without_replacement = ClipDeletionState::Restored { replacement: None };
+        let restored_without_succession = ClipDeletionState::Restored {
+            replacement: None,
+            succession: ClipSuccession::default(),
+        };
 
-        self.state = match std::mem::replace(&mut self.state, restored_without_replacement) {
+        self.state = match std::mem::replace(&mut self.state, restored_without_succession) {
             ClipDeletionState::Deleted { removed, effects } => ClipDeletionState::Restored {
                 replacement: restore_deleted_clip(scene.world, self.clip_id, &removed, &effects),
+                succession: effects.succession,
             },
-            ClipDeletionState::Restored { replacement } => {
+            ClipDeletionState::Restored {
+                replacement,
+                succession,
+            } => {
                 let clip_id = self.clip_id;
                 let (removed, effects) = without_history(scene.world, |world| {
-                    delete_clip_with_effects(world, scene.assets, clip_id, replacement)
+                    delete_clip_again(world, scene.assets, clip_id, replacement, succession)
                 })
                 .ok_or_else(|| anyhow!("clip {} is not in the library", clip_id))?;
                 ClipDeletionState::Deleted { removed, effects }
@@ -116,7 +124,7 @@ pub fn delete_library_clip(
     clip_id: SourceClipId,
 ) -> Option<(RemovedClip, ClipDeletionEffects)> {
     without_history(world, |world| {
-        delete_clip_with_effects(world, assets, clip_id, None)
+        delete_clip_with_effects(world, assets, clip_id)
     })
 }
 
@@ -127,36 +135,26 @@ pub fn discard_clip_of_open_scope(
     assets: &mut AssetStorage,
     clip_id: SourceClipId,
 ) {
-    delete_clip_with_effects(world, assets, clip_id, None);
+    delete_clip_with_effects(world, assets, clip_id);
 }
 
-/// A model left without a clip takes `held_replacement` under the id it had, or a new empty clip.
+/// A model left without a clip takes the selected clip, else the first animated one, else a new empty clip.
 fn delete_clip_with_effects(
     world: &mut World,
     assets: &mut AssetStorage,
     clip_id: SourceClipId,
-    held_replacement: Option<HeldReplacementClip>,
 ) -> Option<(RemovedClip, ClipDeletionEffects)> {
-    let selected_clip = world.resource::<TimelineState>().current_clip_id;
-    let removed = world.resource_mut::<ClipLibrary>().remove(clip_id)?;
-    release_baked_clips(world, assets, clip_id);
-    let schedules = release_clip_from_schedules(world, clip_id);
-    let mut effects = ClipDeletionEffects {
-        schedules,
-        selected_clip,
-        created_clip: None,
-        pose: take_pose(world, clip_id),
-        spring_bakes: take_spring_bakes_of_clip(world, clip_id),
-    };
+    let (removed, mut effects) = release_clip(world, assets, clip_id)?;
 
-    let was_selected = selected_clip == Some(clip_id);
+    let was_selected = effects.selected_clip == Some(clip_id);
     let models_without_clip = find_models_without_clip(world, &effects.schedules);
     if !was_selected && models_without_clip.is_empty() {
         return Some((removed, effects));
     }
 
     let scalar_clip_ids = find_scalar_clip_ids(world);
-    let kept_selection = selected_clip
+    let kept_selection = effects
+        .selected_clip
         .filter(|_| !was_selected)
         .filter(|selected| !scalar_clip_ids.contains(selected));
     let successor = kept_selection.or_else(|| find_model_clip_candidate(world, &scalar_clip_ids));
@@ -164,18 +162,11 @@ fn delete_clip_with_effects(
         Some(successor) => Some(successor),
         None if models_without_clip.is_empty() => None,
         None => {
-            let mut library = world.resource_mut::<ClipLibrary>();
-            let created = match held_replacement {
-                Some(replacement) => {
-                    library.restore(replacement.clip_id, replacement.clip);
-                    replacement.clip_id
-                }
-                None => clip_library_register_empty_model_clip(
-                    &mut library,
-                    assets,
-                    models_without_clip[0],
-                ),
-            };
+            let created = clip_library_register_empty_model_clip(
+                &mut world.resource_mut::<ClipLibrary>(),
+                assets,
+                models_without_clip[0],
+            );
             effects.created_clip = Some(created);
             Some(created)
         }
@@ -183,10 +174,72 @@ fn delete_clip_with_effects(
 
     if was_selected {
         select_successor_clip(world, successor);
+        effects.succession.selection = SelectionAfterDeletion::Moved(successor);
     }
     if let Some(successor) = successor {
         schedule_clip_on(world, &models_without_clip, successor);
     }
+    effects.succession.schedules = models_without_clip
+        .iter()
+        .filter_map(|entity| {
+            let schedule = world.get_component::<ClipSchedule>(*entity)?;
+            Some((*entity, schedule.clone()))
+        })
+        .collect();
+
+    Some((removed, effects))
+}
+
+/// Deletes a clip an undo put back and gives the models and the timeline what `succession` holds;
+/// `held_replacement` returns to the library under the id it had.
+fn delete_clip_again(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    clip_id: SourceClipId,
+    held_replacement: Option<HeldReplacementClip>,
+    succession: ClipSuccession,
+) -> Option<(RemovedClip, ClipDeletionEffects)> {
+    let (removed, mut effects) = release_clip(world, assets, clip_id)?;
+
+    if let Some(replacement) = held_replacement {
+        world
+            .resource_mut::<ClipLibrary>()
+            .restore(replacement.clip_id, replacement.clip);
+        effects.created_clip = Some(replacement.clip_id);
+    }
+
+    for (entity, schedule_after) in &succession.schedules {
+        if let Some(schedule) = world.get_component_mut::<ClipSchedule>(*entity) {
+            *schedule = schedule_after.clone();
+        }
+    }
+    if let SelectionAfterDeletion::Moved(successor) = succession.selection {
+        select_successor_clip(world, successor);
+    }
+    effects.succession = succession;
+
+    Some((removed, effects))
+}
+
+/// Takes the clip out of the library with what belongs to it: its bakes, its pose and its instances.
+fn release_clip(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    clip_id: SourceClipId,
+) -> Option<(RemovedClip, ClipDeletionEffects)> {
+    let selected_clip = world.resource::<TimelineState>().current_clip_id;
+    let removed = world.resource_mut::<ClipLibrary>().remove(clip_id)?;
+    release_baked_clips(world, assets, clip_id);
+    let schedules = release_clip_from_schedules(world, clip_id);
+
+    let effects = ClipDeletionEffects {
+        schedules,
+        selected_clip,
+        created_clip: None,
+        pose: take_pose(world, clip_id),
+        spring_bakes: take_spring_bakes_of_clip(world, clip_id),
+        succession: ClipSuccession::default(),
+    };
 
     Some((removed, effects))
 }
@@ -644,6 +697,43 @@ mod tests {
             .get(replacement_clip)
             .is_some());
         assert_eq!(selected_clip(&world), Some(replacement_clip));
+        assert_eq!(
+            world.get_component::<ClipSchedule>(model).cloned(),
+            schedule_after_deletion
+        );
+    }
+
+    #[test]
+    fn redo_of_a_deletion_gives_the_model_the_successor_it_took_even_before_that_clip_is_back() {
+        use crate::ecs::resource::{EditHistory, HistoryCommand};
+        use crate::ecs::systems::edit_history_systems::test_support::apply_history;
+
+        let (mut world, mut assets, model) = world_with_model();
+        world.insert_resource(EditHistory::new(8));
+        let played_clip = register_clip(&mut world, &mut assets, "played");
+        select_and_schedule(&mut world, model, played_clip);
+        let clip_of_same_scope = register_clip(&mut world, &mut assets, "new");
+        world.resource_mut::<TimelineState>().current_clip_id = Some(clip_of_same_scope);
+        let (removed, effects) =
+            delete_library_clip(&mut world, &mut assets, played_clip).expect("deleted");
+        let schedule_after_deletion = world.get_component::<ClipSchedule>(model).cloned();
+        world
+            .resource_mut::<EditHistory>()
+            .record(RecordedClipDeletion::new(
+                played_clip,
+                removed,
+                effects,
+                "replace clip",
+            ));
+
+        world
+            .resource_mut::<ClipLibrary>()
+            .remove(clip_of_same_scope);
+        world.resource_mut::<TimelineState>().current_clip_id = Some(played_clip);
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        apply_history(&mut world, &mut assets, HistoryCommand::Redo);
+
+        assert_eq!(world.resource::<ClipLibrary>().all_clip_ids().count(), 0);
         assert_eq!(
             world.get_component::<ClipSchedule>(model).cloned(),
             schedule_after_deletion

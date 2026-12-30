@@ -1,5 +1,6 @@
 use crate::asset::AssetStorage;
 use crate::ecs::component::ClipSchedule;
+use crate::ecs::events::UiCommandQueue;
 use crate::ecs::resource::{
     BatchAnimEdit, BoneAxis, ClipLibrary, PendingBatchAnimEdits, TimelineState,
 };
@@ -64,9 +65,13 @@ fn remove_clip_by_name(world: &mut World, assets: &mut AssetStorage, name: &str)
 
 crate::dispatch_prep_hook!("batch_anim_edits", batch_apply_pending_anim_edits);
 
-/// The edits wait for the scene's model, whose skeleton and clips they may name.
+/// The edits wait for the scene's model, whose skeleton and clips they may name, and for the commands
+/// sent before them, which may add that model.
 pub fn batch_apply_pending_anim_edits(world: &mut World, assets: &mut AssetStorage) {
-    if is_model_load_pending(world) {
+    let is_command_waiting = world
+        .get_resource::<UiCommandQueue>()
+        .is_some_and(|commands| !commands.is_empty());
+    if is_command_waiting || is_model_load_pending(world) {
         return;
     }
     let Some(pending) = world.remove_resource::<PendingBatchAnimEdits>() else {

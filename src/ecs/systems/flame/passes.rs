@@ -123,6 +123,7 @@ fn build_instance_ubo(
     let world = &ctx.world;
     let effect = world.get_component::<crate::ecs::component::FlameEffect>(flame)?;
     let trail = world.get_component::<crate::ecs::component::FlameTrail>(flame);
+    let trail_run = world.get_component::<crate::ecs::component::FlameTrailRun>(flame);
     let is_noise_mode = world
         .get_resource::<crate::ecs::resource::FlameRenderSettings>()
         .map(|s| s.shading_mode == thyllore_effect_core::flame::FlameShadingMode::NoiseRaymarch)
@@ -140,7 +141,10 @@ fn build_instance_ubo(
         &effect,
         &baked,
         &temporal_accum,
-        trail.as_deref().map(|t| &t.state),
+        trail
+            .as_deref()
+            .zip(trail_run.as_deref())
+            .and_then(|(trail, run)| run.fading_with(trail)),
         is_noise_mode,
     ))
 }

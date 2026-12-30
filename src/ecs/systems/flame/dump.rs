@@ -3,6 +3,7 @@ use std::io::Write;
 
 use serde_json::{json, Value};
 
+use crate::ecs::component::{FlameTrail, FlameTrailRun};
 use crate::ecs::resource::{FlameDumpSink, FlameHistorySnapshotState};
 use thyllore_effect_core::flame::{
     build_flame_ubo, FlameBaked, FlameEffect, FlameTemporalAccum, FlameUBO,
@@ -285,31 +286,25 @@ pub fn flame_dump_system(
     sink: &mut FlameDumpSink,
     temporal: &FlameHistorySnapshotState,
     flames: &[(FlameEffect, FlameBaked, FlameTemporalAccum)],
-    trails: &[Option<crate::ecs::component::FlameTrail>],
+    trails: &[(FlameTrail, FlameTrailRun)],
 ) {
     for (i, (effect, baked, temporal_accum)) in flames.iter().enumerate() {
-        let trail = &trails[i];
-        let (trail_enabled, trail_len, trail_fade_seconds, trail_oldest_age) = match trail {
-            Some(t) => {
-                let oldest_age = t.state.samples.last().map(|s| s.age_seconds).unwrap_or(0.0);
-                (
-                    t.state.enabled,
-                    t.state.samples.len(),
-                    t.state.fade_seconds,
-                    oldest_age,
-                )
-            }
-            None => (false, 0, 0.8, 0.0),
-        };
+        let (trail, trail_run) = &trails[i];
+        let trail_samples = &trail_run.state.samples;
+        let trail_oldest_age = trail_samples
+            .last()
+            .map(|sample| sample.age_seconds)
+            .unwrap_or(0.0);
+
         let record = build_flame_dump_record(
             effect,
             baked,
             temporal_accum,
             temporal,
             i,
-            trail_enabled,
-            trail_len,
-            trail_fade_seconds,
+            trail.enabled,
+            trail_samples.len(),
+            trail.fade_seconds,
             trail_oldest_age,
         );
         let line = serde_json::to_string(&record).expect("failed to serialize flame dump record");

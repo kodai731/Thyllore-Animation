@@ -31,7 +31,7 @@ pub enum HelmCommand {
     Redo,
     SaveScene,
     SetEntityVisible(Entity, Visibility),
-    RemoveEntity(Entity),
+    RemoveSceneHeldEntity(Entity),
     MoveCameraToModel,
     ResetCamera,
     FocusOnEntity(Entity),
@@ -104,7 +104,7 @@ impl UiCommand for HelmCommand {
                 Box::new(HierarchyEvent::SetEntityVisible(entity, visibility))
                     .apply(world, assets, graphics);
             }
-            HelmCommand::RemoveEntity(entity) => {
+            HelmCommand::RemoveSceneHeldEntity(entity) => {
                 remove_entity_trees(world, &[entity]);
             }
             HelmCommand::MoveCameraToModel => {

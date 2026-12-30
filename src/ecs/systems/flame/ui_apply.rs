@@ -60,15 +60,12 @@ impl UiCommand for FlameUiCommand {
                     return;
                 };
                 if let Some(trail) = world.get_component_mut::<FlameTrail>(target) {
-                    trail.state.enabled = enabled;
+                    trail.enabled = enabled;
                 } else {
                     world.insert_component(
                         target,
                         FlameTrail {
-                            state: thyllore_effect_core::flame::FlameTrailState {
-                                enabled,
-                                ..Default::default()
-                            },
+                            enabled,
                             ..Default::default()
                         },
                     );
@@ -79,15 +76,12 @@ impl UiCommand for FlameUiCommand {
                     return;
                 };
                 if let Some(trail) = world.get_component_mut::<FlameTrail>(target) {
-                    trail.state.fade_seconds = fade;
+                    trail.fade_seconds = fade;
                 } else {
                     world.insert_component(
                         target,
                         FlameTrail {
-                            state: thyllore_effect_core::flame::FlameTrailState {
-                                fade_seconds: fade,
-                                ..Default::default()
-                            },
+                            fade_seconds: fade,
                             ..Default::default()
                         },
                     );

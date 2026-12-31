@@ -2,15 +2,13 @@ use crate::asset::AssetStorage;
 use crate::ecs::component::ClipSchedule;
 use crate::ecs::events::UiCommandQueue;
 use crate::ecs::resource::{
-    BatchAnimEdit, BoneAxis, ClipLibrary, PendingBatchAnimEdits, TimelineState,
+    BatchAnimEdit, BatchRun, BoneAxis, ClipLibrary, PendingBatchAnimEdits, TimelineState,
 };
+use crate::ecs::systems::delete_library_clip;
 use crate::ecs::systems::model_load_systems::is_model_load_pending;
 use crate::ecs::systems::phases::event_dispatch::clip_instance::ClipInstanceEvent;
 use crate::ecs::systems::phases::event_dispatch::scalar_curve::{
     dispatch_scalar_clip_events, ScalarCurveEvent,
-};
-use crate::ecs::systems::{
-    delete_library_clip, discard_clip_of_open_scope, note_edit, RecordedClipDeletion,
 };
 use crate::ecs::world::World;
 
@@ -37,36 +35,13 @@ fn remove_clip_by_name(world: &mut World, assets: &mut AssetStorage, name: &str)
     let Some(source_id) = world.resource::<ClipLibrary>().find_source_by_name(name) else {
         return;
     };
-    let is_created_by_open_scope = world
-        .resource::<ClipLibrary>()
-        .is_created_in_open_journal(source_id);
-    if is_created_by_open_scope {
-        discard_clip_of_open_scope(world, assets, source_id);
-        return;
-    }
-
-    let clip_before_scope = world
-        .resource_mut::<ClipLibrary>()
-        .take_clip_before_open_journal(source_id);
-    let Some((removed, effects)) = delete_library_clip(world, assets, source_id) else {
-        return;
-    };
-
-    note_edit(
-        world,
-        RecordedClipDeletion::new(
-            source_id,
-            clip_before_scope.unwrap_or(removed),
-            effects,
-            "replace clip",
-        ),
-    );
+    delete_library_clip(world, assets, source_id);
 }
 
 crate::dispatch_prep_hook!("batch_anim_edits", batch_apply_pending_anim_edits);
 
-/// The edits wait for the scene's model, whose skeleton and clips they may name, and for the commands
-/// sent before them, which may add that model.
+/// The one place that decides a batch run is prepared: the commands sent at startup are applied, the
+/// scene's models, whose skeletons and clips the edits may name, are loaded, and the edits are applied.
 pub fn batch_apply_pending_anim_edits(world: &mut World, assets: &mut AssetStorage) {
     let is_command_waiting = world
         .get_resource::<UiCommandQueue>()
@@ -74,11 +49,13 @@ pub fn batch_apply_pending_anim_edits(world: &mut World, assets: &mut AssetStora
     if is_command_waiting || is_model_load_pending(world) {
         return;
     }
-    let Some(pending) = world.remove_resource::<PendingBatchAnimEdits>() else {
-        return;
-    };
 
-    batch_apply_anim_edits(world, assets, &pending.edits);
+    if let Some(pending) = world.remove_resource::<PendingBatchAnimEdits>() {
+        batch_apply_anim_edits(world, assets, &pending.edits);
+    }
+    if let Some(mut batch_run) = world.get_resource_mut::<BatchRun>() {
+        batch_run.finish_preparation();
+    }
 }
 
 pub fn batch_apply_anim_edits(
@@ -365,7 +342,9 @@ mod tests {
         );
         schedule_entity_clip(&mut world, model, replaced_clip);
 
-        remove_clip_by_name(&mut world, &mut assets, "walk");
+        run_edit_scope(&mut world, "batch_anim_edits", |world| {
+            remove_clip_by_name(world, &mut assets, "walk");
+        });
         assert!(world.resource::<ClipLibrary>().get(replaced_clip).is_none());
 
         apply_history(&mut world, &mut assets, HistoryCommand::Undo);

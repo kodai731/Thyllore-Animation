@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use thyllore_anim_core::editable::EditableAnimationClip;
+use thyllore_anim_core::editable::{EditableAnimationClip, SourceClipId};
 
 use super::clip_io::{load_animation_clip, save_animation_clip};
 use super::entities::{apply_scene_entities, capture_scene_entities};
@@ -112,14 +112,16 @@ fn save_animation_clips(
     let mut claimed_files = HashSet::new();
 
     for clip_id in clip_library.user_clip_ids() {
-        let Some(source) = clip_library.get_source_mut(clip_id) else {
+        let Some(clip) = clip_library.get(clip_id) else {
             continue;
         };
-        let clip = &mut source.editable_clip;
+        let owned_file = clip_library
+            .clip_file(clip_id)
+            .and_then(|file| find_owned_clip_file(Path::new(file), animations_dir));
 
-        let clip_file = choose_clip_file(clip, animations_dir, &claimed_files);
+        let clip_file = choose_clip_file(&clip.name, owned_file, animations_dir, &claimed_files);
         save_animation_clip(&clip_file, clip)?;
-        clip.source_path = Some(clip_file.to_string_lossy().into_owned());
+        clip_library.bind_saved_file(clip_id, &clip_file);
 
         animation_clips.extend(AnimationClipRef::for_clip_file(&clip_file));
         claimed_files.insert(clip_file);
@@ -130,16 +132,16 @@ fn save_animation_clips(
 
 /// A clip keeps the file it was loaded from; a clip without one takes the first unused name.
 fn choose_clip_file(
-    clip: &EditableAnimationClip,
+    clip_name: &str,
+    owned_file: Option<PathBuf>,
     animations_dir: &Path,
     claimed_files: &HashSet<PathBuf>,
 ) -> PathBuf {
-    let owned_file = find_owned_clip_file(clip, animations_dir);
     if let Some(owned_file) = owned_file.filter(|file| !claimed_files.contains(file)) {
         return owned_file;
     }
 
-    let file_stem = sanitize_filename(&clip.name);
+    let file_stem = sanitize_filename(clip_name);
     let mut candidate = animations_dir.join(format!("{file_stem}.anim.ron"));
     let mut next_suffix = 2;
     while claimed_files.contains(&candidate) || candidate.exists() {
@@ -149,21 +151,23 @@ fn choose_clip_file(
     candidate
 }
 
-fn find_owned_clip_file(clip: &EditableAnimationClip, animations_dir: &Path) -> Option<PathBuf> {
-    let source_file = Path::new(clip.source_path.as_deref()?);
+fn find_owned_clip_file(source_file: &Path, animations_dir: &Path) -> Option<PathBuf> {
     let file_name = source_file.file_name()?;
 
     is_file_in_directory(source_file, animations_dir).then(|| animations_dir.join(file_name))
 }
 
 /// How the open scene names the file of a clip; two clips never share a name, saved or not.
-pub fn find_scene_clip_file(world: &World, clip: &EditableAnimationClip) -> Option<String> {
+/// `None` for a clip without a file.
+pub fn find_scene_clip_file(world: &World, clip_id: SourceClipId) -> Option<String> {
+    let clip_library = world.get_resource::<ClipLibrary>()?;
+    let clip_file = Path::new(clip_library.clip_file(clip_id)?);
     let assets_dir = match world.get_resource::<SceneState>() {
         Some(scene_state) => scene_state.assets_dir(),
         None => SceneState::new().assets_dir(),
     };
 
-    AnimationClipRef::for_clip(clip, &assets_dir).map(|clip_ref| clip_ref.path)
+    AnimationClipRef::for_file_of_clip(clip_file, &assets_dir).map(|clip_ref| clip_ref.path)
 }
 
 fn write_scene_file(scene_path: &Path, scene: &SceneFile) -> SceneResult<()> {
@@ -208,9 +212,10 @@ pub fn load_scene(scene_path: &Path) -> SceneResult<LoadedScene> {
             continue;
         }
         let clip_path = assets_dir.join(&clip_ref.path);
-        let mut clip = load_animation_clip(&clip_path)?;
-        clip.source_path = Some(clip_path.to_string_lossy().to_string());
-        clips.push(clip);
+        clips.push(LoadedClip {
+            clip: load_animation_clip(&clip_path)?,
+            file: clip_path,
+        });
     }
 
     log!("Loaded scene from: {}", scene_path.display());
@@ -231,9 +236,15 @@ pub fn find_default_scene() -> Option<PathBuf> {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct LoadedClip {
+    pub clip: EditableAnimationClip,
+    pub file: PathBuf,
+}
+
 pub struct LoadedScene {
     pub scene: SceneFile,
-    pub clips: Vec<EditableAnimationClip>,
+    pub clips: Vec<LoadedClip>,
 }
 
 fn sanitize_filename(name: &str) -> String {

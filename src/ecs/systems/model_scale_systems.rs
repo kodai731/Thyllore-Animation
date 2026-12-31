@@ -198,10 +198,6 @@ impl HistoryEntry<SceneEditFamily> for RecordedModelScale {
 
         self.entity_scale = entity_scale_before_swap;
         self.edit_to_other = self.edit_to_other.inverse();
-        scene
-            .gpu_work
-            .stale_vertex_meshes
-            .extend(model_mesh_indices(scene.world, scene.assets, self.model()));
         Ok(())
     }
 }
@@ -318,6 +314,7 @@ fn scale_model_meshes(
         }
         scale_skin_palette(mesh.edit_skin_palette(), edit.factor);
         scale_morph(&mut mesh.morph, edit.factor);
+        mesh.note_rest_geometry_rewritten();
     }
 }
 
@@ -428,14 +425,20 @@ mod tests {
             }
         }
 
-        /// Returns the meshes the swap left to upload.
+        /// Returns the meshes that owe the device their vertices after the swap.
         fn swap(&mut self, recorded: &mut RecordedModelScale) -> Vec<usize> {
             let mut scene_edit =
                 SceneEdit::new(&mut self.world, &mut self.assets, &mut self.graphics);
             recorded.check(&scene_edit).expect("the model is loaded");
             recorded.swap(&mut scene_edit).expect("the bake is taken");
 
-            scene_edit.gpu_work.stale_vertex_meshes
+            self.graphics
+                .meshes
+                .iter()
+                .enumerate()
+                .filter(|(_, mesh)| mesh.owes_vertex_upload())
+                .map(|(mesh_index, _)| mesh_index)
+                .collect()
         }
 
         fn spawn_model(&mut self, skeleton_id: SkeletonId, entity_scale: f32) -> TestModel {

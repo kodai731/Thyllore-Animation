@@ -213,8 +213,8 @@ after).
   → `SceneLoadQueue` (model loads, spawns) → `AssetEditQueue` (edits of the loaded model's assets) →
   `HistoryQueue` (undo and redo, after every edit of the frame) →
   `OutputQueue` (screenshots, dumps, saves, exports, which only read). Between the history and the outputs
-  `App` brings the device state that follows the scene up to date (`rewrite_stale_hidden_masks`), with no
-  queue: nothing asks for it. Inside a queue the order is
+  `App` brings the device state that follows the scene up to date (`rewrite_stale_hidden_masks`,
+  `bring_scene_gpu_state_up_to_date`), with no queue: nothing asks for it. Inside a queue the order is
   unspecified; a command that needs a new ordering guarantee gets a new queue, not a position in a list
 
 ### Adding New Phases
@@ -359,6 +359,10 @@ by the type and by when it is written, never by the code that edits.
 - An edit whose other side is more than a value (entities that leave with their GPU meshes, a skeleton edit
   with its `BoneRemap`) builds its own `HistoryEntry` and hands it over with
   `note_edit`. An entry has one `swap`, which is both its undo and its redo.
+- Deleting a clip is a write like any other (`delete_library_clip`): the clip leaves the library, the
+  schedules that played it, its pose (`PoseLibrary`) and its spring bakes are edited, and the model left
+  without a clip takes a successor, all inside the scope of the command. The scope's entry holds every one
+  of those values, so its redo puts back what the deletion left and never runs the deletion again.
 - `without_history` is the only way around the capture: for state another entry of the same scope already
   holds, and for writes that are not the user's (applying an entry, opening a scene, a simulation write).
   A step that runs many domains' code (a model load with its hooks) is never paused as a whole: a domain
@@ -475,7 +479,9 @@ write the input the same way, and none of them knows what was computed from it; 
   travels with it through a detach. `MeshBuffer::hidden_triangles` is what the index buffer hides, compared
   with `AvatarSetupState::hidden_triangles` once per frame (`find_stale_hidden_masks`);
   `MeshBuffer::weight_colored_bone` is the bone whose weights the vertex colors show, compared with the
-  heatmap setting (`update_weight_heatmap`).
+  heatmap setting (`update_weight_heatmap`). The vertex buffers follow the rest geometry the same way
+  (`MeshBuffer::owes_vertex_upload`), and the box of a procedural primitive is compared with the one the
+  acceleration structures were given (`BuiltGpuPrimitives`, advanced only when a frame is submitted).
 - Do not add a `reset_*` / `request_*` / `forget_*` call after a write of an input, in an edit handler or in
   a `HistoryEntry::swap`, and do not queue the rebuild either.
 
@@ -550,7 +556,9 @@ write the input the same way, and none of them knows what was computed from it; 
   `RemoveBones`, `ReparentBones`, `SetBoneOffset`); bones that leave or move together are one command, so the
   ids are those of the skeleton before the edit. Only the batch command line names bones as text
   (`AssetEditCommand::EditSkeletonByName`), resolved when the edit runs, after the edits queued before it.
-  An edit records the `BoneRemap` of its steps (`SkeletonEdit`); undo passes its inverse and redo the remap itself to `restore_skeleton_snapshot`, so the
+  An offset changes no bone id, skin weight or clip, so its entry holds only the rest transforms of the
+  moved subtree (`RecordedBoneOffset`) and the steps of one drag merge like any gesture.
+  An edit that adds, removes or reparents records the `BoneRemap` of its steps (`SkeletonEdit`); undo passes its inverse and redo the remap itself to `restore_skeleton_snapshot`, so the
   selection, the expansion and the timeline rows stay on the same bones. Each side of the edit also holds
   the `CarriedBoneState` of its skeleton (`SkeletonRevision`): a bone the edit removed gets its selection,
   expansion and pending edit back when the undo returns it (`restore_skeleton_revision`).

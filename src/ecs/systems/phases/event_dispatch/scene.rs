@@ -1,7 +1,6 @@
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
 use crate::ecs::resource::SceneState;
-use crate::ecs::systems::without_history;
 use crate::ecs::world::World;
 use crate::scene::default_scene_path;
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -26,8 +25,7 @@ fn save_open_scene(world: &mut World) {
         .and_then(|scene_state| scene_state.current_scene_path.clone())
         .unwrap_or_else(default_scene_path);
 
-    let saved = without_history(world, |world| crate::scene::save_scene(&scene_path, world));
-    match saved {
+    match crate::scene::save_scene(&scene_path, world) {
         Ok(()) => {
             msg_info!("Scene saved to {:?}", scene_path);
         }
@@ -70,9 +68,7 @@ mod tests {
         run_edit_scope(&mut world, "Save scene", save_open_scene);
 
         let library = world.resource::<ClipLibrary>();
-        let is_clip_saved = library
-            .get(clip_id)
-            .is_some_and(|clip| clip.source_path.is_some());
+        let is_clip_saved = library.clip_file(clip_id).is_some();
         assert!(is_clip_saved);
         assert!(!world.resource::<EditHistory>().can_undo());
     }

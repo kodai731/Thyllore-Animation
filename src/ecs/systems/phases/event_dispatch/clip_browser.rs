@@ -1,7 +1,7 @@
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
-use crate::ecs::resource::{ClipDeletionEffects, ClipLibrary, RemovedClip};
-use crate::ecs::systems::{delete_library_clip, note_edit, RecordedClipDeletion};
+use crate::ecs::resource::ClipLibrary;
+use crate::ecs::systems::{delete_library_clip, ClipDeletion};
 use crate::ecs::world::World;
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -50,7 +50,6 @@ fn dispatch_clip_browser_events(
                 if let Some(original) = clip_library.get(*source_id).cloned() {
                     let mut duplicate = original;
                     duplicate.name = format!("{} (copy)", duplicate.name);
-                    duplicate.source_path = None;
                     let new_id = crate::ecs::systems::clip_library_register_and_activate(
                         &mut clip_library,
                         assets,
@@ -64,11 +63,9 @@ fn dispatch_clip_browser_events(
             }
 
             ClipBrowserEvent::Delete(source_id) => {
-                let Some((removed, effects)) = delete_library_clip(world, assets, *source_id)
-                else {
+                if delete_library_clip(world, assets, *source_id) == ClipDeletion::NotInLibrary {
                     continue;
-                };
-                record_clip_removed(world, *source_id, removed, effects);
+                }
                 log!("Deleted clip (id={})", source_id);
             }
 
@@ -85,16 +82,4 @@ fn dispatch_clip_browser_events(
             }
         }
     }
-}
-
-fn record_clip_removed(
-    world: &mut World,
-    clip_id: SourceClipId,
-    removed: RemovedClip,
-    effects: ClipDeletionEffects,
-) {
-    note_edit(
-        world,
-        RecordedClipDeletion::new(clip_id, removed, effects, "delete clip"),
-    );
 }

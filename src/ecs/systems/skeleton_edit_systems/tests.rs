@@ -591,6 +591,46 @@ fn the_offsets_of_one_drag_are_one_entry_holding_the_offset_before_the_drag() {
     assert_eq!(bone_offset(&assets, EDITED_SKELETON, 3), Vec3::X);
 }
 
+#[test]
+fn undo_and_redo_of_a_bone_offset_trade_the_rest_transforms_of_its_subtree_exactly() {
+    use crate::ecs::resource::HistoryCommand;
+    use crate::ecs::systems::apply_history_command;
+
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    let skeleton_before = assets
+        .get_skeleton_by_skeleton_id(EDITED_SKELETON)
+        .unwrap()
+        .clone();
+    drag_bone_offset_in_scopes(
+        &mut world,
+        &mut assets,
+        &graphics,
+        &[Vec3::new(0.3, 0.7, 0.1)],
+    );
+    let skeleton_after = assets
+        .get_skeleton_by_skeleton_id(EDITED_SKELETON)
+        .unwrap()
+        .clone();
+
+    undo_skeleton_edit(&mut world, &mut assets, &mut graphics);
+    let skeleton_after_undo = assets
+        .get_skeleton_by_skeleton_id(EDITED_SKELETON)
+        .unwrap()
+        .clone();
+    apply_history_command(
+        &mut SceneEdit::new(&mut world, &mut assets, &mut graphics),
+        HistoryCommand::Redo,
+    );
+
+    assert_ne!(skeleton_after, skeleton_before);
+    assert_eq!(skeleton_after_undo, skeleton_before);
+    assert_eq!(
+        assets.get_skeleton_by_skeleton_id(EDITED_SKELETON).unwrap(),
+        &skeleton_after
+    );
+}
+
 fn select_bone_in_scope(
     world: &mut World,
     assets: &AssetStorage,

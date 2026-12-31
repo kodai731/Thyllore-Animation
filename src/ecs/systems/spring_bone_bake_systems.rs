@@ -395,32 +395,15 @@ pub fn discard_spring_bake(world: &mut World, model_entity: Entity) {
 }
 
 /// A baked clip that leaves the library ends the bakes that play it, so those springs simulate again.
-/// Returns the bakes as they were, for `restore_spring_bakes`.
-pub fn take_spring_bakes_of_clip(
-    world: &mut World,
-    clip_id: SourceClipId,
-) -> Vec<(Entity, SpringBake)> {
+pub fn end_spring_bakes_of_clip(world: &mut World, clip_id: SourceClipId) {
     let baked_models: Vec<Entity> = world
         .iter_components::<SpringBake>()
         .filter(|(_, bake)| bake.baked_clip_id == clip_id)
         .map(|(model_entity, _)| model_entity)
         .collect();
 
-    let mut taken_bakes = Vec::new();
     for model_entity in baked_models {
-        if let Some(bake) = world.take_component::<SpringBake>(model_entity) {
-            taken_bakes.push((model_entity, bake));
-        }
-    }
-
-    taken_bakes
-}
-
-pub fn restore_spring_bakes(world: &mut World, bakes: &[(Entity, SpringBake)]) {
-    for (model_entity, bake) in bakes {
-        if world.is_alive(*model_entity) {
-            world.insert_component(*model_entity, bake.clone());
-        }
+        world.remove_component::<SpringBake>(model_entity);
     }
 }
 

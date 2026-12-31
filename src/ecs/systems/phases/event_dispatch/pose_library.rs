@@ -1,8 +1,8 @@
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
-use crate::ecs::resource::{ClipLibrary, PoseLibrary, TimelineState};
+use crate::ecs::resource::{ClipLibrary, CurveEditorState, PoseLibrary, TimelineState};
 use crate::ecs::systems::{
-    apply_pose_to_clip, capture_current_pose, delete_library_clip, RecordedClipDeletion,
+    apply_pose_to_clip, capture_current_pose, delete_library_clip, ClipDeletion,
 };
 use crate::ecs::world::World;
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -52,9 +52,10 @@ fn dispatch_pose_library_events(
 
                     drop(clip_library);
 
-                    let mut pose_library = world.resource_mut::<PoseLibrary>();
-                    pose_library.add_pose(pose_id, current_time);
-                    pose_library.selected_pose_id = Some(pose_id);
+                    world
+                        .resource_mut::<PoseLibrary>()
+                        .add_pose(pose_id, current_time);
+                    world.resource_mut::<CurveEditorState>().selected_pose_id = Some(pose_id);
 
                     log!(
                         "Saved pose '{}' (id={}) at time {:.3}",
@@ -88,13 +89,9 @@ fn dispatch_pose_library_events(
             }
 
             PoseLibraryEvent::Delete(pose_id) => {
-                let Some((removed, effects)) = delete_library_clip(world, assets, *pose_id) else {
+                if delete_library_clip(world, assets, *pose_id) == ClipDeletion::NotInLibrary {
                     continue;
-                };
-                crate::ecs::systems::note_edit(
-                    world,
-                    RecordedClipDeletion::new(*pose_id, removed, effects, "delete pose"),
-                );
+                }
 
                 log!("Deleted pose (id={})", pose_id);
             }

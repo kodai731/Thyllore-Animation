@@ -10,7 +10,7 @@ use crate::ecs::component::{
     WithSpringBone,
 };
 use crate::ecs::resource::{
-    BoneGizmoData, ClipLibrary, CurveEditorState, CurveEditorTarget, EditHistory, SkeletonSnapshot,
+    BoneGizmoData, ClipLibrary, CurveEditorState, CurveEditorTarget, SkeletonSnapshot,
     SkinSnapshot, TimelineState,
 };
 use crate::ecs::storage::Component;
@@ -256,45 +256,94 @@ pub fn set_skeleton_bone_offset(
     bone_id: BoneId,
     local_offset: Vec3,
 ) -> anyhow::Result<()> {
+    let rest_before = copy_subtree_rest(skeleton_mut(assets, skeleton_id)?, bone_id);
+
+    without_history(world, |world| -> anyhow::Result<()> {
+        skeleton_mut(assets, skeleton_id)?.set_bone_local_offset(bone_id, local_offset)?;
+        refresh_after_skeleton_edit(world, assets, graphics, skeleton_id);
+        Ok(())
+    })?;
+
     let gesture = find_gesture_key(world, bone_offset_target(skeleton_id, bone_id));
-    if is_step_of_recorded_gesture(world, gesture.as_ref()) {
-        return without_history(world, |world| {
-            write_bone_offset(world, assets, graphics, skeleton_id, bone_id, local_offset)
-        });
+    note_edit(
+        world,
+        RecordedBoneOffset {
+            skeleton_id,
+            other: rest_before,
+            gesture,
+        },
+    );
+    Ok(())
+}
+
+/// The rest transforms of one bone, which an offset edit of it or of an ancestor rewrites.
+#[derive(Debug, thyllore_history_core::HeldMemory)]
+struct BoneRest {
+    bone_id: BoneId,
+    local_transform: Mat4,
+    inverse_bind_pose: Mat4,
+}
+
+fn copy_subtree_rest(skeleton: &Skeleton, bone_id: BoneId) -> Vec<BoneRest> {
+    std::iter::once(bone_id)
+        .chain(skeleton.collect_descendants(bone_id))
+        .filter_map(|id| skeleton.get_bone(id))
+        .map(|bone| BoneRest {
+            bone_id: bone.id,
+            local_transform: bone.local_transform,
+            inverse_bind_pose: bone.inverse_bind_pose,
+        })
+        .collect()
+}
+
+/// A moved bone: holds the rest transforms its subtree has on the other side of the edit. An offset
+/// changes no bone id, skin weight or clip, so the entry holds nothing else of the skeleton.
+#[derive(Debug, thyllore_history_core::HeldMemory)]
+struct RecordedBoneOffset {
+    skeleton_id: SkeletonId,
+    other: Vec<BoneRest>,
+    gesture: Option<GestureKey>,
+}
+
+impl HistoryEntry<SceneEditFamily> for RecordedBoneOffset {
+    fn description(&self) -> &'static str {
+        "Move bone"
     }
 
-    let mut edit = begin_skeleton_edit(world, assets, graphics, skeleton_id)?;
-    edit.gesture = gesture;
+    fn check(&self, scene: &SceneEdit) -> anyhow::Result<()> {
+        let skeleton = scene
+            .assets
+            .get_skeleton_by_skeleton_id(self.skeleton_id)
+            .ok_or_else(|| anyhow::anyhow!("skeleton {} is not loaded", self.skeleton_id))?;
 
-    write_bone_offset(world, assets, graphics, skeleton_id, bone_id, local_offset)?;
-    record_skeleton_edit(world, assets, edit, "Move bone");
-    Ok(())
-}
+        for rest in &self.other {
+            anyhow::ensure!(
+                skeleton.get_bone(rest.bone_id).is_some(),
+                "bone {} not found",
+                rest.bone_id
+            );
+        }
+        Ok(())
+    }
 
-/// The entry of the gesture's first step holds the skeleton before the drag, so a later step copies nothing.
-fn is_step_of_recorded_gesture(world: &World, gesture: Option<&GestureKey>) -> bool {
-    let Some(gesture) = gesture else {
-        return false;
-    };
+    fn swap(&mut self, scene: &mut SceneEdit) -> anyhow::Result<()> {
+        let skeleton = skeleton_mut(scene.assets, self.skeleton_id)?;
 
-    world
-        .get_resource::<EditHistory>()
-        .is_some_and(|history| history.is_last_gesture(gesture))
-}
+        for rest in &mut self.other {
+            let bone = skeleton
+                .get_bone_mut(rest.bone_id)
+                .ok_or_else(|| anyhow::anyhow!("bone {} not found", rest.bone_id))?;
+            std::mem::swap(&mut bone.local_transform, &mut rest.local_transform);
+            std::mem::swap(&mut bone.inverse_bind_pose, &mut rest.inverse_bind_pose);
+        }
 
-fn write_bone_offset(
-    world: &mut World,
-    assets: &mut AssetStorage,
-    graphics: &GraphicsResources,
-    skeleton_id: SkeletonId,
-    bone_id: BoneId,
-    local_offset: Vec3,
-) -> anyhow::Result<()> {
-    let skeleton = skeleton_mut(assets, skeleton_id)?;
-    skeleton.set_bone_local_offset(bone_id, local_offset)?;
+        refresh_after_skeleton_edit(scene.world, scene.assets, scene.graphics, self.skeleton_id);
+        Ok(())
+    }
 
-    refresh_after_skeleton_edit(world, assets, graphics, skeleton_id);
-    Ok(())
+    fn gesture(&self) -> Option<&GestureKey> {
+        self.gesture.as_ref()
+    }
 }
 
 fn bone_offset_target(skeleton_id: SkeletonId, bone_id: BoneId) -> EditTarget {

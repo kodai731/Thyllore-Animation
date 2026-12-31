@@ -4,20 +4,12 @@ use crate::ecs::world::World;
 use thyllore_history_core::SceneFamily;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-/// What a history entry trades its state with. GPU work an entry causes is noted here and done by `App` once
-/// the commands of the stage are applied.
+/// What a history entry trades its state with. `App` rebuilds the acceleration structures once the
+/// commands of the stage are applied, when an entry left them stale.
 pub struct SceneEdit<'a> {
     pub world: &'a mut World,
     pub assets: &'a mut AssetStorage,
     pub graphics: &'a mut GraphicsResources,
-    pub gpu_work: SceneGpuWork,
-}
-
-/// The GPU work a scene edit leaves for `App`.
-#[derive(Debug, Default)]
-pub struct SceneGpuWork {
-    /// Slots of the graphics mesh list whose vertices an entry rewrote.
-    pub stale_vertex_meshes: Vec<usize>,
     pub acceleration: AccelerationState,
 }
 
@@ -27,12 +19,6 @@ pub enum AccelerationState {
     Current,
     /// Meshes left or joined the scene.
     Stale,
-}
-
-impl SceneGpuWork {
-    pub fn is_none(&self) -> bool {
-        self.stale_vertex_meshes.is_empty() && self.acceleration == AccelerationState::Current
-    }
 }
 
 impl<'a> SceneEdit<'a> {
@@ -45,7 +31,7 @@ impl<'a> SceneEdit<'a> {
             world,
             assets,
             graphics,
-            gpu_work: SceneGpuWork::default(),
+            acceleration: AccelerationState::default(),
         }
     }
 }

@@ -274,9 +274,11 @@ refresh both call so the instance order is one list (hooks sorted by type name, 
 `BuiltGpuPrimitives` holds the bounds of each primitive the structures hold an instance of. `App` rebuilds the
 structures after the frame's commands only when a primitive joined or left the scene
 (`gpu_primitive_acceleration_state`); a primitive whose bounds changed keeps its instance, and render prep
-queues a refit of its BLAS and of its hit record for the frame's command buffer (`queue_procedural_refits`,
+asks for a refit of its BLAS and of its hit record in the frame's command buffer (`queue_procedural_refits`,
 `PendingAnimatedMeshUploads::procedural_refits`), so a spawn hook or a parameter edit requests nothing and a
-keyed parameter costs no rebuild.
+keyed parameter costs no rebuild. The refits are found again every frame by comparing each box with
+`BuiltGpuPrimitives`, which takes the new box only once the frame is submitted
+(`note_frame_uploads_submitted`); nothing carries a refit from one frame to the next.
 The effect trace pass (`shaders/raytracing/`, `raytracing_systems.rs::ensure_effect_trace_pipeline`) is
 shared by every effect: its descriptor set is effect independent and an effect's own data reaches its hit
 shader only through that address, never through an extra descriptor set or push constant.
@@ -410,7 +412,10 @@ Concretely:
   reaches the frame (`ScheduledBatchActions`, applied in the First phase), which is how a headless run
   performs steps that must follow the model load or each other (avatar edits:
   `src/ecs/systems/avatar_batch_actions.rs`). A batch run (`BatchRun`, `src/ecs/resource/batch/run.rs`, driven by
-  `src/ecs/systems/world/batch_run.rs`) is only a capture schedule and its completion state.
+  `src/ecs/systems/world/batch_run.rs`) is only a capture schedule and its state. The run starts as
+  `BatchRunState::Preparing` and the `batch_anim_edits` dispatch prep hook is the one place that ends the
+  preparation: once no startup command and no model load is waiting it applies the run's animation edits
+  and calls `BatchRun::finish_preparation`. The capture schedule reads only the state.
 - A readback at the capture frame is a **request resource** under `src/ecs/resource/<effect>/batch.rs`
   (`WaterProbeCapture { path }`, `WindDebugCapture`, ...): inserting it is the request, there is no flag to
   check. The effect's `cli.rs` hook inserts it for a startup flag; a `dump_*` action is the generic
@@ -547,7 +552,7 @@ mesh children, `replace.rs` attachment of a read file to the model entity and ad
 (`resolve_mesh_texture`); the acceleration structure build is `RayTracingData::build_acceleration_structures`
 in `thyllore-vulkan-core`, called by `raytracing_systems.rs::rebuild_scene_acceleration` for startup and
 every rebuild; GPU mesh creation and vertex upload are `GraphicsResources::push_mesh` /
-`upload_mesh_vertices` in `thyllore-vulkan-core`.
+`upload_stale_mesh_vertices` in `thyllore-vulkan-core`.
 
 `src/app/*.rs` is the core loop only. Optional capabilities that extend `App` but are not needed to drive a
 frame live in `src/app/features/<feature>.rs` (Unreal's modular features, bevy's optional plugins):

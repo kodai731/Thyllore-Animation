@@ -56,6 +56,9 @@ pub struct MeshBuffer {
     /// The bone whose skin weights the vertex colors show in place of `base_colors`.
     pub weight_colored_bone: Option<BoneId>,
     pub morph: MeshMorph,
+    /// Counts the rewrites of the rest geometry; the vertex buffers hold `uploaded_rest_revision`.
+    rest_revision: u64,
+    uploaded_rest_revision: u64,
 }
 
 impl Default for MeshBuffer {
@@ -85,6 +88,8 @@ impl Default for MeshBuffer {
             base_colors: None,
             weight_colored_bone: None,
             morph: MeshMorph::default(),
+            rest_revision: 0,
+            uploaded_rest_revision: 0,
         }
     }
 }
@@ -174,6 +179,8 @@ impl MeshBuffer {
             base_colors,
             weight_colored_bone: _,
             morph,
+            rest_revision: _,
+            uploaded_rest_revision: _,
         } = self;
 
         vertex_data.held_bytes()
@@ -377,7 +384,19 @@ impl MeshBuffer {
             geometry.len(),
         )?;
 
-        self.upload_attributes(instance, rrdevice, command_pool)
+        self.upload_attributes(instance, rrdevice, command_pool)?;
+        self.uploaded_rest_revision = self.rest_revision;
+        Ok(())
+    }
+
+    /// The rest geometry was rewritten in place (a length scale); the vertex buffers follow at the next
+    /// `upload_vertices`, wherever the mesh is by then.
+    pub fn note_rest_geometry_rewritten(&mut self) {
+        self.rest_revision += 1;
+    }
+
+    pub fn owes_vertex_upload(&self) -> bool {
+        self.uploaded_rest_revision != self.rest_revision
     }
 
     pub unsafe fn upload_attributes(

@@ -17,7 +17,7 @@ use crate::ecs::systems::{
     RecordedModelScale,
 };
 use crate::ecs::world::World;
-use crate::ecs::{AccelerationState, SceneEdit, SceneGpuWork};
+use crate::ecs::{AccelerationState, SceneEdit};
 use thyllore_history_core::EditLabel;
 
 pub(crate) unsafe fn apply_queued_commands(app: &mut App) {
@@ -47,26 +47,25 @@ pub(crate) unsafe fn apply_queued_commands(app: &mut App) {
     destroy_released_detached_entities(app);
 
     rewrite_stale_hidden_masks(app);
-    rebuild_acceleration_for_changed_gpu_primitives(app);
+    bring_scene_gpu_state_up_to_date(app);
 
     for command in take_queued_commands::<OutputCommand>(app) {
         apply_output_command(app, command);
     }
 }
 
-/// A GPU primitive a UI command of this frame spawned has no instance in the acceleration structures yet.
-unsafe fn rebuild_acceleration_for_changed_gpu_primitives(app: &mut App) {
-    if !app.data.raytracing.has_valid_tlas() {
-        return;
-    }
-
-    let gpu_work = SceneGpuWork {
-        acceleration: crate::ecs::systems::gpu_primitive_acceleration_state(&app.data.ecs_world),
-        ..Default::default()
+/// The vertex buffers follow the rest geometry the commands of the frame rewrote, and a GPU primitive
+/// one of them spawned gets its instance in the acceleration structures.
+unsafe fn bring_scene_gpu_state_up_to_date(app: &mut App) {
+    let acceleration = if app.data.raytracing.has_valid_tlas() {
+        crate::ecs::systems::gpu_primitive_acceleration_state(&app.data.ecs_world)
+    } else {
+        AccelerationState::Current
     };
-    if let Err(e) = finish_scene_gpu_work(app, gpu_work) {
+
+    if let Err(e) = finish_scene_gpu_work(app, acceleration) {
         msg_error!(
-            "Failed to rebuild the acceleration structures for a new primitive: {:?}",
+            "Failed to bring the device up to date with the scene: {:?}",
             e
         );
     }
@@ -105,7 +104,7 @@ unsafe fn apply_entity_removal_commands(app: &mut App, commands: Vec<EntityRemov
         return;
     }
 
-    let gpu_work = {
+    let acceleration = {
         let mut scene = SceneEdit::new(
             &mut app.data.ecs_world,
             &mut app.data.ecs_assets,
@@ -116,10 +115,10 @@ unsafe fn apply_entity_removal_commands(app: &mut App, commands: Vec<EntityRemov
             apply_entity_tree_removal(&mut scene, &roots);
             close_edit_scope(scene.world, "Delete entities");
         }
-        scene.gpu_work
+        scene.acceleration
     };
 
-    if let Err(e) = finish_scene_gpu_work(app, gpu_work) {
+    if let Err(e) = finish_scene_gpu_work(app, acceleration) {
         msg_error!("Failed to rebuild the scene after a removal: {:?}", e);
     }
 }
@@ -445,7 +444,7 @@ unsafe fn apply_history_commands(app: &mut App, commands: Vec<HistoryCommand>) {
         return;
     }
 
-    let gpu_work = {
+    let acceleration = {
         let mut scene = SceneEdit::new(
             &mut app.data.ecs_world,
             &mut app.data.ecs_assets,
@@ -454,22 +453,27 @@ unsafe fn apply_history_commands(app: &mut App, commands: Vec<HistoryCommand>) {
         for command in commands {
             apply_history_command(&mut scene, command);
         }
-        scene.gpu_work
+        scene.acceleration
     };
 
-    if let Err(e) = finish_scene_gpu_work(app, gpu_work) {
+    if let Err(e) = finish_scene_gpu_work(app, acceleration) {
         msg_error!("Failed to rebuild the scene after an undo or redo: {:?}", e);
     }
 }
 
-/// Uploads the vertices the edits rewrote and rebuilds the acceleration structures once.
-unsafe fn finish_scene_gpu_work(app: &mut App, gpu_work: SceneGpuWork) -> anyhow::Result<()> {
-    if gpu_work.is_none() {
+/// Uploads the vertices of the meshes whose rest geometry was rewritten and rebuilds the acceleration
+/// structures once.
+unsafe fn finish_scene_gpu_work(
+    app: &mut App,
+    acceleration: AccelerationState,
+) -> anyhow::Result<()> {
+    let owes_vertex_upload = app.data.graphics_resources.owes_vertex_upload();
+    if !owes_vertex_upload && acceleration == AccelerationState::Current {
         return Ok(());
     }
 
     app.rrdevice.wait_idle()?;
-    if gpu_work.acceleration == AccelerationState::Stale {
+    if acceleration == AccelerationState::Stale {
         if let Some(mut onion_skin) = app.data.onion_skin_gpu.take() {
             onion_skin.destroy(&app.rrdevice);
         }
@@ -479,7 +483,9 @@ unsafe fn finish_scene_gpu_work(app: &mut App, gpu_work: SceneGpuWork) -> anyhow
         .resource::<thyllore_vulkan_core::core::CommandState>()
         .pool
         .clone();
-    upload_mesh_vertices(app, &pool, gpu_work.stale_vertex_meshes)?;
+    app.data
+        .graphics_resources
+        .upload_stale_mesh_vertices(&app.instance, &app.rrdevice, &pool)?;
 
     let (mut gpu, world, assets) = app.data.scene_parts(&app.instance, &app.rrdevice, &pool);
     crate::ecs::systems::rebuild_scene_acceleration(&mut gpu, world, assets)
@@ -497,39 +503,9 @@ unsafe fn apply_model_scale_command(app: &mut App, edit: ModelScaleEdit) -> anyh
         RecordedModelScale::new(&edit, entity_scale_before, "Apply model scale"),
     );
 
-    let scaled_mesh_indices = crate::ecs::systems::model_load_systems::model_mesh_indices(
-        &app.data.ecs_world,
-        &app.data.ecs_assets,
-        edit.model,
-    );
-    finish_scene_gpu_work(
-        app,
-        SceneGpuWork {
-            stale_vertex_meshes: scaled_mesh_indices,
-            ..Default::default()
-        },
-    )?;
+    finish_scene_gpu_work(app, AccelerationState::Current)?;
 
     msg_info!("Applied model scale {}", edit.factor);
-    Ok(())
-}
-
-unsafe fn upload_mesh_vertices(
-    app: &mut App,
-    pool: &std::rc::Rc<thyllore_vulkan_core::command::RRCommandPool>,
-    mut mesh_indices: Vec<usize>,
-) -> anyhow::Result<()> {
-    mesh_indices.sort_unstable();
-    mesh_indices.dedup();
-
-    for mesh_index in mesh_indices {
-        app.data.graphics_resources.upload_mesh_vertices(
-            &app.instance,
-            &app.rrdevice,
-            pool,
-            mesh_index,
-        )?;
-    }
     Ok(())
 }
 

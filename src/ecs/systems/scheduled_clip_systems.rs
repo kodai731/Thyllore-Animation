@@ -262,7 +262,7 @@ fn record_clip_ref(
     }
     Some(ScheduledClipRef {
         clip: clip.name.clone(),
-        file: find_scene_clip_file(world, clip),
+        file: find_scene_clip_file(world, clip_id),
         brought_by_model: false,
         same_name_position: 0,
         library_clip: Some(clip_id),
@@ -509,12 +509,12 @@ fn find_saved_clip(
         .flat_map(|(_, schedule)| schedule.instances.iter().map(|i| i.source_id))
         .collect();
     let library = world.get_resource::<ClipLibrary>()?;
-    let find_clip = |is_saved_clip: &dyn Fn(&EditableAnimationClip) -> bool| {
+    let find_clip = |is_saved_clip: &dyn Fn(SourceClipId, &EditableAnimationClip) -> bool| {
         let named_clip_ids = || {
             library
                 .source_clips
                 .iter()
-                .filter(|(_, source)| is_saved_clip(&source.editable_clip))
+                .filter(|(id, source)| is_saved_clip(**id, &source.editable_clip))
                 .map(|(id, _)| *id)
         };
         let unscheduled_clip = named_clip_ids()
@@ -530,9 +530,9 @@ fn find_saved_clip(
     };
 
     let clip_from_file = scene_file.and_then(|scene_file| {
-        find_clip(&|clip| find_scene_clip_file(world, clip).as_deref() == Some(scene_file))
+        find_clip(&|clip_id, _| find_scene_clip_file(world, clip_id).as_deref() == Some(scene_file))
     });
-    clip_from_file.or_else(|| find_clip(&|clip| clip.name == clip_name))
+    clip_from_file.or_else(|| find_clip(&|_, clip| clip.name == clip_name))
 }
 
 #[cfg(test)]
@@ -552,9 +552,10 @@ mod tests {
         let clip_ids = clip_files
             .iter()
             .map(|clip_file| {
-                let mut clip = EditableAnimationClip::new(0, "take".to_string());
-                clip.source_path = Some(clip_file.to_string());
-                clip_library_register_and_activate(&mut library, &mut assets, clip)
+                let clip = EditableAnimationClip::new(0, "take".to_string());
+                let clip_id = clip_library_register_and_activate(&mut library, &mut assets, clip);
+                library.bind_read_file(clip_id, std::path::Path::new(clip_file));
+                clip_id
             })
             .collect();
         world.insert_resource(library);

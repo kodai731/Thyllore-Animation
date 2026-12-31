@@ -30,7 +30,6 @@ pub struct EditableAnimationClip {
     pub scalar_curves: Vec<PropertyCurve>,
     #[serde(default)]
     pub morph_tracks: Vec<MorphTrack>,
-    pub source_path: Option<String>,
     next_curve_id: u64,
 }
 
@@ -54,7 +53,6 @@ impl EditableAnimationClip {
             unbound_tracks: Vec::new(),
             scalar_curves: Vec::new(),
             morph_tracks: Vec::new(),
-            source_path: None,
             next_curve_id: 1,
         }
     }
@@ -310,7 +308,6 @@ impl Default for EditableAnimationClip {
             unbound_tracks: Vec::new(),
             scalar_curves: Vec::new(),
             morph_tracks: Vec::new(),
-            source_path: None,
             next_curve_id: 1,
         }
     }

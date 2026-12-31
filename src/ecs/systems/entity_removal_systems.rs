@@ -288,13 +288,13 @@ mod tests {
         fn remove(&mut self, roots: &[Entity]) -> AccelerationState {
             let mut scene = self.edit();
             apply_entity_tree_removal(&mut scene, roots);
-            scene.gpu_work.acceleration
+            scene.acceleration
         }
 
         fn undo(&mut self) -> AccelerationState {
             let mut scene = self.edit();
             apply_history_command(&mut scene, HistoryCommand::Undo);
-            scene.gpu_work.acceleration
+            scene.acceleration
         }
 
         fn redo(&mut self) {
@@ -633,7 +633,8 @@ mod tests {
     }
 
     #[test]
-    fn a_vertex_upload_waiting_for_a_removed_mesh_waits_until_undo_puts_the_mesh_back() {
+    fn a_removed_mesh_whose_vertices_were_rewritten_still_owes_their_upload_when_undo_puts_it_back()
+    {
         let mut scene = RemovalScene::new(8);
         scene.graphics.meshes.push(MeshBuffer::default());
         scene.graphics.mesh_material_ids.push(0);
@@ -645,20 +646,13 @@ mod tests {
             .with_mesh(mesh_asset_id, 0)
             .build();
 
-        let uploads_after_removal = {
-            let mut edit = scene.edit();
-            edit.gpu_work.stale_vertex_meshes.push(0);
-            apply_entity_tree_removal(&mut edit, &[mesh_entity]);
-            edit.gpu_work.stale_vertex_meshes
-        };
-        let uploads_after_undo = {
-            let mut edit = scene.edit();
-            apply_history_command(&mut edit, HistoryCommand::Undo);
-            edit.gpu_work.stale_vertex_meshes
-        };
+        scene.graphics.meshes[0].note_rest_geometry_rewritten();
+        scene.remove(&[mesh_entity]);
+        let owes_upload_after_removal = scene.graphics.owes_vertex_upload();
+        scene.undo();
 
-        assert!(uploads_after_removal.is_empty());
-        assert_eq!(uploads_after_undo, [0]);
+        assert!(!owes_upload_after_removal);
+        assert!(scene.graphics.meshes[0].owes_vertex_upload());
     }
 
     #[test]

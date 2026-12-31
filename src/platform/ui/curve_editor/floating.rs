@@ -26,7 +26,7 @@ fn build_floating_curve_editor(
     let timeline_state = world.resource::<TimelineState>();
     let clip_library = world.resource::<ClipLibrary>();
     let curve_buffer = world.resource::<CurveEditorBuffer>();
-    let mut pose_library = world.resource_mut::<PoseLibrary>();
+    let pose_library = world.resource::<PoseLibrary>();
 
     editor_state.is_open = true;
     let mut keep_open = true;
@@ -43,7 +43,7 @@ fn build_floating_curve_editor(
                 &clip_library,
                 &mut editor_state,
                 &curve_buffer,
-                &mut pose_library,
+                &pose_library,
             );
         });
 

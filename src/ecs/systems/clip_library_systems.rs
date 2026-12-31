@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use crate::asset::{AnimationClipAsset, AssetStorage};
 use crate::ecs::resource::{AssetEditCommand, AssetEditQueue, ClipLibrary};
 use crate::ecs::world::{Entity, World};
-use crate::scene::SceneError;
+use crate::scene::{LoadedClip, SceneError};
 use thyllore_anim_core::editable::{
     clip_remap_bone_ids, clip_to_animation, EditableAnimationClip, SourceClip, SourceClipId,
 };
@@ -86,14 +86,15 @@ pub fn clip_library_rebuild_playable_assets(lib: &mut ClipLibrary, assets: &mut 
 pub fn clip_library_register_loaded(
     world: &mut crate::ecs::world::World,
     assets: &mut AssetStorage,
-    clips: Vec<EditableAnimationClip>,
+    clips: Vec<LoadedClip>,
 ) -> Vec<(SourceClipId, String)> {
     let mut clip_library = world.resource_mut::<ClipLibrary>();
     clips
         .into_iter()
-        .map(|clip| {
-            let name = clip.name.clone();
-            let id = clip_library_register_and_activate(&mut clip_library, assets, clip);
+        .map(|loaded| {
+            let name = loaded.clip.name.clone();
+            let id = clip_library_register_and_activate(&mut clip_library, assets, loaded.clip);
+            clip_library.bind_read_file(id, &loaded.file);
             (id, name)
         })
         .collect()
@@ -158,17 +159,14 @@ pub fn clip_library_clip_names(lib: &ClipLibrary) -> Vec<(SourceClipId, String)>
     clip_names
 }
 
-/// A clip saved to a file of its own is the user's clip, whether a model brought it or a bake produced it.
 pub fn clip_library_update_save_metadata(
     lib: &mut ClipLibrary,
     id: SourceClipId,
     name: String,
     path: &Path,
 ) {
-    if let Some(clip) = lib.get_mut(id) {
-        clip.name = name;
-        clip.source_path = Some(path.to_string_lossy().to_string());
-    }
+    lib.bind_saved_file(id, path);
+    lib.take_saved_file_name(id, name);
 }
 
 pub fn clip_library_save_to_file(lib: &ClipLibrary, id: SourceClipId, path: &Path) -> Result<()> {
@@ -200,11 +198,10 @@ pub fn clip_library_load_from_file(
         clip_remap_bone_ids(&mut clip, name_to_id);
     }
 
-    clip.source_path = Some(path.to_string_lossy().to_string());
-
     msg_info!("Loaded animation clip '{}' from {:?}", clip.name, path);
 
     let id = clip_library_register_and_activate(lib, assets, clip);
+    lib.bind_read_file(id, path);
     Ok(id)
 }
 
@@ -272,7 +269,6 @@ pub fn clip_library_resample_selected_model(
             };
             let summary = clip_resample_at_fps(&mut clip, fps);
             clip.name = format!("{} ({}fps)", clip.name, fps as i64);
-            clip.source_path = None;
             let new_id = clip_library_register_and_activate(&mut lib, assets, clip);
 
             log!(
@@ -470,9 +466,9 @@ mod tests {
         let mut world = crate::ecs::world::World::new();
         let mut assets = AssetStorage::default();
         let mut lib = ClipLibrary::default();
-        let mut saved_clip = EditableAnimationClip::new(0, "saved".to_string());
-        saved_clip.source_path = Some("animations/saved.anim.ron".to_string());
+        let saved_clip = EditableAnimationClip::new(0, "saved".to_string());
         let saved_id = clip_library_register_and_activate(&mut lib, &mut assets, saved_clip);
+        lib.bind_read_file(saved_id, Path::new("animations/saved.anim.ron"));
         world.insert_resource(lib);
         let owner = world.entity().with_name("owner").build();
         schedule_entity_clip(&mut world, owner, saved_id);
@@ -487,8 +483,8 @@ mod tests {
             .find_source_by_name("saved (30fps)")
             .expect("resampled copy");
         assert_eq!(resampled_count, Some(1));
-        assert_eq!(lib.get(resampled_id).expect("copy").source_path, None);
-        assert!(lib.get(saved_id).expect("source").source_path.is_some());
+        assert_eq!(lib.clip_file(resampled_id), None);
+        assert!(lib.clip_file(saved_id).is_some());
     }
 
     #[test]

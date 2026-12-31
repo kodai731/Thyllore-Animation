@@ -110,9 +110,13 @@ paths:
   leaves the scene takes the clip of an untouched bake with it (`detach_untouched_bake_clips`); one the
   user edited or saved to a clip file stays as a user clip. Which of the two it is, is the clip's origin in
   `ClipLibrary` (`ClipOrigin::Bake` until `get_mut` hands the clip out, given back by undo of an edit), never
-  a flag an edit path sets. A save from the clip browser (`clip_library_update_save_metadata`) goes through
-  `get_mut` on purpose, for a bake clip as for a model clip: a clip with a file of its own is the user's. The
-  name and the file a save gave a clip are not part of an edit, so `restore_revision` keeps both. A
+  a flag an edit path sets. The file of a clip is not in the clip: `ClipLibrary` holds it beside the clips
+  (`ClipFile`: `Read` from a load, `SavedByUser` from a save; `clip_file`, `bind_read_file`,
+  `bind_saved_file`), no revision holds it, and a save is not an edit, so it leaves no entry and keeps the
+  redo stack. A save from the clip browser (`clip_library_update_save_metadata`) or of the scene binds the
+  file for a bake clip as for a model clip: a clip with a file of its own is the user's, and stays the
+  user's across an undo (`set_origin` leaves a clip saved by the user alone). The name a save gave a clip
+  stays as well (`restore_revision` keeps the current name). A
   change that is not an edit (binding tracks to a rig or a changed skeleton) uses `rebind_mut`, and an edit
   that may change nothing uses `edit_clip`, which gives the origin back.
 - A solo preview poses the clip's own model (`find_clip_model`: the model whose file brought the clip or that
@@ -161,8 +165,10 @@ paths:
   one hand-written measure (`DetachedMesh`): its vertex and index buffers, its skinning streams and palettes
   and its texture image count as device memory. The history measures an entry when it is pushed and after
   each swap, never per frame.
-- GPU work an entry leaves for a mesh (a vertex upload: `SceneGpuWork`) leaves with the
-  mesh when it is detached before `App` did the work, and returns with it (`DetachedEntities`).
+- A mesh whose rest geometry an edit or an entry rewrote (a length scale) says so itself
+  (`MeshBuffer::note_rest_geometry_rewritten`, `owes_vertex_upload`), and `App` uploads every mesh that
+  owes its vertices once the commands of the frame are applied (`bring_scene_gpu_state_up_to_date`). The
+  mesh carries that through a detach, so nothing lists the uploads that wait.
 - Detached contents are released when their entry leaves the history (pushed out by the entry limit or the
   memory budget of `limit_history_memory`, or dropped with the redo stack). Over the budget, the redo entry
   farthest from the present is released first, then the oldest undo entry; the nearest entry of each stack

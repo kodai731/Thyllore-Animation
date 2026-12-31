@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 
 use super::entities::SceneEntity;
 use crate::hooks::scene::SceneValue;
-use thyllore_anim_core::editable::EditableAnimationClip;
 
 pub const SCENE_FORMAT_VERSION: u32 = 10;
 pub(super) const ANIMATIONS_DIR_NAME: &str = "animations";
@@ -70,9 +69,8 @@ impl AnimationClipRef {
         }
     }
 
-    /// A file outside the scene's animations directory keeps its own path; `None` for a clip without a file.
-    pub fn for_clip(clip: &EditableAnimationClip, assets_dir: &Path) -> Option<Self> {
-        let clip_file = Path::new(clip.source_path.as_deref()?);
+    /// A file outside the scene's animations directory keeps its own path.
+    pub fn for_file_of_clip(clip_file: &Path, assets_dir: &Path) -> Option<Self> {
         if is_file_in_directory(clip_file, &assets_dir.join(ANIMATIONS_DIR_NAME)) {
             return Self::for_clip_file(clip_file);
         }

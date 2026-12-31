@@ -29,8 +29,6 @@ pub struct DetachedEntities {
     /// Components taken off entities that stay in the scene.
     pub staying_entity_components: Vec<DetachedEntity>,
     pub meshes: Vec<(MeshAsset, DetachedMesh)>,
-    /// Slots of the detached meshes whose vertices an entry rewrote and the device does not hold yet.
-    pub stale_vertex_meshes: Vec<usize>,
     pub skeletons: Vec<SkeletonAsset>,
     pub model_clips: Vec<DetachedModelClips>,
     /// The clip of a bake the user did not edit leaves with the model that baked it.

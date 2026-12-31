@@ -318,17 +318,23 @@ impl GraphicsResources {
         Ok(material_id)
     }
 
-    pub unsafe fn upload_mesh_vertices(
+    pub fn owes_vertex_upload(&self) -> bool {
+        self.meshes.iter().any(MeshBuffer::owes_vertex_upload)
+    }
+
+    /// Uploads the vertices of every mesh whose rest geometry was rewritten since its last upload.
+    pub unsafe fn upload_stale_mesh_vertices(
         &mut self,
         instance: &Instance,
         rrdevice: &RRDevice,
         command_pool: &RRCommandPool,
-        mesh_index: usize,
     ) -> anyhow::Result<()> {
-        match self.meshes.get_mut(mesh_index) {
-            Some(mesh) => mesh.upload_vertices(instance, rrdevice, command_pool),
-            None => Ok(()),
+        for mesh in &mut self.meshes {
+            if mesh.owes_vertex_upload() {
+                mesh.upload_vertices(instance, rrdevice, command_pool)?;
+            }
         }
+        Ok(())
     }
 
     pub fn get_material_id(&self, mesh_index: usize) -> Option<MaterialId> {

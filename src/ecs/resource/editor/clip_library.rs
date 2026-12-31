@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use crate::asset::AssetId;
 use crate::ecs::world::Entity;
@@ -25,13 +26,28 @@ pub enum ClipOrigin {
     User,
 }
 
+/// The file of a clip. A load or a save decides it, never an edit, so no revision of the clip holds it.
+#[derive(Clone, Debug, PartialEq, Eq, thyllore_history_core::HeldMemory)]
+pub enum ClipFile {
+    Read(String),
+    /// The user saved the clip to this file, which makes the clip the user's from then on.
+    SavedByUser(String),
+}
+
+impl ClipFile {
+    pub fn path(&self) -> &str {
+        match self {
+            ClipFile::Read(path) | ClipFile::SavedByUser(path) => path,
+        }
+    }
+}
+
 #[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct RemovedClip {
     pub source: SourceClip,
     pub origin: ClipOrigin,
+    pub file: Option<ClipFile>,
 }
-
-impl RemovedClip {}
 
 /// A clip and whose clip it is, as an edit found it.
 #[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
@@ -47,6 +63,7 @@ pub struct ClipLibrary {
     pub dirty_sources: HashSet<SourceClipId>,
     pub next_source_id: SourceClipId,
     pub source_to_asset_id: HashMap<SourceClipId, AssetId>,
+    clip_files: HashMap<SourceClipId, ClipFile>,
     model_clip_loads: HashMap<SourceClipId, ModelLoad>,
     unedited_bake_clips: HashSet<SourceClipId>,
     live_model_loads: HashMap<Entity, ModelLoad>,
@@ -91,6 +108,7 @@ impl ClipLibrary {
             dirty_sources: HashSet::new(),
             next_source_id: 1,
             source_to_asset_id: HashMap::new(),
+            clip_files: HashMap::new(),
             model_clip_loads: HashMap::new(),
             unedited_bake_clips: HashSet::new(),
             live_model_loads: HashMap::new(),
@@ -126,27 +144,6 @@ impl ClipLibrary {
             .unwrap_or_default()
     }
 
-    /// True for a clip the open journal found missing: the scope that is open created it.
-    pub fn is_created_in_open_journal(&self, id: SourceClipId) -> bool {
-        self.journal.as_ref().is_some_and(|journal| {
-            journal
-                .clips_before
-                .iter()
-                .any(|(captured_id, clip_before)| *captured_id == id && clip_before.is_none())
-        })
-    }
-
-    /// Takes out of the open journal the clip as it was before the scope wrote it, for an entry that
-    /// answers for the clip from here on; `None` for a clip the scope did not write or created.
-    pub fn take_clip_before_open_journal(&mut self, id: SourceClipId) -> Option<RemovedClip> {
-        let clips_before = &mut self.journal.as_mut()?.clips_before;
-        let position = clips_before
-            .iter()
-            .position(|(captured_id, clip_before)| *captured_id == id && clip_before.is_some())?;
-
-        clips_before.remove(position).1
-    }
-
     fn capture_before_write(&mut self, id: SourceClipId) {
         let is_captured = match &self.journal {
             Some(journal) if journal.pause_depth == 0 => journal
@@ -172,6 +169,7 @@ impl ClipLibrary {
         Some(RemovedClip {
             source,
             origin: self.origin(id),
+            file: self.clip_files.get(&id).cloned(),
         })
     }
 
@@ -189,6 +187,7 @@ impl ClipLibrary {
         self.source_clips.clear();
         self.dirty_sources.clear();
         self.source_to_asset_id.clear();
+        self.clip_files.clear();
         self.unedited_bake_clips.clear();
     }
 
@@ -436,9 +435,43 @@ impl ClipLibrary {
         Some(ClipRevision { clip, origin })
     }
 
+    pub fn clip_file(&self, id: SourceClipId) -> Option<&str> {
+        self.clip_files.get(&id).map(ClipFile::path)
+    }
+
+    pub fn bind_read_file(&mut self, id: SourceClipId, path: &Path) {
+        if self.source_clips.contains_key(&id) {
+            self.clip_files
+                .insert(id, ClipFile::Read(path.to_string_lossy().into_owned()));
+        }
+    }
+
+    /// A clip saved to a file of its own is the user's clip, whether a model brought it or a bake produced it.
+    pub fn bind_saved_file(&mut self, id: SourceClipId, path: &Path) {
+        if !self.source_clips.contains_key(&id) {
+            return;
+        }
+
+        self.clip_files.insert(
+            id,
+            ClipFile::SavedByUser(path.to_string_lossy().into_owned()),
+        );
+        self.set_origin(id, ClipOrigin::User);
+    }
+
+    /// A clip takes the name of the file it is saved to, like its file not through an edit.
+    pub fn take_saved_file_name(&mut self, id: SourceClipId, name: String) {
+        if let Some(source) = self.source_clips.get_mut(&id) {
+            source.editable_clip.name = name;
+        }
+    }
+
+    fn is_saved_by_user(&self, id: SourceClipId) -> bool {
+        matches!(self.clip_files.get(&id), Some(ClipFile::SavedByUser(_)))
+    }
+
     /// Undoing the edit that made a model clip or a bake clip the user's gives the clip its origin back.
-    /// The name and the file a save gave the clip are not part of an edit: the clip keeps the ones it has,
-    /// and a clip saved to a file of its own since the revision stays the user's.
+    /// The name a save gave the clip is not part of an edit: the clip keeps the one it has.
     pub fn restore_revision(&mut self, id: SourceClipId, revision: ClipRevision) {
         self.capture_before_write(id);
         let Some(source) = self.source_clips.get_mut(&id) else {
@@ -446,20 +479,14 @@ impl ClipLibrary {
         };
 
         let saved_name = std::mem::take(&mut source.editable_clip.name);
-        let saved_file = source.editable_clip.source_path.take();
-        let origin = match saved_file == revision.clip.source_path {
-            true => revision.origin,
-            false => ClipOrigin::User,
-        };
-
         source.editable_clip = revision.clip;
         source.editable_clip.name = saved_name;
-        source.editable_clip.source_path = saved_file;
         self.dirty_sources.insert(id);
-        self.set_origin(id, origin);
+        self.set_origin(id, revision.origin);
     }
 
-    /// A clip of a model the scene no longer holds has no model to go back to and stays the user's.
+    /// A clip of a model the scene no longer holds has no model to go back to, and a clip the user saved
+    /// to a file of its own is no longer what a model or a bake made: both stay the user's.
     pub fn set_origin(&mut self, id: SourceClipId, origin: ClipOrigin) {
         if !self.source_clips.contains_key(&id) {
             return;
@@ -467,6 +494,9 @@ impl ClipLibrary {
 
         self.model_clip_loads.remove(&id);
         self.unedited_bake_clips.remove(&id);
+        if self.is_saved_by_user(id) {
+            return;
+        }
 
         match origin {
             ClipOrigin::Model(load) if self.is_live_load(load) => {
@@ -490,9 +520,12 @@ impl ClipLibrary {
         self.released_asset_ids
             .extend(self.source_to_asset_id.remove(&id));
 
-        self.source_clips
-            .remove(&id)
-            .map(|source| RemovedClip { source, origin })
+        let file = self.clip_files.remove(&id);
+        self.source_clips.remove(&id).map(|source| RemovedClip {
+            source,
+            origin,
+            file,
+        })
     }
 
     /// The restored clip gets its playable asset from the next playable asset sync.
@@ -500,6 +533,10 @@ impl ClipLibrary {
         self.capture_before_write(id);
         self.source_clips.insert(id, removed.source);
         self.dirty_sources.insert(id);
+        match removed.file {
+            Some(file) => self.clip_files.insert(id, file),
+            None => self.clip_files.remove(&id),
+        };
         self.set_origin(id, removed.origin);
     }
 
@@ -623,12 +660,12 @@ mod tests {
     fn restoring_a_revision_keeps_the_file_the_clip_was_saved_to_since() {
         let mut library = library_with_model_clip();
         let before = library.revision(CLIP_ID).expect("revision");
-        let saved_file = Some("animations/clip.anim.ron".to_string());
-        library.get_mut(CLIP_ID).expect("clip").source_path = saved_file.clone();
+        let saved_file = "animations/clip.anim.ron";
+        library.bind_saved_file(CLIP_ID, Path::new(saved_file));
 
         library.restore_revision(CLIP_ID, before);
 
-        assert_eq!(library.get(CLIP_ID).expect("clip").source_path, saved_file);
+        assert_eq!(library.clip_file(CLIP_ID), Some(saved_file));
         assert_eq!(library.origin(CLIP_ID), ClipOrigin::User);
     }
 
@@ -636,8 +673,7 @@ mod tests {
     fn restoring_a_revision_keeps_a_bake_clip_saved_since_the_users() {
         let mut library = library_with_bake_clip();
         let before = library.revision(CLIP_ID).expect("revision");
-        library.get_mut(CLIP_ID).expect("clip").source_path =
-            Some("animations/clip.anim.ron".to_string());
+        library.bind_saved_file(CLIP_ID, Path::new("animations/clip.anim.ron"));
 
         library.restore_revision(CLIP_ID, before);
 
@@ -648,7 +684,7 @@ mod tests {
     fn restoring_a_revision_keeps_the_name_the_clip_was_saved_under_since() {
         let mut library = library_with_model_clip();
         let before = library.revision(CLIP_ID).expect("revision");
-        library.get_mut(CLIP_ID).expect("clip").name = "saved".to_string();
+        library.take_saved_file_name(CLIP_ID, "saved".to_string());
 
         library.restore_revision(CLIP_ID, before);
 

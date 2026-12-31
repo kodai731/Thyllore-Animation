@@ -164,7 +164,6 @@ impl EditableClipManager {
         let id = self.next_clip_id;
         self.next_clip_id += 1;
         clip.id = id;
-        clip.source_path = Some(path.to_string_lossy().to_string());
 
         self.clips.insert(id, clip);
         Ok(id)

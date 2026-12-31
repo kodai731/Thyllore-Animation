@@ -53,16 +53,10 @@ impl PendingAnimatedMeshUploads {
         &self.procedural_refits
     }
 
-    /// Keeps one refit per primitive: the box it has last.
-    pub fn queue_procedural_refit(&mut self, refit: ProceduralRefit) {
-        self.procedural_refits
-            .retain(|queued| queued.procedural_index != refit.procedural_index);
-        self.procedural_refits.push(refit);
-    }
-
-    /// A refit names its primitive by its place among the instances, which a rebuild assigns anew.
-    pub fn discard_procedural_refits(&mut self) {
-        self.procedural_refits.clear();
+    /// The refits of this frame take the place of those of the last one: a refit names its primitive by
+    /// its place among the instances of the structures as they are now.
+    pub fn set_procedural_refits(&mut self, refits: Vec<ProceduralRefit>) {
+        self.procedural_refits = refits;
     }
 
     pub fn owes_acceleration_update(&self) -> bool {

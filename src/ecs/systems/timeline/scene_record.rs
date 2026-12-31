@@ -51,7 +51,7 @@ fn find_user_clip_file(world: &World, clip_id: SourceClipId) -> Option<String> {
         return None;
     }
 
-    find_scene_clip_file(world, library.get(clip_id)?)
+    find_scene_clip_file(world, clip_id)
 }
 
 fn apply_timeline_scene_record(world: &mut World, value: &SceneValue) -> anyhow::Result<()> {
@@ -84,13 +84,7 @@ fn find_library_clip(world: &World, scene_file: &str) -> Option<(SourceClipId, f
         .into_iter()
         .map(|(clip_id, _)| clip_id)
         .filter(|clip_id| !library.is_model_clip(*clip_id))
-        .find(|clip_id| {
-            library
-                .get(*clip_id)
-                .and_then(|clip| find_scene_clip_file(world, clip))
-                .as_deref()
-                == Some(scene_file)
-        })?;
+        .find(|clip_id| find_scene_clip_file(world, *clip_id).as_deref() == Some(scene_file))?;
 
     library.get(clip_id).map(|clip| (clip_id, clip.duration))
 }
@@ -110,9 +104,12 @@ mod tests {
         let mut library = ClipLibrary::new();
         let mut clip = EditableAnimationClip::new(0, clip_name.to_string());
         clip.duration = 2.0;
-        clip.source_path = Some(format!("assets/{USER_CLIP_SCENE_FILE}"));
         let clip_id =
             clip_library_register_and_activate(&mut library, &mut AssetStorage::new(), clip);
+        library.bind_read_file(
+            clip_id,
+            std::path::Path::new(&format!("assets/{USER_CLIP_SCENE_FILE}")),
+        );
         world.insert_resource(library);
         world.insert_resource(TimelineState::new());
         (world, clip_id)
@@ -121,10 +118,13 @@ mod tests {
     fn register_model_clip(world: &mut World, clip_file: &str) -> SourceClipId {
         let model_entity = world.spawn();
         let mut library = world.resource_mut::<ClipLibrary>();
-        let mut clip = EditableAnimationClip::new(0, "take".to_string());
-        clip.source_path = Some(format!("assets/{clip_file}"));
+        let clip = EditableAnimationClip::new(0, "take".to_string());
         let clip_id =
             clip_library_register_and_activate(&mut library, &mut AssetStorage::new(), clip);
+        library.bind_read_file(
+            clip_id,
+            std::path::Path::new(&format!("assets/{clip_file}")),
+        );
         library.adopt_clip_of_model(clip_id, model_entity);
         clip_id
     }

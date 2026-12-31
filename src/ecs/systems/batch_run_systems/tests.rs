@@ -56,13 +56,7 @@ fn resolve_parses_output_and_default_frames() {
         resolved.capture,
         CaptureSchedule::single(PathBuf::from("/tmp/out.png"), DEFAULT_SCREENSHOT_FRAME)
     );
-    assert_eq!(
-        resolved.state,
-        BatchRunState::WaitingForFrame {
-            next_frame: DEFAULT_SCREENSHOT_FRAME,
-            captured: 0
-        }
-    );
+    assert_eq!(resolved.state, BatchRunState::Preparing);
 }
 
 #[test]
@@ -1201,6 +1195,55 @@ fn pending_anim_edits_apply_in_a_scene_without_a_model() {
 
     assert_eq!(count_scalar_keys(&world), 1);
     assert!(!world.contains_resource::<PendingBatchAnimEdits>());
+}
+
+#[test]
+fn a_batch_run_is_prepared_once_the_model_is_loaded_and_the_edits_are_applied() {
+    let (mut world, mut assets) = world_with_pending_probe_key();
+    world.insert_resource(BatchRun::new(CaptureSchedule::single(
+        PathBuf::from("/tmp/out.png"),
+        1,
+    )));
+    let model_entity = spawn_scene_owner(&mut world, "model", ModelSource::new("model.fbx"));
+
+    batch_apply_pending_anim_edits(&mut world, &mut assets);
+    let state_while_the_model_loads = world.resource::<BatchRun>().state.clone();
+    world
+        .entity()
+        .with_name("mesh")
+        .with_parent(model_entity)
+        .build();
+    batch_apply_pending_anim_edits(&mut world, &mut assets);
+
+    assert_eq!(state_while_the_model_loads, BatchRunState::Preparing);
+    assert_eq!(count_scalar_keys(&world), 1);
+    assert_eq!(
+        world.resource::<BatchRun>().state,
+        BatchRunState::WaitingForFrame {
+            next_frame: 1,
+            captured: 0
+        }
+    );
+}
+
+#[test]
+fn a_batch_run_without_edits_is_prepared_once_the_startup_commands_are_applied() {
+    let mut world = World::new();
+    let mut assets = AssetStorage::new();
+    world.insert_resource(UiCommandQueue::default());
+    world.insert_resource(BatchRun::new(CaptureSchedule::single(
+        PathBuf::from("/tmp/out.png"),
+        1,
+    )));
+    batch_apply_debug_actions(&mut world, &[&LoadModel("model.fbx".to_string())]);
+
+    batch_apply_pending_anim_edits(&mut world, &mut assets);
+    let state_while_the_command_waits = world.resource::<BatchRun>().state.clone();
+    drained_command_names(&world);
+    batch_apply_pending_anim_edits(&mut world, &mut assets);
+
+    assert_eq!(state_while_the_command_waits, BatchRunState::Preparing);
+    assert_ne!(world.resource::<BatchRun>().state, BatchRunState::Preparing);
 }
 
 #[test]

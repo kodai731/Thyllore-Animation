@@ -1,40 +1,10 @@
-use crate::ecs::component::{ClipSchedule, SpringBake};
-use crate::ecs::resource::{DetachedEntities, RemovedPose};
-use crate::ecs::world::Entity;
+use crate::ecs::resource::DetachedEntities;
 use crate::ecs::{SceneEdit, SceneEditFamily};
-use thyllore_anim_core::editable::SourceClipId;
 use thyllore_history_core::{
-    BoxedEntry, DynEntry, FailedSwap, GestureKey, HeldBytes, History, HistoryBudget, HistoryEntry,
+    BoxedEntry, DynEntry, FailedSwap, HeldBytes, History, HistoryBudget, HistoryEntry,
 };
 use thyllore_vulkan_core::core::RRDevice;
 use thyllore_vulkan_core::resource::GpuResource;
-
-/// Whether deleting a clip moved the timeline to another one.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, thyllore_history_core::HeldMemory)]
-pub enum SelectionAfterDeletion {
-    #[default]
-    Unchanged,
-    Moved(Option<SourceClipId>),
-}
-
-/// What a deletion gave the models it left without a clip and the timeline, decided once so that
-/// deleting the clip again gives them the same.
-#[derive(Clone, Debug, Default, thyllore_history_core::HeldMemory)]
-pub struct ClipSuccession {
-    pub schedules: Vec<(Entity, ClipSchedule)>,
-    pub selection: SelectionAfterDeletion,
-}
-
-/// What deleting a clip changed besides the library, so an undo puts all of it back.
-#[derive(Clone, Debug, Default, thyllore_history_core::HeldMemory)]
-pub struct ClipDeletionEffects {
-    pub schedules: Vec<(Entity, ClipSchedule)>,
-    pub selected_clip: Option<SourceClipId>,
-    pub created_clip: Option<SourceClipId>,
-    pub succession: ClipSuccession,
-    pub pose: Option<RemovedPose>,
-    pub spring_bakes: Vec<(Entity, SpringBake)>,
-}
 
 pub const DEFAULT_MAX_HISTORY: usize = 100;
 
@@ -72,11 +42,6 @@ impl EditHistory {
     pub fn record_boxed(&mut self, entry: BoxedEntry<SceneEditFamily>) {
         let released = self.entries.push(entry);
         self.release_entries(released);
-    }
-
-    /// True while the entry next to undo already holds the state before `gesture`.
-    pub fn is_last_gesture(&self, gesture: &GestureKey) -> bool {
-        self.entries.is_last_gesture(gesture)
     }
 
     /// Bounds the memory only the history keeps alive; the entries over it leave from the oldest.

@@ -557,7 +557,7 @@ fn water_scene_roundtrip_keeps_parameters_and_preset() {
     assert!(components.contains_key("water_torus"));
     assert!(components.contains_key("water_preset"));
     assert!(components.contains_key("clip_schedule"));
-    assert_eq!(loaded.clips[0].name, "Water");
+    assert_eq!(loaded.clips[0].clip.name, "Water");
 
     let mut restored = crate::scene::world_with_scene_hooks();
     let mut restored_assets = crate::asset::AssetStorage::new();
@@ -619,12 +619,12 @@ fn removing_a_water_and_undoing_it_leave_the_acceleration_structures_stale() {
 
     let mut removal = SceneEdit::new(&mut world, &mut assets, &mut graphics);
     apply_entity_tree_removal(&mut removal, &[water]);
-    let acceleration_after_removal = removal.gpu_work.acceleration;
+    let acceleration_after_removal = removal.acceleration;
     let mut undo = SceneEdit::new(&mut world, &mut assets, &mut graphics);
     apply_history_command(&mut undo, HistoryCommand::Undo);
 
     assert_eq!(acceleration_after_removal, AccelerationState::Stale);
-    assert_eq!(undo.gpu_work.acceleration, AccelerationState::Stale);
+    assert_eq!(undo.acceleration, AccelerationState::Stale);
 }
 
 #[test]
@@ -650,9 +650,11 @@ fn a_spawned_water_leaves_the_acceleration_structures_stale_until_they_are_built
 }
 
 #[test]
-fn a_water_whose_radius_changed_is_refitted_without_a_rebuild_of_the_acceleration_structures() {
+fn a_water_whose_radius_changed_is_refitted_without_a_rebuild_until_a_frame_submits_the_refit() {
     use crate::ecs::resource::{BuiltGpuPrimitives, PendingAnimatedMeshUploads};
-    use crate::ecs::systems::{gpu_primitive_acceleration_state, queue_procedural_refits};
+    use crate::ecs::systems::{
+        gpu_primitive_acceleration_state, note_frame_uploads_submitted, queue_procedural_refits,
+    };
     use crate::ecs::AccelerationState;
 
     let mut world = World::new();
@@ -667,18 +669,25 @@ fn a_water_whose_radius_changed_is_refitted_without_a_rebuild_of_the_acceleratio
         .major_radius *= 0.5;
     let scene_primitives = crate::hooks::gpu_primitive::collect_all(&world);
     queue_procedural_refits(&world, &scene_primitives);
-    let refit_count_of_the_changed_frame = queued_refit_bounds(&world).len();
+    let refits_of_the_changed_frame = queued_refit_bounds(&world);
+    queue_procedural_refits(&world, &scene_primitives);
+    let refits_of_the_frame_after_a_failed_submit = queued_refit_bounds(&world);
+    note_frame_uploads_submitted(&world);
     queue_procedural_refits(&world, &scene_primitives);
 
     assert_eq!(
         gpu_primitive_acceleration_state(&world),
         AccelerationState::Current
     );
-    assert_eq!(refit_count_of_the_changed_frame, 1);
     assert_eq!(
-        queued_refit_bounds(&world),
+        refits_of_the_changed_frame,
         vec![scene_primitives[0].procedural_bounds()]
     );
+    assert_eq!(
+        refits_of_the_frame_after_a_failed_submit,
+        refits_of_the_changed_frame
+    );
+    assert!(queued_refit_bounds(&world).is_empty());
 }
 
 #[test]
@@ -697,7 +706,8 @@ fn a_water_that_joined_the_scene_is_not_refitted_before_the_rebuild() {
 }
 
 #[test]
-fn a_refit_that_was_never_submitted_is_dropped_by_a_rebuild_of_the_acceleration_structures() {
+fn a_refit_that_was_never_submitted_is_not_asked_again_after_a_rebuild_of_the_acceleration_structures(
+) {
     use crate::ecs::resource::{BuiltGpuPrimitives, PendingAnimatedMeshUploads};
     use crate::ecs::systems::queue_procedural_refits;
 
@@ -714,6 +724,7 @@ fn a_refit_that_was_never_submitted_is_dropped_by_a_rebuild_of_the_acceleration_
     let refit_count_before_the_rebuild = queued_refit_bounds(&world).len();
 
     note_acceleration_built(&world);
+    queue_procedural_refits(&world, &crate::hooks::gpu_primitive::collect_all(&world));
 
     assert_eq!(refit_count_before_the_rebuild, 1);
     assert!(queued_refit_bounds(&world).is_empty());

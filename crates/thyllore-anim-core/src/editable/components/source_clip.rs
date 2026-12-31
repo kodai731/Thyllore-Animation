@@ -24,8 +24,4 @@ impl SourceClip {
     pub fn duration(&self) -> f32 {
         self.editable_clip.duration
     }
-
-    pub fn source_path(&self) -> Option<&str> {
-        self.editable_clip.source_path.as_deref()
-    }
 }

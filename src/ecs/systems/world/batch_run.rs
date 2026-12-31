@@ -4,7 +4,7 @@ use serde_json::json;
 
 use crate::ecs::resource::{
     AppExit, BatchRun, BatchRunState, Camera, CaptureOutput, CaptureSchedule, FrameClock,
-    PendingBatchAnimEdits, ValidationReport,
+    ValidationReport,
 };
 use crate::ecs::world::World;
 use crate::hooks::batch_capture::CaptureSlot;
@@ -13,8 +13,7 @@ pub fn advance_frame_clock(world: &World) {
     world.resource_mut::<FrameClock>().advance();
 }
 
-/// Asks for a capture once the clock reaches the schedule's next frame and the run's animation
-/// edits, which wait for the model load, are applied.
+/// Asks for a capture once the run is prepared and the clock reaches the schedule's next frame.
 pub fn batch_run_request_scheduled_capture(world: &World) {
     let Some(mut batch) = world.get_resource_mut::<BatchRun>() else {
         return;
@@ -28,8 +27,7 @@ pub fn batch_run_request_scheduled_capture(world: &World) {
     else {
         return;
     };
-    let is_waiting_for_anim_edits = world.contains_resource::<PendingBatchAnimEdits>();
-    if frame >= next_frame && !is_waiting_for_anim_edits {
+    if frame >= next_frame {
         batch.state = BatchRunState::CaptureRequested { index: captured };
     }
 }
@@ -146,7 +144,9 @@ pub fn batch_run_report(batch: &BatchRun, validation: &ValidationReport) -> (boo
             false,
             json!({"ok": false, "error": error, "validation": validation_json}).to_string(),
         ),
-        BatchRunState::WaitingForFrame { .. } | BatchRunState::CaptureRequested { .. } => (
+        BatchRunState::Preparing
+        | BatchRunState::WaitingForFrame { .. }
+        | BatchRunState::CaptureRequested { .. } => (
             false,
             json!({"ok": false, "error": "batch run ended before screenshot completed", "validation": validation_json})
                 .to_string(),
@@ -167,7 +167,12 @@ mod tests {
         ))
     }
 
-    fn batch_world(batch: BatchRun) -> World {
+    fn batch_world(mut batch: BatchRun) -> World {
+        batch.finish_preparation();
+        preparing_batch_world(batch)
+    }
+
+    fn preparing_batch_world(batch: BatchRun) -> World {
         let mut world = World::new();
         world.insert_resource(FrameClock::fixed(FrameClock::BATCH_DELTA_SECONDS));
         world.insert_resource(AppExit::default());
@@ -199,14 +204,13 @@ mod tests {
     }
 
     #[test]
-    fn schedule_holds_the_capture_until_the_pending_anim_edits_are_applied() {
-        let mut world = batch_world(single_run(1));
-        world.insert_resource(PendingBatchAnimEdits { edits: Vec::new() });
+    fn schedule_holds_the_capture_until_the_run_is_prepared() {
+        let world = preparing_batch_world(single_run(1));
 
         run_frame(&world);
         assert!(requested_capture(&world).is_none());
 
-        world.remove_resource::<PendingBatchAnimEdits>();
+        world.resource_mut::<BatchRun>().finish_preparation();
         run_frame(&world);
         assert!(requested_capture(&world).is_some());
     }
@@ -316,18 +320,17 @@ mod tests {
     }
 
     #[test]
-    fn sequence_keeps_its_stride_after_a_capture_held_back_by_pending_anim_edits() {
+    fn sequence_keeps_its_stride_after_a_capture_held_back_by_the_preparation() {
         let temp_dir = tempfile::tempdir().unwrap();
-        let mut world = batch_world(BatchRun::new(CaptureSchedule {
+        let world = preparing_batch_world(BatchRun::new(CaptureSchedule {
             first_frame: 1,
             stride: 2,
             count: 2,
             output: CaptureOutput::Sequence(temp_dir.path().to_path_buf()),
         }));
-        world.insert_resource(PendingBatchAnimEdits { edits: Vec::new() });
 
         run_frame(&world);
-        world.remove_resource::<PendingBatchAnimEdits>();
+        world.resource_mut::<BatchRun>().finish_preparation();
         run_frame(&world);
         batch_run_record_capture(&world, Ok("frame_00.png".to_string()));
 

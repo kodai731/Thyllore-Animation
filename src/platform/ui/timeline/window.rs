@@ -26,7 +26,7 @@ pub(super) fn draw_timeline_window(
     clip_track_snapshot: &ClipTrackSnapshot,
     layout: &LayoutSnapshot,
     curve_buffer: &CurveEditorBuffer,
-    pose_library: &mut PoseLibrary,
+    pose_library: &PoseLibrary,
 ) {
     ui.window("Timeline")
         .position([0.0, layout.timeline_y], Condition::Always)
@@ -64,7 +64,7 @@ pub(super) fn draw_timeline_tabs(
     curve_editor_state: &mut CurveEditorState,
     clip_track_snapshot: &ClipTrackSnapshot,
     curve_buffer: &CurveEditorBuffer,
-    pose_library: &mut PoseLibrary,
+    pose_library: &PoseLibrary,
 ) {
     let Some(_tab_bar) = ui.tab_bar("timeline_tabs") else {
         return;
@@ -109,7 +109,7 @@ pub(super) fn draw_curves_tab(
     clip_library: &ClipLibrary,
     curve_editor_state: &mut CurveEditorState,
     curve_buffer: &CurveEditorBuffer,
-    pose_library: &mut PoseLibrary,
+    pose_library: &PoseLibrary,
 ) {
     if curve_editor_state.placement == CurveEditorPlacement::Window {
         build_placement_toggle(ui, curve_editor_state);
@@ -234,7 +234,7 @@ pub(super) fn build_timeline_window(
     let mut curve_editor = world.resource_mut::<CurveEditorState>();
     let layout = world.resource::<LayoutSnapshot>();
     let curve_buffer = world.resource::<CurveEditorBuffer>();
-    let mut pose_library = world.resource_mut::<PoseLibrary>();
+    let pose_library = world.resource::<PoseLibrary>();
     draw_timeline_window(
         ui,
         world,
@@ -245,7 +245,7 @@ pub(super) fn build_timeline_window(
         &clip_track_snapshot,
         &layout,
         &curve_buffer,
-        &mut pose_library,
+        &pose_library,
     );
 }
 

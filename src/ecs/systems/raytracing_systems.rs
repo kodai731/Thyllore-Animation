@@ -44,12 +44,16 @@ pub fn collect_mesh_transforms(world: &World, assets: &AssetStorage) -> Vec<Mat4
 }
 
 pub fn refresh_tlas_mesh_transforms(ctx: &mut FrameContext) {
+    let procedural_primitives = crate::hooks::gpu_primitive::collect_all(ctx.world);
     if !ctx.raytracing.has_valid_tlas() {
+        ctx.world
+            .resource_mut::<PendingAnimatedMeshUploads>()
+            .set_procedural_refits(Vec::new());
         return;
     }
+    queue_procedural_refits(ctx.world, &procedural_primitives);
 
     let mesh_transforms = collect_mesh_transforms(ctx.world, ctx.assets);
-    let procedural_primitives = crate::hooks::gpu_primitive::collect_all(ctx.world);
     let gbuffer_mesh_indices: Vec<usize> = ctx
         .graphics
         .meshes
@@ -88,7 +92,6 @@ pub fn refresh_tlas_mesh_transforms(ctx: &mut FrameContext) {
     {
         needs_update |= apply_instance_transform(blas, &primitive.model);
     }
-    queue_procedural_refits(ctx.world, &procedural_primitives);
 
     if needs_update {
         ctx.world
@@ -117,38 +120,60 @@ pub unsafe fn rebuild_scene_acceleration(
     gpu.raytracing.bind_ray_query_tlas(gpu.device)
 }
 
-/// The rebuilt structures hold every primitive with the box it has now, so no refit queued before is owed.
+/// The rebuilt structures hold every primitive with the box it has now.
 pub(crate) fn note_acceleration_rebuilt(world: &World, procedural_primitives: &[GpuPrimitive]) {
     if let Some(mut built) = world.get_resource_mut::<BuiltGpuPrimitives>() {
         built.bounds = gpu_primitive_bounds(procedural_primitives);
     }
-    if let Some(mut pending) = world.get_resource_mut::<PendingAnimatedMeshUploads>() {
-        pending.discard_procedural_refits();
-    }
 }
 
-/// A primitive whose box changed keeps its instance: its BLAS is refitted to the box and its hit record
-/// rewritten with the commands of the frame, without a rebuild of the structures.
+/// A primitive whose box differs from the one the structures hold keeps its instance: its BLAS is refitted
+/// to the box and its hit record rewritten with the commands of the frame, without a rebuild. The
+/// structures hold the new box once those commands are submitted (`note_frame_uploads_submitted`), so a
+/// frame that fails before finds the same difference again.
 pub fn queue_procedural_refits(world: &World, procedural_primitives: &[GpuPrimitive<'static>]) {
+    let Some(built) = world.get_resource::<BuiltGpuPrimitives>() else {
+        return;
+    };
+
+    let refits = if holds_an_instance_of_each(&built, procedural_primitives) {
+        find_procedural_refits(&built, procedural_primitives)
+    } else {
+        Vec::new()
+    };
+    world
+        .resource_mut::<PendingAnimatedMeshUploads>()
+        .set_procedural_refits(refits);
+}
+
+fn find_procedural_refits(
+    built: &BuiltGpuPrimitives,
+    procedural_primitives: &[GpuPrimitive<'static>],
+) -> Vec<ProceduralRefit> {
+    procedural_primitives
+        .iter()
+        .enumerate()
+        .filter(|(procedural_index, primitive)| {
+            built.bounds[*procedural_index] != primitive.procedural_bounds()
+        })
+        .map(|(procedural_index, primitive)| ProceduralRefit {
+            procedural_index,
+            primitive: primitive.clone(),
+        })
+        .collect()
+}
+
+/// The device holds what the frame's command buffer owed it.
+pub fn note_frame_uploads_submitted(world: &World) {
+    let submitted = std::mem::take(&mut *world.resource_mut::<PendingAnimatedMeshUploads>());
     let Some(mut built) = world.get_resource_mut::<BuiltGpuPrimitives>() else {
         return;
     };
-    if !holds_an_instance_of_each(&built, procedural_primitives) {
-        return;
-    }
 
-    let mut pending = world.resource_mut::<PendingAnimatedMeshUploads>();
-    for (procedural_index, primitive) in procedural_primitives.iter().enumerate() {
-        let bounds = primitive.procedural_bounds();
-        if built.bounds[procedural_index] == bounds {
-            continue;
+    for refit in submitted.procedural_refits() {
+        if let Some(built_bounds) = built.bounds.get_mut(refit.procedural_index) {
+            *built_bounds = refit.primitive.procedural_bounds();
         }
-
-        built.bounds[procedural_index] = bounds;
-        pending.queue_procedural_refit(ProceduralRefit {
-            procedural_index,
-            primitive: primitive.clone(),
-        });
     }
 }
 

@@ -1,183 +1,80 @@
 use std::fs::File;
-use std::process::{Child, Command, Stdio};
+use std::process::Stdio;
 
-#[derive(thyllore_history_core::Unrecorded)]
+use thyllore_grpc_client::TrainingServerProcess;
+
+const STDOUT_LOG_PATH: &str = "log/grpc_server_stdout.txt";
+const STDERR_LOG_PATH: &str = "log/grpc_server_stderr.txt";
+
+#[derive(Default, thyllore_history_core::Unrecorded)]
 #[unrecorded(transient)]
 pub struct GrpcServerProcess {
-    child: Option<Child>,
+    process: Option<TrainingServerProcess>,
     pub last_error: Option<String>,
 }
 
-impl Default for GrpcServerProcess {
-    fn default() -> Self {
-        Self {
-            child: None,
-            last_error: None,
-        }
-    }
-}
-
 impl GrpcServerProcess {
-    pub fn start(&mut self, working_dir: &str, config_path: &str) -> Result<(), String> {
+    pub fn start(&mut self) -> Result<(), String> {
         if self.is_running() {
             return Err("Server is already running".to_string());
         }
 
         self.last_error = None;
-        kill_process_on_port(50051);
 
-        let log_dir = std::path::Path::new("log");
-        let stdout_file = File::create(log_dir.join("grpc_server_stdout.txt"))
+        let stdout_file = File::create(STDOUT_LOG_PATH)
             .map_err(|e| format!("Failed to create stdout log: {}", e))?;
-        let stderr_file = File::create(log_dir.join("grpc_server_stderr.txt"))
+        let stderr_file = File::create(STDERR_LOG_PATH)
             .map_err(|e| format!("Failed to create stderr log: {}", e))?;
 
-        let wsl_dir = to_wsl_path(working_dir);
-        let python_code = format!(
-            "from anim_ml.server.service import main; import sys; sys.argv = ['service', '--config', '{}']; main()",
-            config_path
-        );
+        let process =
+            TrainingServerProcess::launch(Stdio::from(stdout_file), Stdio::from(stderr_file))?;
 
-        let shell_command = format!(
-            "cd \"{}\" && uv run python -c \"{}\"",
-            wsl_dir,
-            python_code.replace('"', "\\\""),
-        );
-
-        let child = Command::new("wsl")
-            .args(["--", "bash", "-l", "-c", &shell_command])
-            .stdout(Stdio::from(stdout_file))
-            .stderr(Stdio::from(stderr_file))
-            .spawn()
-            .map_err(|e| format!("Failed to start server via WSL: {}", e))?;
-
-        log!("gRPC server started via WSL (pid={})", child.id());
-        self.child = Some(child);
+        log!("gRPC server started (pid={})", process.id());
+        self.process = Some(process);
         Ok(())
     }
 
     pub fn stop(&mut self) {
-        kill_wsl_server();
-
-        if let Some(mut child) = self.child.take() {
-            let pid = child.id();
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Some(process) = self.process.take() {
+            let pid = process.id();
+            drop(process);
             log!("gRPC server stopped (pid={})", pid);
         }
     }
 
     pub fn is_running(&mut self) -> bool {
-        let child = match self.child.as_mut() {
-            Some(c) => c,
-            None => return false,
+        let Some(process) = self.process.as_mut() else {
+            return false;
         };
 
-        match child.try_wait() {
+        match process.poll_exit_status() {
+            Ok(None) => true,
             Ok(Some(status)) => {
                 if !status.success() {
-                    let stderr_content =
-                        std::fs::read_to_string("log/grpc_server_stderr.txt").unwrap_or_default();
-                    let last_line = stderr_content
-                        .lines()
-                        .rev()
-                        .find(|l| !l.trim().is_empty())
-                        .unwrap_or("Unknown error")
-                        .to_string();
+                    let last_line = read_last_stderr_line();
                     log_error!("gRPC server exited with {}: {}", status, last_line);
                     self.last_error = Some(last_line);
                 }
-                self.child = None;
+                self.process = None;
                 false
             }
-            Ok(None) => true,
             Err(_) => {
-                self.child = None;
+                self.process = None;
                 false
             }
         }
     }
 }
 
-fn kill_process_on_port(port: u16) {
-    kill_windows_process_on_port(port);
-    kill_wsl_server();
-    std::thread::sleep(std::time::Duration::from_millis(500));
-}
-
-fn kill_windows_process_on_port(port: u16) {
-    let output = Command::new("netstat")
-        .args(["-ano"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output();
-
-    let output = match output {
-        Ok(o) => o,
-        Err(_) => return,
-    };
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let port_str = format!(":{}", port);
-
-    for line in stdout.lines() {
-        if !line.contains(&port_str) || !line.contains("LISTENING") {
-            continue;
-        }
-
-        let pid_str = line.split_whitespace().last().unwrap_or("");
-        let pid: u32 = match pid_str.parse() {
-            Ok(p) if p > 0 => p,
-            _ => continue,
-        };
-
-        log_warn!(
-            "Port {} is in use by PID {}, killing to free port",
-            port,
-            pid
-        );
-        let _ = Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/F"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        return;
-    }
-}
-
-impl Drop for GrpcServerProcess {
-    fn drop(&mut self) {
-        self.stop();
-    }
+fn read_last_stderr_line() -> String {
+    std::fs::read_to_string(STDERR_LOG_PATH)
+        .unwrap_or_default()
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("Unknown error")
+        .to_string()
 }
 
 #[cfg(feature = "text-to-motion")]
 crate::startup_resource!(GrpcServerProcess, CoreResources);
-
-fn kill_wsl_server() {
-    let _ = Command::new("wsl")
-        .args(["--", "pkill", "-f", "anim_ml.server.service"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
-fn to_wsl_path(path: &str) -> String {
-    if path.starts_with('/') {
-        return path.to_string();
-    }
-
-    let normalized = path.replace('\\', "/");
-    let stripped = normalized
-        .strip_prefix("//?/")
-        .or_else(|| normalized.strip_prefix("//./"))
-        .unwrap_or(&normalized);
-
-    if stripped.len() >= 2 && stripped.as_bytes()[1] == b':' {
-        let drive = (stripped.as_bytes()[0] as char).to_ascii_lowercase();
-        let rest = &stripped[2..];
-        return format!("/mnt/{}{}", drive, rest);
-    }
-
-    stripped.to_string()
-}

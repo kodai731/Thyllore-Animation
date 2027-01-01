@@ -2,6 +2,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$REPO_ROOT/scripts/lib/python_venv.sh"
 
 WHEELS_DIR="blender_addon/wheels"
 SKIP_MATURIN=0
@@ -50,14 +51,6 @@ venv_can_run_pip() {
     "$1/bin/python" -m pip --version >/dev/null 2>&1
 }
 
-create_build_venv() {
-    if command -v uv >/dev/null 2>&1; then
-        uv venv --seed --clear --python "$HOST_PYTHON" "$1"
-    else
-        "$HOST_PYTHON" -m venv --clear "$1"
-    fi
-}
-
 if [[ -n "${VIRTUAL_ENV:-}" ]]; then
     PYTHON_BIN="$HOST_PYTHON"
     echo "[collect_wheels] Using active venv: $VIRTUAL_ENV"
@@ -65,7 +58,7 @@ else
     VENV_DIR="${THYLLORE_COLLECT_WHEELS_VENV:-$REPO_ROOT/.venv-collect-wheels}"
     if ! venv_can_run_pip "$VENV_DIR"; then
         echo "[collect_wheels] Creating venv at $VENV_DIR"
-        create_build_venv "$VENV_DIR"
+        create_python_venv "$HOST_PYTHON" "$VENV_DIR"
     fi
     PYTHON_BIN="$VENV_DIR/bin/python"
     PATH="$VENV_DIR/bin:$PATH"

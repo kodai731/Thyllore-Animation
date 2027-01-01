@@ -776,24 +776,18 @@ fn resolve_parent_with_glb_source(
 }
 
 fn ensure_mesh_server_running(world: &mut crate::ecs::world::World) {
-    use thyllore_grpc_client::MeshServerProcess;
+    use crate::ecs::resource::GrpcServerProcess;
 
-    if let Some(mut proc) = world.get_resource_mut::<MeshServerProcess>() {
-        if proc.is_running() {
-            return;
-        }
-        log_warn!("MeshServer: process exited, restarting");
+    let Some(mut server) = world.get_resource_mut::<GrpcServerProcess>() else {
+        return;
+    };
+    if server.is_running() || thyllore_grpc_client::is_training_server_listening() {
+        return;
     }
 
-    let is_debug = cfg!(debug_assertions);
-    match MeshServerProcess::launch() {
-        Ok(proc) => {
-            world.insert_resource(proc);
-            log!("MeshServer: launched (debug={})", is_debug);
-        }
-        Err(e) => {
-            log_error!("MeshServer: failed to launch: {}", e);
-        }
+    match server.start() {
+        Ok(()) => log!("MeshServer: launched"),
+        Err(e) => log_error!("MeshServer: failed to launch: {}", e),
     }
 }
 

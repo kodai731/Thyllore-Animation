@@ -62,7 +62,8 @@ mod tests {
         let clip_id = clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             &mut assets,
-            EditableAnimationClip::new(1, "unsaved".to_string()),
+            "unsaved",
+            EditableAnimationClip::new(1),
         );
 
         run_edit_scope(&mut world, "Save scene", save_open_scene);

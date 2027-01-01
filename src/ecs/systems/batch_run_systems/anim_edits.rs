@@ -177,11 +177,11 @@ fn apply_trim_end(world: &mut World, assets: &mut AssetStorage, seconds: f32) {
 }
 
 fn apply_new_clip(world: &mut World, assets: &mut AssetStorage, name: &str) {
-    let clip = crate::ecs::systems::new_empty_clip(name);
     let id = crate::ecs::systems::clip_library_register_and_activate(
         &mut world.resource_mut::<ClipLibrary>(),
         assets,
-        clip,
+        name,
+        crate::ecs::systems::new_empty_clip(),
     );
     world.resource_mut::<TimelineState>().current_clip_id = Some(id);
 }
@@ -197,10 +197,12 @@ fn apply_template(world: &mut World, assets: &mut AssetStorage, path: &std::path
     if let Some(table) = crate::ecs::systems::engine_bone_name_to_id(world, assets) {
         thyllore_anim_core::editable::clip_remap_bone_ids(&mut loaded, &table);
     }
-    remove_clip_by_name(world, assets, &loaded.name);
+    let name = thyllore_anim_core::editable::clip_name_of_file(path);
+    remove_clip_by_name(world, assets, &name);
     let id = crate::ecs::systems::clip_library_register_and_activate(
         &mut world.resource_mut::<ClipLibrary>(),
         assets,
+        &name,
         loaded,
     );
     world.resource_mut::<TimelineState>().current_clip_id = Some(id);
@@ -338,7 +340,8 @@ mod tests {
         let replaced_clip = clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             &mut assets,
-            EditableAnimationClip::new(0, "walk".to_string()),
+            "walk",
+            EditableAnimationClip::new(0),
         );
         schedule_entity_clip(&mut world, model, replaced_clip);
 
@@ -360,11 +363,12 @@ mod tests {
         world.insert_resource(TimelineState::default());
         world.insert_resource(EditHistory::new(8));
         let duration_before_edit = 1.0;
-        let mut clip = EditableAnimationClip::new(0, "walk".to_string());
+        let mut clip = EditableAnimationClip::new(0);
         clip.duration = duration_before_edit;
         let edited_clip = clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             &mut assets,
+            "walk",
             clip,
         );
 

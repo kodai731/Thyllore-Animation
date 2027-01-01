@@ -102,10 +102,14 @@ mod tests {
     fn world_with_user_clip(clip_name: &str) -> (World, SourceClipId) {
         let mut world = World::new();
         let mut library = ClipLibrary::new();
-        let mut clip = EditableAnimationClip::new(0, clip_name.to_string());
+        let mut clip = EditableAnimationClip::new(0);
         clip.duration = 2.0;
-        let clip_id =
-            clip_library_register_and_activate(&mut library, &mut AssetStorage::new(), clip);
+        let clip_id = clip_library_register_and_activate(
+            &mut library,
+            &mut AssetStorage::new(),
+            clip_name,
+            clip,
+        );
         library.bind_read_file(
             clip_id,
             std::path::Path::new(&format!("assets/{USER_CLIP_SCENE_FILE}")),
@@ -118,9 +122,13 @@ mod tests {
     fn register_model_clip(world: &mut World, clip_file: &str) -> SourceClipId {
         let model_entity = world.spawn();
         let mut library = world.resource_mut::<ClipLibrary>();
-        let clip = EditableAnimationClip::new(0, "take".to_string());
-        let clip_id =
-            clip_library_register_and_activate(&mut library, &mut AssetStorage::new(), clip);
+        let clip = EditableAnimationClip::new(0);
+        let clip_id = clip_library_register_and_activate(
+            &mut library,
+            &mut AssetStorage::new(),
+            "take",
+            clip,
+        );
         library.bind_read_file(
             clip_id,
             std::path::Path::new(&format!("assets/{clip_file}")),

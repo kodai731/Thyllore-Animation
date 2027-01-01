@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use thyllore_anim_core::editable::EditableAnimationClip;
 use thyllore_exporter_core::fbx::export_full_fbx;
+use thyllore_exporter_core::ExportedClip;
 use thyllore_file_format_core::fbx::FbxModel;
 
 #[test]
@@ -158,8 +159,13 @@ fn test_fbx_roundtrip_stickman_with_animation() {
     std::fs::create_dir_all(export_dir).ok();
     let export_path = export_dir.join("roundtrip_anim_test.fbx");
 
-    export_full_fbx(&fbx_model, Some(&editable), &skeleton, &export_path)
-        .expect("Failed to export FBX with animation");
+    export_full_fbx(
+        &fbx_model,
+        Some(&exported(&editable)),
+        &skeleton,
+        &export_path,
+    )
+    .expect("Failed to export FBX with animation");
 
     let original_scene = ufbx::load_file(original_path, ufbx::LoadOpts::default())
         .expect("Failed to load original with ufbx");
@@ -310,8 +316,13 @@ fn test_exported_bone_node_types_match_original() {
     std::fs::create_dir_all(export_dir).ok();
     let export_path = export_dir.join("blender_compat_test.fbx");
 
-    export_full_fbx(&fbx_model, Some(&editable), &skeleton, &export_path)
-        .expect("Failed to export FBX");
+    export_full_fbx(
+        &fbx_model,
+        Some(&exported(&editable)),
+        &skeleton,
+        &export_path,
+    )
+    .expect("Failed to export FBX");
 
     let original_scene = ufbx::load_file(original_path, ufbx::LoadOpts::default())
         .expect("Failed to load original with ufbx");
@@ -406,8 +417,13 @@ fn test_compare_anim_structure() {
     std::fs::create_dir_all(export_dir).ok();
     let export_path = export_dir.join("anim_structure_test.fbx");
 
-    export_full_fbx(&fbx_model, Some(&editable), &skeleton, &export_path)
-        .expect("Failed to export FBX with animation");
+    export_full_fbx(
+        &fbx_model,
+        Some(&exported(&editable)),
+        &skeleton,
+        &export_path,
+    )
+    .expect("Failed to export FBX with animation");
 
     let original_scene = ufbx::load_file(original_path, ufbx::LoadOpts::default())
         .expect("Failed to load original with ufbx");
@@ -501,8 +517,13 @@ fn test_blender_animation_import() {
     std::fs::create_dir_all(export_dir).ok();
     let export_path = export_dir.join("blender_anim_test.fbx");
 
-    export_full_fbx(&fbx_model, Some(&editable), &skeleton, &export_path)
-        .expect("Failed to export FBX");
+    export_full_fbx(
+        &fbx_model,
+        Some(&exported(&editable)),
+        &skeleton,
+        &export_path,
+    )
+    .expect("Failed to export FBX");
 
     let abs_export = canonicalize_no_prefix(&export_path);
     let abs_script = canonicalize_no_prefix(std::path::Path::new(script_path));
@@ -1269,8 +1290,13 @@ fn test_weighted_tangent_preserved_on_fbx_roundtrip() {
     let weighted_path = export_dir.join("weighted_tangent_roundtrip.fbx");
     let flat_path = export_dir.join("flat_tangent_roundtrip.fbx");
 
-    export_full_fbx(&fbx_model, Some(&editable), &skeleton, &weighted_path)
-        .expect("Failed to export weighted");
+    export_full_fbx(
+        &fbx_model,
+        Some(&exported(&editable)),
+        &skeleton,
+        &weighted_path,
+    )
+    .expect("Failed to export weighted");
 
     set_weighted_tangents(
         &mut editable,
@@ -1279,8 +1305,13 @@ fn test_weighted_tangent_preserved_on_fbx_roundtrip() {
         &BezierHandle::new(0.15, 0.0),
     );
 
-    export_full_fbx(&fbx_model, Some(&editable), &skeleton, &flat_path)
-        .expect("Failed to export flat");
+    export_full_fbx(
+        &fbx_model,
+        Some(&exported(&editable)),
+        &skeleton,
+        &flat_path,
+    )
+    .expect("Failed to export flat");
 
     let weighted_scene =
         ufbx::load_file(weighted_path.to_str().unwrap(), ufbx::LoadOpts::default())
@@ -1376,8 +1407,10 @@ fn test_non_weighted_tangent_unchanged_on_fbx_roundtrip() {
     let path_a = export_dir.join("non_weighted_roundtrip_a.fbx");
     let path_b = export_dir.join("non_weighted_roundtrip_b.fbx");
 
-    export_full_fbx(&fbx_model, Some(&editable_a), &skeleton, &path_a).expect("Failed to export A");
-    export_full_fbx(&fbx_model, Some(&editable_b), &skeleton, &path_b).expect("Failed to export B");
+    export_full_fbx(&fbx_model, Some(&exported(&editable_a)), &skeleton, &path_a)
+        .expect("Failed to export A");
+    export_full_fbx(&fbx_model, Some(&exported(&editable_b)), &skeleton, &path_b)
+        .expect("Failed to export B");
 
     let scene_a = ufbx::load_file(path_a.to_str().unwrap(), ufbx::LoadOpts::default())
         .expect("Failed to reload A");
@@ -1426,4 +1459,11 @@ fn test_non_weighted_tangent_unchanged_on_fbx_roundtrip() {
 
     std::fs::remove_file(&path_a).ok();
     std::fs::remove_file(&path_b).ok();
+}
+
+fn exported(clip: &EditableAnimationClip) -> ExportedClip {
+    ExportedClip {
+        name: "take".to_string(),
+        clip: clip.clone(),
+    }
 }

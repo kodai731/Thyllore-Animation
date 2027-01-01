@@ -205,8 +205,13 @@ mod tests {
     use thyllore_anim_core::editable::EditableAnimationClip;
 
     fn register_clip(world: &World, assets: &mut AssetStorage, name: &str) -> SourceClipId {
-        let clip = EditableAnimationClip::new(0, name.to_string());
-        clip_library_register_and_activate(&mut world.resource_mut::<ClipLibrary>(), assets, clip)
+        let clip = EditableAnimationClip::new(0);
+        clip_library_register_and_activate(
+            &mut world.resource_mut::<ClipLibrary>(),
+            assets,
+            name,
+            clip,
+        )
     }
 
     fn schedule_clips(world: &mut World, entity: Entity, clip_ids: &[SourceClipId]) {

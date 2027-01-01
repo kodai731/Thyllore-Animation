@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 
 use super::clip::EditableAnimationClip;
@@ -6,6 +8,20 @@ use super::keyframe::{CurveId, EditableKeyframe, KeyframeId};
 use super::track::BoneTrack;
 
 pub const ANIMATION_FORMAT_VERSION: u32 = 3;
+
+/// A clip file holds no name: the clip is named after its file.
+pub fn clip_name_of_file(path: &Path) -> String {
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("clip");
+
+    file_name
+        .strip_suffix(".anim.ron")
+        .or_else(|| file_name.strip_suffix(".ron"))
+        .unwrap_or(file_name)
+        .to_string()
+}
 
 /// On-disk clip. Scalar curves are keyed by channel name because `PropertyType::Custom`
 /// codes are process-local; the application resolves names when it saves and loads.
@@ -128,7 +144,7 @@ mod tests {
     use crate::editable::curve_add_keyframe;
 
     fn clip_with_scalar_curve(property_type: PropertyType) -> EditableAnimationClip {
-        let mut clip = EditableAnimationClip::new(1, "clip".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         let curve = clip.get_or_add_scalar_curve(property_type);
         curve_add_keyframe(curve, 0.5, 2.0);
         clip
@@ -136,7 +152,7 @@ mod tests {
 
     #[test]
     fn unbound_tracks_round_trip_and_unkeyed_ones_are_left_out() {
-        let mut clip = EditableAnimationClip::new(1, "clip".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         let mut keyed = BoneTrack::new(3, "tail".to_string(), 100);
         curve_add_keyframe(&mut keyed.rotation_x, 0.5, 2.0);
         clip.unbound_tracks.push(keyed);
@@ -204,7 +220,16 @@ mod tests {
         let text = r#"(version: 1, clip: (id: 1, name: "v1", duration: 0.0, tracks: {}, source_path: None, next_curve_id: 1), scalar_curves: [])"#;
         let file: AnimationClipFile = ron::from_str(text).expect("parse v1 format");
         let clip = file.into_clip(|_| None).expect("into clip");
-        assert_eq!(clip.name, "v1");
+        assert_eq!(clip.duration, 0.0);
+    }
+
+    #[test]
+    fn a_clip_is_named_after_its_file() {
+        assert_eq!(
+            clip_name_of_file(Path::new("animations/walk.anim.ron")),
+            "walk"
+        );
+        assert_eq!(clip_name_of_file(Path::new("legacy.ron")), "legacy");
     }
 
     #[test]
@@ -220,7 +245,7 @@ mod tests {
 
     #[test]
     fn save_is_version_3_without_space_and_without_unkeyed_tracks() {
-        let mut clip = EditableAnimationClip::new(1, "clip".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         let keyed = clip.add_track(0, "Hips".to_string());
         curve_add_keyframe(&mut keyed.rotation_x, 0.5, 0.3);
         clip.add_track(1, "UnkeyedBone".to_string());
@@ -238,7 +263,7 @@ mod tests {
 
     #[test]
     fn unkeyed_tracks_are_dropped_on_load() {
-        let mut file_clip = EditableAnimationClip::new(1, "clip".to_string());
+        let mut file_clip = EditableAnimationClip::new(1);
         file_clip.add_track(0, "UnkeyedBone".to_string());
         let file = AnimationClipFile {
             version: ANIMATION_FORMAT_VERSION,
@@ -252,7 +277,7 @@ mod tests {
 
     #[test]
     fn scalar_curve_extrapolation_round_trip() {
-        let mut clip = EditableAnimationClip::new(1, "clip".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         let curve = clip.get_or_add_scalar_curve(PropertyType::Custom(7));
         curve_add_keyframe(curve, 0.5, 2.0);
         curve.pre_extrapolation = CurveExtrapolation::Cycle;

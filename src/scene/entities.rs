@@ -56,7 +56,7 @@ fn capture_scene_entity(world: &World, hooks: &SceneComponentHooks, entity: Enti
 }
 
 /// The clips owned entities schedule, to re-register after a library reset; the model file brings back a model clip.
-pub fn capture_scheduled_clips(world: &World) -> Vec<EditableAnimationClip> {
+pub fn capture_scheduled_clips(world: &World) -> Vec<(String, EditableAnimationClip)> {
     let Some(hooks) = world.get_resource::<SceneComponentHooks>() else {
         return Vec::new();
     };
@@ -71,7 +71,8 @@ pub fn capture_scheduled_clips(world: &World) -> Vec<EditableAnimationClip> {
         .collect();
     clip_ids
         .into_iter()
-        .filter_map(|clip_id| library.get(clip_id).cloned())
+        .filter_map(|clip_id| library.get_source(clip_id))
+        .map(|source| (source.name.clone(), source.editable_clip.clone()))
         .collect()
 }
 

@@ -917,11 +917,12 @@ mod tests {
         {
             let mut library = world.resource_mut::<ClipLibrary>();
             let source_id: thyllore_anim_core::editable::SourceClipId = 1;
-            let clip = thyllore_anim_core::editable::EditableAnimationClip::new(
+            let clip = thyllore_anim_core::editable::EditableAnimationClip::new(source_id);
+            let source = thyllore_anim_core::editable::SourceClip::new(
                 source_id,
                 "Walk_Loop".to_string(),
+                clip,
             );
-            let source = thyllore_anim_core::editable::SourceClip::new(source_id, clip);
             library.insert_source(source_id, source);
         }
 
@@ -996,11 +997,12 @@ mod tests {
         {
             let mut library = world.resource_mut::<ClipLibrary>();
             let source_id: thyllore_anim_core::editable::SourceClipId = 1;
-            let clip = thyllore_anim_core::editable::EditableAnimationClip::new(
+            let clip = thyllore_anim_core::editable::EditableAnimationClip::new(source_id);
+            let source = thyllore_anim_core::editable::SourceClip::new(
                 source_id,
                 "Walk_Loop".to_string(),
+                clip,
             );
-            let source = thyllore_anim_core::editable::SourceClip::new(source_id, clip);
             library.insert_source(source_id, source);
         }
 

@@ -99,7 +99,6 @@ crates/thyllore-anim-core/src/editable/
 │   ├── bake.rs          # bake constraints / spring bones into keyframes
 │   ├── mirror.rs        # build_mirror_mapping, mirror_keyframes
 │   ├── snap.rs          # snap_time, compute_snap_threshold_time
-│   ├── manager.rs       # EditableClipManager (I/O and lifecycle management)
 │   └── mod.rs
 │
 └── mod.rs

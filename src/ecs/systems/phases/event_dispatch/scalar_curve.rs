@@ -366,7 +366,7 @@ mod tests {
             find_entity_clip_id(&world, new_probe).expect("new probe has a scheduled clip");
         let lib = world.get_resource::<ClipLibrary>().unwrap();
         let clip = lib.get(clip_id).expect("clip registered");
-        assert_eq!(clip.name, PROBE_DOMAIN.name);
+        assert_eq!(lib.clip_name(clip_id), Some(PROBE_DOMAIN.name));
         assert!(clip.scalar_curves.is_empty());
     }
 

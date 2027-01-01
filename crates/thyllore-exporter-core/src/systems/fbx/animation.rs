@@ -5,6 +5,7 @@ use fbxcel::low::FbxVersion;
 use fbxcel::writer::v7400::binary::{FbxFooter, Writer};
 use glam::{Mat4, Vec3};
 
+use crate::components::exported_clip::ExportedClip;
 use crate::systems::fbx::writer::ARRAY_ENCODING;
 
 use crate::systems::fbx::file_identity::{FileIdentity, CREATOR, DEFAULT_CREATION_TIME};
@@ -533,12 +534,13 @@ fn generate_connections(data: &mut FbxExportData) {
 }
 
 fn build_export_data(
-    clip: &EditableAnimationClip,
+    exported_clip: &ExportedClip,
     skeleton: &Skeleton,
     has_skinned_meshes: bool,
     axes: FbxAxesInfo,
     fps: f32,
 ) -> anyhow::Result<FbxExportData> {
+    let clip = &exported_clip.clip;
     let missing = validate_bone_names(clip, skeleton);
     if !missing.is_empty() {
         anyhow::bail!("Bone name mismatch. Missing bones: {:?}", missing);
@@ -615,7 +617,7 @@ fn build_export_data(
     }
 
     let mut data = FbxExportData {
-        clip_name: clip.name.clone(),
+        clip_name: exported_clip.name.clone(),
         duration_ktime,
         axes,
         fps,
@@ -1261,7 +1263,7 @@ fn write_fbx_binary<W: Write + Seek>(
 }
 
 pub fn export_animation_fbx(
-    clip: &EditableAnimationClip,
+    clip: &ExportedClip,
     skeleton: &Skeleton,
     path: &Path,
     has_skinned_meshes: bool,
@@ -1369,7 +1371,7 @@ mod tests {
         skeleton.add_bone("Hips", None);
         skeleton.add_bone("Spine", Some(0));
 
-        let mut clip = EditableAnimationClip::new(1, "test_clip".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         clip.add_track(0, "Hips".to_string());
         clip.add_track(1, "Spine".to_string());
 
@@ -1382,7 +1384,7 @@ mod tests {
         let mut skeleton = Skeleton::new("test");
         skeleton.add_bone("Hips", None);
 
-        let mut clip = EditableAnimationClip::new(1, "test_clip".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         clip.add_track(0, "Hips".to_string());
         clip.add_track(1, "NonExistent".to_string());
 
@@ -1509,10 +1511,20 @@ mod tests {
     #[test]
     fn exported_fbx_has_file_id_and_layer_block() {
         let skeleton = build_test_skeleton_with_rootnode();
-        let mut clip = EditableAnimationClip::new(1, "test_clip".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         clip.add_track(2, "Hips".to_string());
-        let data =
-            build_export_data(&clip, &skeleton, false, FbxAxesInfo::default(), 30.0).unwrap();
+        let exported_clip = ExportedClip {
+            name: "take".to_string(),
+            clip,
+        };
+        let data = build_export_data(
+            &exported_clip,
+            &skeleton,
+            false,
+            FbxAxesInfo::default(),
+            30.0,
+        )
+        .unwrap();
 
         let mut buf = Vec::new();
         let writer = Writer::new(std::io::Cursor::new(&mut buf), FbxVersion::V7_4).unwrap();

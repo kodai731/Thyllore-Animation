@@ -93,13 +93,14 @@ mod tests {
         clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             assets,
-            EditableAnimationClip::new(0, name.to_string()),
+            name,
+            EditableAnimationClip::new(0),
         )
     }
 
-    fn dummy_revision(name: &str) -> ClipRevision {
+    fn dummy_revision() -> ClipRevision {
         ClipRevision {
-            clip: EditableAnimationClip::new(1, name.to_string()),
+            clip: EditableAnimationClip::new(1),
             origin: ClipOrigin::User,
         }
     }
@@ -136,7 +137,7 @@ mod tests {
         let clip_id = register_clip(&world, &mut assets, "walk");
         world.resource_mut::<EditHistory>().record(ClipEdit::new(
             clip_id,
-            dummy_revision("before"),
+            dummy_revision(),
             "rename",
         ));
         let waiting_model = world.spawn();
@@ -163,7 +164,7 @@ mod tests {
         for (clip_id, description) in [(kept_clip, "older edit"), (lost_clip, "lost edit")] {
             world.resource_mut::<EditHistory>().record(ClipEdit::new(
                 clip_id,
-                dummy_revision("before"),
+                dummy_revision(),
                 description,
             ));
         }
@@ -175,10 +176,7 @@ mod tests {
         assert_eq!(history.undo_description(), Some("older edit"));
         assert!(!history.can_redo());
         assert_eq!(
-            world
-                .resource::<ClipLibrary>()
-                .get(kept_clip)
-                .map(|c| c.name.as_str()),
+            world.resource::<ClipLibrary>().clip_name(kept_clip),
             Some("kept")
         );
     }

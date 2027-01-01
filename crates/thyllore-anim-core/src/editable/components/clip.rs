@@ -14,7 +14,6 @@ pub struct EditableAnimationClip {
     /// Assigned by the clip library when the clip is registered, so a clip file does not hold it.
     #[serde(skip)]
     pub id: SourceClipId,
-    pub name: String,
     pub duration: f32,
     /// Authored length floor: the clip lasts at least this long even with no
     /// keyframes, so a schedule can loop over an unkeyed clip.
@@ -43,10 +42,9 @@ fn serialize_tracks_by_bone_id<S: Serializer>(
 }
 
 impl EditableAnimationClip {
-    pub fn new(id: SourceClipId, name: String) -> Self {
+    pub fn new(id: SourceClipId) -> Self {
         Self {
             id,
-            name,
             duration: 0.0,
             min_duration: 0.0,
             tracks: HashMap::new(),
@@ -185,7 +183,7 @@ mod tests {
 
     #[test]
     fn a_clip_holds_the_keys_of_its_tracks() {
-        let mut clip = EditableAnimationClip::new(1, "take".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         clip.add_track(0, "hips".to_string());
         let bytes_without_keys = clip.held_bytes().cpu as usize;
 
@@ -204,7 +202,7 @@ mod tests {
 
     #[test]
     fn test_scalar_curve_ids_and_lookup() {
-        let mut clip = EditableAnimationClip::new(1, "fx".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         let a = clip.get_or_add_scalar_curve(PropertyType::Custom(3)).id;
         let b = clip.get_or_add_scalar_curve(PropertyType::Custom(7)).id;
         assert_ne!(a, b);
@@ -217,7 +215,7 @@ mod tests {
 
     #[test]
     fn test_scalar_curves_stay_out_of_the_clip_serde() {
-        let mut clip = EditableAnimationClip::new(2, "fx".to_string());
+        let mut clip = EditableAnimationClip::new(2);
         let curve = clip.get_or_add_scalar_curve(PropertyType::Custom(4));
         let id = curve.allocate_keyframe_id();
         curve
@@ -228,12 +226,11 @@ mod tests {
         assert!(!ron.contains("scalar_curves"), "{ron}");
         let parsed: EditableAnimationClip = ron::from_str(&ron).expect("deserialize");
         assert!(parsed.scalar_curves.is_empty());
-        assert_eq!(parsed.name, "fx");
     }
 
     #[test]
     fn test_morph_track_id_allocation_and_lookup() {
-        let mut clip = EditableAnimationClip::new(1, "morph".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         let a = clip.get_or_add_morph_track("mesh_a", "eye_blink").curve.id;
         let b = clip.get_or_add_morph_track("mesh_a", "smile").curve.id;
         assert_ne!(a, b);
@@ -248,7 +245,7 @@ mod tests {
 
     #[test]
     fn test_legacy_ron_without_morph_tracks_deserializes() {
-        let clip = EditableAnimationClip::new(5, "legacy".to_string());
+        let clip = EditableAnimationClip::new(5);
         let ron = ron::to_string(&clip).expect("serialize");
         let legacy = ron
             .replace("morph_tracks:[],", "")
@@ -256,12 +253,11 @@ mod tests {
         assert_ne!(ron, legacy, "field must have been present to strip");
         let parsed: EditableAnimationClip = ron::from_str(&legacy).expect("legacy deserialize");
         assert!(parsed.morph_tracks.is_empty());
-        assert_eq!(parsed.name, "legacy");
     }
 
     #[test]
     fn tracks_encode_in_bone_id_order() {
-        let mut clip = EditableAnimationClip::new(1, "ordered".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         for bone_id in [9, 2, 31, 5, 17, 0, 23, 11] {
             clip.add_track(bone_id, format!("bone{bone_id}"));
         }
@@ -279,7 +275,7 @@ mod tests {
 
     #[test]
     fn test_morph_tracks_ron_roundtrip() {
-        let mut clip = EditableAnimationClip::new(2, "morph".to_string());
+        let mut clip = EditableAnimationClip::new(2);
         let track = clip.get_or_add_morph_track("face", "eye_blink");
         let id = track.curve.allocate_keyframe_id();
         track
@@ -301,7 +297,6 @@ impl Default for EditableAnimationClip {
     fn default() -> Self {
         Self {
             id: 0,
-            name: String::new(),
             duration: 0.0,
             min_duration: 0.0,
             tracks: HashMap::new(),

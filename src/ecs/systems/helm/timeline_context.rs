@@ -54,7 +54,7 @@ mod tests {
         duration: f32,
         tracks: HashMap<BoneId, BoneTrack>,
     ) -> EditableAnimationClip {
-        let mut clip = EditableAnimationClip::new(id, "test".to_string());
+        let mut clip = EditableAnimationClip::new(id);
         clip.duration = duration;
         clip.tracks = tracks;
         clip
@@ -118,7 +118,7 @@ mod tests {
         let clip = make_clip(source_id, 10.0, tracks);
         clips.insert_source(
             source_id,
-            thyllore_anim_core::editable::SourceClip::new(source_id, clip),
+            thyllore_anim_core::editable::SourceClip::new(source_id, "clip".to_string(), clip),
         );
         timeline.current_clip_id = Some(source_id);
 
@@ -139,7 +139,7 @@ mod tests {
         let clip = make_clip(source_id, 7.5, HashMap::new());
         clips.insert_source(
             source_id,
-            thyllore_anim_core::editable::SourceClip::new(source_id, clip),
+            thyllore_anim_core::editable::SourceClip::new(source_id, "clip".to_string(), clip),
         );
         timeline.current_clip_id = Some(source_id);
 

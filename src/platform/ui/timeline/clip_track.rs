@@ -341,7 +341,10 @@ fn draw_solo_preview_block(
     clip_library: &ClipLibrary,
     row: &ClipTrackRow,
 ) {
-    let Some(clip) = row.solo_clip.and_then(|clip_id| clip_library.get(clip_id)) else {
+    let Some(clip) = row
+        .solo_clip
+        .and_then(|clip_id| clip_library.get_source(clip_id))
+    else {
         return;
     };
 
@@ -349,7 +352,7 @@ fn draw_solo_preview_block(
     let (block_min, block_max) = row.row_rect(
         row.track_row_count,
         0.0,
-        clip.duration.max(min_block_seconds),
+        clip.duration().max(min_block_seconds),
     );
 
     draw_list

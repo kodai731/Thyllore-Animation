@@ -361,7 +361,8 @@ fn test_export_clip_fbx_exports_the_edited_models_clip_when_models_share_a_clip_
         let take = clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             &mut assets,
-            EditableAnimationClip::new(0, "take".to_string()),
+            "take",
+            EditableAnimationClip::new(0),
         );
         world
             .resource_mut::<ClipLibrary>()
@@ -402,7 +403,8 @@ fn test_export_clip_fbx_exports_a_user_clip_and_never_a_clip_of_another_model() 
         clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             &mut assets,
-            EditableAnimationClip::new(0, name.to_string()),
+            name,
+            EditableAnimationClip::new(0),
         )
     };
     let edited_model = spawn_loaded_model_for_test(&mut world, "edited.fbx");

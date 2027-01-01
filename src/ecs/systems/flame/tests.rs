@@ -143,10 +143,11 @@ fn scene_entities_restore_the_flame_style_and_its_keyed_clip() {
 
     let mut world = crate::scene::world_with_scene_hooks();
     let mut assets = AssetStorage::new();
-    for clip in clips {
+    for (clip_name, clip) in clips {
         crate::ecs::systems::clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             &mut assets,
+            &clip_name,
             clip,
         );
     }

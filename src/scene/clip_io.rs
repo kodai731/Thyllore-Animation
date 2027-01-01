@@ -59,7 +59,7 @@ mod tests {
 
     #[test]
     fn test_clip_files_persist_scalar_curves_by_channel_name() {
-        let mut clip = EditableAnimationClip::new(1, "probe".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         let property_type = probe_property(&PROBE_LEVEL);
         curve_add_keyframe(clip.get_or_add_scalar_curve(property_type), 0.25, 0.5);
 
@@ -82,7 +82,7 @@ mod tests {
     fn test_clip_file_does_not_hold_the_library_clip_id() {
         let dir = tempfile::tempdir().expect("tempdir");
         let saved_bytes = |library_clip_id| {
-            let clip = EditableAnimationClip::new(library_clip_id, "probe".to_string());
+            let clip = EditableAnimationClip::new(library_clip_id);
             let path = dir.path().join(format!("{library_clip_id}.anim.ron"));
             save_animation_clip(&path, &clip).expect("save");
             fs::read(&path).expect("read")
@@ -112,6 +112,6 @@ mod tests {
     fn v1_clip_file_still_loads() {
         let text = r#"(version: 1, clip: (id: 1, name: "v1", duration: 0.0, tracks: {}, source_path: None, next_curve_id: 1), scalar_curves: [])"#;
         let clip = parse_animation_clip(text).expect("parse v1");
-        assert_eq!(clip.name, "v1");
+        assert_eq!(clip.duration, 0.0);
     }
 }

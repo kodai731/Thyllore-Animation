@@ -29,11 +29,11 @@ pub fn ensure_entity_clip_named(
 
     let source_id = {
         let mut clip_library = world.resource_mut::<ClipLibrary>();
-        let editable = EditableAnimationClip::new(0, name.to_string());
         super::clip_library_systems::clip_library_register_and_activate(
             &mut clip_library,
             assets,
-            editable,
+            name,
+            EditableAnimationClip::new(0),
         )
     };
 
@@ -315,7 +315,7 @@ mod tests {
 
     #[test]
     fn test_insert_overwrites_key_at_same_time() {
-        let mut clip = EditableAnimationClip::new(1, PROBE_DOMAIN.name.to_string());
+        let mut clip = EditableAnimationClip::new(1);
         let height = probe_property(&PROBE_LEVEL);
         scalar_clip_insert_key(&mut clip, height, 1.0, 2.0);
         scalar_clip_insert_key(&mut clip, height, 1.0, 3.0);
@@ -327,7 +327,7 @@ mod tests {
 
     #[test]
     fn test_sampled_values_clamp_at_curve_ends() {
-        let mut clip = EditableAnimationClip::new(1, PROBE_DOMAIN.name.to_string());
+        let mut clip = EditableAnimationClip::new(1);
         let height = probe_property(&PROBE_LEVEL);
         scalar_clip_insert_key(&mut clip, height, 0.0, 1.0);
         scalar_clip_insert_key(&mut clip, height, 2.0, 3.0);
@@ -343,7 +343,7 @@ mod tests {
 
     #[test]
     fn test_debug_keys_cover_all_channels_within_safe_ranges() {
-        let mut clip = EditableAnimationClip::new(1, PROBE_DOMAIN.name.to_string());
+        let mut clip = EditableAnimationClip::new(1);
         scalar_clip_insert_debug_keys(&mut clip, &PROBE_DOMAIN, 42, 5.0);
 
         assert_eq!(clip.scalar_curves.len(), PROBE_DOMAIN.channels().len());
@@ -366,8 +366,8 @@ mod tests {
 
     #[test]
     fn test_debug_keys_are_deterministic_per_seed() {
-        let mut a = EditableAnimationClip::new(1, PROBE_DOMAIN.name.to_string());
-        let mut b = EditableAnimationClip::new(2, PROBE_DOMAIN.name.to_string());
+        let mut a = EditableAnimationClip::new(1);
+        let mut b = EditableAnimationClip::new(2);
         scalar_clip_insert_debug_keys(&mut a, &PROBE_DOMAIN, 7, 5.0);
         scalar_clip_insert_debug_keys(&mut b, &PROBE_DOMAIN, 7, 5.0);
 
@@ -388,7 +388,7 @@ mod tests {
 
     #[test]
     fn test_delete_keys_at_removes_empty_curves() {
-        let mut clip = EditableAnimationClip::new(1, PROBE_DOMAIN.name.to_string());
+        let mut clip = EditableAnimationClip::new(1);
         scalar_clip_insert_key(&mut clip, probe_property(&PROBE_LEVEL), 1.0, 2.0);
         scalar_clip_insert_key(&mut clip, probe_property(&PROBE_HEIGHT), 4.0, 0.5);
         scalar_clip_delete_keys_at(&mut clip, 1.0);

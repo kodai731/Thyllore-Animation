@@ -156,7 +156,7 @@ mod tests {
     }
 
     fn make_empty_clip(duration: f32) -> EditableAnimationClip {
-        let mut clip = EditableAnimationClip::new(1, "test".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         clip.duration = duration;
         clip
     }

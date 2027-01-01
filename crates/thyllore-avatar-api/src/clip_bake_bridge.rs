@@ -1,8 +1,10 @@
 use std::collections::HashMap;
+use std::path::Path;
 
 use glam::{Mat3, Mat4, Quat};
 use thyllore_anim_core::editable::{
-    clip_remap_bone_ids, AnimationClipFile, EditableAnimationClip, ANIMATION_FORMAT_VERSION,
+    clip_name_of_file, clip_remap_bone_ids, AnimationClipFile, EditableAnimationClip,
+    ANIMATION_FORMAT_VERSION,
 };
 use thyllore_avatar_core::humanoid::derive_humanoid_frame;
 use thyllore_avatar_core::humanoid::detect_rest_pose;
@@ -50,6 +52,8 @@ pub struct BakedClip {
 #[serde(deny_unknown_fields)]
 pub struct BakeClipFileRequest {
     pub bones: Vec<BoneSpec>,
+    /// The file `clip_ron` was read from; the baked clip is named after it.
+    pub clip_file: String,
     pub clip_ron: String,
     pub fps: u32,
     pub armature_world: MatrixRows,
@@ -117,7 +121,7 @@ pub fn bake_clip_file(request: &BakeClipFileRequest) -> anyhow::Result<BakedClip
         .collect::<anyhow::Result<_>>()?;
 
     Ok(BakedClip {
-        name: clip.name,
+        name: clip_name_of_file(Path::new(&request.clip_file)),
         fps: request.fps,
         frame_times: baked.frame_times,
         hips_bone: request.bones[hips_index].name.clone(),

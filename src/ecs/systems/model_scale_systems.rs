@@ -393,6 +393,7 @@ mod tests {
     use thyllore_anim_core::editable::{curve_add_keyframe, EditableAnimationClip, PropertyType};
     use thyllore_anim_core::Skeleton;
     use thyllore_exporter_core::fbx::{scale_fbx_export_copy, FbxExportCopy};
+    use thyllore_exporter_core::ExportedClip;
     use thyllore_model_core::Vertex;
     use thyllore_vulkan_core::resource::MeshBuffer;
 
@@ -522,7 +523,7 @@ mod tests {
         }
 
         fn register_clip(&mut self) -> SourceClipId {
-            let mut clip = EditableAnimationClip::new(0, "clip".to_string());
+            let mut clip = EditableAnimationClip::new(0);
             let track = clip.add_track(ROOT_BONE, "root".to_string());
             curve_add_keyframe(
                 track.get_curve_mut(PropertyType::TranslationX),
@@ -533,6 +534,7 @@ mod tests {
             clip_library_register_and_activate(
                 &mut self.world.resource_mut::<ClipLibrary>(),
                 &mut self.assets,
+                "clip",
                 clip,
             )
         }
@@ -953,7 +955,14 @@ mod tests {
                     .get_skeleton_by_skeleton_id(model.skeleton_id)
                     .cloned()
                     .expect("the model has a skeleton"),
-                bone_clip: scene.world.resource::<ClipLibrary>().get(clip_id).cloned(),
+                bone_clip: scene
+                    .world
+                    .resource::<ClipLibrary>()
+                    .get_source(clip_id)
+                    .map(|source| ExportedClip {
+                        name: source.name.clone(),
+                        clip: source.editable_clip.clone(),
+                    }),
             };
             scale_fbx_export_copy(&mut copy, 0.5);
         }
@@ -977,13 +986,14 @@ mod tests {
         let humanoid_bone = role_bones[0];
         let model_space_bone = role_bones.iter().max().expect("a role bone") + 1;
 
-        let mut clip = EditableAnimationClip::new(0, "model clip".to_string());
+        let mut clip = EditableAnimationClip::new(0);
         for bone_id in [humanoid_bone, model_space_bone] {
             let track = clip.add_track(bone_id, format!("bone {bone_id}"));
             curve_add_keyframe(track.get_curve_mut(PropertyType::TranslationX), 0.0, 1.0);
         }
         let mut library = ClipLibrary::new();
-        let clip_id = clip_library_register_and_activate(&mut library, &mut assets, clip);
+        let clip_id =
+            clip_library_register_and_activate(&mut library, &mut assets, "model clip", clip);
         world.insert_resource(library);
 
         let edit = ModelScaleEdit {

@@ -3,7 +3,9 @@ use std::path::Path;
 
 use crate::asset::AssetId;
 use crate::ecs::world::Entity;
-use thyllore_anim_core::editable::{EditableAnimationClip, SourceClip, SourceClipId};
+use thyllore_anim_core::editable::{
+    clip_name_of_file, EditableAnimationClip, SourceClip, SourceClipId,
+};
 
 /// One load of a model entity; the clips it brought are that model's until the entity loads again or leaves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thyllore_history_core::HeldMemory)]
@@ -26,7 +28,8 @@ pub enum ClipOrigin {
     User,
 }
 
-/// The file of a clip. A load or a save decides it, never an edit, so no revision of the clip holds it.
+/// The file of a clip. A load or a save decides it and the name of the clip, never an edit, so no
+/// revision of the clip holds either.
 #[derive(Clone, Debug, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum ClipFile {
     Read(String),
@@ -215,7 +218,7 @@ impl ClipLibrary {
     }
 
     fn note_brought_clip(&mut self, id: SourceClipId, owner: Entity) {
-        let Some(name) = self.get(id).map(|clip| clip.name.clone()) else {
+        let Some(name) = self.clip_name(id).map(str::to_string) else {
             return;
         };
 
@@ -407,6 +410,10 @@ impl ClipLibrary {
         self.source_clips.get_mut(&id).map(|s| &mut s.editable_clip)
     }
 
+    pub fn clip_name(&self, id: SourceClipId) -> Option<&str> {
+        self.source_clips.get(&id).map(SourceClip::name)
+    }
+
     pub fn get_source(&self, id: SourceClipId) -> Option<&SourceClip> {
         self.source_clips.get(&id)
     }
@@ -446,12 +453,14 @@ impl ClipLibrary {
         }
     }
 
-    /// A clip saved to a file of its own is the user's clip, whether a model brought it or a bake produced it.
+    /// A clip saved to a file of its own takes the name of the file and is the user's clip, whether a
+    /// model brought it or a bake produced it.
     pub fn bind_saved_file(&mut self, id: SourceClipId, path: &Path) {
-        if !self.source_clips.contains_key(&id) {
+        let Some(source) = self.source_clips.get_mut(&id) else {
             return;
-        }
+        };
 
+        source.name = clip_name_of_file(path);
         self.clip_files.insert(
             id,
             ClipFile::SavedByUser(path.to_string_lossy().into_owned()),
@@ -459,28 +468,18 @@ impl ClipLibrary {
         self.set_origin(id, ClipOrigin::User);
     }
 
-    /// A clip takes the name of the file it is saved to, like its file not through an edit.
-    pub fn take_saved_file_name(&mut self, id: SourceClipId, name: String) {
-        if let Some(source) = self.source_clips.get_mut(&id) {
-            source.editable_clip.name = name;
-        }
-    }
-
     fn is_saved_by_user(&self, id: SourceClipId) -> bool {
         matches!(self.clip_files.get(&id), Some(ClipFile::SavedByUser(_)))
     }
 
     /// Undoing the edit that made a model clip or a bake clip the user's gives the clip its origin back.
-    /// The name a save gave the clip is not part of an edit: the clip keeps the one it has.
     pub fn restore_revision(&mut self, id: SourceClipId, revision: ClipRevision) {
         self.capture_before_write(id);
         let Some(source) = self.source_clips.get_mut(&id) else {
             return;
         };
 
-        let saved_name = std::mem::take(&mut source.editable_clip.name);
         source.editable_clip = revision.clip;
-        source.editable_clip.name = saved_name;
         self.dirty_sources.insert(id);
         self.set_origin(id, revision.origin);
     }
@@ -573,7 +572,7 @@ impl ClipLibrary {
     pub fn find_source_by_name(&self, name: &str) -> Option<SourceClipId> {
         self.source_clips
             .iter()
-            .find(|(_, s)| s.editable_clip.name == name)
+            .find(|(_, source)| source.name == name)
             .map(|(id, _)| *id)
     }
 
@@ -581,7 +580,7 @@ impl ClipLibrary {
         let mut clip_ids: Vec<SourceClipId> = self
             .source_clips
             .iter()
-            .filter(|(_, source)| source.editable_clip.name == name)
+            .filter(|(_, source)| source.name == name)
             .map(|(id, _)| *id)
             .collect();
         clip_ids.sort_unstable();
@@ -599,10 +598,10 @@ mod tests {
 
     fn library_with_model_clip() -> ClipLibrary {
         let mut library = ClipLibrary::new();
-        let clip = EditableAnimationClip::new(CLIP_ID, "clip".to_string());
+        let clip = EditableAnimationClip::new(CLIP_ID);
         library
             .source_clips
-            .insert(CLIP_ID, SourceClip::new(CLIP_ID, clip));
+            .insert(CLIP_ID, SourceClip::new(CLIP_ID, "clip".to_string(), clip));
         library.source_to_asset_id.insert(CLIP_ID, ASSET_ID);
         let load = library.begin_model_load(MODEL);
         library.adopt_model_clip(CLIP_ID, load);
@@ -684,11 +683,11 @@ mod tests {
     fn restoring_a_revision_keeps_the_name_the_clip_was_saved_under_since() {
         let mut library = library_with_model_clip();
         let before = library.revision(CLIP_ID).expect("revision");
-        library.take_saved_file_name(CLIP_ID, "saved".to_string());
+        library.bind_saved_file(CLIP_ID, Path::new("animations/saved.anim.ron"));
 
         library.restore_revision(CLIP_ID, before);
 
-        assert_eq!(library.get(CLIP_ID).expect("clip").name, "saved");
+        assert_eq!(library.clip_name(CLIP_ID), Some("saved"));
     }
 
     #[test]
@@ -727,10 +726,11 @@ mod tests {
 
     fn library_with_bake_clip() -> ClipLibrary {
         let mut library = ClipLibrary::new();
-        let clip = EditableAnimationClip::new(CLIP_ID, "clip_spring_baked".to_string());
-        library
-            .source_clips
-            .insert(CLIP_ID, SourceClip::new(CLIP_ID, clip));
+        let clip = EditableAnimationClip::new(CLIP_ID);
+        library.source_clips.insert(
+            CLIP_ID,
+            SourceClip::new(CLIP_ID, "clip_spring_baked".to_string(), clip),
+        );
         library.adopt_bake_clip(CLIP_ID);
         library
     }
@@ -817,10 +817,10 @@ mod tests {
     }
 
     fn adopt_model_clip_named(library: &mut ClipLibrary, clip_id: SourceClipId, name: &str) {
-        let clip = EditableAnimationClip::new(clip_id, name.to_string());
+        let clip = EditableAnimationClip::new(clip_id);
         library
             .source_clips
-            .insert(clip_id, SourceClip::new(clip_id, clip));
+            .insert(clip_id, SourceClip::new(clip_id, name.to_string(), clip));
         library.adopt_clip_of_model(clip_id, MODEL);
     }
 

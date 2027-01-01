@@ -348,7 +348,7 @@ mod tests {
             build_humanoid_rig(&fbx_path, &skeleton, None).expect("test humanoid has no rig");
 
         let clip_id: SourceClipId = 1;
-        let mut clip = EditableAnimationClip::new(clip_id, "role".to_string());
+        let mut clip = EditableAnimationClip::new(clip_id);
         let track = clip.add_track(rig.track_bones["Hips"], "Hips".to_string());
         curve_add_keyframe(&mut track.rotation_x, 0.0, 0.0);
 
@@ -357,7 +357,7 @@ mod tests {
         set_test_model_rig(&mut world, Some(rig));
 
         let mut library = ClipLibrary::default();
-        library.insert_source(clip_id, SourceClip::new(clip_id, clip));
+        library.insert_source(clip_id, SourceClip::new(clip_id, "role".to_string(), clip));
         world.insert_resource(library);
         let entity = world.spawn();
         world.insert_component(entity, ClipSchedule::default());

@@ -373,21 +373,13 @@ unsafe fn apply_output_command(app: &mut App, command: OutputCommand) {
         }
 
         OutputCommand::SaveClipToFile { source_id, path } => {
-            use crate::ecs::systems::{
-                clip_library_save_to_file, clip_library_update_save_metadata,
-            };
+            use crate::ecs::systems::clip_library_save_to_file;
 
-            let new_name = export_actions::extract_clip_name_from_path(&path);
             let mut clip_library = app.data.ecs_world.resource_mut::<ClipLibrary>();
-            clip_library_update_save_metadata(
-                &mut clip_library,
-                source_id,
-                new_name.clone(),
-                &path,
-            );
+            clip_library.bind_saved_file(source_id, &path);
 
             match clip_library_save_to_file(&clip_library, source_id, &path) {
-                Ok(()) => msg_info!("Saved clip '{}' to {:?}", new_name, path),
+                Ok(()) => msg_info!("Saved clip to {:?}", path),
                 Err(e) => msg_error!("Failed to save clip: {:?}", e),
             }
         }

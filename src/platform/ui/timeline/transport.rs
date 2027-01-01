@@ -102,8 +102,8 @@ pub(super) fn build_clip_selector(
 
     let current_display = state
         .current_clip_id
-        .and_then(|id| Some((id, clip_library.get(id)?)))
-        .map(|(id, c)| build_clip_display_name(&c.name, clip_library.clip_file(id)))
+        .and_then(|id| Some((id, clip_library.clip_name(id)?)))
+        .map(|(id, name)| build_clip_display_name(name, clip_library.clip_file(id)))
         .unwrap_or_else(|| "Select Clip".to_string());
 
     ui.same_line();

@@ -36,7 +36,7 @@ fn test_humanoid_bake_is_the_role_rotation() {
         .expect("Head not in mapping");
     let skirt_idx = skirt_front_1_bone_index(&bones);
 
-    let mut clip = EditableAnimationClip::new(1, "test".to_string());
+    let mut clip = EditableAnimationClip::new(1);
     clip.duration = 2.0;
 
     {
@@ -133,7 +133,7 @@ fn test_humanoid_retarget_from_bones_recovers_the_clip() {
         .expect("Head not in mapping");
     let skirt_idx = skirt_front_1_bone_index(&bones);
 
-    let mut clip = EditableAnimationClip::new(1, "test".to_string());
+    let mut clip = EditableAnimationClip::new(1);
     clip.duration = 2.0;
 
     {

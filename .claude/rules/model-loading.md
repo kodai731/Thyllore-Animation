@@ -113,10 +113,12 @@ paths:
   a flag an edit path sets. The file of a clip is not in the clip: `ClipLibrary` holds it beside the clips
   (`ClipFile`: `Read` from a load, `SavedByUser` from a save; `clip_file`, `bind_read_file`,
   `bind_saved_file`), no revision holds it, and a save is not an edit, so it leaves no entry and keeps the
-  redo stack. A save from the clip browser (`clip_library_update_save_metadata`) or of the scene binds the
-  file for a bake clip as for a model clip: a clip with a file of its own is the user's, and stays the
-  user's across an undo (`set_origin` leaves a clip saved by the user alone). The name a save gave a clip
-  stays as well (`restore_revision` keeps the current name). A
+  redo stack. A save from the clip browser or of the scene binds the file for a bake clip as for a model
+  clip: a clip with a file of its own is the user's, and stays the user's across an undo (`set_origin`
+  leaves a clip saved by the user alone). The name of a clip is not in the clip either: it is
+  `SourceClip::name`, given when the clip is registered, and a clip with a file is named after the file
+  (`clip_name_of_file`, applied by a load and by `bind_saved_file`); a clip file holds no name and no
+  revision holds one, so an undo never changes it. A
   change that is not an edit (binding tracks to a rig or a changed skeleton) uses `rebind_mut`, and an edit
   that may change nothing uses `edit_clip`, which gives the origin back.
 - A solo preview poses the clip's own model (`find_clip_model`: the model whose file brought the clip or that

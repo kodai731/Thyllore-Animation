@@ -181,7 +181,8 @@ mod tests {
         clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             assets,
-            EditableAnimationClip::new(0, name.to_string()),
+            name,
+            EditableAnimationClip::new(0),
         )
     }
 
@@ -255,10 +256,7 @@ mod tests {
 
         let library = world.resource::<ClipLibrary>();
         assert_eq!(library.clip_count(), 1);
-        assert_eq!(
-            library.get(only_clip).map(|c| c.name.as_str()),
-            Some("only")
-        );
+        assert_eq!(library.clip_name(only_clip), Some("only"));
         assert_eq!(shown_clip(&world), Some(only_clip));
         assert_eq!(find_entity_clip_id(&world, model), Some(only_clip));
     }

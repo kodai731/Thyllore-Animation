@@ -551,7 +551,8 @@ mod tests {
         let user_clip_id = clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             &mut assets,
-            EditableAnimationClip::new(0, "user".to_string()),
+            "user",
+            EditableAnimationClip::new(0),
         );
         let duration_before_load = clip_duration(&world, user_clip_id);
         let model_entity = spawn_model_source(&mut world, "models/avatar/avatar.fbx");

@@ -286,8 +286,8 @@ mod tests {
         let model = world.spawn();
         let model_clip = {
             let mut lib = world.resource_mut::<ClipLibrary>();
-            let clip = EditableAnimationClip::new(0, "model_clip".to_string());
-            clip_library_register_and_activate(&mut lib, &mut assets, clip)
+            let clip = EditableAnimationClip::new(0);
+            clip_library_register_and_activate(&mut lib, &mut assets, "model_clip", clip)
         };
         let mut model_schedule = ClipSchedule::new();
         model_schedule
@@ -333,8 +333,13 @@ mod tests {
     }
 
     fn register_clip(world: &World, assets: &mut AssetStorage, name: &str) -> SourceClipId {
-        let clip = EditableAnimationClip::new(0, name.to_string());
-        clip_library_register_and_activate(&mut world.resource_mut::<ClipLibrary>(), assets, clip)
+        let clip = EditableAnimationClip::new(0);
+        clip_library_register_and_activate(
+            &mut world.resource_mut::<ClipLibrary>(),
+            assets,
+            name,
+            clip,
+        )
     }
 
     fn spawn_model_playing(world: &mut World, model_file: &str, clip_id: SourceClipId) -> Entity {

@@ -321,7 +321,8 @@ mod tests {
             clip_library_register_and_activate(
                 &mut self.world.resource_mut::<ClipLibrary>(),
                 &mut self.assets,
-                EditableAnimationClip::new(0, name.to_string()),
+                name,
+                EditableAnimationClip::new(0),
             )
         }
 

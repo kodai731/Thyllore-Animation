@@ -215,11 +215,15 @@ mod tests {
     const UNTRACKED_BONE: BoneId = 2;
 
     fn library_showing_a_bake_clip() -> (ClipLibrary, TimelineState, SourceClipId) {
-        let mut baked_clip = EditableAnimationClip::new(0, "take_spring_baked".to_string());
+        let mut baked_clip = EditableAnimationClip::new(0);
         baked_clip.add_track(TRACKED_BONE, "tracked".to_string());
         let mut library = ClipLibrary::new();
-        let baked_clip_id =
-            clip_library_register_and_activate(&mut library, &mut AssetStorage::new(), baked_clip);
+        let baked_clip_id = clip_library_register_and_activate(
+            &mut library,
+            &mut AssetStorage::new(),
+            "take_spring_baked",
+            baked_clip,
+        );
         library.adopt_bake_clip(baked_clip_id);
         let timeline_state = TimelineState {
             current_clip_id: Some(baked_clip_id),

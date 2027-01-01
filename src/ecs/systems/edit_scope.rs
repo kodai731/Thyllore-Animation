@@ -562,7 +562,8 @@ mod tests {
         let edited_clip = clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             &mut assets,
-            EditableAnimationClip::new(0, "walk".to_string()),
+            "walk",
+            EditableAnimationClip::new(0),
         );
 
         let added_clip = run_edit_scope(&mut world, "edit clips", |world| {
@@ -571,7 +572,8 @@ mod tests {
             clip_library_register_and_activate(
                 &mut clip_library,
                 &mut assets,
-                EditableAnimationClip::new(0, "added".to_string()),
+                "added",
+                EditableAnimationClip::new(0),
             )
         });
         apply_history(&mut world, &mut assets, HistoryCommand::Undo);
@@ -660,7 +662,8 @@ mod tests {
         let clip_id = clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             &mut assets,
-            EditableAnimationClip::new(0, "user".to_string()),
+            "user",
+            EditableAnimationClip::new(0),
         );
         let duration_before = world
             .resource::<ClipLibrary>()
@@ -688,7 +691,8 @@ mod tests {
         let clip_id = clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             &mut assets,
-            EditableAnimationClip::new(0, "walk".to_string()),
+            "walk",
+            EditableAnimationClip::new(0),
         );
         world.resource_mut::<ClipLibrary>().get_mut(clip_id);
 

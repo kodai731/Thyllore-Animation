@@ -293,7 +293,7 @@ pub(super) fn apply_motion_response(
     let bone_name_to_id = target_skeleton.bone_name_to_id.clone();
 
     let clip_name = format!("t2a_{}", prompt_to_snake_case(&prompt, 30));
-    let clip = convert_motion_response_to_clip(&curves, &clip_name, duration, &bone_name_to_id);
+    let clip = convert_motion_response_to_clip(&curves, duration, &bone_name_to_id);
     let track_count = clip.tracks.len();
 
     log!(
@@ -319,6 +319,7 @@ pub(super) fn apply_motion_response(
         let new_id = crate::ecs::systems::clip_library_register_and_activate(
             &mut clip_library,
             assets,
+            &clip_name,
             clip,
         );
         drop(clip_library);

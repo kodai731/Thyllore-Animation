@@ -4,7 +4,7 @@ mod systems;
 pub use components::blend::*;
 pub use components::clip::*;
 pub use components::clip_file::{
-    AnimationClipFile, ClipFileError, NamedScalarCurve, ANIMATION_FORMAT_VERSION,
+    clip_name_of_file, AnimationClipFile, ClipFileError, NamedScalarCurve, ANIMATION_FORMAT_VERSION,
 };
 pub use components::clip_group::*;
 pub use components::clip_instance::*;
@@ -23,7 +23,6 @@ pub use systems::clip_convert::*;
 pub use systems::clip_ops::*;
 pub use systems::clip_selection::*;
 pub use systems::curve_ops::*;
-pub use systems::manager::*;
 pub use systems::mirror::*;
 pub use systems::morph_sample::*;
 pub use systems::parent_frame::*;

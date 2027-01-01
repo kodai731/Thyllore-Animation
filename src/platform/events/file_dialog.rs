@@ -158,8 +158,8 @@ fn clip_name(app: &App, source_id: u64) -> Option<String> {
     app.data
         .ecs_world
         .resource::<ClipLibrary>()
-        .get(source_id)
-        .map(|clip| clip.name.clone())
+        .clip_name(source_id)
+        .map(str::to_string)
 }
 
 fn save_file_dialog(filter_name: &str, extension: &str, default_filename: &str) -> Option<PathBuf> {

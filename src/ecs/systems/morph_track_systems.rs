@@ -177,7 +177,7 @@ mod tests {
 
     #[test]
     fn channels_to_key_takes_only_non_zero_weights_on_empty_clip() {
-        let clip = EditableAnimationClip::new(0, EXPRESSION_CLIP_NAME.to_string());
+        let clip = EditableAnimationClip::new(0);
 
         let keys = channels_to_key(
             &names(&["smile", "blink", "angry"]),
@@ -194,7 +194,7 @@ mod tests {
 
     #[test]
     fn channels_to_key_keeps_zero_weight_channels_that_already_have_a_track() {
-        let mut clip = EditableAnimationClip::new(0, EXPRESSION_CLIP_NAME.to_string());
+        let mut clip = EditableAnimationClip::new(0);
         insert_morph_key(&mut clip, "face", "blink", 0.0, 1.0);
 
         let keys = channels_to_key(&names(&["smile", "blink"]), &[0.0, 0.0], &clip, "face");
@@ -204,7 +204,7 @@ mod tests {
 
     #[test]
     fn channels_to_key_ignores_tracks_of_another_source_mesh() {
-        let mut clip = EditableAnimationClip::new(0, EXPRESSION_CLIP_NAME.to_string());
+        let mut clip = EditableAnimationClip::new(0);
         insert_morph_key(&mut clip, "body", "blink", 0.0, 1.0);
 
         let keys = channels_to_key(&names(&["blink"]), &[0.0], &clip, "face");
@@ -214,7 +214,7 @@ mod tests {
 
     #[test]
     fn insert_morph_key_overwrites_key_at_same_time() {
-        let mut clip = EditableAnimationClip::new(0, EXPRESSION_CLIP_NAME.to_string());
+        let mut clip = EditableAnimationClip::new(0);
         insert_morph_key(&mut clip, "face", "smile", 1.0, 0.2);
         insert_morph_key(&mut clip, "face", "smile", 1.0, 0.8);
 

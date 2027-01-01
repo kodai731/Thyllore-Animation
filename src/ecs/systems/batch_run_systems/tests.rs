@@ -675,7 +675,7 @@ fn dump_includes_bone_tracks_when_requested() {
     let tmp = tempdir().unwrap();
     let (world, mut assets) = humanoid_rig_world(tmp.path());
 
-    let mut clip = EditableAnimationClip::new(0, "t".into());
+    let mut clip = EditableAnimationClip::new(0);
     let track = clip.add_track(
         role_track_bone(&world, "RightUpperArm"),
         "RightUpperArm".into(),
@@ -683,7 +683,12 @@ fn dump_includes_bone_tracks_when_requested() {
     curve_add_keyframe(&mut track.rotation_z, 0.0, 0.0);
     curve_add_keyframe(&mut track.rotation_z, 1.0, 45.0);
 
-    clip_library_register_and_activate(&mut world.resource_mut::<ClipLibrary>(), &mut assets, clip);
+    clip_library_register_and_activate(
+        &mut world.resource_mut::<ClipLibrary>(),
+        &mut assets,
+        "t",
+        clip,
+    );
 
     let dump = batch_anim_dump_json(&world, true);
     let bone_track = &dump["clips"][0]["bone_tracks"][0];
@@ -756,7 +761,7 @@ fn template_then_save_round_trips_a_clip() {
     let template_path = tmp.path().join("template.anim.json");
     let save_path = tmp.path().join("saved.anim.json");
 
-    let clip = new_empty_clip("walk");
+    let clip = new_empty_clip();
     crate::scene::save_animation_clip(&template_path, &clip).unwrap();
 
     batch_apply_anim_edits(
@@ -795,9 +800,9 @@ fn template_replaces_a_same_named_bone_clip_with_a_playable_asset() {
     let mut assets = AssetStorage::new();
     let tmp = tempdir().unwrap();
 
-    let template_path = tmp.path().join("template.anim.json");
+    let template_path = tmp.path().join("walk.anim.ron");
 
-    let clip = thyllore_anim_core::editable::EditableAnimationClip::new(99, "walk".to_string());
+    let clip = thyllore_anim_core::editable::EditableAnimationClip::new(99);
     crate::scene::save_animation_clip(&template_path, &clip).unwrap();
 
     batch_apply_anim_edits(
@@ -904,10 +909,11 @@ fn key_edit_rejects_role_on_bone_clip() {
 
     let mut assets = AssetStorage::new();
 
-    let clip = thyllore_anim_core::editable::EditableAnimationClip::new(1, "bone".to_string());
+    let clip = thyllore_anim_core::editable::EditableAnimationClip::new(1);
     let id = crate::ecs::systems::clip_library_register_and_activate(
         &mut world.resource_mut::<ClipLibrary>(),
         &mut assets,
+        "bone",
         clip,
     );
     world.resource_mut::<TimelineState>().current_clip_id = Some(id);
@@ -1141,8 +1147,11 @@ fn helm_compose_motion_registers_a_new_clip_and_schedules_it_on_the_target() {
     let clip_id = world.resource::<TimelineState>().current_clip_id.unwrap();
     let lib = world.resource::<ClipLibrary>();
     let clip = lib.get(clip_id).unwrap();
-    assert_eq!(clip.name, composed_clip_name(&spec));
-    assert_eq!(clip.name, "left_wave");
+    assert_eq!(
+        lib.clip_name(clip_id),
+        Some(composed_clip_name(&spec).as_str())
+    );
+    assert_eq!(lib.clip_name(clip_id), Some("left_wave"));
     assert!(
         clip.get_track(role_track_bone(&world, "LeftUpperArm"))
             .is_some_and(|track| track.has_rotation_keyframes()),

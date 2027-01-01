@@ -89,11 +89,7 @@ fn warn_unresolved_roles(world: &World, entity: Entity, clip: &EditableAnimation
     };
     let unresolved = unresolved_clip_roles(clip, Some(&rig.mapping));
     if !unresolved.is_empty() {
-        log_warn!(
-            "clip '{}' has unresolved roles: {:?}",
-            clip.name,
-            unresolved
-        );
+        log_warn!("clip {} has unresolved roles: {:?}", clip.id, unresolved);
     }
 }
 

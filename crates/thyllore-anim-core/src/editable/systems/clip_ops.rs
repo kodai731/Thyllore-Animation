@@ -97,7 +97,7 @@ mod tests {
 
     #[test]
     fn resample_rebakes_curve_onto_60fps_grid() {
-        let mut clip = EditableAnimationClip::new(1, "test".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         let track = clip.add_track(0, "root".to_string());
         let curve = track.get_curve_mut(PropertyType::TranslationX);
         curve_add_keyframe(curve, 0.0, 0.0);
@@ -119,7 +119,7 @@ mod tests {
 
     #[test]
     fn recalculate_duration_keeps_the_authored_floor_without_keys() {
-        let mut clip = EditableAnimationClip::new(1, "unkeyed".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         clip.min_duration = 12.0;
 
         clip_recalculate_duration(&mut clip);
@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn resample_leaves_empty_curves_untouched() {
-        let mut clip = EditableAnimationClip::new(1, "test".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         clip.add_track(0, "root".to_string());
         clip.duration = 1.0;
 
@@ -150,7 +150,7 @@ mod tests {
     }
 
     fn clip_keyed_on(bone_names: &[&str]) -> EditableAnimationClip {
-        let mut clip = EditableAnimationClip::new(1, "authored".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         for (index, bone_name) in bone_names.iter().enumerate() {
             let curve = clip
                 .add_track(index as BoneId, bone_name.to_string())
@@ -227,7 +227,7 @@ mod tests {
 
     #[test]
     fn recalculate_duration_includes_morph_track_keys() {
-        let mut clip = EditableAnimationClip::new(1, "morph".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         let track = clip.get_or_add_morph_track("face", "smile");
         curve_add_keyframe(&mut track.curve, 0.0, 0.0);
         curve_add_keyframe(&mut track.curve, 5.0, 1.0);

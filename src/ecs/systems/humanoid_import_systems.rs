@@ -275,7 +275,7 @@ mod tests {
         let left_upper_arm_bone = rig.track_bones["LeftUpperArm"];
         let head_bone = rig.track_bones["Head"];
 
-        let mut clip = EditableAnimationClip::new(0, "round_trip".to_string());
+        let mut clip = EditableAnimationClip::new(0);
         clip.duration = 1.0;
         let hips = clip.add_track(hips_bone, "Hips".to_string());
         curve_add_keyframe(&mut hips.translation_y, 0.0, 0.0);
@@ -331,8 +331,9 @@ mod tests {
 
         let mut clip_library = crate::ecs::resource::ClipLibrary::new();
         let clip_id: thyllore_anim_core::editable::SourceClipId = 1;
-        let clip = EditableAnimationClip::new(clip_id, "test".to_string());
-        let source = thyllore_anim_core::editable::SourceClip::new(clip_id, clip);
+        let clip = EditableAnimationClip::new(clip_id);
+        let source =
+            thyllore_anim_core::editable::SourceClip::new(clip_id, "clip".to_string(), clip);
         clip_library.insert_source(clip_id, source);
 
         let mut timeline_state = crate::ecs::resource::TimelineState::new();

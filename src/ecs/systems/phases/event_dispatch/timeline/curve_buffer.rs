@@ -78,7 +78,8 @@ mod tests {
         let clip_id = clip_library_register_and_activate(
             &mut library,
             &mut assets,
-            EditableAnimationClip::new(0, "model".to_string()),
+            "model",
+            EditableAnimationClip::new(0),
         );
         library.adopt_model_clips_for_test([clip_id]);
         library.mark_clean(clip_id);

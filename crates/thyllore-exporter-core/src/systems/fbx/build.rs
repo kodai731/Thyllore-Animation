@@ -1,6 +1,5 @@
 use std::path::Path;
 
-use thyllore_anim_core::editable::EditableAnimationClip;
 use thyllore_anim_core::Skeleton;
 use thyllore_file_format_core::fbx::{FbxAxesInfo, FbxModel};
 
@@ -14,6 +13,7 @@ use super::mesh_material::{
     build_material_exports, build_mesh_model_exports, build_texture_exports,
 };
 use super::skin::build_skin_exports;
+use crate::components::exported_clip::ExportedClip;
 use crate::components::fbx::*;
 use crate::fbx_animation::{
     build_bone_export_list, seconds_to_ktime, FbxBoneExport, FbxConnection, FbxCurveNodeExport,
@@ -21,10 +21,12 @@ use crate::fbx_animation::{
 };
 pub(crate) fn build_full_export_data(
     fbx_model: &FbxModel,
-    clip: Option<&EditableAnimationClip>,
+    exported_clip: Option<&ExportedClip>,
     skeleton: &Skeleton,
     export_path: &Path,
 ) -> anyhow::Result<FullFbxExportData> {
+    let clip = exported_clip.map(|exported| &exported.clip);
+
     let inv_unit_scale = 1.0_f32 / fbx_model.unit_scale;
     let has_skinned_meshes = fbx_model.fbx_data.iter().any(|d| !d.clusters.is_empty());
 
@@ -47,7 +49,7 @@ pub(crate) fn build_full_export_data(
     let layer_uid = uid_alloc.allocate();
     let document_uid = uid_alloc.allocate();
 
-    let (clip_name, duration_ktime) = resolve_clip_metadata(clip, fbx_model);
+    let (clip_name, duration_ktime) = resolve_clip_metadata(exported_clip, fbx_model);
 
     let mut name_to_model_uid: std::collections::HashMap<String, i64> = bones
         .iter()
@@ -110,11 +112,11 @@ pub(crate) fn build_full_export_data(
 }
 
 pub(crate) fn resolve_clip_metadata(
-    clip: Option<&EditableAnimationClip>,
+    clip: Option<&ExportedClip>,
     fbx_model: &FbxModel,
 ) -> (String, i64) {
     let duration_ktime = clip
-        .map(|c| seconds_to_ktime(c.duration))
+        .map(|exported| seconds_to_ktime(exported.clip.duration))
         .unwrap_or_else(|| {
             fbx_model
                 .animations
@@ -124,7 +126,7 @@ pub(crate) fn resolve_clip_metadata(
         });
 
     let clip_name = clip
-        .map(|c| c.name.clone())
+        .map(|exported| exported.name.clone())
         .unwrap_or_else(|| "DefaultAnimation".to_string());
 
     (clip_name, duration_ktime)

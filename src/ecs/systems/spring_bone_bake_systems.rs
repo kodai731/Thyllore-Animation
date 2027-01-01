@@ -53,7 +53,7 @@ pub fn spring_bone_bake(
     let affected_ids = collect_affected_bone_ids(setup);
     if affected_ids.is_empty() {
         return BakeResult {
-            clip: EditableAnimationClip::new(0, "spring_baked".to_string()),
+            clip: EditableAnimationClip::new(0),
             baked_bone_ids: Vec::new(),
         };
     }
@@ -62,7 +62,7 @@ pub fn spring_bone_bake(
     let mut globals = compute_pose_global_transforms(skeleton, &pose);
     let mut sb_state = spring_bone_initialize(setup, skeleton, &globals, config.space);
 
-    let mut editable = EditableAnimationClip::new(0, format!("{}_spring_baked", base_clip.name));
+    let mut editable = EditableAnimationClip::new(0);
 
     for &bone_id in &affected_ids {
         let bone_name = skeleton
@@ -454,7 +454,7 @@ fn name_bake_source_for_release(
         }
 
         Some(SpringBakeSource::ReleasedModelClip {
-            clip_name: library.get(*source_clip_id)?.name.clone(),
+            clip_name: library.clip_name(*source_clip_id)?.to_string(),
             same_name_position: library.same_name_position(*source_clip_id)?,
         })
     });
@@ -860,10 +860,11 @@ mod tests {
         };
 
         fn register_clip(world: &World, assets: &mut AssetStorage, name: &str) -> SourceClipId {
-            let clip = EditableAnimationClip::new(0, name.to_string());
+            let clip = EditableAnimationClip::new(0);
             clip_library_register_and_activate(
                 &mut world.resource_mut::<ClipLibrary>(),
                 assets,
+                name,
                 clip,
             )
         }

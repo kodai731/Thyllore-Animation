@@ -6,7 +6,8 @@ use anyhow::{anyhow, Result};
 use gltf::binary::Glb;
 use gltf::json::{self};
 
-use thyllore_anim_core::editable::{clip_to_animation, EditableAnimationClip};
+use crate::components::exported_clip::ExportedClip;
+use thyllore_anim_core::editable::clip_to_animation;
 use thyllore_anim_core::{BoneId, Skeleton};
 use thyllore_avatar_core::vrm::{build_vrmc_vrm_humanoid, VRMC_VRM};
 
@@ -18,7 +19,7 @@ use crate::systems::gltf::minimal_json::build_minimal_gltf_json;
 
 pub fn export_gltf_animation(
     source_glb_path: &Path,
-    clip: &EditableAnimationClip,
+    clip: &ExportedClip,
     skeleton: &Skeleton,
     output_path: &Path,
     vrm_humanoid_bones: &[(String, usize)],
@@ -29,7 +30,7 @@ pub fn export_gltf_animation(
 
 pub fn export_gltf_animation_from_bytes(
     source_glb_bytes: &[u8],
-    clip: &EditableAnimationClip,
+    clip: &ExportedClip,
     skeleton: &Skeleton,
     output_path: &Path,
     vrm_humanoid_bones: &[(String, usize)],
@@ -42,7 +43,7 @@ pub fn export_gltf_animation_from_bytes(
 
     let mut bin = glb.bin.map(|b| b.into_owned()).unwrap_or_default();
 
-    let baked_clip = clip_to_animation(clip);
+    let baked_clip = clip_to_animation(&clip.name, &clip.clip);
 
     replace_animations(&mut root, &mut bin, &baked_clip, skeleton)?;
 
@@ -56,12 +57,12 @@ pub fn export_gltf_animation_from_bytes(
 }
 
 pub fn export_gltf_animation_only(
-    clip: &EditableAnimationClip,
+    clip: &ExportedClip,
     skeleton: &Skeleton,
     output_path: &Path,
     vrm_humanoid_bones: &[(String, usize)],
 ) -> anyhow::Result<()> {
-    let baked_clip = clip_to_animation(clip);
+    let baked_clip = clip_to_animation(&clip.name, &clip.clip);
     let mut root = build_minimal_gltf_json(skeleton)?;
     let mut bin = Vec::new();
 

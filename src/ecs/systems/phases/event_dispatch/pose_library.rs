@@ -40,13 +40,14 @@ fn dispatch_pose_library_events(
                 drop(timeline_state);
 
                 if let Some(pose) =
-                    capture_current_pose(name, &clip_library, current_clip_id, current_time)
+                    capture_current_pose(&clip_library, current_clip_id, current_time)
                 {
                     drop(clip_library);
                     let mut clip_library = world.resource_mut::<ClipLibrary>();
                     let pose_id = crate::ecs::systems::clip_library_register_and_activate(
                         &mut clip_library,
                         assets,
+                        name,
                         pose,
                     );
 

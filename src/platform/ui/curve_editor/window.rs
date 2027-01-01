@@ -650,18 +650,14 @@ pub(super) fn build_curve_toolbar(
     let selected_pose_id = editor_state.selected_pose(pose_library);
     if !pose_library.poses.is_empty() {
         let preview = selected_pose_id
-            .and_then(|id| clip_library.get(id))
-            .map(|c| c.name.as_str())
+            .and_then(|id| clip_library.clip_name(id))
             .unwrap_or("(none)");
 
         ui.set_next_item_width(120.0);
         if let Some(_token) = ui.begin_combo("##pose_select", preview) {
             let pose_ids = pose_library.pose_ids();
             for &pose_id in &pose_ids {
-                let name = clip_library
-                    .get(pose_id)
-                    .map(|c| c.name.as_str())
-                    .unwrap_or("(unknown)");
+                let name = clip_library.clip_name(pose_id).unwrap_or("(unknown)");
 
                 let is_selected = selected_pose_id == Some(pose_id);
                 let label = format!("{}##pose_{}", name, pose_id);

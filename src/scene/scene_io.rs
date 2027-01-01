@@ -112,15 +112,15 @@ fn save_animation_clips(
     let mut claimed_files = HashSet::new();
 
     for clip_id in clip_library.user_clip_ids() {
-        let Some(clip) = clip_library.get(clip_id) else {
+        let Some(source) = clip_library.get_source(clip_id) else {
             continue;
         };
         let owned_file = clip_library
             .clip_file(clip_id)
             .and_then(|file| find_owned_clip_file(Path::new(file), animations_dir));
 
-        let clip_file = choose_clip_file(&clip.name, owned_file, animations_dir, &claimed_files);
-        save_animation_clip(&clip_file, clip)?;
+        let clip_file = choose_clip_file(source.name(), owned_file, animations_dir, &claimed_files);
+        save_animation_clip(&clip_file, &source.editable_clip)?;
         clip_library.bind_saved_file(clip_id, &clip_file);
 
         animation_clips.extend(AnimationClipRef::for_clip_file(&clip_file));
@@ -457,7 +457,8 @@ mod tests {
         crate::ecs::systems::clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             assets,
-            EditableAnimationClip::new(0, name.to_string()),
+            name,
+            EditableAnimationClip::new(0),
         )
     }
 

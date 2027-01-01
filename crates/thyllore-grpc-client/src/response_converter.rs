@@ -10,11 +10,10 @@ use crate::request::{RawAnimationCurve, RawCurveKeyframe};
 
 pub fn convert_motion_response_to_clip(
     curves: &[RawAnimationCurve],
-    clip_name: &str,
     duration: f32,
     bone_name_to_id: &HashMap<String, BoneId>,
 ) -> EditableAnimationClip {
-    let mut clip = EditableAnimationClip::new(0, clip_name.to_string());
+    let mut clip = EditableAnimationClip::new(0);
     clip.duration = duration;
 
     for raw_curve in curves {
@@ -121,7 +120,7 @@ mod tests {
     #[test]
     fn test_convert_empty_curves() {
         let bone_map = create_test_bone_map();
-        let clip = convert_motion_response_to_clip(&[], "test", 3.0, &bone_map);
+        let clip = convert_motion_response_to_clip(&[], 3.0, &bone_map);
         assert!(clip.tracks.is_empty());
         assert_eq!(clip.duration, 3.0);
     }
@@ -140,7 +139,7 @@ mod tests {
             ],
         }];
 
-        let clip = convert_motion_response_to_clip(&curves, "test_motion", 2.0, &bone_map);
+        let clip = convert_motion_response_to_clip(&curves, 2.0, &bone_map);
 
         assert_eq!(clip.tracks.len(), 1);
         let track = clip.tracks.get(&0).unwrap();
@@ -160,7 +159,7 @@ mod tests {
             ],
         }];
 
-        let clip = convert_motion_response_to_clip(&curves, "test", 2.0, &bone_map);
+        let clip = convert_motion_response_to_clip(&curves, 2.0, &bone_map);
         assert!(clip.tracks.is_empty());
     }
 
@@ -195,7 +194,7 @@ mod tests {
             },
         ];
 
-        let clip = convert_motion_response_to_clip(&curves, "multi_bone", 1.0, &bone_map);
+        let clip = convert_motion_response_to_clip(&curves, 1.0, &bone_map);
 
         assert_eq!(clip.tracks.len(), 2);
 
@@ -225,7 +224,7 @@ mod tests {
             }],
         }];
 
-        let clip = convert_motion_response_to_clip(&curves, "bezier_test", 1.0, &bone_map);
+        let clip = convert_motion_response_to_clip(&curves, 1.0, &bone_map);
 
         let track = clip.tracks.get(&0).unwrap();
         let kf = &track.rotation_x.keyframes[0];

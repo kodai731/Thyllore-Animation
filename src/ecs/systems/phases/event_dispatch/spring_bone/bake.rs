@@ -37,6 +37,7 @@ pub(super) struct SpringBakeInputs {
     pub(super) source_id: SourceClipId,
     pub(super) looping: bool,
     pub(super) anim_clip: thyllore_anim_core::AnimationClip,
+    pub(super) source_name: String,
     pub(super) source_editable: thyllore_anim_core::editable::EditableAnimationClip,
 }
 
@@ -78,8 +79,9 @@ pub(super) fn find_spring_bake_inputs(
     drop(timeline_state);
 
     let clip_library = world.resource::<ClipLibrary>();
-    let source_editable = match source_id.and_then(|id| clip_library.get(id)) {
-        Some(editable) => editable.clone(),
+    let (source_name, source_editable) = match source_id.and_then(|id| clip_library.get_source(id))
+    {
+        Some(source) => (source.name.clone(), source.editable_clip.clone()),
         None => {
             drop(clip_library);
             msg_warn!("Spring bone bake failed: no current clip");
@@ -137,6 +139,7 @@ pub(super) fn find_spring_bake_inputs(
         source_id,
         looping,
         anim_clip,
+        source_name,
         source_editable,
     })
 }
@@ -173,7 +176,7 @@ fn handle_spring_bone_bake(world: &mut World, assets: &mut AssetStorage) {
 
     let mut merged = inputs.source_editable;
     merge_bake_into_clip(&mut merged, &bake_result, &inputs.skeleton);
-    merged.name = format!("{}_spring_baked", merged.name);
+    let baked_name = format!("{}_spring_baked", inputs.source_name);
 
     log!(
         "[BakeDebug] bake_result: baked_bone_ids={:?}, clip_tracks={}",
@@ -182,7 +185,7 @@ fn handle_spring_bone_bake(world: &mut World, assets: &mut AssetStorage) {
     );
     log!(
         "[BakeDebug] merged clip: name={}, tracks={}, duration={}",
-        merged.name,
+        baked_name,
         merged.tracks.len(),
         merged.duration
     );
@@ -192,6 +195,7 @@ fn handle_spring_bone_bake(world: &mut World, assets: &mut AssetStorage) {
         let baked_clip_id = crate::ecs::systems::clip_library_register_and_activate(
             &mut clip_library,
             assets,
+            &baked_name,
             merged,
         );
         clip_library.adopt_bake_clip(baked_clip_id);

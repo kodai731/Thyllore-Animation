@@ -33,11 +33,11 @@ fn dispatch_clip_browser_events(
         match event {
             ClipBrowserEvent::CreateEmpty => {
                 let mut clip_library = world.resource_mut::<ClipLibrary>();
-                let editable = crate::ecs::systems::new_empty_clip("New Clip");
                 let id = crate::ecs::systems::clip_library_register_and_activate(
                     &mut clip_library,
                     assets,
-                    editable,
+                    "New Clip",
+                    crate::ecs::systems::new_empty_clip(),
                 );
 
                 drop(clip_library);
@@ -47,13 +47,12 @@ fn dispatch_clip_browser_events(
 
             ClipBrowserEvent::Duplicate(source_id) => {
                 let mut clip_library = world.resource_mut::<ClipLibrary>();
-                if let Some(original) = clip_library.get(*source_id).cloned() {
-                    let mut duplicate = original;
-                    duplicate.name = format!("{} (copy)", duplicate.name);
+                if let Some(original) = clip_library.get_source(*source_id).cloned() {
                     let new_id = crate::ecs::systems::clip_library_register_and_activate(
                         &mut clip_library,
                         assets,
-                        duplicate,
+                        &format!("{} (copy)", original.name),
+                        original.editable_clip,
                     );
 
                     drop(clip_library);

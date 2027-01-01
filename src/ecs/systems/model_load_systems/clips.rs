@@ -121,16 +121,16 @@ fn import_editable_clips(
     world: &World,
     model_file: &Path,
     load_result: &ModelLoadResult,
-) -> Vec<EditableAnimationClip> {
+) -> Vec<(String, EditableAnimationClip)> {
     let bone_names: std::collections::HashMap<u32, String> = load_result
         .skeletons
         .iter()
         .flat_map(|skeleton| skeleton.bones.iter().map(|b| (b.id, b.name.clone())))
         .collect();
-    let editable_clips = load_result
-        .clips
-        .iter()
-        .map(|clip| thyllore_anim_core::editable::clip_from_animation(0, clip, &bone_names));
+    let editable_clips = load_result.clips.iter().map(|clip| {
+        let editable = thyllore_anim_core::editable::clip_from_animation(0, clip, &bone_names);
+        (clip.name.clone(), editable)
+    });
 
     let Some(skeleton) = load_result.skeletons.first() else {
         return editable_clips.collect();
@@ -149,7 +149,10 @@ fn import_editable_clips(
         .frame_rate
         .round() as u32;
     editable_clips
-        .map(|editable| convert_clip_to_standard_space(&editable, skeleton, &rig, fps))
+        .map(|(clip_name, editable)| {
+            let standard = convert_clip_to_standard_space(&editable, skeleton, &rig, fps);
+            (clip_name, standard)
+        })
         .collect()
 }
 
@@ -164,10 +167,9 @@ fn register_clips_to_library(
     let mut model_clips: Vec<(SourceClipId, String)> = Vec::new();
     {
         let mut clip_library = world.resource_mut::<ClipLibrary>();
-        for editable in editable_clips {
-            let clip_name = editable.name.clone();
+        for (clip_name, editable) in editable_clips {
             let editable_id =
-                clip_library_register_and_activate(&mut clip_library, assets, editable);
+                clip_library_register_and_activate(&mut clip_library, assets, &clip_name, editable);
             log!(
                 "Registered clip '{}' (source_id={})",
                 clip_name,
@@ -333,10 +335,10 @@ mod tests {
         world.insert_resource(ClipLibrary::default());
         world.insert_resource(TimelineState::default());
 
-        let user_clip = EditableAnimationClip::new(0, "user".to_string());
+        let user_clip = EditableAnimationClip::new(0);
         let user_source_id = {
             let mut clip_library = world.resource_mut::<ClipLibrary>();
-            clip_library_register_and_activate(&mut clip_library, &mut assets, user_clip)
+            clip_library_register_and_activate(&mut clip_library, &mut assets, "user", user_clip)
         };
 
         world.resource_mut::<TimelineState>().current_clip_id = Some(user_source_id);
@@ -363,10 +365,10 @@ mod tests {
             skeleton: Skeleton::default(),
         });
 
-        let user_clip = EditableAnimationClip::new(0, "user".to_string());
+        let user_clip = EditableAnimationClip::new(0);
         let user_source_id = {
             let mut clip_library = world.resource_mut::<ClipLibrary>();
-            clip_library_register_and_activate(&mut clip_library, &mut assets, user_clip)
+            clip_library_register_and_activate(&mut clip_library, &mut assets, "user", user_clip)
         };
 
         world.resource_mut::<TimelineState>().current_clip_id = Some(user_source_id);
@@ -413,7 +415,7 @@ mod tests {
 
         let library = world.resource::<ClipLibrary>();
         let start_clip = library.get(clip_id).expect("registered clip");
-        assert_eq!(start_clip.name, "take");
+        assert_eq!(library.clip_name(clip_id), Some("take"));
         assert!(start_clip
             .tracks
             .values()
@@ -441,7 +443,7 @@ mod tests {
     fn current_clip_name(world: &World) -> Option<String> {
         let clip_id = world.resource::<TimelineState>().current_clip_id?;
         let library = world.resource::<ClipLibrary>();
-        library.get(clip_id).map(|clip| clip.name.clone())
+        library.clip_name(clip_id).map(str::to_string)
     }
 
     #[test]
@@ -581,10 +583,10 @@ mod tests {
             skeleton: Skeleton::default(),
         });
 
-        let user_clip = EditableAnimationClip::new(0, "user".to_string());
+        let user_clip = EditableAnimationClip::new(0);
         let user_source_id = {
             let mut clip_library = world.resource_mut::<ClipLibrary>();
-            clip_library_register_and_activate(&mut clip_library, &mut assets, user_clip)
+            clip_library_register_and_activate(&mut clip_library, &mut assets, "user", user_clip)
         };
 
         let first_clip_id =
@@ -609,10 +611,11 @@ mod tests {
             skeleton_id: 0,
             skeleton: Skeleton::default(),
         });
-        let user_clip = EditableAnimationClip::new(0, "user".to_string());
+        let user_clip = EditableAnimationClip::new(0);
         let played_user_clip_id = clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             &mut assets,
+            "user",
             user_clip,
         );
         let playing_entity = world.spawn();
@@ -698,10 +701,15 @@ mod tests {
         world.insert_resource(ClipLibrary::default());
         world.insert_resource(TimelineState::default());
 
-        let model_clip = EditableAnimationClip::new(0, "model".to_string());
+        let model_clip = EditableAnimationClip::new(0);
         let model_source_id = {
             let mut clip_library = world.resource_mut::<ClipLibrary>();
-            let id = clip_library_register_and_activate(&mut clip_library, &mut assets, model_clip);
+            let id = clip_library_register_and_activate(
+                &mut clip_library,
+                &mut assets,
+                "model",
+                model_clip,
+            );
             clip_library.adopt_model_clips_for_test([id]);
             id
         };

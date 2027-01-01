@@ -78,7 +78,7 @@ mod tests {
         BakedHumanoidClip {
             fps: 30,
             asset_id,
-            clip: EditableAnimationClip::new(0, "test".to_string()),
+            clip: EditableAnimationClip::new(0),
         }
     }
 

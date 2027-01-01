@@ -171,6 +171,7 @@ fn build_clip_list(
                 };
                 let row = ClipRow {
                     id: *id,
+                    name,
                     clip,
                     file: clip_library.clip_file(*id),
                     is_selected: timeline_state.current_clip_id == Some(*id),
@@ -183,6 +184,7 @@ fn build_clip_list(
 
 struct ClipRow<'a> {
     id: SourceClipId,
+    name: &'a str,
     clip: &'a EditableAnimationClip,
     file: Option<&'a str>,
     is_selected: bool,
@@ -201,7 +203,7 @@ fn build_clip_row(ui: &imgui::Ui, world: &World, row: &ClipRow) {
         show_unbound_tracks_tooltip(ui, row.clip);
     }
 
-    build_clip_drag_source(ui, row.id, &row.clip.name);
+    build_clip_drag_source(ui, row.id, row.name);
     build_clip_row_menu(ui, world, row.id);
 }
 
@@ -209,7 +211,7 @@ fn format_clip_row_label(row: &ClipRow) -> String {
     let clip = row.clip;
     let mut label = format!(
         "{} ({:.1}s) [{}]",
-        clip.name, clip.duration, row.reference_count
+        row.name, clip.duration, row.reference_count
     );
 
     if let Some(file_name) = row.file.and_then(extract_file_name) {

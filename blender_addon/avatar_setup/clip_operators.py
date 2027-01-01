@@ -46,12 +46,13 @@ def _write_frame(arm, baked: dict, frame_index: int, frame: int) -> None:
     hips_pose.keyframe_insert("location", frame=frame)
 
 
-def bake_clip_onto_armature(context, arm, clip_text: str) -> dict:
-    """Bake clip_text onto arm as an action named after the clip; returns the wheel's baked clip."""
+def bake_clip_onto_armature(context, arm, clip_file: str, clip_text: str) -> dict:
+    """Bake clip_text onto arm as an action named after clip_file; returns the wheel's baked clip."""
     scene = context.scene
     rig = read_rig(context, arm)
     baked = avatar_api.bake_clip_file({
         "bones": rig.bones,
+        "clip_file": clip_file,
         "clip_ron": clip_text,
         "fps": scene_fps(scene),
         "armature_world": rig.armature_world,
@@ -97,7 +98,7 @@ class THYLLORE_OT_LoadEngineClip(bpy.types.Operator, ImportHelper):
             return {"CANCELLED"}
 
         try:
-            baked = bake_clip_onto_armature(context, arm, clip_text)
+            baked = bake_clip_onto_armature(context, arm, self.filepath, clip_text)
         except (RuntimeError, ValueError, KeyError) as e:
             report(self, "ERROR", f"Clip bake failed: {e}")
             return {"CANCELLED"}

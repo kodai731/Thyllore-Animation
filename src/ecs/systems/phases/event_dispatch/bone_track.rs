@@ -78,7 +78,8 @@ mod tests {
             clip_id,
             SourceClip::new(
                 clip_id,
-                EditableAnimationClip::new(clip_id, "empty".to_string()),
+                "empty".to_string(),
+                EditableAnimationClip::new(clip_id),
             ),
         );
         world.insert_resource(clip_library);

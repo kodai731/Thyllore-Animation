@@ -26,6 +26,7 @@ fn request(bones: Vec<BoneSpec>) -> BakeClipFileRequest {
     BakeClipFileRequest {
         rest_matrices: rest_matrices(&bones),
         bones,
+        clip_file: "assets/templates/hips_sway.anim.ron".to_string(),
         clip_ron: HIPS_SWAY.to_string(),
         fps: 2,
         armature_world: IDENTITY_ROWS,

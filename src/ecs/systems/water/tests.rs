@@ -557,7 +557,10 @@ fn water_scene_roundtrip_keeps_parameters_and_preset() {
     assert!(components.contains_key("water_torus"));
     assert!(components.contains_key("water_preset"));
     assert!(components.contains_key("clip_schedule"));
-    assert_eq!(loaded.clips[0].clip.name, "Water");
+    assert_eq!(
+        thyllore_anim_core::editable::clip_name_of_file(&loaded.clips[0].file),
+        "Water"
+    );
 
     let mut restored = crate::scene::world_with_scene_hooks();
     let mut restored_assets = crate::asset::AssetStorage::new();

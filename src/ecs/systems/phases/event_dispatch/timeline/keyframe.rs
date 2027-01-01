@@ -373,12 +373,12 @@ mod tests {
     fn set_curve_extrapolation_event() {
         let mut timeline_state = TimelineState::default();
         let mut clip_library = ClipLibrary::new();
-        let mut clip = EditableAnimationClip::new(1, "test".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         let curve = clip.get_or_add_scalar_curve(PropertyType::Custom(7));
         curve_add_keyframe(curve, 0.5, 2.0);
         assert_eq!(curve.pre_extrapolation, CurveExtrapolation::Constant);
         assert_eq!(curve.post_extrapolation, CurveExtrapolation::Constant);
-        clip_library.insert_source(1, SourceClip::new(1, clip));
+        clip_library.insert_source(1, SourceClip::new(1, "test".to_string(), clip));
         timeline_state.current_clip_id = Some(1);
 
         let events = vec![TimelineEvent::SetCurveExtrapolation {

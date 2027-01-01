@@ -177,7 +177,8 @@ mod tests {
             let clip_id = clip_library_register_and_activate(
                 &mut self.world.resource_mut::<ClipLibrary>(),
                 &mut self.assets,
-                EditableAnimationClip::new(0, "take".to_string()),
+                "take",
+                EditableAnimationClip::new(0),
             );
             self.world
                 .resource_mut::<ClipLibrary>()
@@ -397,8 +398,7 @@ mod tests {
             scene
                 .world
                 .resource::<ClipLibrary>()
-                .get(baked_clip_id)
-                .map(|clip| clip.name.as_str()),
+                .clip_name(baked_clip_id),
             Some("take (baked)")
         );
         assert_eq!(
@@ -461,7 +461,8 @@ mod tests {
         let baked_clip_id = clip_library_register_and_activate(
             &mut scene.world.resource_mut::<ClipLibrary>(),
             &mut scene.assets,
-            EditableAnimationClip::new(0, "take (baked)".to_string()),
+            "take (baked)",
+            EditableAnimationClip::new(0),
         );
         scene.world.insert_component(
             scene.model,
@@ -502,12 +503,13 @@ mod tests {
     }
 
     fn register_user_clip(scene: &mut ReloadScene, duration: f32) -> SourceClipId {
-        let mut clip = EditableAnimationClip::new(0, "user".to_string());
+        let mut clip = EditableAnimationClip::new(0);
         clip.duration = duration;
 
         clip_library_register_and_activate(
             &mut scene.world.resource_mut::<ClipLibrary>(),
             &mut scene.assets,
+            "user",
             clip,
         )
     }

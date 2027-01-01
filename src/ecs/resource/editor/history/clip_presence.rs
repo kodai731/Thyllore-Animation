@@ -126,7 +126,8 @@ mod tests {
         let clip_id = clip_library_register_and_activate(
             &mut library,
             &mut assets,
-            EditableAnimationClip::new(0, "added".to_string()),
+            "added",
+            EditableAnimationClip::new(0),
         );
         world.insert_resource(library);
         world
@@ -139,10 +140,7 @@ mod tests {
 
         assert!(!is_in_library_after_undo);
         assert_eq!(
-            world
-                .resource::<ClipLibrary>()
-                .get(clip_id)
-                .map(|clip| clip.name.as_str()),
+            world.resource::<ClipLibrary>().clip_name(clip_id),
             Some("added")
         );
         assert!(world.resource::<EditHistory>().can_undo());
@@ -157,7 +155,8 @@ mod tests {
         let clip_id = clip_library_register_and_activate(
             &mut library,
             &mut assets,
-            EditableAnimationClip::new(0, "baked".to_string()),
+            "baked",
+            EditableAnimationClip::new(0),
         );
         world.insert_resource(library);
         world.insert_resource(TimelineState {

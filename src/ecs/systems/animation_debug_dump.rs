@@ -203,9 +203,10 @@ fn resolve_current_clip<'a>(
 
     let clip_library = world.resource::<ClipLibrary>();
     let editable = clip_library.get(source_id);
-    let clip_name = editable
-        .map(|e| e.name.clone())
-        .unwrap_or_else(|| "(unknown)".to_string());
+    let clip_name = clip_library
+        .clip_name(source_id)
+        .unwrap_or("(unknown)")
+        .to_string();
     let clip_duration = editable.map(|e| e.duration).unwrap_or(0.0);
 
     let baked_asset_id = world

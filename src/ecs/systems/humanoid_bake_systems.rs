@@ -46,9 +46,8 @@ pub fn baked_motion_to_clip(
     baked: &BakedMotion,
     skeleton: &Skeleton,
     hips_bone: usize,
-    clip_name: &str,
 ) -> anyhow::Result<EditableAnimationClip> {
-    let mut clip = EditableAnimationClip::new(0, clip_name.to_string());
+    let mut clip = EditableAnimationClip::new(0);
 
     for (&bone_index, rotations) in &baked.bone_rotations {
         let bone_name = skeleton
@@ -135,7 +134,7 @@ pub fn bake_to_bone_clip(
         .by_role
         .get(&HumanoidRole::Hips)
         .ok_or_else(|| anyhow::anyhow!("mapping has no Hips bone"))?;
-    let mut baked_clip = baked_motion_to_clip(&baked, skeleton, hips_bone, &clip.name)?;
+    let mut baked_clip = baked_motion_to_clip(&baked, skeleton, hips_bone)?;
 
     for track in clip.tracks.values() {
         if baked_clip.tracks.contains_key(&track.bone_id) {
@@ -154,8 +153,8 @@ pub fn bake_to_bone_clip(
     Ok(baked_clip)
 }
 
-pub fn new_empty_clip(name: &str) -> EditableAnimationClip {
-    let mut clip = EditableAnimationClip::new(0, name.to_string());
+pub fn new_empty_clip() -> EditableAnimationClip {
+    let mut clip = EditableAnimationClip::new(0);
     clip.duration = 2.0;
     clip.min_duration = 2.0;
     clip
@@ -326,9 +325,11 @@ fn bake_humanoid_clip(
 ) {
     let (source_id, entity) = key;
     let clip_library = world.resource::<ClipLibrary>();
-    let Some(source_clip) = clip_library.get(source_id) else {
+    let Some(source) = clip_library.get_source(source_id) else {
         return;
     };
+    let source_clip = &source.editable_clip;
+    let clip_name = source.name.clone();
 
     let baked = match (
         find_model_skeleton(world, assets, entity),
@@ -343,7 +344,7 @@ fn bake_humanoid_clip(
         Ok(clip) => {
             let asset_id = assets.add_animation_clip(AnimationClipAsset {
                 id: 0,
-                clip: clip_to_animation(&clip),
+                clip: clip_to_animation(&clip_name, &clip),
             });
             let replaced = baked_clips.by_key.insert(
                 key,
@@ -430,7 +431,7 @@ mod tests {
             hips_offsets: vec![],
             morph_weights: BTreeMap::new(),
         };
-        let clip = baked_motion_to_clip(&baked, &skeleton, 0, "test").expect("bake");
+        let clip = baked_motion_to_clip(&baked, &skeleton, 0).expect("bake");
         let track = clip.get_track(0).expect("track for bone 0");
 
         for (i, quat) in quaternions.iter().enumerate() {
@@ -467,7 +468,7 @@ mod tests {
             hips_offsets: vec![],
             morph_weights: BTreeMap::new(),
         };
-        let clip = baked_motion_to_clip(&baked, &skeleton, 0, "test").expect("bake");
+        let clip = baked_motion_to_clip(&baked, &skeleton, 0).expect("bake");
         let track = clip.get_track(0).expect("track for bone 0");
 
         let z0 = track.rotation_z.keyframes[0].value;
@@ -501,7 +502,7 @@ mod tests {
             hips_offsets: vec![baked_offset],
             morph_weights: BTreeMap::new(),
         };
-        let clip = baked_motion_to_clip(&baked, &skeleton, 0, "test").expect("bake");
+        let clip = baked_motion_to_clip(&baked, &skeleton, 0).expect("bake");
         let track = clip.get_track(0).expect("track for Hips");
 
         let tx = track.translation_x.keyframes[0].value;
@@ -520,7 +521,7 @@ mod tests {
         let skeleton = find_first_skeleton(&assets).expect("no skeleton").clone();
         let rig = build_humanoid_rig(&fbx_path, &skeleton, None).expect("test humanoid has no rig");
 
-        let mut clip = EditableAnimationClip::new(0, "test_role".to_string());
+        let mut clip = EditableAnimationClip::new(0);
 
         let right_lower_arm_bone = rig.track_bones["RightLowerArm"];
         let track = clip.add_track(right_lower_arm_bone, "RightLowerArm".to_string());
@@ -560,7 +561,7 @@ mod tests {
         world.insert_resource(BakedHumanoidClips::default());
         let entity = attach_skeletal_schedule_to_model(&mut world);
 
-        let mut bone_clip = EditableAnimationClip::new(0, "test_role".to_string());
+        let mut bone_clip = EditableAnimationClip::new(0);
         let track = bone_clip.add_track(hips_bone, "Hips".to_string());
         curve_add_keyframe(&mut track.rotation_y, 0.0, 0.0);
         curve_add_keyframe(&mut track.rotation_y, 1.0, 45.0);
@@ -568,6 +569,7 @@ mod tests {
         let source_id = clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             &mut assets,
+            "test_role",
             bone_clip,
         );
         if let Some(schedule) = world.get_component_mut::<ClipSchedule>(entity) {
@@ -606,7 +608,7 @@ mod tests {
         world.insert_resource(BakedHumanoidClips::default());
         let entity = attach_skeletal_schedule_to_model(&mut world);
 
-        let mut bone_clip = EditableAnimationClip::new(0, "test_role".to_string());
+        let mut bone_clip = EditableAnimationClip::new(0);
         let track = bone_clip.add_track(hips_bone, "Hips".to_string());
         curve_add_keyframe(&mut track.rotation_y, 0.0, 0.0);
         curve_add_keyframe(&mut track.rotation_y, 1.0, 45.0);
@@ -614,6 +616,7 @@ mod tests {
         let source_id = clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             &mut assets,
+            "test_role",
             bone_clip,
         );
         if let Some(schedule) = world.get_component_mut::<ClipSchedule>(entity) {
@@ -641,10 +644,10 @@ mod tests {
         world.insert_resource(TimelineState::default());
         let model_entity = world.spawn();
         let clip_that_left: SourceClipId = 7;
-        let baked_clip = EditableAnimationClip::new(0, "baked".to_string());
+        let baked_clip = EditableAnimationClip::new(0);
         let baked_asset_id = assets.add_animation_clip(AnimationClipAsset {
             id: 0,
-            clip: clip_to_animation(&baked_clip),
+            clip: clip_to_animation("baked", &baked_clip),
         });
         let mut baked_clips = BakedHumanoidClips::default();
         baked_clips.by_key.insert(
@@ -692,7 +695,7 @@ mod tests {
         world.insert_resource(TimelineState::default());
         world.insert_resource(BakedHumanoidClips::default());
         let entity = attach_skeletal_schedule_to_model(&mut world);
-        let mut role_clip = EditableAnimationClip::new(0, "test_role".to_string());
+        let mut role_clip = EditableAnimationClip::new(0);
         let track = role_clip.add_track(hips_bone, "Hips".to_string());
         curve_add_keyframe(&mut track.rotation_y, 0.0, 0.0);
         curve_add_keyframe(&mut track.rotation_y, 1.0, 45.0);
@@ -700,6 +703,7 @@ mod tests {
         let source_id = clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             &mut assets,
+            "test_role",
             role_clip,
         );
         refresh_baked_humanoid_clips(&mut world, &mut assets);
@@ -735,7 +739,7 @@ mod tests {
         world.insert_resource(BakedHumanoidClips::default());
         let entity = attach_skeletal_schedule_to_model(&mut world);
 
-        let mut bone_clip = EditableAnimationClip::new(0, "test_role".to_string());
+        let mut bone_clip = EditableAnimationClip::new(0);
         let track = bone_clip.add_track(hips_bone, "Hips".to_string());
         curve_add_keyframe(&mut track.rotation_y, 0.0, 0.0);
         curve_add_keyframe(&mut track.rotation_y, 1.0, 45.0);
@@ -743,6 +747,7 @@ mod tests {
         let source_id = clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             &mut assets,
+            "test_role",
             bone_clip,
         );
         if let Some(schedule) = world.get_component_mut::<ClipSchedule>(entity) {
@@ -759,7 +764,7 @@ mod tests {
 
     #[test]
     fn unresolved_clip_roles_without_mapping_lists_every_role() {
-        let mut clip = EditableAnimationClip::new(0, "test".to_string());
+        let mut clip = EditableAnimationClip::new(0);
 
         let hips_idx = HumanoidRole::Hips.index();
         let spine_idx = HumanoidRole::Spine.index();
@@ -777,7 +782,7 @@ mod tests {
 
     #[test]
     fn unresolved_clip_roles_lists_unmapped_roles() {
-        let mut clip = EditableAnimationClip::new(0, "test".to_string());
+        let mut clip = EditableAnimationClip::new(0);
 
         let hips_idx = HumanoidRole::Hips.index();
         let spine_idx = HumanoidRole::Spine.index();
@@ -797,7 +802,7 @@ mod tests {
 
     #[test]
     fn new_empty_clip_starts_without_tracks() {
-        let clip = new_empty_clip("test");
+        let clip = new_empty_clip();
         assert!((clip.duration - 2.0).abs() < f32::EPSILON);
         assert!((clip.min_duration - 2.0).abs() < f32::EPSILON);
         assert!(clip.tracks.is_empty());
@@ -805,7 +810,7 @@ mod tests {
 
     #[test]
     fn unresolved_clip_roles_ignores_unkeyed_tracks() {
-        let clip = new_empty_clip("test");
+        let clip = new_empty_clip();
         let roles = unresolved_clip_roles(&clip, None);
         assert!(roles.is_empty());
     }
@@ -828,7 +833,7 @@ mod tests {
         world.insert_resource(BakedHumanoidClips::default());
         let entity = attach_skeletal_schedule_to_model(&mut world);
 
-        let mut bone_clip = EditableAnimationClip::new(0, "test_role".to_string());
+        let mut bone_clip = EditableAnimationClip::new(0);
         let track = bone_clip.add_track(hips_bone, "Hips".to_string());
         curve_add_keyframe(&mut track.rotation_y, 0.0, 0.0);
         curve_add_keyframe(&mut track.rotation_y, 1.0, 45.0);
@@ -836,6 +841,7 @@ mod tests {
         let source_id = clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             &mut assets,
+            "test_role",
             bone_clip,
         );
         if let Some(schedule) = world.get_component_mut::<ClipSchedule>(entity) {
@@ -874,7 +880,7 @@ mod tests {
         let skeleton = find_first_skeleton(&assets).expect("no skeleton").clone();
         let rig = build_humanoid_rig(&fbx_path, &skeleton, None).expect("test humanoid has no rig");
 
-        let mut clip = EditableAnimationClip::new(0, "test_unmapped".to_string());
+        let mut clip = EditableAnimationClip::new(0);
 
         let head_bone = rig.track_bones["Head"];
         let head_track = clip.add_track(head_bone, "Head".to_string());
@@ -926,7 +932,7 @@ mod tests {
         world.insert_resource(BakedHumanoidClips::default());
         let entity = attach_skeletal_schedule_to_model(&mut world);
 
-        let mut bone_clip = EditableAnimationClip::new(0, "test_bone".to_string());
+        let mut bone_clip = EditableAnimationClip::new(0);
         let track = bone_clip.add_track(hips_bone, "Hips".to_string());
         curve_add_keyframe(&mut track.rotation_y, 0.0, 0.0);
         curve_add_keyframe(&mut track.rotation_y, 1.0, 45.0);
@@ -934,6 +940,7 @@ mod tests {
         let source_id = clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             &mut assets,
+            "test_bone",
             bone_clip,
         );
         if let Some(schedule) = world.get_component_mut::<ClipSchedule>(entity) {
@@ -955,7 +962,7 @@ mod tests {
         world2.insert_resource(BakedHumanoidClips::default());
         let entity2 = attach_skeletal_schedule_to_model(&mut world2);
 
-        let mut bone_clip2 = EditableAnimationClip::new(0, "test_bone2".to_string());
+        let mut bone_clip2 = EditableAnimationClip::new(0);
         let track2 = bone_clip2.add_track(0, "Hips".to_string());
         curve_add_keyframe(&mut track2.rotation_y, 0.0, 0.0);
         curve_add_keyframe(&mut track2.rotation_y, 1.0, 45.0);
@@ -963,6 +970,7 @@ mod tests {
         let source_id2 = clip_library_register_and_activate(
             &mut world2.resource_mut::<ClipLibrary>(),
             &mut assets2,
+            "test_bone2",
             bone_clip2,
         );
         if let Some(schedule) = world2.get_component_mut::<ClipSchedule>(entity2) {
@@ -997,7 +1005,7 @@ mod tests {
         world.insert_resource(BakedHumanoidClips::default());
         let entity = attach_skeletal_schedule_to_model(&mut world);
 
-        let mut clip = new_empty_clip("test_role");
+        let mut clip = new_empty_clip();
         let track = clip.add_track(hips_bone, "Hips".to_string());
         curve_add_keyframe(&mut track.rotation_y, 0.0, 0.0);
         curve_add_keyframe(&mut track.rotation_y, 1.0, 45.0);
@@ -1005,6 +1013,7 @@ mod tests {
         let source_id = clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             &mut assets,
+            "test_bone2",
             clip,
         );
         if let Some(schedule) = world.get_component_mut::<ClipSchedule>(entity) {

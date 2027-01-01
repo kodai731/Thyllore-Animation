@@ -99,11 +99,11 @@ pub fn compose_new_clip(
         return Err(anyhow!("no rigged model to compose '{}' onto", spec.motion));
     }
 
-    let clip = crate::ecs::systems::new_empty_clip(&composed_clip_name(spec));
     let clip_id = crate::ecs::systems::clip_library_register_and_activate(
         &mut world.resource_mut::<ClipLibrary>(),
         assets,
-        clip,
+        &composed_clip_name(spec),
+        crate::ecs::systems::new_empty_clip(),
     );
     world.resource_mut::<TimelineState>().current_clip_id = Some(clip_id);
 

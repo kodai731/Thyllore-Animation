@@ -7,6 +7,8 @@ use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::{BoneId, ConstraintId, ConstraintType};
 use thyllore_vulkan_core::resource::GraphicsResources;
 
+const REST_POSE_BAKE_NAME: &str = "rest_baked";
+
 #[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum ConstraintEvent {
     CreateTestConstraints,
@@ -149,41 +151,34 @@ fn dispatch_constraint_bake_events(
         let looping = timeline_state.looping;
         drop(timeline_state);
 
-        let mut baked = if let Some(source_id) = clip_id {
+        let source_animation = clip_id.and_then(|source_id| {
             let clip_library = world.resource::<ClipLibrary>();
-            match clip_library.get(source_id) {
-                Some(editable) => {
-                    let anim_clip = thyllore_anim_core::editable::clip_to_animation(editable);
-                    let source_name = editable.name.clone();
-                    drop(clip_library);
+            let source = clip_library.get_source(source_id)?;
 
-                    let mut result = constraint_bake_evaluate(
-                        &anim_clip,
-                        &skeleton,
-                        &constraint_set,
-                        *sample_fps,
-                        looping,
-                    );
-                    result.name = format!("{}_baked", source_name);
-                    result
-                }
-                None => {
-                    drop(clip_library);
-                    constraint_bake_rest_pose(&skeleton, &constraint_set)
-                }
-            }
-        } else {
-            constraint_bake_rest_pose(&skeleton, &constraint_set)
-        };
-
-        baked.name = if baked.name.is_empty() {
-            "baked".to_string()
-        } else {
-            baked.name
+            Some(thyllore_anim_core::editable::clip_to_animation(
+                &source.name,
+                &source.editable_clip,
+            ))
+        });
+        let (baked_name, baked) = match source_animation {
+            Some(anim_clip) => (
+                format!("{}_baked", anim_clip.name),
+                constraint_bake_evaluate(
+                    &anim_clip,
+                    &skeleton,
+                    &constraint_set,
+                    *sample_fps,
+                    looping,
+                ),
+            ),
+            None => (
+                REST_POSE_BAKE_NAME.to_string(),
+                constraint_bake_rest_pose(&skeleton, &constraint_set),
+            ),
         };
 
         let mut clip_library = world.resource_mut::<ClipLibrary>();
-        let new_id = constraint_bake_register(&mut clip_library, assets, baked);
+        let new_id = constraint_bake_register(&mut clip_library, assets, &baked_name, baked);
         log!("Baked constraints to new clip (id={})", new_id);
     }
 }

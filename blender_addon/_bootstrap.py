@@ -139,10 +139,25 @@ def insert_wheels_to_sys_path() -> None:
         _WHEELS_INSERTED = True
         return
 
+    insert_extracted_wheels()
+    _WHEELS_INSERTED = True
+
+
+def _remove_extractions_without_wheel(extracted_root: Path, wheel_stems: set) -> None:
+    for extracted_dir in extracted_root.iterdir():
+        if extracted_dir.is_dir() and extracted_dir.name not in wheel_stems:
+            shutil.rmtree(extracted_dir)
+
+
+def insert_extracted_wheels() -> None:
+    """Extract the wheels in ``wheels/`` and put exactly those on sys.path.
+
+    An extraction whose wheel is gone (rebuilt under another platform tag) is
+    removed, so two builds of one module never sit on sys.path together.
+    """
     wheels_dir = _wheels_dir()
     if not wheels_dir.is_dir():
         # Development source layout without wheels/ populated yet.
-        _WHEELS_INSERTED = True
         return
 
     conflict_modules: List[str] = [
@@ -159,8 +174,11 @@ def insert_wheels_to_sys_path() -> None:
     extracted_root = _extracted_root()
     extracted_root.mkdir(parents=True, exist_ok=True)
 
+    wheel_paths = sorted(wheels_dir.glob("*.whl"))
+    _remove_extractions_without_wheel(extracted_root, {w.stem for w in wheel_paths})
+
     inserted = 0
-    for wheel_path in sorted(wheels_dir.glob("*.whl")):
+    for wheel_path in wheel_paths:
         target_dir = extracted_root / wheel_path.stem
         try:
             _extract_wheel_once(wheel_path, target_dir)
@@ -180,8 +198,6 @@ def insert_wheels_to_sys_path() -> None:
         print(
             f"[Thyllore] Inserted {inserted} extracted wheels into sys.path"
         )
-
-    _WHEELS_INSERTED = True
 
 
 def remove_wheels_from_sys_path() -> None:

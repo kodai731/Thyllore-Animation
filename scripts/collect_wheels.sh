@@ -46,28 +46,56 @@ if ! command -v "$HOST_PYTHON" >/dev/null 2>&1; then
     exit 1
 fi
 
+venv_can_run_pip() {
+    "$1/bin/python" -m pip --version >/dev/null 2>&1
+}
+
+create_build_venv() {
+    if command -v uv >/dev/null 2>&1; then
+        uv venv --seed --clear --python "$HOST_PYTHON" "$1"
+    else
+        "$HOST_PYTHON" -m venv --clear "$1"
+    fi
+}
+
 if [[ -n "${VIRTUAL_ENV:-}" ]]; then
     PYTHON_BIN="$HOST_PYTHON"
     echo "[collect_wheels] Using active venv: $VIRTUAL_ENV"
 else
     VENV_DIR="${THYLLORE_COLLECT_WHEELS_VENV:-$REPO_ROOT/.venv-collect-wheels}"
-    if [[ ! -x "$VENV_DIR/bin/python" ]]; then
+    if ! venv_can_run_pip "$VENV_DIR"; then
         echo "[collect_wheels] Creating venv at $VENV_DIR"
-        "$HOST_PYTHON" -m venv "$VENV_DIR"
+        create_build_venv "$VENV_DIR"
     fi
     PYTHON_BIN="$VENV_DIR/bin/python"
     PATH="$VENV_DIR/bin:$PATH"
-    if ! "$PYTHON_BIN" -m pip --version >/dev/null 2>&1; then
-        echo "[collect_wheels] Bootstrapping pip in venv"
-        "$PYTHON_BIN" -m ensurepip --upgrade
-    fi
 fi
 
 ABS_WHEELS="$REPO_ROOT/$WHEELS_DIR"
 mkdir -p "$ABS_WHEELS"
 
+# Blender's Linux builds require glibc 2.28, so the wheel must not ask for a newer one than that.
+LINUX_WHEEL_COMPATIBILITY="manylinux_2_28"
+
+MATURIN_PACKAGE="maturin"
+MATURIN_PLATFORM_ARGS=()
+if [[ "$(uname -s)" == "Linux" ]]; then
+    MATURIN_PACKAGE="maturin[zig]"
+    MATURIN_PLATFORM_ARGS=(--zig --compatibility "$LINUX_WHEEL_COMPATIBILITY")
+    # zig cc skips the distro's multiarch include directory, where Debian keeps openssl/opensslconf.h.
+    export CFLAGS="${CFLAGS:+$CFLAGS }-idirafter /usr/include/$(uname -m)-linux-gnu"
+fi
+
+replace_wheels_of_crate() {
+    local wheel_name="${1//-/_}"
+    local built_wheels_dir="$2"
+
+    rm -f "$ABS_WHEELS/$wheel_name"-*.whl
+    mv "$built_wheels_dir"/*.whl "$ABS_WHEELS/"
+}
+
 if [[ "$SKIP_MATURIN" -eq 0 ]]; then
-    "$PYTHON_BIN" -m pip install --quiet maturin
+    "$PYTHON_BIN" -m pip install --quiet "$MATURIN_PACKAGE"
 
     if [[ -n "$CRATE" ]]; then
         CRATES=("$CRATE")
@@ -87,11 +115,16 @@ if [[ "$SKIP_MATURIN" -eq 0 ]]; then
             MATURIN_FEATURES="python"
             echo "[collect_wheels] Building $crate wheel via maturin..."
         fi
+
+        BUILT_WHEELS_DIR="$(mktemp -d)"
         (
             cd "$REPO_ROOT/crates/$crate"
             export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$HOME=."
-            maturin build --release --features "$MATURIN_FEATURES" --out "$ABS_WHEELS"
+            maturin build --release --features "$MATURIN_FEATURES" \
+                ${MATURIN_PLATFORM_ARGS[@]+"${MATURIN_PLATFORM_ARGS[@]}"} --out "$BUILT_WHEELS_DIR"
         )
+        replace_wheels_of_crate "$crate" "$BUILT_WHEELS_DIR"
+        rmdir "$BUILT_WHEELS_DIR"
     done
 fi
 

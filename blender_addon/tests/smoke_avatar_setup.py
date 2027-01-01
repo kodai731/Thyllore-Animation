@@ -9,23 +9,30 @@ Each step function raises SystemExit on failure; the script prints
 """
 from __future__ import annotations
 
+import importlib.util
 import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
+def _load_wheel_bootstrap():
+    """Load blender_addon/_bootstrap.py by path: importing the package would import the wheels first."""
+    spec = importlib.util.spec_from_file_location(
+        "thyllore_wheel_bootstrap", REPO_ROOT / "blender_addon" / "_bootstrap.py"
+    )
+    wheel_bootstrap = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(wheel_bootstrap)
+    return wheel_bootstrap
+
+
 def _bootstrap() -> None:
-    """Insert wheels-extracted paths into sys.path and register avatar_setup."""
+    """Put the vendored wheels on sys.path and register avatar_setup."""
     import bpy
 
     sys.path.insert(0, str(REPO_ROOT))
 
-    extracted = REPO_ROOT / "blender_addon" / "wheels-extracted"
-    if extracted.is_dir():
-        for wheel_dir in sorted(extracted.iterdir()):
-            if wheel_dir.is_dir() and str(wheel_dir) not in sys.path:
-                sys.path.insert(0, str(wheel_dir))
+    _load_wheel_bootstrap().insert_extracted_wheels()
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
 

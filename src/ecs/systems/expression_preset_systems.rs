@@ -13,7 +13,7 @@ use crate::ecs::systems::model_load_systems::{
     loaded_model_entities, model_sidecar_base,
 };
 use crate::ecs::systems::morph_weight_systems::{
-    edit_morph_weights, for_each_morph_sibling, shown_morph_weights,
+    for_each_morph_sibling, set_morph_channel_weights, shown_morph_weights,
 };
 use crate::ecs::systems::without_history;
 use crate::ecs::world::{Entity, World};
@@ -109,7 +109,8 @@ pub fn apply_expression_preset(
         );
         return;
     }
-    edit_morph_weights(world, entity, |weights| *weights = application.weights);
+    let preset_weights: Vec<(usize, f32)> = application.weights.into_iter().enumerate().collect();
+    set_morph_channel_weights(world, entity, &preset_weights);
 }
 
 pub fn capture_expression_preset(
@@ -213,7 +214,7 @@ mod tests {
             morph_mesh,
             MorphWeights {
                 weights: vec![1.0],
-                edited_at: None,
+                clip_override: None,
             },
         );
 

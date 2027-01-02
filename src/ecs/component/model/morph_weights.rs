@@ -1,19 +1,31 @@
 use thyllore_model_core::MeshMorph;
 
-/// The weights the user set. A channel a clip keys shows them only at `edited_at`; the clip poses it at
-/// every other time.
+/// The weights the user set. A channel a clip keys shows the clip, except where `clip_override` says so.
 #[derive(Clone, Debug, PartialEq, thyllore_history_core::Recorded)]
 pub struct MorphWeights {
     pub weights: Vec<f32>,
-    /// The timeline time of the last edit.
-    pub edited_at: Option<f32>,
+    pub clip_override: Option<MorphClipOverride>,
+}
+
+/// The channels the user edited at one timeline time, which show their weight there instead of the clip.
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
+pub struct MorphClipOverride {
+    pub time: f32,
+    pub channels: Vec<usize>,
 }
 
 impl MorphWeights {
     pub fn from_defaults(morph: &MeshMorph) -> Self {
         Self {
             weights: morph.default_weights(),
-            edited_at: None,
+            clip_override: None,
+        }
+    }
+
+    pub fn channels_overriding_clip_at(&self, time: f32) -> &[usize] {
+        match &self.clip_override {
+            Some(clip_override) if clip_override.time == time => &clip_override.channels,
+            _ => &[],
         }
     }
 }

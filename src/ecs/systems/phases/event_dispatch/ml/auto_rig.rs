@@ -415,19 +415,119 @@ fn keep_waiting_for_unreachable_server(wait: &mut crate::ecs::resource::ServerWa
     true
 }
 
-/// A request that waits for the server takes a failed status check as a server that is not up yet.
-pub(super) fn keep_waiting_request_after_failed_check(world: &World) -> bool {
-    use crate::ecs::resource::{AutoRigState, AutoRigStatus, TextToMeshState, TextToMeshStatus};
+/// Why a request of the engine's own server cannot be answered any more.
+fn find_server_loss(world: &World) -> Option<String> {
+    use crate::ecs::resource::GrpcServerProcess;
 
-    let mut mesh = world.resource_mut::<TextToMeshState>();
-    if mesh.status == TextToMeshStatus::WaitingForServer {
-        return keep_waiting_for_unreachable_server(&mut mesh.server_wait);
+    let mut server = world.get_resource_mut::<GrpcServerProcess>()?;
+    if server.is_running() || thyllore_grpc_client::is_training_server_listening() {
+        return None;
     }
-    drop(mesh);
 
+    let reason = server
+        .last_error
+        .clone()
+        .unwrap_or_else(|| "The generation server is not running".to_string());
+    Some(reason)
+}
+
+/// Why a request stops waiting after a status check that did not reach the server.
+fn find_wait_failure(
+    world: &World,
+    wait: &mut crate::ecs::resource::ServerWait,
+    check_error: &str,
+) -> Option<String> {
+    if let Some(server_loss) = find_server_loss(world) {
+        return Some(server_loss);
+    }
+    if keep_waiting_for_unreachable_server(wait) {
+        return None;
+    }
+
+    Some(check_error.to_string())
+}
+
+fn fail_text_to_mesh(state: &mut crate::ecs::resource::TextToMeshState, message: &str) {
+    log_error!("TextToMesh: error - {}", message);
+    state.status = crate::ecs::resource::TextToMeshStatus::Error;
+    state.error_message = Some(message.to_string());
+    state.pending_request = None;
+}
+
+pub(super) fn handle_failed_mesh_status_check(world: &World, message: &str) {
+    use crate::ecs::resource::{TextToMeshState, TextToMeshStatus};
+
+    let mut state = world.resource_mut::<TextToMeshState>();
+    if state.status != TextToMeshStatus::WaitingForServer {
+        return;
+    }
+
+    if let Some(failure) = find_wait_failure(world, &mut state.server_wait, message) {
+        fail_text_to_mesh(&mut state, &failure);
+    }
+}
+
+pub(super) fn handle_failed_mesh_generation(world: &World, message: &str) {
+    use crate::ecs::resource::{TextToMeshState, TextToMeshStatus};
+
+    let mut state = world.resource_mut::<TextToMeshState>();
+    if state.status == TextToMeshStatus::Generating {
+        fail_text_to_mesh(&mut state, message);
+    }
+}
+
+fn fail_auto_rig(world: &World, message: &str) {
+    use crate::ecs::resource::{
+        AutoRigState, AutoRigStatus, TextToAnimationState, TextToAnimationStatus,
+    };
+    use crate::ecs::systems::text_to_animation_mark_error;
+
+    log_error!("AutoRig: error - {}", message);
     let mut rig = world.resource_mut::<AutoRigState>();
-    rig.status == AutoRigStatus::WaitingForServer
-        && keep_waiting_for_unreachable_server(&mut rig.server_wait)
+    rig.status = AutoRigStatus::Error;
+    rig.error_message = Some(message.to_string());
+    rig.source_glb_data = None;
+    drop(rig);
+
+    let mut animation = world.resource_mut::<TextToAnimationState>();
+    if animation.status == TextToAnimationStatus::AutoRigging {
+        text_to_animation_mark_error(&mut animation, message.to_string());
+    }
+}
+
+pub(super) fn handle_failed_rigging_status_check(world: &World, message: &str) {
+    use crate::ecs::resource::{AutoRigState, AutoRigStatus};
+
+    let mut state = world.resource_mut::<AutoRigState>();
+    if state.status != AutoRigStatus::WaitingForServer {
+        return;
+    }
+    let wait_failure = find_wait_failure(world, &mut state.server_wait, message);
+    drop(state);
+
+    if let Some(failure) = wait_failure {
+        fail_auto_rig(world, &failure);
+    }
+}
+
+pub(super) fn handle_failed_rig_generation(world: &World, message: &str) {
+    use crate::ecs::resource::{AutoRigState, AutoRigStatus};
+
+    let is_rigging = world.resource::<AutoRigState>().status == AutoRigStatus::Rigging;
+    if is_rigging {
+        fail_auto_rig(world, message);
+    }
+}
+
+pub(super) fn handle_failed_motion_generation(world: &World, message: &str) {
+    use crate::ecs::resource::{TextToAnimationState, TextToAnimationStatus};
+    use crate::ecs::systems::text_to_animation_mark_error;
+
+    let mut state = world.resource_mut::<TextToAnimationState>();
+    if state.status == TextToAnimationStatus::GeneratingMotion {
+        log_error!("TextToAnimation: error - {}", message);
+        text_to_animation_mark_error(&mut state, message.to_string());
+    }
 }
 
 pub(super) fn handle_mesh_server_status(
@@ -471,7 +571,6 @@ fn poll_mesh_server_status(world: &mut crate::ecs::world::World) {
         return;
     }
 
-    ensure_mesh_server_running(world);
     if let Some(handle) = world.get_resource::<GrpcThreadHandle>() {
         handle.send(GrpcRequest::CheckMeshStatus);
     }
@@ -688,7 +787,6 @@ fn poll_rigging_server_status(world: &mut crate::ecs::world::World) {
         return;
     }
 
-    ensure_mesh_server_running(world);
     if let Some(handle) = world.get_resource::<GrpcThreadHandle>() {
         handle.send(GrpcRequest::CheckRiggingStatus);
     }
@@ -812,7 +910,10 @@ fn ensure_mesh_server_running(world: &mut crate::ecs::world::World) {
 
     match server.start() {
         Ok(()) => log!("MeshServer: launched"),
-        Err(e) => log_error!("MeshServer: failed to launch: {}", e),
+        Err(e) => {
+            log_error!("MeshServer: failed to launch: {}", e);
+            server.last_error = Some(e);
+        }
     }
 }
 

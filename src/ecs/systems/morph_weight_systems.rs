@@ -7,7 +7,7 @@ use thyllore_model_core::MeshMorph;
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::{
-    AppliedMorphWeights, MorphChannelCatalog, MorphWeights, ShownMorphWeights,
+    AppliedMorphWeights, MorphChannelCatalog, MorphClipOverride, MorphWeights, ShownMorphWeights,
 };
 use crate::ecs::resource::{BlendShapeInspectorState, TimelineState};
 use crate::ecs::world::{Entity, MeshRef, Parent, World};
@@ -119,13 +119,11 @@ pub fn set_morph_weight(
         None
     };
 
-    edit_morph_weights(world, entity, |weights| {
-        for target in std::iter::once(channel).chain(mirror_channel) {
-            if let Some(slot) = weights.get_mut(target) {
-                *slot = clamped;
-            }
-        }
-    });
+    let channel_weights: Vec<(usize, f32)> = std::iter::once(channel)
+        .chain(mirror_channel)
+        .map(|target| (target, clamped))
+        .collect();
+    set_morph_channel_weights(world, entity, &channel_weights);
 }
 
 /// The weights on display, which are the user's own until the first frame derived them.
@@ -139,35 +137,34 @@ pub fn shown_morph_weights(world: &World, entity: Entity) -> Option<Vec<f32>> {
         .map(|authored| authored.weights.clone())
 }
 
-/// An edit changes the weights on display and belongs to the timeline's time, so the channels a clip
-/// poses keep the value the user saw.
-pub(crate) fn edit_morph_weights(
+/// Only the given channels take the edit, and at the timeline's time they show it instead of the clip.
+pub(crate) fn set_morph_channel_weights(
     world: &mut World,
     entity: Entity,
-    edit: impl FnOnce(&mut Vec<f32>),
+    channel_weights: &[(usize, f32)],
 ) {
-    let edited_at = world
+    let edit_time = world
         .get_resource::<TimelineState>()
         .map(|timeline| timeline.current_time);
-    let is_edited_at_this_time = world
-        .get_component::<MorphWeights>(entity)
-        .is_some_and(|authored| authored.edited_at == edited_at);
-    let weights_before = if is_edited_at_this_time {
-        world
-            .get_component::<MorphWeights>(entity)
-            .map(|authored| authored.weights.clone())
-    } else {
-        shown_morph_weights(world, entity)
-    };
-    let Some(mut weights) = weights_before else {
+    let Some(authored) = world.get_component_mut::<MorphWeights>(entity) else {
         return;
     };
 
-    edit(&mut weights);
-
-    if let Some(authored) = world.get_component_mut::<MorphWeights>(entity) {
-        *authored = MorphWeights { weights, edited_at };
+    let mut edited_channels = Vec::with_capacity(channel_weights.len());
+    for &(channel, weight) in channel_weights {
+        if let Some(slot) = authored.weights.get_mut(channel) {
+            *slot = weight;
+            edited_channels.push(channel);
+        }
     }
+
+    authored.clip_override = edit_time.map(|time| {
+        let mut channels = authored.channels_overriding_clip_at(time).to_vec();
+        channels.extend(edited_channels);
+        channels.sort_unstable();
+        channels.dedup();
+        MorphClipOverride { time, channels }
+    });
 }
 
 fn find_mirror_channel_index(channel_names: &[String], channel: usize) -> Option<usize> {
@@ -260,16 +257,14 @@ pub fn reset_morph_weights(world: &mut World, entity: Entity, morph: &MeshMorph)
             .flat_map(|group| group.channel_indices)
             .collect();
 
-    edit_morph_weights(world, entity, |weights| {
-        for (channel, weight) in weights.iter_mut().enumerate() {
-            if !preserved_channels.contains(&channel) {
-                *weight = morph
-                    .channels
-                    .get(channel)
-                    .map_or(0.0, |c| c.default_weight);
-            }
-        }
-    });
+    let default_weights: Vec<(usize, f32)> = morph
+        .channels
+        .iter()
+        .enumerate()
+        .filter(|(channel, _)| !preserved_channels.contains(channel))
+        .map(|(channel, morph_channel)| (channel, morph_channel.default_weight))
+        .collect();
+    set_morph_channel_weights(world, entity, &default_weights);
 }
 
 fn collect_pending_morph_updates(
@@ -384,7 +379,7 @@ mod tests {
             entity,
             MorphWeights {
                 weights: vec![0.0; channel_count],
-                edited_at: None,
+                clip_override: None,
             },
         );
         (world, entity)
@@ -523,7 +518,7 @@ mod tests {
             entity,
             MorphWeights {
                 weights: vec![0.5, 1.0, 0.3],
-                edited_at: None,
+                clip_override: None,
             },
         );
 
@@ -540,7 +535,7 @@ mod tests {
             entity,
             MorphWeights {
                 weights: vec![0.2, 0.7],
-                edited_at: None,
+                clip_override: None,
             },
         );
 

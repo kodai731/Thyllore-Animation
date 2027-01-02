@@ -1,9 +1,13 @@
 use std::sync::mpsc;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use tokio::sync::Notify;
+
 use super::request::{
-    GrpcRequest, GrpcResponse, RawAnimationCurve, RawCurveKeyframe, TextToMotionRequest,
+    GrpcRequest, GrpcRequestKind, GrpcResponse, RawAnimationCurve, RawCurveKeyframe,
+    TextToMotionRequest,
 };
 
 #[derive(thyllore_history_core::Unrecorded)]
@@ -11,6 +15,7 @@ use super::request::{
 pub struct GrpcThreadHandle {
     sender: Option<mpsc::Sender<GrpcRequest>>,
     receiver: mpsc::Receiver<GrpcResponse>,
+    shutdown: Arc<Notify>,
     join_handle: Option<thread::JoinHandle<()>>,
 }
 
@@ -23,6 +28,8 @@ impl GrpcThreadHandle {
         let (req_tx, req_rx) = mpsc::channel::<GrpcRequest>();
         let (res_tx, res_rx) = mpsc::channel::<GrpcResponse>();
         let endpoint = endpoint.to_string();
+        let shutdown = Arc::new(Notify::new());
+        let worker_shutdown = Arc::clone(&shutdown);
 
         let join_handle = thread::Builder::new()
             .name("grpc-ml".to_string())
@@ -32,13 +39,14 @@ impl GrpcThreadHandle {
                     .build()
                     .expect("Failed to create tokio runtime");
 
-                rt.block_on(run_grpc_loop(&endpoint, req_rx, res_tx));
+                rt.block_on(run_grpc_loop(&endpoint, req_rx, res_tx, &worker_shutdown));
             })
             .expect("Failed to spawn gRPC thread");
 
         Self {
             sender: Some(req_tx),
             receiver: res_rx,
+            shutdown,
             join_handle: Some(join_handle),
         }
     }
@@ -56,9 +64,7 @@ impl GrpcThreadHandle {
 
 impl Drop for GrpcThreadHandle {
     fn drop(&mut self) {
-        if let Some(ref sender) = self.sender {
-            let _ = sender.send(GrpcRequest::Shutdown);
-        }
+        self.shutdown.notify_one();
         self.sender.take();
 
         if let Some(handle) = self.join_handle.take() {
@@ -67,48 +73,65 @@ impl Drop for GrpcThreadHandle {
     }
 }
 
+#[derive(Default)]
+struct GrpcClients {
+    motion: Option<MotionGrpcClient>,
+    #[cfg(feature = "auto-rig")]
+    mesh: Option<MeshGrpcClient>,
+    #[cfg(feature = "auto-rig")]
+    rigging: Option<RiggingGrpcClient>,
+}
+
 async fn run_grpc_loop(
     endpoint: &str,
     req_rx: mpsc::Receiver<GrpcRequest>,
     res_tx: mpsc::Sender<GrpcResponse>,
+    shutdown: &Notify,
 ) {
-    let mut motion_client: Option<MotionGrpcClient> = None;
-    #[cfg(feature = "auto-rig")]
-    let mut mesh_client: Option<MeshGrpcClient> = None;
-    #[cfg(feature = "auto-rig")]
-    let mut rigging_client: Option<RiggingGrpcClient> = None;
+    let mut clients = GrpcClients::default();
 
     while let Ok(request) = req_rx.recv() {
-        match request {
-            GrpcRequest::Shutdown => break,
+        tokio::select! {
+            biased;
+            _ = shutdown.notified() => break,
+            _ = handle_request(endpoint, &mut clients, &res_tx, request) => {}
+        }
+    }
+}
 
-            GrpcRequest::CheckStatus => {
-                handle_check_status(endpoint, &mut motion_client, &res_tx).await;
-            }
+async fn handle_request(
+    endpoint: &str,
+    clients: &mut GrpcClients,
+    res_tx: &mpsc::Sender<GrpcResponse>,
+    request: GrpcRequest,
+) {
+    match request {
+        GrpcRequest::CheckStatus => {
+            handle_check_status(endpoint, &mut clients.motion, res_tx).await;
+        }
 
-            GrpcRequest::GenerateMotion(req) => {
-                handle_generate_motion(endpoint, &mut motion_client, &res_tx, req).await;
-            }
+        GrpcRequest::GenerateMotion(req) => {
+            handle_generate_motion(endpoint, &mut clients.motion, res_tx, req).await;
+        }
 
-            #[cfg(feature = "auto-rig")]
-            GrpcRequest::CheckMeshStatus => {
-                handle_check_mesh_status(endpoint, &mut mesh_client, &res_tx).await;
-            }
+        #[cfg(feature = "auto-rig")]
+        GrpcRequest::CheckMeshStatus => {
+            handle_check_mesh_status(endpoint, &mut clients.mesh, res_tx).await;
+        }
 
-            #[cfg(feature = "auto-rig")]
-            GrpcRequest::GenerateMesh(req) => {
-                handle_generate_mesh(endpoint, &mut mesh_client, &res_tx, req).await;
-            }
+        #[cfg(feature = "auto-rig")]
+        GrpcRequest::GenerateMesh(req) => {
+            handle_generate_mesh(endpoint, &mut clients.mesh, res_tx, req).await;
+        }
 
-            #[cfg(feature = "auto-rig")]
-            GrpcRequest::CheckRiggingStatus => {
-                handle_check_rigging_status(endpoint, &mut rigging_client, &res_tx).await;
-            }
+        #[cfg(feature = "auto-rig")]
+        GrpcRequest::CheckRiggingStatus => {
+            handle_check_rigging_status(endpoint, &mut clients.rigging, res_tx).await;
+        }
 
-            #[cfg(feature = "auto-rig")]
-            GrpcRequest::GenerateRig(req) => {
-                handle_generate_rig(endpoint, &mut rigging_client, &res_tx, req).await;
-            }
+        #[cfg(feature = "auto-rig")]
+        GrpcRequest::GenerateRig(req) => {
+            handle_generate_rig(endpoint, &mut clients.rigging, res_tx, req).await;
         }
     }
 }
@@ -126,50 +149,56 @@ type RiggingGrpcClient =
 
 pub const SERVER_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 const CONNECT_RETRY_INTERVAL: Duration = Duration::from_millis(500);
+const CONNECT_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// How long a request waits for the server to accept a connection.
-#[derive(Clone, Copy)]
-enum ConnectPatience {
-    SingleAttempt,
-    /// A server launched for the request loads its models before it listens.
-    UntilServerStarted,
-}
-
-impl ConnectPatience {
-    fn timeout(self) -> Duration {
+impl GrpcRequestKind {
+    /// A generation waits for a server launched for it, which loads its models before it listens.
+    fn connect_patience(self) -> Duration {
         match self {
-            ConnectPatience::SingleAttempt => Duration::ZERO,
-            ConnectPatience::UntilServerStarted => SERVER_STARTUP_TIMEOUT,
+            GrpcRequestKind::MotionStatus => Duration::ZERO,
+            GrpcRequestKind::GenerateMotion => SERVER_STARTUP_TIMEOUT,
+            #[cfg(feature = "auto-rig")]
+            GrpcRequestKind::MeshStatus | GrpcRequestKind::RiggingStatus => Duration::ZERO,
+            #[cfg(feature = "auto-rig")]
+            GrpcRequestKind::GenerateMesh | GrpcRequestKind::GenerateRig => SERVER_STARTUP_TIMEOUT,
         }
     }
 }
 
+fn send_error(res_tx: &mpsc::Sender<GrpcResponse>, request: GrpcRequestKind, message: String) {
+    let _ = res_tx.send(GrpcResponse::Error { request, message });
+}
+
 async fn connect_channel(
     endpoint: &str,
-    patience: ConnectPatience,
+    request: GrpcRequestKind,
     res_tx: &mpsc::Sender<GrpcResponse>,
 ) -> Option<tonic::transport::Channel> {
     let channel_builder = match tonic::transport::Channel::from_shared(endpoint.to_string()) {
-        Ok(channel_builder) => channel_builder,
+        Ok(channel_builder) => channel_builder.connect_timeout(CONNECT_ATTEMPT_TIMEOUT),
         Err(e) => {
-            let _ = res_tx.send(GrpcResponse::Error {
-                message: format!("Invalid endpoint '{}': {}", endpoint, e),
-            });
+            send_error(
+                res_tx,
+                request,
+                format!("Invalid endpoint '{}': {}", endpoint, e),
+            );
             return None;
         }
     };
-    let deadline = Instant::now() + patience.timeout();
+    let deadline = Instant::now() + request.connect_patience();
 
     loop {
         match channel_builder.connect().await {
             Ok(channel) => return Some(channel),
             Err(e) if Instant::now() >= deadline => {
-                let _ = res_tx.send(GrpcResponse::Error {
-                    message: format!("Failed to connect to {}: {}", endpoint, e),
-                });
+                send_error(
+                    res_tx,
+                    request,
+                    format!("Failed to connect to {}: {}", endpoint, e),
+                );
                 return None;
             }
-            Err(_) => thread::sleep(CONNECT_RETRY_INTERVAL),
+            Err(_) => tokio::time::sleep(CONNECT_RETRY_INTERVAL).await,
         }
     }
 }
@@ -177,13 +206,13 @@ async fn connect_channel(
 async fn ensure_connected(
     endpoint: &str,
     client: &mut Option<MotionGrpcClient>,
-    patience: ConnectPatience,
+    request: GrpcRequestKind,
     res_tx: &mpsc::Sender<GrpcResponse>,
 ) -> bool {
     if client.is_some() {
         return true;
     }
-    let Some(channel) = connect_channel(endpoint, patience, res_tx).await else {
+    let Some(channel) = connect_channel(endpoint, request, res_tx).await else {
         return false;
     };
 
@@ -199,13 +228,13 @@ async fn ensure_connected(
 async fn ensure_mesh_connected(
     endpoint: &str,
     client: &mut Option<MeshGrpcClient>,
-    patience: ConnectPatience,
+    request: GrpcRequestKind,
     res_tx: &mpsc::Sender<GrpcResponse>,
 ) -> bool {
     if client.is_some() {
         return true;
     }
-    let Some(channel) = connect_channel(endpoint, patience, res_tx).await else {
+    let Some(channel) = connect_channel(endpoint, request, res_tx).await else {
         return false;
     };
 
@@ -221,7 +250,7 @@ async fn handle_check_status(
     client: &mut Option<MotionGrpcClient>,
     res_tx: &mpsc::Sender<GrpcResponse>,
 ) {
-    if !ensure_connected(endpoint, client, ConnectPatience::SingleAttempt, res_tx).await {
+    if !ensure_connected(endpoint, client, GrpcRequestKind::MotionStatus, res_tx).await {
         return;
     }
 
@@ -241,9 +270,11 @@ async fn handle_check_status(
         }
         Err(e) => {
             *client = None;
-            let _ = res_tx.send(GrpcResponse::Error {
-                message: format!("GetServerStatus failed: {}", e),
-            });
+            send_error(
+                res_tx,
+                GrpcRequestKind::MotionStatus,
+                format!("GetServerStatus failed: {}", e),
+            );
         }
     }
 }
@@ -254,14 +285,7 @@ async fn handle_generate_motion(
     res_tx: &mpsc::Sender<GrpcResponse>,
     req: TextToMotionRequest,
 ) {
-    if !ensure_connected(
-        endpoint,
-        client,
-        ConnectPatience::UntilServerStarted,
-        res_tx,
-    )
-    .await
-    {
+    if !ensure_connected(endpoint, client, GrpcRequestKind::GenerateMotion, res_tx).await {
         return;
     }
 
@@ -294,9 +318,11 @@ async fn handle_generate_motion(
         }
         Err(e) => {
             *client = None;
-            let _ = res_tx.send(GrpcResponse::Error {
-                message: format!("GenerateMotion failed: {}", e),
-            });
+            send_error(
+                res_tx,
+                GrpcRequestKind::GenerateMotion,
+                format!("GenerateMotion failed: {}", e),
+            );
         }
     }
 }
@@ -307,7 +333,7 @@ async fn handle_check_mesh_status(
     client: &mut Option<MeshGrpcClient>,
     res_tx: &mpsc::Sender<GrpcResponse>,
 ) {
-    if !ensure_mesh_connected(endpoint, client, ConnectPatience::SingleAttempt, res_tx).await {
+    if !ensure_mesh_connected(endpoint, client, GrpcRequestKind::MeshStatus, res_tx).await {
         return;
     }
 
@@ -325,9 +351,11 @@ async fn handle_check_mesh_status(
         }
         Err(e) => {
             *client = None;
-            let _ = res_tx.send(GrpcResponse::Error {
-                message: format!("GetMeshServiceStatus failed: {}", e),
-            });
+            send_error(
+                res_tx,
+                GrpcRequestKind::MeshStatus,
+                format!("GetMeshServiceStatus failed: {}", e),
+            );
         }
     }
 }
@@ -339,14 +367,7 @@ async fn handle_generate_mesh(
     res_tx: &mpsc::Sender<GrpcResponse>,
     req: super::request::TextToMeshRequest,
 ) {
-    if !ensure_mesh_connected(
-        endpoint,
-        client,
-        ConnectPatience::UntilServerStarted,
-        res_tx,
-    )
-    .await
-    {
+    if !ensure_mesh_connected(endpoint, client, GrpcRequestKind::GenerateMesh, res_tx).await {
         return;
     }
 
@@ -409,9 +430,11 @@ async fn handle_generate_mesh(
         }
         Err(e) => {
             *client = None;
-            let _ = res_tx.send(GrpcResponse::Error {
-                message: format!("GenerateMesh failed: {}", e),
-            });
+            send_error(
+                res_tx,
+                GrpcRequestKind::GenerateMesh,
+                format!("GenerateMesh failed: {}", e),
+            );
         }
     }
 }
@@ -420,13 +443,13 @@ async fn handle_generate_mesh(
 async fn ensure_rigging_connected(
     endpoint: &str,
     client: &mut Option<RiggingGrpcClient>,
-    patience: ConnectPatience,
+    request: GrpcRequestKind,
     res_tx: &mpsc::Sender<GrpcResponse>,
 ) -> bool {
     if client.is_some() {
         return true;
     }
-    let Some(channel) = connect_channel(endpoint, patience, res_tx).await else {
+    let Some(channel) = connect_channel(endpoint, request, res_tx).await else {
         return false;
     };
 
@@ -443,7 +466,7 @@ async fn handle_check_rigging_status(
     client: &mut Option<RiggingGrpcClient>,
     res_tx: &mpsc::Sender<GrpcResponse>,
 ) {
-    if !ensure_rigging_connected(endpoint, client, ConnectPatience::SingleAttempt, res_tx).await {
+    if !ensure_rigging_connected(endpoint, client, GrpcRequestKind::RiggingStatus, res_tx).await {
         return;
     }
 
@@ -463,9 +486,11 @@ async fn handle_check_rigging_status(
         }
         Err(e) => {
             *client = None;
-            let _ = res_tx.send(GrpcResponse::Error {
-                message: format!("GetRiggingStatus failed: {}", e),
-            });
+            send_error(
+                res_tx,
+                GrpcRequestKind::RiggingStatus,
+                format!("GetRiggingStatus failed: {}", e),
+            );
         }
     }
 }
@@ -477,14 +502,7 @@ async fn handle_generate_rig(
     res_tx: &mpsc::Sender<GrpcResponse>,
     req: super::request::RiggingRequest,
 ) {
-    if !ensure_rigging_connected(
-        endpoint,
-        client,
-        ConnectPatience::UntilServerStarted,
-        res_tx,
-    )
-    .await
-    {
+    if !ensure_rigging_connected(endpoint, client, GrpcRequestKind::GenerateRig, res_tx).await {
         return;
     }
 
@@ -525,9 +543,11 @@ async fn handle_generate_rig(
         }
         Err(e) => {
             *client = None;
-            let _ = res_tx.send(GrpcResponse::Error {
-                message: format!("GenerateRig failed: {}", e),
-            });
+            send_error(
+                res_tx,
+                GrpcRequestKind::GenerateRig,
+                format!("GenerateRig failed: {}", e),
+            );
         }
     }
 }
@@ -567,15 +587,38 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_single_attempt_reports_the_refused_connection_without_waiting() {
+    async fn a_status_check_reports_the_refused_connection_without_waiting() {
         let endpoint = closed_local_endpoint();
         let (res_tx, res_rx) = mpsc::channel();
         let attempt_started = Instant::now();
 
-        let channel = connect_channel(&endpoint, ConnectPatience::SingleAttempt, &res_tx).await;
+        let channel = connect_channel(&endpoint, GrpcRequestKind::MotionStatus, &res_tx).await;
 
         assert!(channel.is_none());
-        assert!(matches!(res_rx.try_recv(), Ok(GrpcResponse::Error { .. })));
+        assert!(matches!(
+            res_rx.try_recv(),
+            Ok(GrpcResponse::Error {
+                request: GrpcRequestKind::MotionStatus,
+                ..
+            })
+        ));
         assert!(attempt_started.elapsed() < SERVER_STARTUP_TIMEOUT);
+    }
+
+    #[test]
+    fn dropping_the_handle_ends_a_generation_that_waits_for_the_server() {
+        let handle = GrpcThreadHandle::spawn(&closed_local_endpoint());
+        handle.send(GrpcRequest::GenerateMotion(TextToMotionRequest {
+            prompt: String::new(),
+            duration_seconds: 1.0,
+            target_fps: 30,
+            glb_data: Vec::new(),
+        }));
+        thread::sleep(CONNECT_RETRY_INTERVAL);
+        let drop_started = Instant::now();
+
+        drop(handle);
+
+        assert!(drop_started.elapsed() < CONNECT_ATTEMPT_TIMEOUT);
     }
 }

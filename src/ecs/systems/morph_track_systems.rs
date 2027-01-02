@@ -97,13 +97,19 @@ pub fn pose_morph_weights(world: &mut World, assets: &AssetStorage, graphics: &G
     let shown_weights: Vec<(Entity, ShownMorphWeights)> = world
         .iter_components::<MorphWeights>()
         .map(|(entity, authored)| {
-            let shows_edit = !playing && authored.edited_at == Some(time);
+            let overriding_channels: &[usize] = if playing {
+                &[]
+            } else {
+                authored.channels_overriding_clip_at(time)
+            };
+            let posed_by_clip: Vec<(usize, f32)> =
+                sample_channel_weights(world, assets, graphics, entity, &samples_by_root)
+                    .into_iter()
+                    .filter(|(channel, _)| !overriding_channels.contains(channel))
+                    .collect();
+
             let mut weights = authored.weights.clone();
-            if !shows_edit {
-                let sampled =
-                    sample_channel_weights(world, assets, graphics, entity, &samples_by_root);
-                overwrite_channel_weights(&mut weights, &sampled);
-            }
+            overwrite_channel_weights(&mut weights, &posed_by_clip);
             (entity, ShownMorphWeights { weights })
         })
         .collect();
@@ -174,11 +180,16 @@ fn overwrite_channel_weights(weights: &mut [f32], channel_weights: &[(usize, f32
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::systems::morph_weight_systems::{edit_morph_weights, set_morph_weight};
+    use crate::ecs::component::MorphClipOverride;
+    use crate::ecs::systems::morph_weight_systems::set_morph_weight;
 
     fn names(channels: &[&str]) -> Vec<String> {
         channels.iter().map(|name| name.to_string()).collect()
     }
+
+    const FACE_CHANNELS: [&str; 2] = ["smile", "blink"];
+    const SMILE: usize = 0;
+    const BLINK: usize = 1;
 
     struct SmilingFace {
         world: World,
@@ -198,12 +209,15 @@ mod tests {
             let mut mesh = thyllore_vulkan_core::resource::MeshBuffer::default();
             mesh.morph = thyllore_model_core::MeshMorph {
                 source_mesh: "face".to_string(),
-                channels: vec![thyllore_model_core::MorphChannel {
-                    name: "smile".to_string(),
-                    default_weight: 0.0,
-                    position_deltas: Vec::new(),
-                    normal_deltas: Vec::new(),
-                }],
+                channels: FACE_CHANNELS
+                    .iter()
+                    .map(|name| thyllore_model_core::MorphChannel {
+                        name: name.to_string(),
+                        default_weight: 0.0,
+                        position_deltas: Vec::new(),
+                        normal_deltas: Vec::new(),
+                    })
+                    .collect(),
             };
             graphics.meshes.push(mesh);
             let mesh_asset = assets.add_mesh(crate::asset::MeshAsset {
@@ -239,9 +253,14 @@ mod tests {
             pose_morph_weights(&mut self.world, &self.assets, &self.graphics);
         }
 
-        fn set_smile(&mut self, weight: f32) {
-            set_morph_weight(&mut self.world, self.face, 0, weight, &names(&["smile"]));
+        fn set_channel(&mut self, channel: usize, weight: f32) {
+            let channel_names = names(&FACE_CHANNELS);
+            set_morph_weight(&mut self.world, self.face, channel, weight, &channel_names);
             pose_morph_weights(&mut self.world, &self.assets, &self.graphics);
+        }
+
+        fn set_smile(&mut self, weight: f32) {
+            self.set_channel(SMILE, weight);
         }
 
         fn key_smile_at(&mut self, time: f32, weight: f32) {
@@ -251,7 +270,7 @@ mod tests {
         }
 
         fn shown_smile(&self) -> f32 {
-            shown_morph_weights(&self.world, self.face).expect("face has weights")[0]
+            shown_morph_weights(&self.world, self.face).expect("face has weights")[SMILE]
         }
 
         fn authored(&self) -> MorphWeights {
@@ -291,20 +310,46 @@ mod tests {
         face.scrub_to(0.0);
 
         assert_eq!(face.authored(), authored_at_the_edit);
-        assert_eq!(authored_at_the_edit.edited_at, Some(0.5));
+        assert_eq!(
+            authored_at_the_edit.clip_override,
+            Some(MorphClipOverride {
+                time: 0.5,
+                channels: vec![SMILE],
+            })
+        );
     }
 
     #[test]
-    fn an_edit_at_another_time_starts_from_the_weights_on_display() {
+    fn an_edit_of_one_channel_leaves_the_weight_set_for_a_channel_the_clip_poses() {
         let mut face = SmilingFace::new();
-        face.key_smile_at(0.0, 1.0);
+        face.key_smile_at(0.0, 0.8);
+        face.set_smile(0.2);
         face.scrub_to(2.0);
-        let smile_posed_by_the_clip = face.shown_smile();
+        assert_eq!(face.shown_smile(), 0.8);
 
-        edit_morph_weights(&mut face.world, face.face, |_weights| {});
+        face.set_channel(BLINK, 0.5);
 
-        assert_eq!(face.authored().weights, vec![smile_posed_by_the_clip]);
-        assert_eq!(face.authored().edited_at, Some(2.0));
+        assert_eq!(face.authored().weights, vec![0.2, 0.5]);
+        assert_eq!(face.shown_smile(), 0.8);
+    }
+
+    #[test]
+    fn channels_edited_at_the_same_time_all_show_their_edit() {
+        let mut face = SmilingFace::new();
+        face.key_smile_at(0.0, 0.8);
+        face.scrub_to(2.0);
+
+        face.set_smile(0.3);
+        face.set_channel(BLINK, 0.5);
+
+        assert_eq!(face.shown_smile(), 0.3);
+        assert_eq!(
+            face.authored().clip_override,
+            Some(MorphClipOverride {
+                time: 2.0,
+                channels: vec![SMILE, BLINK],
+            })
+        );
     }
 
     #[test]

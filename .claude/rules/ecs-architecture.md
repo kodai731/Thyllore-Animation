@@ -462,9 +462,10 @@ data-blocks: "only data is stored, not UI changes") put on their undo stacks. Th
   which restarts at the time the user's edit holds. A flame's trail is split the same way: `FlameTrail`
   holds what the user sets (enabled, fade time) and `FlameTrailRun` the samples and the time last advanced.
 - What a clip poses is never written into the authored value it poses. `MorphWeights` holds the weights the
-  user set and the timeline time of that edit (`edit_morph_weights`); `ShownMorphWeights` is derived from it
-  every frame (`pose_morph_weights`): a channel the clip keys shows the clip, except at the time of the edit
-  while the timeline is stopped. The Inspector, a key, a captured preset and the mesh read the shown weights.
+  user set, and an edit writes only the channels it names (`set_morph_channel_weights`) together with the
+  timeline time they were edited at (`MorphClipOverride`); `ShownMorphWeights` is derived from it every frame
+  (`pose_morph_weights`): a channel the clip keys shows the clip, except a channel edited at that time while
+  the timeline is stopped. The Inspector, a key, a captured preset and the mesh read the shown weights.
 
 ### Derived state follows its inputs
 

@@ -119,7 +119,21 @@ pub enum GrpcRequest {
     CheckMeshStatus,
     #[cfg(feature = "auto-rig")]
     CheckRiggingStatus,
-    Shutdown,
+}
+
+/// The request a `GrpcResponse::Error` answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GrpcRequestKind {
+    MotionStatus,
+    GenerateMotion,
+    #[cfg(feature = "auto-rig")]
+    MeshStatus,
+    #[cfg(feature = "auto-rig")]
+    GenerateMesh,
+    #[cfg(feature = "auto-rig")]
+    RiggingStatus,
+    #[cfg(feature = "auto-rig")]
+    GenerateRig,
 }
 
 pub enum GrpcResponse {
@@ -142,9 +156,7 @@ pub enum GrpcResponse {
         gpu_memory_mb: i32,
     },
     #[cfg(feature = "auto-rig")]
-    MeshServerStatus {
-        ready: bool,
-    },
+    MeshServerStatus { ready: bool },
     #[cfg(feature = "auto-rig")]
     RigGenerated {
         rigged_glb_data: Vec<u8>,
@@ -160,6 +172,7 @@ pub enum GrpcResponse {
         gpu_memory_mb: i32,
     },
     Error {
+        request: GrpcRequestKind,
         message: String,
     },
 }

@@ -74,7 +74,7 @@ e2e_build_and_install_wheel() {
 
     if [[ ! -d "$LOCAL_DIR/venv" ]]; then
         echo "[e2e] Creating test venv..."
-        create_python_venv python3 "$LOCAL_DIR/venv"
+        create_python_venv_with_pip python3 "$LOCAL_DIR/venv"
         "$LOCAL_DIR/venv/bin/pip" install --quiet numpy
     fi
     wheel="$(ls "$LOCAL_DIR"/wheels/thyllore_ml_core-*.whl | head -n1)"

@@ -54,14 +54,14 @@ fn test_morph_weight_reaches_every_morph_entity_by_channel_name() {
         first,
         MorphWeights {
             weights: vec![0.0],
-            edited_at: None,
+            clip_override: None,
         },
     );
     world.insert_component(
         second,
         MorphWeights {
             weights: vec![0.0],
-            edited_at: None,
+            clip_override: None,
         },
     );
 

@@ -534,6 +534,48 @@ mod tests {
     }
 
     #[test]
+    fn a_recorded_resource_added_or_removed_in_a_scope_leaves_and_comes_back() {
+        #[derive(Clone, Debug, PartialEq, thyllore_history_core::Recorded)]
+        struct ProbeAddition(u32);
+
+        let (mut world, mut assets) = scope_world();
+        let added = |world: &World| world.get_resource::<ProbeAddition>().map(|probe| probe.0);
+        let setting = |world: &World| world.get_resource::<ProbeSetting>().map(|probe| probe.0);
+
+        run_edit_scope(&mut world, "add", |world| {
+            world.insert_resource(ProbeAddition(7))
+        });
+        run_edit_scope(&mut world, "remove", |world| {
+            world.remove_resource::<ProbeSetting>()
+        });
+        let setting_after_removal = setting(&world);
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        let setting_after_undo = setting(&world);
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        let added_after_undo = added(&world);
+        apply_history(&mut world, &mut assets, HistoryCommand::Redo);
+        apply_history(&mut world, &mut assets, HistoryCommand::Redo);
+
+        assert_eq!(setting_after_removal, None);
+        assert_eq!(setting_after_undo, Some(1));
+        assert_eq!(added_after_undo, None);
+        assert_eq!(added(&world), Some(7));
+        assert_eq!(setting(&world), None);
+    }
+
+    #[test]
+    fn a_resource_taken_and_put_back_in_a_scope_leaves_no_entry() {
+        let (mut world, _) = scope_world();
+
+        run_edit_scope(&mut world, "take", |world| {
+            let setting = world.remove_resource::<ProbeSetting>().expect("setting");
+            world.insert_resource(setting);
+        });
+
+        assert_eq!(undo_count(&world), 0);
+    }
+
+    #[test]
     fn a_scope_that_writes_only_unrecorded_state_leaves_the_history_empty() {
         let (mut world, _) = scope_world();
 

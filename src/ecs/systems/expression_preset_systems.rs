@@ -13,7 +13,7 @@ use crate::ecs::systems::model_load_systems::{
     loaded_model_entities, model_sidecar_base,
 };
 use crate::ecs::systems::morph_weight_systems::{
-    for_each_morph_sibling, set_morph_channel_weights, shown_morph_weights,
+    for_each_morph_sibling, set_morph_channel_weights,
 };
 use crate::ecs::systems::without_history;
 use crate::ecs::world::{Entity, World};
@@ -118,10 +118,8 @@ pub fn capture_expression_preset(
     entity: Entity,
     name: &str,
     channel_names: &[String],
+    weights: &[f32],
 ) {
-    let Some(weights) = shown_morph_weights(world, entity) else {
-        return;
-    };
     if weights.len() != channel_names.len() {
         log_warn!(
             "Cannot capture expression preset {}: {} weights for {} channels",
@@ -132,7 +130,7 @@ pub fn capture_expression_preset(
         return;
     }
 
-    let preset = capture_preset(name, channel_names, &weights);
+    let preset = capture_preset(name, channel_names, weights);
     let Some(library) = find_model_entity_holding(world, entity)
         .and_then(|model_entity| world.get_component_mut::<ModelExpressionLibrary>(model_entity))
         .map(|model_library| &mut model_library.library)
@@ -241,7 +239,13 @@ mod tests {
             ..Default::default()
         });
 
-        capture_expression_preset(&mut world, second_mesh, "smile", &["Smile".to_string()]);
+        capture_expression_preset(
+            &mut world,
+            second_mesh,
+            "smile",
+            &["Smile".to_string()],
+            &[1.0],
+        );
 
         assert!(preset_names(&world, first_model).is_empty());
         assert_eq!(preset_names(&world, second_model), ["smile"]);

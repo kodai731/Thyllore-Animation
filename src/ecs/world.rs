@@ -20,12 +20,23 @@ pub trait Resource: Any + 'static {
     fn capture_before_write(&self, journal: &mut EditJournal)
     where
         Self: Sized;
+
+    /// Notes in the journal of the open edit scope that the world holds no value of a recorded type.
+    fn capture_absence_before_write(journal: &mut EditJournal)
+    where
+        Self: Sized;
 }
 
 impl<T: HistoryPolicy + Any> Resource for T {
     fn capture_before_write(&self, journal: &mut EditJournal) {
         if matches!(T::RECORDING, Recording::Recorded) {
             journal.capture_resource(self);
+        }
+    }
+
+    fn capture_absence_before_write(journal: &mut EditJournal) {
+        if matches!(T::RECORDING, Recording::Recorded) {
+            journal.capture_absent_resource::<T>();
         }
     }
 }
@@ -516,10 +527,20 @@ impl World {
     }
 
     pub fn insert_resource<R: Resource>(&mut self, resource: R) {
-        if let Some(replaced) = self.resources.get::<R>() {
-            capture_resource_before_write(&self.journal, &*replaced);
-        }
+        self.capture_resource_presence_before_write::<R>();
         self.resources.insert(resource);
+    }
+
+    fn capture_resource_presence_before_write<R: Resource>(&self) {
+        if let Some(present) = self.resources.get::<R>() {
+            capture_resource_before_write(&self.journal, &*present);
+            return;
+        }
+
+        let mut journal = self.journal.borrow_mut();
+        if let Some(journal) = journal.as_mut().filter(|j| j.is_capturing()) {
+            R::capture_absence_before_write(journal);
+        }
     }
 
     pub fn resource<R: Resource>(&self) -> ResRef<'_, R> {
@@ -549,6 +570,7 @@ impl World {
     }
 
     pub fn remove_resource<R: Resource>(&mut self) -> Option<R> {
+        self.capture_resource_presence_before_write::<R>();
         self.resources.remove::<R>()
     }
 

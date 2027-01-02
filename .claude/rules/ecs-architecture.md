@@ -345,12 +345,15 @@ by the type and by when it is written, never by the code that edits.
   (`src/ecs/edit_journal.rs`), and the scope closes into one history entry holding only what changed. A scope
   is one `UiCommand::apply`, the Input phase, one command of an `App` command stage or one dispatch prep hook
   (`src/ecs/systems/edit_scope.rs`); a command or system never opens one and never calls a record function.
+  That a component or a resource is absent is a value too: adding or removing one inside a scope is undone
+  and redone like any other write (`ComponentEdit` and `ResourceEdit` hold `None` for the absent side).
 - The phases whose writes are edits are declared by `FramePhase::writes`. A write of a simulation phase is
   not recorded, so an edit never happens there. A debug build runs every simulation phase under a journal
   that records nothing and warns once for each `Recorded` type, component or resource, the phase changed
   (`report_simulation_writes`, `src/ecs/systems/world/simulation_write_check.rs`). A simulation system that
   writes a `Recorded` value by design wraps that write in `without_history`: the pose of the bone entities
-  (`run_animation_phase_ecs`), the time, placement and keyed scalars of an effect (`advance_effect_time`), a
+  (`run_animation_phase_ecs`), the time, placement and keyed scalars of an effect (`advance_effect_time`),
+  the pose the curves and the aim give a camera entity (`advance_camera_rig`), a
   companion or a sidecar a per-frame system gives an entity that has none (`ensure_flame_runtime_components`,
   `sync_avatar_setup`). There is no list of exempt types. Edits a batch run asks for
   (`PendingBatchAnimEdits`) are applied by a dispatch prep hook (`batch_anim_edits`), never by the Timeline
@@ -465,7 +468,13 @@ data-blocks: "only data is stored, not UI changes") put on their undo stacks. Th
   user set, and an edit writes only the channels it names (`set_morph_channel_weights`) together with the
   timeline time they were edited at (`MorphClipOverride`); `ShownMorphWeights` is derived from it every frame
   (`pose_morph_weights`): a channel the clip keys shows the clip, except a channel edited at that time while
-  the timeline is stopped. The Inspector, a key, a captured preset and the mesh read the shown weights.
+  the timeline is stopped. The Inspector and the mesh read the shown weights; a key and a captured preset
+  derive them when they are taken (`evaluate_shown_morph_weights`), because the frame has not posed an edit
+  made earlier in the same frame.
+- A camera shot poses the camera entity in the frames after it, through the aim and the keys it adds. Its
+  entry therefore holds the `Transform` the shot found (`hold_camera_pose_before_shot`), and the undo puts
+  the camera back there, as Unity's undo of an added constraint does. `Transform` itself is not split into
+  an authored and a posed value.
 
 ### Derived state follows its inputs
 

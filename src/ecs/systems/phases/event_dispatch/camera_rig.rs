@@ -1,10 +1,11 @@
 use crate::asset::AssetStorage;
 use crate::ecs::component::{CameraAimTarget, CameraParam, CAMERA_DOMAIN};
 use crate::ecs::events::UiCommand;
-use crate::ecs::resource::{ActiveCamera, Camera, TimelineState};
+use crate::ecs::resource::{ActiveCamera, Camera, ComponentEdit, TimelineState};
 use crate::ecs::systems::{
     camera_shot_duration, compute_camera_direction, compute_camera_position, ensure_entity_clip,
-    plan_camera_orbit_path, plan_camera_shot, resolve_transform_entity, scalar_clip_insert_key,
+    note_edit, plan_camera_orbit_path, plan_camera_shot, resolve_transform_entity,
+    scalar_clip_insert_key,
 };
 use crate::ecs::world::{Entity, Transform, World};
 use crate::helm::components::tool_call::{ShotPreset, SpeedPreset};
@@ -67,7 +68,15 @@ fn handle_camera_shot(
         if let (Some(camera_entity), Some(target_entity)) = (active_camera.0, target) {
             drop(active_camera);
             let resolved_target = resolve_transform_entity(world, target_entity);
-            world.insert_component(camera_entity, CameraAimTarget::look_at(resolved_target));
+            let aim = CameraAimTarget::look_at(resolved_target);
+            let is_aimed_already =
+                world.get_component::<CameraAimTarget>(camera_entity) == Some(&aim);
+            if is_aimed_already && preset == ShotPreset::LookAtSelection {
+                return;
+            }
+
+            hold_camera_pose_before_shot(world, camera_entity);
+            world.insert_component(camera_entity, aim);
             if preset == ShotPreset::OrbitAroundSelection {
                 key_camera_orbit(world, assets, camera_entity, resolved_target, speed);
             }
@@ -104,6 +113,7 @@ fn handle_camera_shot(
                 .get_component::<Transform>(camera_entity)
                 .map_or(current_pos, |transform| transform.translation);
             let path = [(0.0, start_pos), (camera_shot_duration(speed), target_pos)];
+            hold_camera_pose_before_shot(world, camera_entity);
             key_camera_translation(world, assets, camera_entity, &path);
 
             return;
@@ -125,6 +135,17 @@ fn handle_camera_shot(
 
     let mut motion = world.resource_mut::<crate::ecs::systems::CameraShotMotion>();
     motion.active = Some(tween);
+}
+
+/// The aim and the keys of a shot pose the camera in the frames after it, so the shot's entry holds the
+/// pose it found.
+fn hold_camera_pose_before_shot(world: &World, camera_entity: Entity) {
+    let pose_before_shot = world.get_component::<Transform>(camera_entity).cloned();
+
+    note_edit(
+        world,
+        ComponentEdit::holding(camera_entity, pose_before_shot, "Camera shot"),
+    );
 }
 
 fn key_camera_orbit(
@@ -171,4 +192,98 @@ fn key_camera_translation(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ecs::resource::{ClipLibrary, EditHistory, HistoryCommand, UiToast};
+    use crate::ecs::systems::edit_history_systems::test_support::apply_history;
+    use crate::ecs::systems::{run_edit_scope, sync_camera_aim};
+    use glam::Quat;
+
+    fn spawn_at(world: &mut World, translation: Vec3) -> Entity {
+        let entity = world.spawn();
+        world.insert_component(
+            entity,
+            Transform {
+                translation,
+                ..Transform::default()
+            },
+        );
+        entity
+    }
+
+    fn rotation_of(world: &World, entity: Entity) -> Quat {
+        world
+            .get_component::<Transform>(entity)
+            .expect("transform")
+            .rotation
+    }
+
+    #[test]
+    fn undo_of_look_at_selection_turns_the_camera_back_and_redo_aims_it_again() {
+        let mut world = World::new();
+        let mut assets = AssetStorage::default();
+        world.insert_resource(EditHistory::new(8));
+        world.insert_resource(UiToast::default());
+        world.insert_resource(ClipLibrary::new());
+        let camera = spawn_at(&mut world, Vec3::ZERO);
+        let target = spawn_at(&mut world, Vec3::new(5.0, 3.0, 2.0));
+        world.insert_resource(ActiveCamera(Some(camera)));
+        let rotation_before_shot = rotation_of(&world, camera);
+
+        run_edit_scope(&mut world, "Camera shot", |world| {
+            handle_camera_shot(
+                world,
+                &mut assets,
+                ShotPreset::LookAtSelection,
+                SpeedPreset::Normal,
+                Some(target),
+            )
+        });
+        sync_camera_aim(&mut world);
+        let aimed_rotation = rotation_of(&world, camera);
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        let rotation_after_undo = rotation_of(&world, camera);
+        let is_aimed_after_undo = world.has_component::<CameraAimTarget>(camera);
+        apply_history(&mut world, &mut assets, HistoryCommand::Redo);
+        sync_camera_aim(&mut world);
+
+        assert!(!aimed_rotation.abs_diff_eq(rotation_before_shot, 1e-4));
+        assert!(rotation_after_undo.abs_diff_eq(rotation_before_shot, 1e-6));
+        assert!(!is_aimed_after_undo);
+        assert!(world.has_component::<CameraAimTarget>(camera));
+        assert!(rotation_of(&world, camera).abs_diff_eq(aimed_rotation, 1e-6));
+    }
+
+    #[test]
+    fn look_at_selection_of_the_target_already_aimed_at_leaves_no_entry() {
+        let mut world = World::new();
+        let mut assets = AssetStorage::default();
+        world.insert_resource(EditHistory::new(8));
+        world.insert_resource(ClipLibrary::new());
+        let camera = spawn_at(&mut world, Vec3::ZERO);
+        let target = spawn_at(&mut world, Vec3::new(5.0, 3.0, 2.0));
+        world.insert_resource(ActiveCamera(Some(camera)));
+        let look_at_target = |world: &mut World, assets: &mut AssetStorage| {
+            run_edit_scope(world, "Camera shot", |world| {
+                handle_camera_shot(
+                    world,
+                    assets,
+                    ShotPreset::LookAtSelection,
+                    SpeedPreset::Normal,
+                    Some(target),
+                )
+            })
+        };
+
+        look_at_target(&mut world, &mut assets);
+        look_at_target(&mut world, &mut assets);
+
+        assert_eq!(
+            world.resource::<EditHistory>().undo_descriptions(),
+            ["Camera shot"]
+        );
+    }
 }

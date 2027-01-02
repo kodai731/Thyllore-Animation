@@ -33,3 +33,11 @@ fn start_grpc_server(server: &mut GrpcServerProcess) {
         server.last_error = Some(error);
     }
 }
+
+fn finish_server_stop(world: &mut World, _: &mut AssetStorage) {
+    if let Some(mut server) = world.get_resource_mut::<GrpcServerProcess>() {
+        server.finish_stop();
+    }
+}
+
+crate::dispatch_prep_hook!("grpc_server_stop", finish_server_stop);

@@ -5,7 +5,7 @@ use thyllore_history_core::{BoxedEntry, EditTarget, HistoryPolicy};
 
 use crate::ecs::resource::{ComponentEdit, ResourceEdit};
 use crate::ecs::storage::Component;
-use crate::ecs::world::{Entity, World};
+use crate::ecs::world::{Entity, Resource, World};
 use crate::ecs::SceneEditFamily;
 
 pub type SceneEntry = BoxedEntry<SceneEditFamily>;
@@ -60,10 +60,10 @@ impl<C: Component> CapturedState for CapturedComponent<C> {
 }
 
 struct CapturedResource<R> {
-    before: R,
+    before: Option<R>,
 }
 
-impl<R: HistoryPolicy> CapturedState for CapturedResource<R> {
+impl<R: Resource + HistoryPolicy> CapturedState for CapturedResource<R> {
     fn type_name(&self) -> &'static str {
         std::any::type_name::<R>()
     }
@@ -76,11 +76,14 @@ impl<R: HistoryPolicy> CapturedState for CapturedResource<R> {
     }
 
     fn into_entry(self: Box<Self>, world: &World, description: &'static str) -> Option<SceneEntry> {
-        let now = world.get_resource::<R>()?;
-        if now.is_unchanged_since(&self.before) {
+        let is_unchanged = match (world.get_resource::<R>(), &self.before) {
+            (Some(now), Some(before)) => now.is_unchanged_since(before),
+            (None, None) => true,
+            (Some(_), None) | (None, Some(_)) => false,
+        };
+        if is_unchanged {
             return None;
         }
-        drop(now);
 
         Some(Box::new(ResourceEdit::holding(self.before, description)))
     }
@@ -172,7 +175,7 @@ impl EditJournal {
             })));
     }
 
-    pub(crate) fn capture_resource<R: HistoryPolicy>(&mut self, resource: &R) {
+    pub(crate) fn capture_resource<R: Resource + HistoryPolicy>(&mut self, resource: &R) {
         if !self.seen_resources.insert(TypeId::of::<R>()) {
             return;
         }
@@ -182,7 +185,19 @@ impl EditJournal {
 
         self.records
             .push(JournalRecord::Captured(Box::new(CapturedResource {
-                before,
+                before: Some(before),
+            })));
+    }
+
+    /// The world held no `R` before the first write of the scope.
+    pub(crate) fn capture_absent_resource<R: Resource + HistoryPolicy>(&mut self) {
+        if !self.seen_resources.insert(TypeId::of::<R>()) {
+            return;
+        }
+
+        self.records
+            .push(JournalRecord::Captured(Box::new(CapturedResource::<R> {
+                before: None,
             })));
     }
 

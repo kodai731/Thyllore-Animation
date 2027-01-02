@@ -94,7 +94,13 @@ fn dispatch_text_to_animation_events(
                     assets,
                 );
 
-                ensure_mesh_server_running(world);
+                let server_failure = find_motion_server_failure(world, rig_present);
+                if let Some(failure) = server_failure {
+                    let mut state = world.resource_mut::<TextToAnimationState>();
+                    crate::ecs::systems::text_to_animation_mark_error(&mut state, failure);
+                    continue;
+                }
+
                 if !world.contains_resource::<GrpcThreadHandle>() {
                     let handle = GrpcThreadHandle::spawn(DEFAULT_ENDPOINT);
                     world.insert_resource(handle);
@@ -390,6 +396,8 @@ impl ServerReadiness {
 }
 
 const STATUS_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+const SERVER_RESTARTING_MESSAGE: &str =
+    "The generation server is restarting. Generate again in a few seconds";
 
 fn note_server_not_ready(wait: &mut crate::ecs::resource::ServerWait) {
     *wait = crate::ecs::resource::ServerWait {
@@ -401,6 +409,16 @@ fn note_server_not_ready(wait: &mut crate::ecs::resource::ServerWait) {
 fn is_status_poll_due(wait: &crate::ecs::resource::ServerWait) -> bool {
     wait.last_status_check
         .is_some_and(|last_check| last_check.elapsed() >= STATUS_POLL_INTERVAL)
+}
+
+/// Whether a status check goes out now; the next one is due only after this one was answered.
+fn begin_due_status_check(wait: &mut crate::ecs::resource::ServerWait) -> bool {
+    if !is_status_poll_due(wait) {
+        return false;
+    }
+
+    wait.last_status_check = None;
+    true
 }
 
 /// Whether a request goes on waiting after a status check that did not reach the server.
@@ -420,7 +438,8 @@ fn find_server_loss(world: &World) -> Option<String> {
     use crate::ecs::resource::GrpcServerProcess;
 
     let mut server = world.get_resource_mut::<GrpcServerProcess>()?;
-    if server.is_running() || thyllore_grpc_client::is_training_server_listening() {
+    let is_lasting_or_restarting = server.is_running() || server.is_stopping();
+    if is_lasting_or_restarting || thyllore_grpc_client::is_training_server_listening() {
         return None;
     }
 
@@ -542,7 +561,7 @@ pub(super) fn handle_mesh_server_status(
         return;
     }
 
-    match readiness {
+    match readiness_of_lasting_server(world, readiness) {
         ServerReadiness::Ready => {
             log!("TextToMesh: server ready, submitting pending request");
             drop(state);
@@ -563,15 +582,13 @@ fn poll_mesh_server_status(world: &mut crate::ecs::world::World) {
     use crate::ecs::resource::{TextToMeshState, TextToMeshStatus};
     use thyllore_grpc_client::{GrpcRequest, GrpcThreadHandle};
 
-    let state = world.resource::<TextToMeshState>();
-    let is_poll_due = state.status == TextToMeshStatus::WaitingForServer
-        && is_status_poll_due(&state.server_wait);
-    drop(state);
-    if !is_poll_due {
+    let Some(handle) = world.get_resource::<GrpcThreadHandle>() else {
         return;
-    }
+    };
+    let mut state = world.resource_mut::<TextToMeshState>();
+    let is_waiting = state.status == TextToMeshStatus::WaitingForServer;
 
-    if let Some(handle) = world.get_resource::<GrpcThreadHandle>() {
+    if is_waiting && begin_due_status_check(&mut state.server_wait) {
         handle.send(GrpcRequest::CheckMeshStatus);
     }
 }
@@ -635,7 +652,12 @@ fn dispatch_text_to_mesh_events(events: &[AutoRigEvent], world: &mut crate::ecs:
                 model_type,
                 t2i_model_type,
             } => {
-                ensure_mesh_server_running(world);
+                if let Err(launch_failure) = ensure_mesh_server_running(world) {
+                    let mut state = world.resource_mut::<TextToMeshState>();
+                    fail_text_to_mesh(&mut state, &launch_failure);
+                    continue;
+                }
+
                 if !world.contains_resource::<GrpcThreadHandle>() {
                     let handle = GrpcThreadHandle::spawn(DEFAULT_ENDPOINT);
                     world.insert_resource(handle);
@@ -758,7 +780,7 @@ pub(super) fn handle_rigging_server_status(
         return;
     }
 
-    match readiness {
+    match readiness_of_lasting_server(world, readiness) {
         ServerReadiness::Ready => {
             log!("AutoRig: server ready, submitting rig request");
             drop(state);
@@ -779,15 +801,13 @@ fn poll_rigging_server_status(world: &mut crate::ecs::world::World) {
     use crate::ecs::resource::{AutoRigState, AutoRigStatus};
     use thyllore_grpc_client::{GrpcRequest, GrpcThreadHandle};
 
-    let state = world.resource::<AutoRigState>();
-    let is_poll_due =
-        state.status == AutoRigStatus::WaitingForServer && is_status_poll_due(&state.server_wait);
-    drop(state);
-    if !is_poll_due {
+    let Some(handle) = world.get_resource::<GrpcThreadHandle>() else {
         return;
-    }
+    };
+    let mut state = world.resource_mut::<AutoRigState>();
+    let is_waiting = state.status == AutoRigStatus::WaitingForServer;
 
-    if let Some(handle) = world.get_resource::<GrpcThreadHandle>() {
+    if is_waiting && begin_due_status_check(&mut state.server_wait) {
         handle.send(GrpcRequest::CheckRiggingStatus);
     }
 }
@@ -830,7 +850,11 @@ fn dispatch_auto_rig_events(events: &[AutoRigEvent], world: &mut crate::ecs::wor
                     None => continue,
                 };
 
-                ensure_mesh_server_running(world);
+                if let Err(launch_failure) = ensure_mesh_server_running(world) {
+                    fail_auto_rig(world, &launch_failure);
+                    continue;
+                }
+
                 if !world.contains_resource::<GrpcThreadHandle>() {
                     let handle = GrpcThreadHandle::spawn(DEFAULT_ENDPOINT);
                     world.insert_resource(handle);
@@ -898,22 +922,55 @@ fn resolve_parent_with_glb_source(
     None
 }
 
-fn ensure_mesh_server_running(world: &mut crate::ecs::world::World) {
+/// A server the engine does not own is used as it is; the engine's own is launched when it is not running,
+/// after it exited when it is still stopping.
+fn ensure_mesh_server_running(world: &World) -> Result<(), String> {
     use crate::ecs::resource::GrpcServerProcess;
 
     let Some(mut server) = world.get_resource_mut::<GrpcServerProcess>() else {
-        return;
+        return Ok(());
     };
-    if server.is_running() || thyllore_grpc_client::is_training_server_listening() {
-        return;
+    if server.is_running() {
+        return Ok(());
+    }
+    if !server.is_stopping() && thyllore_grpc_client::is_training_server_listening() {
+        return Ok(());
     }
 
-    match server.start() {
-        Ok(()) => log!("MeshServer: launched"),
-        Err(e) => {
-            log_error!("MeshServer: failed to launch: {}", e);
-            server.last_error = Some(e);
-        }
+    server.start().inspect_err(|error| {
+        log_error!("MeshServer: failed to launch: {}", error);
+        server.last_error = Some(error.clone());
+    })
+}
+
+/// A rigged model's motion request goes out at once, so it cannot wait for a server that is stopping.
+fn find_motion_server_failure(
+    world: &World,
+    rig_present: crate::ecs::systems::RigPresence,
+) -> Option<String> {
+    use crate::ecs::systems::RigPresence;
+
+    if let Err(launch_failure) = ensure_mesh_server_running(world) {
+        return Some(launch_failure);
+    }
+
+    let is_sent_to_stopping_server =
+        rig_present == RigPresence::Present && is_server_stopping(world);
+    is_sent_to_stopping_server.then(|| SERVER_RESTARTING_MESSAGE.to_string())
+}
+
+fn is_server_stopping(world: &World) -> bool {
+    world
+        .get_resource::<crate::ecs::resource::GrpcServerProcess>()
+        .is_some_and(|server| server.is_stopping())
+}
+
+/// A stopping server still answers, and a request sent to it would end with it.
+fn readiness_of_lasting_server(world: &World, readiness: ServerReadiness) -> ServerReadiness {
+    if is_server_stopping(world) {
+        ServerReadiness::NotReady
+    } else {
+        readiness
     }
 }
 
@@ -929,8 +986,8 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        is_status_poll_due, keep_waiting_for_unreachable_server, note_server_not_ready,
-        STATUS_POLL_INTERVAL,
+        begin_due_status_check, is_status_poll_due, keep_waiting_for_unreachable_server,
+        note_server_not_ready, STATUS_POLL_INTERVAL,
     };
     use crate::ecs::resource::ServerWait;
     use thyllore_grpc_client::SERVER_STARTUP_TIMEOUT;
@@ -977,5 +1034,20 @@ mod tests {
 
         assert!(is_status_poll_due(&checked_long_ago));
         assert!(!is_status_poll_due(&ServerWait::default()));
+    }
+
+    #[test]
+    fn a_due_check_goes_out_once_until_it_is_answered() {
+        let mut wait = ServerWait {
+            last_status_check: Instant::now().checked_sub(STATUS_POLL_INTERVAL),
+            unreachable_since: Instant::now().checked_sub(STATUS_POLL_INTERVAL),
+        };
+
+        let goes_out_first = begin_due_status_check(&mut wait);
+        let goes_out_again_unanswered = begin_due_status_check(&mut wait);
+
+        assert!(goes_out_first);
+        assert!(!goes_out_again_unanswered);
+        assert!(wait.unreachable_since.is_some());
     }
 }

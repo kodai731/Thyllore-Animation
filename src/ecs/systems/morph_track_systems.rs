@@ -10,7 +10,7 @@ use thyllore_anim_core::editable::{
 };
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-use super::morph_weight_systems::{find_mesh_morph, shown_morph_weights};
+use super::morph_weight_systems::find_mesh_morph;
 use super::scalar_clip_systems::{ensure_entity_clip_named, find_entity_clip_id};
 use super::timeline::keyframe_edit::edit_clip;
 
@@ -34,7 +34,7 @@ pub fn key_morph_weights(
         .iter()
         .map(|channel| channel.name.clone())
         .collect();
-    let Some(weights) = shown_morph_weights(world, entity) else {
+    let Some(weights) = evaluate_shown_morph_weights(world, assets, graphics, entity) else {
         return;
     };
     let time = world
@@ -84,32 +84,97 @@ fn insert_morph_key(
     curve_set_key(curve, time, weight);
 }
 
+/// What the shown weights of every morph mesh derive from, apart from the weights the user set.
+struct MorphPoseInputs<'a> {
+    assets: &'a AssetStorage,
+    graphics: &'a GraphicsResources,
+    time: f32,
+    playback: MorphPlayback,
+    samples_by_root: Vec<(Entity, Vec<MorphTrackSample>)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MorphPlayback {
+    Playing,
+    Stopped,
+}
+
+/// `None` in a world without a timeline.
+fn collect_morph_pose_inputs<'a>(
+    world: &World,
+    assets: &'a AssetStorage,
+    graphics: &'a GraphicsResources,
+) -> Option<MorphPoseInputs<'a>> {
+    let timeline = world.get_resource::<TimelineState>()?;
+    let time = timeline.current_time;
+    let playback = if timeline.playing {
+        MorphPlayback::Playing
+    } else {
+        MorphPlayback::Stopped
+    };
+    drop(timeline);
+
+    Some(MorphPoseInputs {
+        assets,
+        graphics,
+        time,
+        playback,
+        samples_by_root: collect_morph_samples_by_root(world, time),
+    })
+}
+
+/// The user's weights, with the clip's on the channels it poses and the user did not edit at this time.
+fn derive_shown_weights(
+    world: &World,
+    inputs: &MorphPoseInputs,
+    entity: Entity,
+    authored: &MorphWeights,
+) -> Vec<f32> {
+    let overriding_channels: &[usize] = match inputs.playback {
+        MorphPlayback::Playing => &[],
+        MorphPlayback::Stopped => authored.channels_overriding_clip_at(inputs.time),
+    };
+    let posed_by_clip: Vec<(usize, f32)> = sample_channel_weights(
+        world,
+        inputs.assets,
+        inputs.graphics,
+        entity,
+        &inputs.samples_by_root,
+    )
+    .into_iter()
+    .filter(|(channel, _)| !overriding_channels.contains(channel))
+    .collect();
+
+    let mut weights = authored.weights.clone();
+    overwrite_channel_weights(&mut weights, &posed_by_clip);
+    weights
+}
+
+/// The weights a morph mesh shows for the state the world is in now, which the frame has not posed yet.
+pub fn evaluate_shown_morph_weights(
+    world: &World,
+    assets: &AssetStorage,
+    graphics: &GraphicsResources,
+    entity: Entity,
+) -> Option<Vec<f32>> {
+    let authored = world.get_component::<MorphWeights>(entity)?;
+    let Some(inputs) = collect_morph_pose_inputs(world, assets, graphics) else {
+        return Some(authored.weights.clone());
+    };
+
+    Some(derive_shown_weights(world, &inputs, entity, authored))
+}
+
 /// Derives the weights every morph mesh shows at the timeline's time.
 pub fn pose_morph_weights(world: &mut World, assets: &AssetStorage, graphics: &GraphicsResources) {
-    let Some((time, playing)) = world
-        .get_resource::<TimelineState>()
-        .map(|timeline| (timeline.current_time, timeline.playing))
-    else {
+    let Some(inputs) = collect_morph_pose_inputs(world, assets, graphics) else {
         return;
     };
-    let samples_by_root = collect_morph_samples_by_root(world, time);
 
     let shown_weights: Vec<(Entity, ShownMorphWeights)> = world
         .iter_components::<MorphWeights>()
         .map(|(entity, authored)| {
-            let overriding_channels: &[usize] = if playing {
-                &[]
-            } else {
-                authored.channels_overriding_clip_at(time)
-            };
-            let posed_by_clip: Vec<(usize, f32)> =
-                sample_channel_weights(world, assets, graphics, entity, &samples_by_root)
-                    .into_iter()
-                    .filter(|(channel, _)| !overriding_channels.contains(channel))
-                    .collect();
-
-            let mut weights = authored.weights.clone();
-            overwrite_channel_weights(&mut weights, &posed_by_clip);
+            let weights = derive_shown_weights(world, &inputs, entity, authored);
             (entity, ShownMorphWeights { weights })
         })
         .collect();
@@ -181,7 +246,7 @@ fn overwrite_channel_weights(weights: &mut [f32], channel_weights: &[(usize, f32
 mod tests {
     use super::*;
     use crate::ecs::component::MorphClipOverride;
-    use crate::ecs::systems::morph_weight_systems::set_morph_weight;
+    use crate::ecs::systems::morph_weight_systems::{set_morph_weight, shown_morph_weights};
 
     fn names(channels: &[&str]) -> Vec<String> {
         channels.iter().map(|name| name.to_string()).collect()
@@ -296,6 +361,19 @@ mod tests {
 
         face.scrub_to(0.5);
         assert_eq!(face.shown_smile(), 0.9);
+    }
+
+    #[test]
+    fn a_key_set_before_the_frame_poses_an_edit_takes_the_edited_weight() {
+        let mut face = SmilingFace::new();
+        face.set_smile(0.3);
+
+        let channel_names = names(&FACE_CHANNELS);
+        set_morph_weight(&mut face.world, face.face, SMILE, 0.7, &channel_names);
+        key_morph_weights(&mut face.world, &mut face.assets, &face.graphics, face.face);
+
+        face.scrub_to(5.0);
+        assert_eq!(face.shown_smile(), 0.7);
     }
 
     #[test]

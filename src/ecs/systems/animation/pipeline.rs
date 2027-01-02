@@ -31,10 +31,6 @@ pub fn run_animation_pipeline(
         "pipeline.collect".to_string(),
         t.elapsed().as_secs_f32() * 1000.0,
     );
-    if entity_infos.is_empty() {
-        return AnimationEvalResult::default();
-    }
-
     evaluate_blended_animations(&entity_infos, world, assets, dt, sub)
 }
 
@@ -193,6 +189,34 @@ mod tests {
             node_animation_scale: 1.0,
             looping: false,
         }
+    }
+
+    #[test]
+    fn scene_without_an_animated_model_keeps_no_simulation() {
+        use crate::ecs::component::SpringBoneSetup;
+        use crate::ecs::resource::SpringBoneState;
+
+        let mut world = World::new();
+        let removed_model = world.spawn();
+        let mut spring_state = SpringBoneState::default();
+        spring_state.simulation_of(
+            removed_model,
+            &SpringBoneSetup::default(),
+            &Skeleton::default(),
+            Default::default,
+        );
+        world.insert_resource(spring_state);
+
+        run_animation_pipeline(
+            &world,
+            &GraphicsResources::default(),
+            &ClipLibrary::default(),
+            &AssetStorage::default(),
+            1.0 / 60.0,
+            &mut HashMap::new(),
+        );
+
+        assert!(world.resource::<SpringBoneState>().simulations.is_empty());
     }
 
     #[test]

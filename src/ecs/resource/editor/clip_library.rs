@@ -460,7 +460,12 @@ impl ClipLibrary {
             return;
         };
 
-        source.name = clip_name_of_file(path);
+        let saved_name = clip_name_of_file(path);
+        if source.name != saved_name {
+            source.name = saved_name;
+            self.dirty_sources.insert(id);
+        }
+
         self.clip_files.insert(
             id,
             ClipFile::SavedByUser(path.to_string_lossy().into_owned()),
@@ -677,6 +682,30 @@ mod tests {
         library.restore_revision(CLIP_ID, before);
 
         assert_eq!(library.origin(CLIP_ID), ClipOrigin::User);
+    }
+
+    #[test]
+    fn saving_a_clip_under_another_name_asks_for_its_playable_asset_again() {
+        let mut library = library_with_model_clip();
+        library.mark_clean(CLIP_ID);
+
+        library.bind_saved_file(CLIP_ID, Path::new("animations/saved.anim.ron"));
+
+        assert!(library.is_dirty(CLIP_ID));
+    }
+
+    #[test]
+    fn saving_a_clip_under_its_own_name_keeps_its_playable_asset() {
+        let mut library = library_with_model_clip();
+        let own_file = format!(
+            "animations/{}.anim.ron",
+            library.clip_name(CLIP_ID).expect("clip")
+        );
+        library.mark_clean(CLIP_ID);
+
+        library.bind_saved_file(CLIP_ID, Path::new(&own_file));
+
+        assert!(!library.is_dirty(CLIP_ID));
     }
 
     #[test]

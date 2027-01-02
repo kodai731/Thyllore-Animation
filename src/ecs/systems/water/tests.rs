@@ -632,39 +632,37 @@ fn removing_a_water_and_undoing_it_leave_the_acceleration_structures_stale() {
 
 #[test]
 fn a_spawned_water_leaves_the_acceleration_structures_stale_until_they_are_built_with_it() {
-    use crate::ecs::resource::BuiltGpuPrimitives;
-    use crate::ecs::systems::gpu_primitive_acceleration_state;
-    use crate::ecs::AccelerationState;
+    use crate::ecs::systems::gpu_primitive_procedural_instances;
+    use crate::ecs::{AccelerationState, SceneAcceleration};
 
     let mut world = World::new();
-    world.insert_resource(BuiltGpuPrimitives::default());
-    let state_of_the_empty_scene = gpu_primitive_acceleration_state(&world);
+    let mut acceleration = SceneAcceleration::default();
+    acceleration.follow_gpu_primitives(gpu_primitive_procedural_instances(&world));
+    let owed_by_the_empty_scene = acceleration.owed();
 
     spawn_default_water(&mut world, DEFAULT_WATER_NAME);
-    let state_after_the_spawn = gpu_primitive_acceleration_state(&world);
-    note_acceleration_built(&world);
+    acceleration.follow_gpu_primitives(gpu_primitive_procedural_instances(&world));
+    let owed_after_the_spawn = acceleration.owed();
+    acceleration.settle(&Ok::<(), ()>(()));
 
-    assert_eq!(state_of_the_empty_scene, AccelerationState::Current);
-    assert_eq!(state_after_the_spawn, AccelerationState::Stale);
-    assert_eq!(
-        gpu_primitive_acceleration_state(&world),
-        AccelerationState::Current
-    );
+    assert_eq!(owed_by_the_empty_scene, None);
+    assert_eq!(owed_after_the_spawn, Some(AccelerationState::Stale));
+    assert_eq!(acceleration.owed(), None);
 }
 
 #[test]
 fn a_water_whose_radius_changed_is_refitted_without_a_rebuild_until_a_frame_submits_the_refit() {
     use crate::ecs::resource::{BuiltGpuPrimitives, PendingAnimatedMeshUploads};
     use crate::ecs::systems::{
-        gpu_primitive_acceleration_state, note_frame_uploads_submitted, queue_procedural_refits,
+        gpu_primitive_procedural_instances, note_frame_uploads_submitted, queue_procedural_refits,
     };
-    use crate::ecs::AccelerationState;
 
     let mut world = World::new();
     world.insert_resource(BuiltGpuPrimitives::default());
     world.insert_resource(PendingAnimatedMeshUploads::default());
     let water = spawn_default_water(&mut world, DEFAULT_WATER_NAME);
     note_acceleration_built(&world);
+    let instances_the_structures_were_built_with = gpu_primitive_procedural_instances(&world);
 
     world
         .get_component_mut::<WaterTorusEffect>(water)
@@ -679,8 +677,8 @@ fn a_water_whose_radius_changed_is_refitted_without_a_rebuild_until_a_frame_subm
     queue_procedural_refits(&world, &scene_primitives);
 
     assert_eq!(
-        gpu_primitive_acceleration_state(&world),
-        AccelerationState::Current
+        gpu_primitive_procedural_instances(&world),
+        instances_the_structures_were_built_with
     );
     assert_eq!(
         refits_of_the_changed_frame,

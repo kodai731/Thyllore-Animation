@@ -17,7 +17,7 @@ use crate::ecs::systems::{
     RecordedModelScale,
 };
 use crate::ecs::world::World;
-use crate::ecs::{AccelerationDebt, AccelerationState, SceneEdit};
+use crate::ecs::{AccelerationState, SceneEdit};
 use thyllore_history_core::EditLabel;
 
 pub(crate) unsafe fn apply_queued_commands(app: &mut App) {
@@ -57,13 +57,15 @@ pub(crate) unsafe fn apply_queued_commands(app: &mut App) {
 /// The vertex buffers follow the rest geometry the commands of the frame rewrote, and a GPU primitive
 /// one of them spawned gets its instance in the acceleration structures.
 unsafe fn bring_scene_gpu_state_up_to_date(app: &mut App) {
-    let acceleration = if app.data.raytracing.has_valid_tlas() {
-        crate::ecs::systems::gpu_primitive_acceleration_state(&app.data.ecs_world)
-    } else {
-        AccelerationState::Current
-    };
+    if app.data.raytracing.has_valid_tlas() {
+        let procedural_instances =
+            crate::ecs::systems::gpu_primitive_procedural_instances(&app.data.ecs_world);
+        app.data
+            .acceleration
+            .follow_gpu_primitives(procedural_instances);
+    }
 
-    if let Err(e) = finish_scene_gpu_work(app, acceleration) {
+    if let Err(e) = finish_scene_gpu_work(app, AccelerationState::Current) {
         msg_error!(
             "Failed to bring the device up to date with the scene: {:?}",
             e
@@ -73,19 +75,10 @@ unsafe fn bring_scene_gpu_state_up_to_date(app: &mut App) {
 
 /// The index buffers follow the avatar setups as the commands of the frame left them.
 unsafe fn rewrite_stale_hidden_masks(app: &mut App) {
-    let withdrawn_refusals = crate::ecs::systems::find_withdrawn_mask_refusals(
-        &app.data.ecs_world,
-        &app.data.ecs_assets,
-        &app.data.graphics_resources,
-    );
-    for mesh_index in withdrawn_refusals {
-        app.data.graphics_resources.meshes[mesh_index].refused_hidden_triangles = None;
-    }
-
     let stale_masks = crate::ecs::systems::find_stale_hidden_masks(
         &app.data.ecs_world,
         &app.data.ecs_assets,
-        &app.data.graphics_resources,
+        &mut app.data.graphics_resources,
     );
     if stale_masks.is_empty() {
         return;
@@ -96,14 +89,15 @@ unsafe fn rewrite_stale_hidden_masks(app: &mut App) {
     }
 }
 
-/// Orders the index buffer of each mesh so that its hidden triangles are past the drawn range. A mesh
-/// keeps the mask the device refused, so the same mask is not asked of it again.
+/// Orders the index buffer of each mesh so that its hidden triangles are past the drawn range.
 unsafe fn hide_triangles_of_meshes(app: &mut App, masks: MeshMasks) -> anyhow::Result<()> {
     use thyllore_avatar_core::cloth_setup::order_visible_triangles_first;
 
     if let Err(e) = app.rrdevice.wait_idle() {
         for (mesh_index, hidden) in masks {
-            app.data.graphics_resources.meshes[mesh_index].refused_hidden_triangles = Some(hidden);
+            app.data.graphics_resources.meshes[mesh_index]
+                .hidden_mask
+                .refuse(hidden);
         }
         return Err(e);
     }
@@ -125,20 +119,13 @@ unsafe fn hide_triangles_of_meshes(app: &mut App, masks: MeshMasks) -> anyhow::R
             visible_count,
         );
 
-        match overwritten {
-            Ok(()) => {
-                mesh.hidden_triangles = hidden;
-                mesh.refused_hidden_triangles = None;
-                app.data.acceleration = app
-                    .data
-                    .acceleration
-                    .asked_for(AccelerationState::MeshesRewritten);
-            }
-            Err(e) => {
-                mesh.refused_hidden_triangles = Some(hidden);
-                first_refusal = first_refusal.and(Err(e));
-            }
+        mesh.hidden_mask.settle(hidden, &overwritten);
+        if overwritten.is_ok() {
+            app.data
+                .acceleration
+                .ask(AccelerationState::MeshesRewritten);
         }
+        first_refusal = first_refusal.and(overwritten);
     }
     first_refusal
 }
@@ -506,31 +493,19 @@ unsafe fn apply_history_commands(app: &mut App, commands: Vec<HistoryCommand>) {
 }
 
 /// Uploads the vertices of the meshes whose rest geometry was rewritten and rebuilds the acceleration
-/// structures once. What the device refuses is asked of it again only once the scene changes.
-unsafe fn finish_scene_gpu_work(
-    app: &mut App,
-    acceleration: AccelerationState,
-) -> anyhow::Result<()> {
-    let acceleration_after_upload = if app.data.graphics_resources.owes_vertex_upload() {
-        AccelerationState::MeshesRewritten
-    } else {
-        AccelerationState::Current
-    };
-    app.data.acceleration = app
-        .data
-        .acceleration
-        .asked_for(acceleration)
-        .asked_for(acceleration_after_upload);
+/// structures once, after `asked` and whatever the frame asked for before it.
+unsafe fn finish_scene_gpu_work(app: &mut App, asked: AccelerationState) -> anyhow::Result<()> {
+    app.data.acceleration.ask(asked);
+    if app.data.graphics_resources.owes_vertex_upload() {
+        app.data
+            .acceleration
+            .ask(AccelerationState::MeshesRewritten);
+    }
     let Some(owed) = app.data.acceleration.owed() else {
         return Ok(());
     };
 
     let (uploaded, rebuilt) = upload_vertices_and_rebuild_acceleration(app, owed);
-    app.data.acceleration = match rebuilt {
-        Ok(()) => AccelerationDebt::Settled,
-        Err(_) => app.data.acceleration.refused_by_device(),
-    };
-
     rebuilt.and(uploaded)
 }
 
@@ -539,8 +514,11 @@ unsafe fn upload_vertices_and_rebuild_acceleration(
     app: &mut App,
     owed: AccelerationState,
 ) -> (anyhow::Result<()>, anyhow::Result<()>) {
-    if let Err(e) = app.rrdevice.wait_idle() {
-        return (Ok(()), Err(e));
+    let idle = app.rrdevice.wait_idle();
+    if idle.is_err() {
+        app.data.graphics_resources.refuse_stale_mesh_vertices();
+        app.data.acceleration.settle(&idle);
+        return (Ok(()), idle);
     }
     if owed == AccelerationState::Stale {
         if let Some(mut onion_skin) = app.data.onion_skin_gpu.take() {

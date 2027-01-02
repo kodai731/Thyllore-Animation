@@ -126,10 +126,6 @@ unsafe fn load_model_file(
         return Ok(());
     };
 
-    report_failed_cleanup(
-        "releasing the loaded contents",
-        release_model_contents(load.model_entity, gpu, world, assets),
-    );
     if load.record != LoadRecord::Reload {
         fail_model_load(world, load.model_entity, load.origin);
     }
@@ -153,12 +149,31 @@ fn report_failed_cleanup(step: &str, outcome: Result<()>) {
     }
 }
 
-/// The contents of the file stand where the contents of the last load stood, in the acceleration structures.
+/// The contents of the file stand where the contents of the last load stood. A load that fails releases
+/// only what it attached: until the former contents are in the edit scope, the model keeps them.
 unsafe fn replace_model_contents(
     load: ModelFileLoad,
     imported_file: ImportedFile,
     gpu: &mut GpuSceneContext,
     swapchain: &RRSwapchain,
+    world: &mut World,
+    assets: &mut AssetStorage,
+) -> Result<()> {
+    take_former_contents_into_edit_scope(load, gpu, world, assets)?;
+
+    let attached = attach_file_contents(load, imported_file, gpu, swapchain, world, assets);
+    if attached.is_err() {
+        report_failed_cleanup(
+            "releasing the loaded contents",
+            release_model_contents(load.model_entity, gpu, world, assets),
+        );
+    }
+    attached
+}
+
+unsafe fn take_former_contents_into_edit_scope(
+    load: ModelFileLoad,
+    gpu: &mut GpuSceneContext,
     world: &mut World,
     assets: &mut AssetStorage,
 ) -> Result<()> {
@@ -177,10 +192,22 @@ unsafe fn replace_model_contents(
         }
         LoadRecord::Unrecorded => {}
     }
+    Ok(())
+}
+
+/// The contents of the file join the model entity and the acceleration structures.
+unsafe fn attach_file_contents(
+    load: ModelFileLoad,
+    imported_file: ImportedFile,
+    gpu: &mut GpuSceneContext,
+    swapchain: &RRSwapchain,
+    world: &mut World,
+    assets: &mut AssetStorage,
+) -> Result<()> {
     restart_batch_playback(world);
 
     attach_loaded_model(
-        model_entity,
+        load.model_entity,
         imported_file,
         load.path,
         gpu,

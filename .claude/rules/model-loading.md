@@ -66,8 +66,9 @@ paths:
   button, batch `load_model=`) loses its entity, a model the scene file names keeps its `ModelSource` entity
   marked `ModelLoadMark::Failed`, so it is not requested again and saving the scene still names it. The error
   goes to the message log, and the undo and redo stacks stay as they were. A file without meshes is refused the same way. A failed reload leaves the model
-  with the contents of the last load: one that fails after they were detached (the upload, the rebuild)
-  takes them back with its edit scope.
+  with the contents of the last load: one that fails before they are detached (the device cannot be
+  waited for) releases nothing, and one that fails after (the upload, the rebuild) takes them back with
+  its edit scope. A failed load releases only what it attached (`replace_model_contents`).
 - A generated mesh (`SceneLoadCommand::LoadModelFromMemory`, `load_generated_mesh`) replaces the entities
   that carry `GeneratedGlb` and the model the command names (`replaced_model`: the model an auto-rig result
   was made from) and stands where that model stood (its `Transform`); every other file model stays. The

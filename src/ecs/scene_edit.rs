@@ -2,7 +2,7 @@ use crate::asset::AssetStorage;
 use crate::ecs::resource::DetachedEntities;
 use crate::ecs::world::World;
 use thyllore_history_core::SceneFamily;
-use thyllore_vulkan_core::resource::GraphicsResources;
+use thyllore_vulkan_core::resource::{DeviceFollowed, GraphicsResources};
 
 /// What a history entry trades its state with. `App` rebuilds the acceleration structures once the
 /// commands of the stage are applied, when an entry left them stale.
@@ -24,40 +24,62 @@ pub enum AccelerationState {
     Stale,
 }
 
-/// The rebuild the acceleration structures owe the scene.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum AccelerationDebt {
-    #[default]
-    Settled,
-    Owed(AccelerationState),
-    /// The device refused the rebuild; it is owed again once the scene asks for another.
-    Refused(AccelerationState),
+/// What the acceleration structures are built from, as far as a rebuild follows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct AccelerationInput {
+    /// Counts the rebuilds the scene asked for.
+    scene_requests: u64,
+    /// Whether the instance of each GPU primitive of the scene is a procedural box.
+    procedural_instances: Vec<bool>,
 }
 
-impl AccelerationDebt {
-    pub fn asked_for(self, asked: AccelerationState) -> Self {
+/// The acceleration structures as the scene needs them and as the device holds them.
+#[derive(Debug, Default)]
+pub struct SceneAcceleration {
+    needed: AccelerationInput,
+    structures: DeviceFollowed<AccelerationInput>,
+    /// The largest rebuild asked for since the structures held what the scene needs.
+    outstanding: AccelerationState,
+}
+
+impl SceneAcceleration {
+    /// An edit left the structures in `asked`.
+    pub fn ask(&mut self, asked: AccelerationState) {
         if asked == AccelerationState::Current {
-            return self;
+            return;
         }
 
-        let outstanding = match self {
-            Self::Settled => AccelerationState::Current,
-            Self::Owed(state) | Self::Refused(state) => state,
-        };
-        Self::Owed(asked.max(outstanding))
+        self.needed.scene_requests += 1;
+        self.outstanding = self.outstanding.max(asked);
     }
 
-    pub fn owed(self) -> Option<AccelerationState> {
-        match self {
-            Self::Owed(state) => Some(state),
-            Self::Settled | Self::Refused(_) => None,
+    /// The structures hold one instance per GPU primitive: another set of primitives leaves them stale.
+    pub fn follow_gpu_primitives(&mut self, procedural_instances: Vec<bool>) {
+        if self.needed.procedural_instances == procedural_instances {
+            return;
         }
+
+        self.needed.procedural_instances = procedural_instances;
+        self.outstanding = AccelerationState::Stale;
     }
 
-    pub fn refused_by_device(self) -> Self {
-        match self {
-            Self::Owed(state) => Self::Refused(state),
-            Self::Settled | Self::Refused(_) => self,
+    /// The rebuild the device is asked for. One it refused is not owed until the scene needs another.
+    pub fn owed(&mut self) -> Option<AccelerationState> {
+        if self.structures.owes(&self.needed) {
+            return Some(self.outstanding);
+        }
+
+        if *self.structures.applied() == self.needed {
+            self.outstanding = AccelerationState::Current;
+        }
+        None
+    }
+
+    /// Takes what the device answered to a rebuild from the scene as it is needed now.
+    pub fn settle<T, E>(&mut self, rebuilt: &Result<T, E>) {
+        self.structures.settle(self.needed.clone(), rebuilt);
+        if rebuilt.is_ok() {
+            self.outstanding = AccelerationState::Current;
         }
     }
 }
@@ -79,25 +101,68 @@ impl<'a> SceneEdit<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AccelerationDebt, AccelerationState};
+    use super::{AccelerationState, SceneAcceleration};
+
+    const REBUILT: Result<(), ()> = Ok(());
+    const REFUSED: Result<(), ()> = Err(());
 
     #[test]
     fn a_refused_rebuild_is_not_owed_until_the_scene_asks_for_another() {
-        let refused = AccelerationDebt::Settled
-            .asked_for(AccelerationState::Stale)
-            .refused_by_device();
-        let after_a_quiet_frame = refused.asked_for(AccelerationState::Current);
-        let after_an_edit = refused.asked_for(AccelerationState::MeshesRewritten);
+        let mut acceleration = SceneAcceleration::default();
+        acceleration.ask(AccelerationState::Stale);
+        acceleration.settle(&REFUSED);
 
-        assert_eq!(after_a_quiet_frame.owed(), None);
-        assert_eq!(after_an_edit.owed(), Some(AccelerationState::Stale));
+        acceleration.ask(AccelerationState::Current);
+        let owed_after_a_quiet_frame = acceleration.owed();
+        acceleration.ask(AccelerationState::MeshesRewritten);
+
+        assert_eq!(owed_after_a_quiet_frame, None);
+        assert_eq!(acceleration.owed(), Some(AccelerationState::Stale));
+    }
+
+    #[test]
+    fn a_refused_rebuild_for_joined_primitives_is_not_owed_while_the_same_primitives_stay() {
+        let mut acceleration = SceneAcceleration::default();
+        acceleration.follow_gpu_primitives(vec![true]);
+        let owed_after_the_primitive_joined = acceleration.owed();
+        acceleration.settle(&REFUSED);
+
+        acceleration.follow_gpu_primitives(vec![true]);
+        let owed_in_the_next_frame = acceleration.owed();
+        acceleration.follow_gpu_primitives(vec![true, true]);
+
+        assert_eq!(
+            owed_after_the_primitive_joined,
+            Some(AccelerationState::Stale)
+        );
+        assert_eq!(owed_in_the_next_frame, None);
+        assert_eq!(acceleration.owed(), Some(AccelerationState::Stale));
+    }
+
+    #[test]
+    fn a_rebuild_settles_every_request_before_it() {
+        let mut acceleration = SceneAcceleration::default();
+        acceleration.ask(AccelerationState::Stale);
+        acceleration.follow_gpu_primitives(vec![true]);
+
+        acceleration.settle(&REBUILT);
+        let owed_after_the_rebuild = acceleration.owed();
+        acceleration.ask(AccelerationState::MeshesRewritten);
+
+        assert_eq!(owed_after_the_rebuild, None);
+        assert_eq!(
+            acceleration.owed(),
+            Some(AccelerationState::MeshesRewritten)
+        );
     }
 
     #[test]
     fn a_rebuild_nothing_asked_for_is_not_owed() {
-        let debt = AccelerationDebt::Settled.asked_for(AccelerationState::Current);
+        let mut acceleration = SceneAcceleration::default();
 
-        assert_eq!(debt, AccelerationDebt::Settled);
+        acceleration.ask(AccelerationState::Current);
+
+        assert_eq!(acceleration.owed(), None);
     }
 }
 

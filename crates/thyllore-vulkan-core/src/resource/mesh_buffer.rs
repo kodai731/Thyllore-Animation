@@ -11,7 +11,7 @@ use crate::core::RRDevice;
 use crate::data::{Vertex, VertexAttributes, VertexData, VertexGeometry};
 use crate::resource::Rgba8Texture;
 use crate::resource::{
-    GpuResource, RRIndexBuffer, RRVertexBuffer, SkinBuffers, SkinStreamAddresses,
+    DeviceFollowed, GpuResource, RRIndexBuffer, RRVertexBuffer, SkinBuffers, SkinStreamAddresses,
     SkinStreamsVersion,
 };
 use crate::types::Instance;
@@ -34,9 +34,7 @@ pub struct MeshBuffer {
     pub attribute_buffer: RRVertexBuffer,
     pub index_buffer: RRIndexBuffer,
     /// The triangles of `vertex_data.indices` the index buffer does not draw.
-    pub hidden_triangles: Vec<u32>,
-    /// The hidden triangles the device refused to give the index buffer.
-    pub refused_hidden_triangles: Option<Vec<u32>>,
+    pub hidden_mask: DeviceFollowed<Vec<u32>>,
     pub vertex_data: VertexData,
     pub(crate) image: vk::Image,
     pub(crate) image_memory: vk::DeviceMemory,
@@ -58,11 +56,10 @@ pub struct MeshBuffer {
     /// The bone whose skin weights the vertex colors show in place of `base_colors`.
     pub weight_colored_bone: Option<BoneId>,
     pub morph: MeshMorph,
-    /// Counts the rewrites of the rest geometry; the vertex buffers hold `uploaded_rest_revision`.
+    /// Counts the rewrites of the rest geometry.
     rest_revision: u64,
-    uploaded_rest_revision: u64,
-    /// The rest geometry the device refused to give the vertex buffers.
-    refused_rest_revision: Option<u64>,
+    /// The rest revision the vertex buffers hold.
+    uploaded_rest: DeviceFollowed<u64>,
 }
 
 impl Default for MeshBuffer {
@@ -71,8 +68,7 @@ impl Default for MeshBuffer {
             geometry_buffer: RRVertexBuffer::default(),
             attribute_buffer: RRVertexBuffer::default(),
             index_buffer: RRIndexBuffer::default(),
-            hidden_triangles: Vec::new(),
-            refused_hidden_triangles: None,
+            hidden_mask: DeviceFollowed::default(),
             vertex_data: VertexData::default(),
             image: vk::Image::null(),
             image_memory: vk::DeviceMemory::null(),
@@ -94,8 +90,7 @@ impl Default for MeshBuffer {
             weight_colored_bone: None,
             morph: MeshMorph::default(),
             rest_revision: 0,
-            uploaded_rest_revision: 0,
-            refused_rest_revision: None,
+            uploaded_rest: DeviceFollowed::default(),
         }
     }
 }
@@ -164,8 +159,7 @@ impl MeshBuffer {
             geometry_buffer: _,
             attribute_buffer: _,
             index_buffer: _,
-            hidden_triangles,
-            refused_hidden_triangles,
+            hidden_mask,
             vertex_data,
             image: _,
             image_memory: _,
@@ -187,13 +181,11 @@ impl MeshBuffer {
             weight_colored_bone: _,
             morph,
             rest_revision: _,
-            uploaded_rest_revision: _,
-            refused_rest_revision: _,
+            uploaded_rest: _,
         } = self;
 
         vertex_data.held_bytes()
-            + hidden_triangles.held_bytes()
-            + refused_hidden_triangles.held_bytes()
+            + hidden_mask.held_bytes()
             + skin_data.held_bytes()
             + skin_palette.held_bytes()
             + packed_skin
@@ -384,10 +376,7 @@ impl MeshBuffer {
         command_pool: &RRCommandPool,
     ) -> Result<()> {
         let written = self.write_vertex_buffers(instance, rrdevice, command_pool);
-        match written {
-            Ok(()) => self.uploaded_rest_revision = self.rest_revision,
-            Err(_) => self.refused_rest_revision = Some(self.rest_revision),
-        }
+        self.uploaded_rest.settle(self.rest_revision, &written);
         written
     }
 
@@ -416,10 +405,19 @@ impl MeshBuffer {
         self.rest_revision += 1;
     }
 
-    /// A rest geometry the device refused is not owed again; the next rewrite is.
-    pub fn owes_vertex_upload(&self) -> bool {
-        self.uploaded_rest_revision != self.rest_revision
-            && self.refused_rest_revision != Some(self.rest_revision)
+    pub fn owes_vertex_upload(&mut self) -> bool {
+        self.uploaded_rest.owes(&self.rest_revision)
+    }
+
+    /// The device could not be asked for the rest geometry that waits.
+    pub fn refuse_vertex_upload(&mut self) {
+        if self.owes_vertex_upload() {
+            self.uploaded_rest.refuse(self.rest_revision);
+        }
+    }
+
+    pub fn hidden_triangles(&self) -> &[u32] {
+        self.hidden_mask.applied()
     }
 
     pub unsafe fn upload_attributes(

@@ -318,8 +318,15 @@ impl GraphicsResources {
         Ok(material_id)
     }
 
-    pub fn owes_vertex_upload(&self) -> bool {
-        self.meshes.iter().any(MeshBuffer::owes_vertex_upload)
+    pub fn owes_vertex_upload(&mut self) -> bool {
+        self.meshes.iter_mut().any(MeshBuffer::owes_vertex_upload)
+    }
+
+    /// The device could not be asked: no upload that waits is asked of it again for the same geometry.
+    pub fn refuse_stale_mesh_vertices(&mut self) {
+        for mesh in &mut self.meshes {
+            mesh.refuse_vertex_upload();
+        }
     }
 
     /// Uploads the vertices of every mesh whose rest geometry was rewritten since its last upload.

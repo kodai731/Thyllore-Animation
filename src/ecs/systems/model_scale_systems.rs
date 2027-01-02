@@ -435,10 +435,9 @@ mod tests {
 
             self.graphics
                 .meshes
-                .iter()
+                .iter_mut()
                 .enumerate()
-                .filter(|(_, mesh)| mesh.owes_vertex_upload())
-                .map(|(mesh_index, _)| mesh_index)
+                .filter_map(|(mesh_index, mesh)| mesh.owes_vertex_upload().then_some(mesh_index))
                 .collect()
         }
 

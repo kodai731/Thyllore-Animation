@@ -495,14 +495,19 @@ write the input the same way, and none of them knows what was computed from it; 
   heatmap setting (`update_weight_heatmap`). The vertex buffers follow the rest geometry the same way
   (`MeshBuffer::owes_vertex_upload`), and the box of a procedural primitive is compared with the one the
   acceleration structures were given (`BuiltGpuPrimitives`, advanced only when a frame is submitted).
-- A rebuild that can fail keeps the input the device refused next to the input it was built from, and is
-  not asked again until the needed input differs from both: `MeshBuffer::refused_hidden_triangles`, the
-  refused rest revision behind `owes_vertex_upload`, `AccelerationDebt::Refused`. A refusal is dropped
-  where it is used once the needed input is the applied one again (`find_withdrawn_mask_refusals`), so
-  returning to the refused input asks the device again. A refusal is reported
-  once, and a stage that follows a refused one still runs (the acceleration structures are rebuilt after
-  a refused vertex upload). Never retry a refused input every frame, and never mark an input applied
-  before the device took it.
+- A rebuild that can fail is a `DeviceFollowed<Input>` (`thyllore-vulkan-core`
+  `resource/device_followed.rs`): it holds the input the device took and the input it refused, `owes`
+  asks for a needed input that is neither, and `settle` is the only way to mark an input applied.
+  `MeshBuffer::hidden_mask`, the rest revision behind `owes_vertex_upload` and the structures of
+  `SceneAcceleration` are the three; a fourth is a field of that type, never a hand-written
+  `refused_*` value beside an applied one. The input is what the device is given, compared as a value: a
+  request that is an event (an edit left the structures stale) is counted into it
+  (`SceneAcceleration::ask`), and the GPU primitives of the scene are part of it as they are. A refusal is
+  dropped once the needed input is the applied one again, so returning to the refused input asks the
+  device again. A device that cannot be asked (`wait_idle` fails) refuses everything that was owed
+  (`refuse`). A refusal is reported once, and a stage that follows a refused one still runs (the
+  acceleration structures are rebuilt after a refused vertex upload). Never retry a refused input every
+  frame, and never mark an input applied before the device took it.
 - Do not add a `reset_*` / `request_*` / `forget_*` call after a write of an input, in an edit handler or in
   a `HistoryEntry::swap`, and do not queue the rebuild either.
 

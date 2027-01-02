@@ -273,7 +273,7 @@ registration and `collect_all(world)`, which the acceleration structure build an
 refresh both call so the instance order is one list (hooks sorted by type name, entities sorted by id).
 `BuiltGpuPrimitives` holds the bounds of each primitive the structures hold an instance of. `App` rebuilds the
 structures after the frame's commands only when a primitive joined or left the scene
-(`gpu_primitive_acceleration_state`); a primitive whose bounds changed keeps its instance, and render prep
+(`SceneAcceleration::follow_gpu_primitives`); a primitive whose bounds changed keeps its instance, and render prep
 asks for a refit of its BLAS and of its hit record in the frame's command buffer (`queue_procedural_refits`,
 `PendingAnimatedMeshUploads::procedural_refits`), so a spawn hook or a parameter edit requests nothing and a
 keyed parameter costs no rebuild. The refits are found again every frame by comparing each box with

@@ -3,7 +3,7 @@ use std::rc::Rc;
 use crate::app::viewport::ViewportState;
 use crate::asset::AssetStorage;
 use crate::ecs::world::World;
-use crate::ecs::{AccelerationDebt, GpuSceneContext};
+use crate::ecs::{GpuSceneContext, SceneAcceleration};
 use crate::hooks::effect::EffectHooks;
 use crate::hooks::pass::PassGraph;
 use crate::platform::ImguiData;
@@ -38,7 +38,7 @@ pub struct AppData {
     pub frame_transients: FrameTransients,
     pub onion_skin_gpu: Option<OnionSkinGpuState>,
     #[gpu_resource(skip)]
-    pub acceleration: AccelerationDebt,
+    pub acceleration: SceneAcceleration,
 }
 
 impl AppData {
@@ -56,6 +56,7 @@ impl AppData {
             graphics: &mut self.graphics_resources,
             raytracing: &mut self.raytracing,
             onion_skin: &mut self.onion_skin_gpu,
+            acceleration: &mut self.acceleration,
         };
         (gpu, &mut self.ecs_world, &mut self.ecs_assets)
     }

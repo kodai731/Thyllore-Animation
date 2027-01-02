@@ -15,8 +15,7 @@ use crate::ecs::systems::avatar_submesh_role_systems::{
 use crate::ecs::systems::model_load_systems::{find_active_model_with, loaded_model_entities};
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::Skeleton;
-use thyllore_vulkan_core::resource::GraphicsResources;
-use thyllore_vulkan_core::resource::MeshBuffer;
+use thyllore_vulkan_core::resource::{GraphicsResources, MeshBuffer};
 
 pub fn compute_hidden_triangles(
     world: &mut World,
@@ -83,86 +82,41 @@ pub fn compute_hidden_triangles(
 /// The hidden triangles of mesh slots.
 pub type MeshMasks = Vec<(usize, Vec<u32>)>;
 
-/// The mesh slots whose index buffer hides other triangles than the setup of their model, with the
-/// triangles that setup hides. A mask the device refused for a mesh is left out.
+/// The mesh slots whose index buffer is asked for the triangles the setup of their model hides, with
+/// those triangles.
 pub fn find_stale_hidden_masks(
     world: &World,
     assets: &AssetStorage,
-    graphics: &GraphicsResources,
+    graphics: &mut GraphicsResources,
 ) -> MeshMasks {
-    if !is_any_triangle_hidden(world, graphics) {
+    if !is_any_mask_followed(world, graphics) {
         return Vec::new();
     }
 
-    select_meshes_by_mask(world, assets, graphics, |mesh, hidden_by_setup| {
-        let is_applied = mesh.hidden_triangles == hidden_by_setup;
-        let is_refused = mesh.refused_hidden_triangles.as_deref() == Some(hidden_by_setup);
-
-        (!is_applied && !is_refused).then(|| hidden_by_setup.to_vec())
-    })
-}
-
-/// The mesh slots that keep a refused mask although their index buffer hides what their setup hides.
-/// The setup no longer asks for that mask, so the device is asked again when the setup returns to it.
-pub fn find_withdrawn_mask_refusals(
-    world: &World,
-    assets: &AssetStorage,
-    graphics: &GraphicsResources,
-) -> Vec<usize> {
-    let is_any_mask_refused = graphics
-        .meshes
-        .iter()
-        .any(|mesh| mesh.refused_hidden_triangles.is_some());
-    if !is_any_mask_refused {
-        return Vec::new();
-    }
-
-    select_meshes_by_mask(world, assets, graphics, |mesh, hidden_by_setup| {
-        let is_withdrawn =
-            mesh.refused_hidden_triangles.is_some() && mesh.hidden_triangles == hidden_by_setup;
-
-        is_withdrawn.then_some(())
-    })
-    .into_iter()
-    .map(|(mesh_index, ())| mesh_index)
-    .collect()
-}
-
-fn is_any_triangle_hidden(world: &World, graphics: &GraphicsResources) -> bool {
-    let is_hidden_by_a_setup = world
-        .iter_components::<AvatarSetupState>()
-        .any(|(_, state)| !state.hidden_triangles.is_empty());
-    let is_hidden_by_an_index_buffer = graphics
-        .meshes
-        .iter()
-        .any(|mesh| !mesh.hidden_triangles.is_empty());
-
-    is_hidden_by_a_setup || is_hidden_by_an_index_buffer
-}
-
-/// What `select` gives for the mesh slots of every loaded model, from the mesh and the triangles the
-/// setup of its model hides.
-fn select_meshes_by_mask<T>(
-    world: &World,
-    assets: &AssetStorage,
-    graphics: &GraphicsResources,
-    select: impl Fn(&MeshBuffer, &[u32]) -> Option<T>,
-) -> Vec<(usize, T)> {
     loaded_model_entities(world)
         .into_iter()
-        .flat_map(|model_entity| {
-            select_model_meshes_by_mask(world, assets, graphics, model_entity, &select)
-        })
+        .flat_map(|model_entity| find_stale_model_masks(world, assets, graphics, model_entity))
         .collect()
 }
 
-fn select_model_meshes_by_mask<T>(
+fn is_any_mask_followed(world: &World, graphics: &GraphicsResources) -> bool {
+    let is_hidden_by_a_setup = world
+        .iter_components::<AvatarSetupState>()
+        .any(|(_, state)| !state.hidden_triangles.is_empty());
+    let is_held_by_an_index_buffer = graphics
+        .meshes
+        .iter()
+        .any(|mesh| !mesh.hidden_triangles().is_empty() || mesh.hidden_mask.holds_refusal());
+
+    is_hidden_by_a_setup || is_held_by_an_index_buffer
+}
+
+fn find_stale_model_masks(
     world: &World,
     assets: &AssetStorage,
-    graphics: &GraphicsResources,
+    graphics: &mut GraphicsResources,
     model_entity: Entity,
-    select: &impl Fn(&MeshBuffer, &[u32]) -> Option<T>,
-) -> Vec<(usize, T)> {
+) -> MeshMasks {
     let state = world.get_component::<AvatarSetupState>(model_entity);
     let no_triangles = Vec::new();
 
@@ -173,9 +127,11 @@ fn select_model_meshes_by_mask<T>(
                 .as_ref()
                 .and_then(|state| state.hidden_triangles.get(&key))
                 .unwrap_or(&no_triangles);
-            let mesh = graphics.meshes.get(mesh_index)?;
+            let mesh = graphics.meshes.get_mut(mesh_index)?;
 
-            select(mesh, hidden_by_setup).map(|selected| (mesh_index, selected))
+            mesh.hidden_mask
+                .owes(hidden_by_setup)
+                .then(|| (mesh_index, hidden_by_setup.clone()))
         })
         .collect()
 }
@@ -286,6 +242,7 @@ mod tests {
     use crate::ecs::world::Children;
 
     const MESH_SLOT: usize = 0;
+    const TAKEN_BY_DEVICE: Result<(), ()> = Ok(());
 
     struct MaskedModel {
         world: World,
@@ -335,12 +292,20 @@ mod tests {
             state.hidden_triangles = [(key, triangles.to_vec())].into();
         }
 
-        fn stale_masks(&self) -> MeshMasks {
-            find_stale_hidden_masks(&self.world, &self.assets, &self.graphics)
+        fn stale_masks(&mut self) -> MeshMasks {
+            find_stale_hidden_masks(&self.world, &self.assets, &mut self.graphics)
         }
 
-        fn withdrawn_refusals(&self) -> Vec<usize> {
-            find_withdrawn_mask_refusals(&self.world, &self.assets, &self.graphics)
+        fn hide_in_index_buffer(&mut self, triangles: &[u32]) {
+            self.graphics.meshes[MESH_SLOT]
+                .hidden_mask
+                .settle(triangles.to_vec(), &TAKEN_BY_DEVICE);
+        }
+
+        fn refuse_in_index_buffer(&mut self, triangles: &[u32]) {
+            self.graphics.meshes[MESH_SLOT]
+                .hidden_mask
+                .refuse(triangles.to_vec());
         }
     }
 
@@ -357,7 +322,7 @@ mod tests {
     fn a_mask_the_device_refused_is_stale_again_once_the_setup_hides_other_triangles() {
         let mut model = MaskedModel::new();
         model.hide_in_setup(&[3, 4]);
-        model.graphics.meshes[MESH_SLOT].refused_hidden_triangles = Some(vec![3, 4]);
+        model.refuse_in_index_buffer(&[3, 4]);
         let stale_after_the_refusal = model.stale_masks();
 
         model.hide_in_setup(&[5]);
@@ -367,16 +332,17 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_is_withdrawn_once_the_setup_hides_what_the_mesh_hides() {
+    fn a_refused_mask_is_stale_again_once_the_setup_returned_to_what_the_mesh_hides() {
         let mut model = MaskedModel::new();
         model.hide_in_setup(&[3, 4]);
-        model.graphics.meshes[MESH_SLOT].refused_hidden_triangles = Some(vec![3, 4]);
-        let withdrawn_while_the_setup_asks_for_it = model.withdrawn_refusals();
+        model.refuse_in_index_buffer(&[3, 4]);
 
         model.hide_in_setup(&[]);
+        let stale_with_the_applied_mask = model.stale_masks();
+        model.hide_in_setup(&[3, 4]);
 
-        assert!(withdrawn_while_the_setup_asks_for_it.is_empty());
-        assert_eq!(model.withdrawn_refusals(), [MESH_SLOT]);
+        assert!(stale_with_the_applied_mask.is_empty());
+        assert_eq!(model.stale_masks(), [(MESH_SLOT, vec![3, 4])]);
     }
 
     #[test]
@@ -384,7 +350,7 @@ mod tests {
         let mut model = MaskedModel::new();
         model.hide_in_setup(&[3, 4]);
 
-        model.graphics.meshes[MESH_SLOT].hidden_triangles = vec![3, 4];
+        model.hide_in_index_buffer(&[3, 4]);
 
         assert!(model.stale_masks().is_empty());
     }
@@ -392,7 +358,7 @@ mod tests {
     #[test]
     fn a_mesh_that_hides_triangles_its_setup_no_longer_hides_gets_them_back() {
         let mut model = MaskedModel::new();
-        model.graphics.meshes[MESH_SLOT].hidden_triangles = vec![3, 4];
+        model.hide_in_index_buffer(&[3, 4]);
         let stale_with_the_setup = model.stale_masks();
 
         model

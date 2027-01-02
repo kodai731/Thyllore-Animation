@@ -1,5 +1,4 @@
-use std::time::Instant;
-
+use super::ServerWait;
 use thyllore_grpc_client::{MeshInputMode, MeshModelType, TextToImageModelType};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,7 +32,7 @@ pub struct TextToMeshState {
     pub face_count: Option<u32>,
     pub intermediate_image_png: Option<Vec<u8>>,
     pub pending_request: Option<PendingMeshRequest>,
-    pub last_status_check: Option<Instant>,
+    pub server_wait: ServerWait,
 }
 
 impl Default for TextToMeshState {
@@ -48,7 +47,7 @@ impl Default for TextToMeshState {
             face_count: None,
             intermediate_image_png: None,
             pending_request: None,
-            last_status_check: None,
+            server_wait: ServerWait::default(),
         }
     }
 }

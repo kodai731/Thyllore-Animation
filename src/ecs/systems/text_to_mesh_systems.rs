@@ -1,4 +1,4 @@
-use crate::ecs::resource::{PendingMeshRequest, TextToMeshState, TextToMeshStatus};
+use crate::ecs::resource::{PendingMeshRequest, ServerWait, TextToMeshState, TextToMeshStatus};
 use thyllore_grpc_client::{
     GrpcRequest, GrpcThreadHandle, MeshInputMode, MeshModelType, TextToImageModelType,
     TextToMeshRequest,
@@ -23,7 +23,7 @@ pub fn text_to_mesh_submit(
     state.vertex_count = None;
     state.face_count = None;
     state.intermediate_image_png = None;
-    state.last_status_check = None;
+    state.server_wait = ServerWait::default();
 
     state.pending_request = Some(PendingMeshRequest {
         prompt,
@@ -79,7 +79,7 @@ pub fn text_to_mesh_cancel(state: &mut TextToMeshState) {
     state.face_count = None;
     state.intermediate_image_png = None;
     state.pending_request = None;
-    state.last_status_check = None;
+    state.server_wait = ServerWait::default();
 }
 
 #[cfg(test)]

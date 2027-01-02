@@ -389,6 +389,47 @@ impl ServerReadiness {
     }
 }
 
+const STATUS_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn note_server_not_ready(wait: &mut crate::ecs::resource::ServerWait) {
+    *wait = crate::ecs::resource::ServerWait {
+        last_status_check: Some(std::time::Instant::now()),
+        unreachable_since: None,
+    };
+}
+
+fn is_status_poll_due(wait: &crate::ecs::resource::ServerWait) -> bool {
+    wait.last_status_check
+        .is_some_and(|last_check| last_check.elapsed() >= STATUS_POLL_INTERVAL)
+}
+
+/// Whether a request goes on waiting after a status check that did not reach the server.
+fn keep_waiting_for_unreachable_server(wait: &mut crate::ecs::resource::ServerWait) -> bool {
+    let now = std::time::Instant::now();
+    let unreachable_since = *wait.unreachable_since.get_or_insert(now);
+    if now.duration_since(unreachable_since) >= thyllore_grpc_client::SERVER_STARTUP_TIMEOUT {
+        return false;
+    }
+
+    wait.last_status_check = Some(now);
+    true
+}
+
+/// A request that waits for the server takes a failed status check as a server that is not up yet.
+pub(super) fn keep_waiting_request_after_failed_check(world: &World) -> bool {
+    use crate::ecs::resource::{AutoRigState, AutoRigStatus, TextToMeshState, TextToMeshStatus};
+
+    let mut mesh = world.resource_mut::<TextToMeshState>();
+    if mesh.status == TextToMeshStatus::WaitingForServer {
+        return keep_waiting_for_unreachable_server(&mut mesh.server_wait);
+    }
+    drop(mesh);
+
+    let mut rig = world.resource_mut::<AutoRigState>();
+    rig.status == AutoRigStatus::WaitingForServer
+        && keep_waiting_for_unreachable_server(&mut rig.server_wait)
+}
+
 pub(super) fn handle_mesh_server_status(
     world: &mut crate::ecs::world::World,
     readiness: ServerReadiness,
@@ -413,7 +454,7 @@ pub(super) fn handle_mesh_server_status(
             }
         }
         ServerReadiness::NotReady => {
-            state.last_status_check = Some(std::time::Instant::now());
+            note_server_not_ready(&mut state.server_wait);
         }
     }
 }
@@ -422,23 +463,15 @@ fn poll_mesh_server_status(world: &mut crate::ecs::world::World) {
     use crate::ecs::resource::{TextToMeshState, TextToMeshStatus};
     use thyllore_grpc_client::{GrpcRequest, GrpcThreadHandle};
 
-    const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
-
     let state = world.resource::<TextToMeshState>();
-    if state.status != TextToMeshStatus::WaitingForServer {
-        return;
-    }
-
-    let should_poll = match state.last_status_check {
-        Some(last) => last.elapsed() >= POLL_INTERVAL,
-        None => false,
-    };
+    let is_poll_due = state.status == TextToMeshStatus::WaitingForServer
+        && is_status_poll_due(&state.server_wait);
     drop(state);
-
-    if !should_poll {
+    if !is_poll_due {
         return;
     }
 
+    ensure_mesh_server_running(world);
     if let Some(handle) = world.get_resource::<GrpcThreadHandle>() {
         handle.send(GrpcRequest::CheckMeshStatus);
     }
@@ -638,7 +671,7 @@ pub(super) fn handle_rigging_server_status(
             }
         }
         ServerReadiness::NotReady => {
-            state.last_status_check = Some(std::time::Instant::now());
+            note_server_not_ready(&mut state.server_wait);
         }
     }
 }
@@ -647,23 +680,15 @@ fn poll_rigging_server_status(world: &mut crate::ecs::world::World) {
     use crate::ecs::resource::{AutoRigState, AutoRigStatus};
     use thyllore_grpc_client::{GrpcRequest, GrpcThreadHandle};
 
-    const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
-
     let state = world.resource::<AutoRigState>();
-    if state.status != AutoRigStatus::WaitingForServer {
-        return;
-    }
-
-    let should_poll = match state.last_status_check {
-        Some(last) => last.elapsed() >= POLL_INTERVAL,
-        None => false,
-    };
+    let is_poll_due =
+        state.status == AutoRigStatus::WaitingForServer && is_status_poll_due(&state.server_wait);
     drop(state);
-
-    if !should_poll {
+    if !is_poll_due {
         return;
     }
 
+    ensure_mesh_server_running(world);
     if let Some(handle) = world.get_resource::<GrpcThreadHandle>() {
         handle.send(GrpcRequest::CheckRiggingStatus);
     }
@@ -797,3 +822,59 @@ fn poll_server_status(world: &mut World, _: &mut AssetStorage) {
 }
 
 crate::dispatch_prep_hook!("auto_rig_servers", poll_server_status);
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::{
+        is_status_poll_due, keep_waiting_for_unreachable_server, note_server_not_ready,
+        STATUS_POLL_INTERVAL,
+    };
+    use crate::ecs::resource::ServerWait;
+    use thyllore_grpc_client::SERVER_STARTUP_TIMEOUT;
+
+    fn unreachable_for(duration: Duration) -> ServerWait {
+        ServerWait {
+            last_status_check: None,
+            unreachable_since: Instant::now().checked_sub(duration),
+        }
+    }
+
+    #[test]
+    fn a_first_failed_check_keeps_the_request_and_asks_for_another_check() {
+        let mut wait = ServerWait::default();
+
+        assert!(keep_waiting_for_unreachable_server(&mut wait));
+
+        assert!(wait.unreachable_since.is_some());
+        assert!(wait.last_status_check.is_some());
+    }
+
+    #[test]
+    fn a_server_unreachable_for_the_startup_timeout_ends_the_wait() {
+        let mut wait = unreachable_for(SERVER_STARTUP_TIMEOUT);
+
+        assert!(!keep_waiting_for_unreachable_server(&mut wait));
+    }
+
+    #[test]
+    fn an_answer_from_the_server_starts_the_unreachable_time_over() {
+        let mut wait = unreachable_for(SERVER_STARTUP_TIMEOUT);
+
+        note_server_not_ready(&mut wait);
+
+        assert!(keep_waiting_for_unreachable_server(&mut wait));
+    }
+
+    #[test]
+    fn a_poll_is_due_once_the_interval_passed_since_the_last_check() {
+        let checked_long_ago = ServerWait {
+            last_status_check: Instant::now().checked_sub(STATUS_POLL_INTERVAL),
+            unreachable_since: None,
+        };
+
+        assert!(is_status_poll_due(&checked_long_ago));
+        assert!(!is_status_poll_due(&ServerWait::default()));
+    }
+}

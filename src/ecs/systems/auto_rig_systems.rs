@@ -1,4 +1,4 @@
-use crate::ecs::resource::{AutoRigState, AutoRigStatus};
+use crate::ecs::resource::{AutoRigState, AutoRigStatus, ServerWait};
 use crate::ecs::world::Entity;
 use thyllore_grpc_client::{GrpcRequest, GrpcThreadHandle};
 
@@ -16,7 +16,7 @@ pub fn auto_rig_submit(
     state.generation_time_ms = None;
     state.source_glb_data = Some(source_glb_data);
     state.target_entity = Some(target_entity);
-    state.last_status_check = None;
+    state.server_wait = ServerWait::default();
 
     handle.send(GrpcRequest::CheckRiggingStatus);
 }
@@ -43,5 +43,5 @@ pub fn auto_rig_cancel(state: &mut AutoRigState) {
     state.error_message = None;
     state.source_glb_data = None;
     state.target_entity = None;
-    state.last_status_check = None;
+    state.server_wait = ServerWait::default();
 }

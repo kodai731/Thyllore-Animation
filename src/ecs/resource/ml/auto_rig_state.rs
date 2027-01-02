@@ -1,5 +1,4 @@
-use std::time::Instant;
-
+use super::ServerWait;
 use crate::ecs::world::Entity;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,7 +21,7 @@ pub struct AutoRigState {
     pub generation_time_ms: Option<f32>,
     pub source_glb_data: Option<Vec<u8>>,
     pub target_entity: Option<Entity>,
-    pub last_status_check: Option<Instant>,
+    pub server_wait: ServerWait,
 }
 
 impl Default for AutoRigState {
@@ -36,7 +35,7 @@ impl Default for AutoRigState {
             generation_time_ms: None,
             source_glb_data: None,
             target_entity: None,
-            last_status_check: None,
+            server_wait: ServerWait::default(),
         }
     }
 }

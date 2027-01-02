@@ -3,7 +3,7 @@
 #[cfg(feature = "auto-rig")]
 use super::auto_rig::{
     apply_mesh_response, apply_motion_response, apply_rig_response, handle_mesh_server_status,
-    handle_rigging_server_status, ServerReadiness,
+    handle_rigging_server_status, keep_waiting_request_after_failed_check, ServerReadiness,
 };
 use crate::asset::AssetStorage;
 use crate::ecs::world::World;
@@ -109,6 +109,10 @@ fn route_grpc_error(world: &mut World, message: &str) {
         TextToMeshStatus,
     };
     use crate::ecs::systems::text_to_animation_mark_error;
+
+    if keep_waiting_request_after_failed_check(world) {
+        return;
+    }
 
     if let Some(mut state) = world.get_resource_mut::<TextToAnimationState>() {
         let active = matches!(

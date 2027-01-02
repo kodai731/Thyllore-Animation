@@ -124,7 +124,7 @@ type MeshGrpcClient =
 type RiggingGrpcClient =
     proto::auto_rigging_service_client::AutoRiggingServiceClient<tonic::transport::Channel>;
 
-const SERVER_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
+pub const SERVER_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 const CONNECT_RETRY_INTERVAL: Duration = Duration::from_millis(500);
 
 /// How long a request waits for the server to accept a connection.

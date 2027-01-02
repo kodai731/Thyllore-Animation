@@ -17,7 +17,7 @@ use crate::ecs::systems::{
     RecordedModelScale,
 };
 use crate::ecs::world::World;
-use crate::ecs::{AccelerationState, SceneEdit};
+use crate::ecs::{AccelerationDebt, AccelerationState, SceneEdit};
 use thyllore_history_core::EditLabel;
 
 pub(crate) unsafe fn apply_queued_commands(app: &mut App) {
@@ -78,28 +78,26 @@ unsafe fn rewrite_stale_hidden_masks(app: &mut App) {
         &app.data.ecs_assets,
         &app.data.graphics_resources,
     );
-    app.data
-        .refused_hidden_masks
-        .retain(|refused| stale_masks.contains(refused));
-
-    let masks_to_apply: MeshMasks = stale_masks
-        .into_iter()
-        .filter(|mask| !app.data.refused_hidden_masks.contains(mask))
-        .collect();
-    if masks_to_apply.is_empty() {
+    if stale_masks.is_empty() {
         return;
     }
 
-    if let Err(e) = hide_triangles_of_meshes(app, masks_to_apply) {
+    if let Err(e) = hide_triangles_of_meshes(app, stale_masks) {
         msg_error!("Failed to apply hidden triangles: {:?}", e);
     }
 }
 
-/// Orders the index buffer of each mesh so that its hidden triangles are past the drawn range.
+/// Orders the index buffer of each mesh so that its hidden triangles are past the drawn range. A mesh
+/// keeps the mask the device refused, so the same mask is not asked of it again.
 unsafe fn hide_triangles_of_meshes(app: &mut App, masks: MeshMasks) -> anyhow::Result<()> {
     use thyllore_avatar_core::cloth_setup::order_visible_triangles_first;
 
-    app.rrdevice.wait_idle()?;
+    if let Err(e) = app.rrdevice.wait_idle() {
+        for (mesh_index, hidden) in masks {
+            app.data.graphics_resources.meshes[mesh_index].refused_hidden_triangles = Some(hidden);
+        }
+        return Err(e);
+    }
     let pool = app
         .resource::<thyllore_vulkan_core::core::CommandState>()
         .pool
@@ -121,13 +119,14 @@ unsafe fn hide_triangles_of_meshes(app: &mut App, masks: MeshMasks) -> anyhow::R
         match overwritten {
             Ok(()) => {
                 mesh.hidden_triangles = hidden;
+                mesh.refused_hidden_triangles = None;
                 app.data.acceleration = app
                     .data
                     .acceleration
-                    .max(AccelerationState::MeshesRewritten);
+                    .asked_for(AccelerationState::MeshesRewritten);
             }
             Err(e) => {
-                app.data.refused_hidden_masks.push((mesh_index, hidden));
+                mesh.refused_hidden_triangles = Some(hidden);
                 first_refusal = first_refusal.and(Err(e));
             }
         }
@@ -498,7 +497,7 @@ unsafe fn apply_history_commands(app: &mut App, commands: Vec<HistoryCommand>) {
 }
 
 /// Uploads the vertices of the meshes whose rest geometry was rewritten and rebuilds the acceleration
-/// structures once. A rebuild that did not happen stays owed to the next call.
+/// structures once. What the device refuses is asked of it again only once the scene changes.
 unsafe fn finish_scene_gpu_work(
     app: &mut App,
     acceleration: AccelerationState,
@@ -511,14 +510,30 @@ unsafe fn finish_scene_gpu_work(
     app.data.acceleration = app
         .data
         .acceleration
-        .max(acceleration)
-        .max(acceleration_after_upload);
-    if app.data.acceleration == AccelerationState::Current {
+        .asked_for(acceleration)
+        .asked_for(acceleration_after_upload);
+    let Some(owed) = app.data.acceleration.owed() else {
         return Ok(());
-    }
+    };
 
-    app.rrdevice.wait_idle()?;
-    if app.data.acceleration == AccelerationState::Stale {
+    let (uploaded, rebuilt) = upload_vertices_and_rebuild_acceleration(app, owed);
+    app.data.acceleration = match rebuilt {
+        Ok(()) => AccelerationDebt::Settled,
+        Err(_) => app.data.acceleration.refused_by_device(),
+    };
+
+    rebuilt.and(uploaded)
+}
+
+/// The outcome of the vertex upload and of the rebuild, which runs whether or not the upload succeeded.
+unsafe fn upload_vertices_and_rebuild_acceleration(
+    app: &mut App,
+    owed: AccelerationState,
+) -> (anyhow::Result<()>, anyhow::Result<()>) {
+    if let Err(e) = app.rrdevice.wait_idle() {
+        return (Ok(()), Err(e));
+    }
+    if owed == AccelerationState::Stale {
         if let Some(mut onion_skin) = app.data.onion_skin_gpu.take() {
             onion_skin.destroy(&app.rrdevice);
         }
@@ -534,10 +549,9 @@ unsafe fn finish_scene_gpu_work(
             .upload_stale_mesh_vertices(&app.instance, &app.rrdevice, &pool);
 
     let (mut gpu, world, assets) = app.data.scene_parts(&app.instance, &app.rrdevice, &pool);
-    crate::ecs::systems::rebuild_scene_acceleration(&mut gpu, world, assets)?;
-    app.data.acceleration = AccelerationState::Current;
+    let rebuilt = crate::ecs::systems::rebuild_scene_acceleration(&mut gpu, world, assets);
 
-    uploaded
+    (uploaded, rebuilt)
 }
 
 unsafe fn apply_model_scale_command(app: &mut App, edit: ModelScaleEdit) -> anyhow::Result<()> {

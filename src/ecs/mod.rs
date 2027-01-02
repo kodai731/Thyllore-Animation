@@ -17,4 +17,4 @@ pub use edit_journal::{ClosedJournal, EditJournal, SceneEntry};
 pub use effect_context::EffectContext;
 pub use frame_context::{FrameContext, GpuSceneContext, MAX_FRAMES_IN_FLIGHT};
 pub use pass_context::PassContext;
-pub use scene_edit::{AccelerationState, SceneEdit, SceneEditFamily};
+pub use scene_edit::{AccelerationDebt, AccelerationState, SceneEdit, SceneEditFamily};

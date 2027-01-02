@@ -495,6 +495,12 @@ write the input the same way, and none of them knows what was computed from it; 
   heatmap setting (`update_weight_heatmap`). The vertex buffers follow the rest geometry the same way
   (`MeshBuffer::owes_vertex_upload`), and the box of a procedural primitive is compared with the one the
   acceleration structures were given (`BuiltGpuPrimitives`, advanced only when a frame is submitted).
+- A rebuild that can fail keeps the input the device refused next to the input it was built from, and is
+  not asked again until the needed input differs from both: `MeshBuffer::refused_hidden_triangles`, the
+  refused rest revision behind `owes_vertex_upload`, `AccelerationDebt::Refused`. A refusal is reported
+  once, and a stage that follows a refused one still runs (the acceleration structures are rebuilt after
+  a refused vertex upload). Never retry a refused input every frame, and never mark an input applied
+  before the device took it.
 - Do not add a `reset_*` / `request_*` / `forget_*` call after a write of an input, in an edit handler or in
   a `HistoryEntry::swap`, and do not queue the rebuild either.
 

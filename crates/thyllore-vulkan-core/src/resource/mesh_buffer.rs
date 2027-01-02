@@ -35,6 +35,8 @@ pub struct MeshBuffer {
     pub index_buffer: RRIndexBuffer,
     /// The triangles of `vertex_data.indices` the index buffer does not draw.
     pub hidden_triangles: Vec<u32>,
+    /// The hidden triangles the device refused to give the index buffer.
+    pub refused_hidden_triangles: Option<Vec<u32>>,
     pub vertex_data: VertexData,
     pub(crate) image: vk::Image,
     pub(crate) image_memory: vk::DeviceMemory,
@@ -59,6 +61,8 @@ pub struct MeshBuffer {
     /// Counts the rewrites of the rest geometry; the vertex buffers hold `uploaded_rest_revision`.
     rest_revision: u64,
     uploaded_rest_revision: u64,
+    /// The rest geometry the device refused to give the vertex buffers.
+    refused_rest_revision: Option<u64>,
 }
 
 impl Default for MeshBuffer {
@@ -68,6 +72,7 @@ impl Default for MeshBuffer {
             attribute_buffer: RRVertexBuffer::default(),
             index_buffer: RRIndexBuffer::default(),
             hidden_triangles: Vec::new(),
+            refused_hidden_triangles: None,
             vertex_data: VertexData::default(),
             image: vk::Image::null(),
             image_memory: vk::DeviceMemory::null(),
@@ -90,6 +95,7 @@ impl Default for MeshBuffer {
             morph: MeshMorph::default(),
             rest_revision: 0,
             uploaded_rest_revision: 0,
+            refused_rest_revision: None,
         }
     }
 }
@@ -159,6 +165,7 @@ impl MeshBuffer {
             attribute_buffer: _,
             index_buffer: _,
             hidden_triangles,
+            refused_hidden_triangles,
             vertex_data,
             image: _,
             image_memory: _,
@@ -181,10 +188,12 @@ impl MeshBuffer {
             morph,
             rest_revision: _,
             uploaded_rest_revision: _,
+            refused_rest_revision: _,
         } = self;
 
         vertex_data.held_bytes()
             + hidden_triangles.held_bytes()
+            + refused_hidden_triangles.held_bytes()
             + skin_data.held_bytes()
             + skin_palette.held_bytes()
             + packed_skin
@@ -374,6 +383,20 @@ impl MeshBuffer {
         rrdevice: &RRDevice,
         command_pool: &RRCommandPool,
     ) -> Result<()> {
+        let written = self.write_vertex_buffers(instance, rrdevice, command_pool);
+        match written {
+            Ok(()) => self.uploaded_rest_revision = self.rest_revision,
+            Err(_) => self.refused_rest_revision = Some(self.rest_revision),
+        }
+        written
+    }
+
+    unsafe fn write_vertex_buffers(
+        &mut self,
+        instance: &Instance,
+        rrdevice: &RRDevice,
+        command_pool: &RRCommandPool,
+    ) -> Result<()> {
         let geometry = self.posed_geometry();
         self.geometry_buffer.update(
             instance,
@@ -384,9 +407,7 @@ impl MeshBuffer {
             geometry.len(),
         )?;
 
-        self.upload_attributes(instance, rrdevice, command_pool)?;
-        self.uploaded_rest_revision = self.rest_revision;
-        Ok(())
+        self.upload_attributes(instance, rrdevice, command_pool)
     }
 
     /// The rest geometry was rewritten in place (a length scale); the vertex buffers follow at the next
@@ -395,8 +416,10 @@ impl MeshBuffer {
         self.rest_revision += 1;
     }
 
+    /// A rest geometry the device refused is not owed again; the next rewrite is.
     pub fn owes_vertex_upload(&self) -> bool {
         self.uploaded_rest_revision != self.rest_revision
+            && self.refused_rest_revision != Some(self.rest_revision)
     }
 
     pub unsafe fn upload_attributes(

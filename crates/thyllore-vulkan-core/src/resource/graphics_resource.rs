@@ -329,12 +329,14 @@ impl GraphicsResources {
         rrdevice: &RRDevice,
         command_pool: &RRCommandPool,
     ) -> anyhow::Result<()> {
+        let mut first_refusal = Ok(());
         for mesh in &mut self.meshes {
             if mesh.owes_vertex_upload() {
-                mesh.upload_vertices(instance, rrdevice, command_pool)?;
+                let uploaded = mesh.upload_vertices(instance, rrdevice, command_pool);
+                first_refusal = first_refusal.and(uploaded);
             }
         }
-        Ok(())
+        first_refusal
     }
 
     pub fn get_material_id(&self, mesh_index: usize) -> Option<MaterialId> {

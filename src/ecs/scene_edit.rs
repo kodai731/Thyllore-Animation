@@ -24,6 +24,44 @@ pub enum AccelerationState {
     Stale,
 }
 
+/// The rebuild the acceleration structures owe the scene.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AccelerationDebt {
+    #[default]
+    Settled,
+    Owed(AccelerationState),
+    /// The device refused the rebuild; it is owed again once the scene asks for another.
+    Refused(AccelerationState),
+}
+
+impl AccelerationDebt {
+    pub fn asked_for(self, asked: AccelerationState) -> Self {
+        if asked == AccelerationState::Current {
+            return self;
+        }
+
+        let outstanding = match self {
+            Self::Settled => AccelerationState::Current,
+            Self::Owed(state) | Self::Refused(state) => state,
+        };
+        Self::Owed(asked.max(outstanding))
+    }
+
+    pub fn owed(self) -> Option<AccelerationState> {
+        match self {
+            Self::Owed(state) => Some(state),
+            Self::Settled | Self::Refused(_) => None,
+        }
+    }
+
+    pub fn refused_by_device(self) -> Self {
+        match self {
+            Self::Owed(state) => Self::Refused(state),
+            Self::Settled | Self::Refused(_) => self,
+        }
+    }
+}
+
 impl<'a> SceneEdit<'a> {
     pub fn new(
         world: &'a mut World,
@@ -36,6 +74,30 @@ impl<'a> SceneEdit<'a> {
             graphics,
             acceleration: AccelerationState::default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AccelerationDebt, AccelerationState};
+
+    #[test]
+    fn a_refused_rebuild_is_not_owed_until_the_scene_asks_for_another() {
+        let refused = AccelerationDebt::Settled
+            .asked_for(AccelerationState::Stale)
+            .refused_by_device();
+        let after_a_quiet_frame = refused.asked_for(AccelerationState::Current);
+        let after_an_edit = refused.asked_for(AccelerationState::MeshesRewritten);
+
+        assert_eq!(after_a_quiet_frame.owed(), None);
+        assert_eq!(after_an_edit.owed(), Some(AccelerationState::Stale));
+    }
+
+    #[test]
+    fn a_rebuild_nothing_asked_for_is_not_owed() {
+        let debt = AccelerationDebt::Settled.asked_for(AccelerationState::Current);
+
+        assert_eq!(debt, AccelerationDebt::Settled);
     }
 }
 

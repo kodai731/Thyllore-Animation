@@ -84,7 +84,7 @@ pub fn compute_hidden_triangles(
 pub type MeshMasks = Vec<(usize, Vec<u32>)>;
 
 /// The mesh slots whose index buffer hides other triangles than the setup of their model, with the
-/// triangles that setup hides.
+/// triangles that setup hides. A mask the device refused for a mesh is left out.
 pub fn find_stale_hidden_masks(
     world: &World,
     assets: &AssetStorage,
@@ -130,8 +130,10 @@ fn find_stale_model_masks(
                 .unwrap_or(&no_triangles);
             let mesh = graphics.meshes.get(mesh_index)?;
 
-            (mesh.hidden_triangles != *hidden_by_setup)
-                .then(|| (mesh_index, hidden_by_setup.clone()))
+            let is_applied = mesh.hidden_triangles == *hidden_by_setup;
+            let is_refused = mesh.refused_hidden_triangles.as_ref() == Some(hidden_by_setup);
+
+            (!is_applied && !is_refused).then(|| (mesh_index, hidden_by_setup.clone()))
         })
         .collect()
 }
@@ -303,6 +305,19 @@ mod tests {
         model.hide_in_setup(&[3, 4]);
 
         assert_eq!(model.stale_masks(), [(MESH_SLOT, vec![3, 4])]);
+    }
+
+    #[test]
+    fn a_mask_the_device_refused_is_stale_again_once_the_setup_hides_other_triangles() {
+        let mut model = MaskedModel::new();
+        model.hide_in_setup(&[3, 4]);
+        model.graphics.meshes[MESH_SLOT].refused_hidden_triangles = Some(vec![3, 4]);
+        let stale_after_the_refusal = model.stale_masks();
+
+        model.hide_in_setup(&[5]);
+
+        assert!(stale_after_the_refusal.is_empty());
+        assert_eq!(model.stale_masks(), [(MESH_SLOT, vec![5])]);
     }
 
     #[test]

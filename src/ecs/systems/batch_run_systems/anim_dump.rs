@@ -4,7 +4,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::Serialize;
 
-use thyllore_anim_core::editable::{EditableAnimationClip, EditableKeyframe};
+use thyllore_anim_core::editable::{EditableAnimationClip, EditableKeyframe, SourceClip};
 use thyllore_anim_core::BoneId;
 
 use crate::ecs::component::{
@@ -12,7 +12,8 @@ use crate::ecs::component::{
     EditorDisplay, ScalarChannelDomain,
 };
 use crate::ecs::resource::{
-    AnimationType, ClipLibrary, HierarchyDisplayMode, HierarchyState, TimelineState, UiFocusState,
+    AnimationType, ClipLibrary, EntitySelection, HierarchyDisplayMode, HierarchyState,
+    TimelineState, UiFocusState,
 };
 use crate::ecs::systems::avatar_setup_systems::find_active_avatar_setup;
 use crate::ecs::systems::find_active_model_rig;
@@ -187,7 +188,7 @@ fn hierarchy_dump(world: &World) -> Option<HierarchyJson> {
         .map(|(_, bone)| bone.bone_id)
         .collect();
     expanded_bone_ids.sort_unstable();
-    let rows = query_hierarchy_tree(world, &state)
+    let rows = query_hierarchy_tree(world)
         .into_iter()
         .map(|row| HierarchyRowJson {
             entity: row.entity,
@@ -199,7 +200,7 @@ fn hierarchy_dump(world: &World) -> Option<HierarchyJson> {
 
     Some(HierarchyJson {
         display_mode: display_mode.to_string(),
-        selected_entity: state.selected_entity,
+        selected_entity: world.get_resource::<EntitySelection>()?.selected_entity,
         selected_bone_id: crate::ecs::systems::active_selected_bone(world),
         expanded_bone_ids,
         scroll_to_selected: state.scroll_to_selected,
@@ -315,7 +316,8 @@ fn channel_values_json(
         .collect()
 }
 
-fn clip_dump(world: &World, clip: &EditableAnimationClip, include_tracks: bool) -> ClipJson {
+fn clip_dump(world: &World, source: &SourceClip, include_tracks: bool) -> ClipJson {
+    let clip = &source.editable_clip;
     let scalar_curves: Vec<ScalarCurveJson> = clip
         .scalar_curves
         .iter()
@@ -332,7 +334,7 @@ fn clip_dump(world: &World, clip: &EditableAnimationClip, include_tracks: bool) 
 
     ClipJson {
         id: clip.id,
-        name: clip.name.clone(),
+        name: source.name.clone(),
         duration: clip.duration,
         bone_track_count: clip.tracks.len(),
         scalar_curves,
@@ -351,8 +353,8 @@ fn clips_dumps(world: &World, include_tracks: bool) -> Vec<ClipJson> {
             let mut ids: Vec<_> = library.all_clip_ids().copied().collect();
             ids.sort_unstable();
             ids.iter()
-                .filter_map(|&id| library.get(id))
-                .map(|clip| clip_dump(world, clip, include_tracks))
+                .filter_map(|&id| library.get_source(id))
+                .map(|source| clip_dump(world, source, include_tracks))
                 .collect()
         })
         .unwrap_or_default()

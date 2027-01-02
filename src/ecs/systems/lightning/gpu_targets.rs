@@ -7,7 +7,8 @@ use thyllore_vulkan_core::types::{Extent2D, HDR_FORMAT};
 
 /// Render pass and framebuffer that blend the lightning resolve pass onto the HDR color image.
 #[must_use]
-#[derive(Debug, Default, GpuResource)]
+#[derive(Debug, Default, GpuResource, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct LightningRenderTargets {
     pub(crate) render_pass: thyllore_vulkan_core::types::RenderPass,
     pub framebuffer: thyllore_vulkan_core::types::Framebuffer,

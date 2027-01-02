@@ -13,7 +13,8 @@ pub enum CoordinateSpace {
     Local,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct TransformGizmoState {
     pub mode: TransformGizmoMode,
     pub coordinate_space: CoordinateSpace,

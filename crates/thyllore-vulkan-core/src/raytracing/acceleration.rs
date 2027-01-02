@@ -1,6 +1,6 @@
 use crate::command::*;
 use crate::core::*;
-use crate::raytracing::GpuPrimitive;
+use crate::raytracing::{BlasGeometry, GpuPrimitive, ProceduralRefit};
 use crate::resource::GpuResource;
 use crate::resource::{HitShadingRecord, HitShadingTable};
 use crate::types::Instance;
@@ -17,6 +17,7 @@ pub struct RRBLAS {
     pub(crate) buffer_memory: Option<vk::DeviceMemory>,
     pub(crate) device_address: vk::DeviceAddress,
     update_scratch: Option<DeviceBuffer>,
+    refit_inputs: [Option<ProceduralRefitInput>; FRAMES_IN_FLIGHT],
     pub(crate) transform: vk::TransformMatrixKHR,
 }
 
@@ -79,6 +80,14 @@ impl DeviceBuffer {
     fn buffer_size(&self) -> vk::DeviceSize {
         self.size
     }
+}
+
+/// What the refit of a procedural BLAS reads in one frame slot: the box, and the hit record the
+/// frame's commands copy into the hit shading table.
+#[derive(Clone, Debug)]
+struct ProceduralRefitInput {
+    aabb: DeviceBuffer,
+    hit_record: DeviceBuffer,
 }
 
 #[derive(Clone, Debug)]
@@ -219,6 +228,90 @@ fn build_triangle_geometry(
         .geometry(vk::AccelerationStructureGeometryDataKHR { triangles })
         .flags(vk::GeometryFlagsKHR::OPAQUE)
         .build()
+}
+
+fn build_aabb_geometry(aabb_address: vk::DeviceAddress) -> vk::AccelerationStructureGeometryKHR {
+    vk::AccelerationStructureGeometryKHR::builder()
+        .geometry_type(vk::GeometryTypeKHR::AABBS)
+        .geometry(vk::AccelerationStructureGeometryDataKHR {
+            aabbs: vk::AccelerationStructureGeometryAabbsDataKHR::builder()
+                .data(vk::DeviceOrHostAddressConstKHR {
+                    device_address: aabb_address,
+                })
+                .stride(AABB_SIZE)
+                .build(),
+        })
+        .flags(vk::GeometryFlagsKHR::OPAQUE)
+        .build()
+}
+
+const AABB_SIZE: vk::DeviceSize = std::mem::size_of::<vk::AabbPositionsKHR>() as vk::DeviceSize;
+
+unsafe fn allocate_aabb_input(instance: &Instance, rrdevice: &RRDevice) -> Result<DeviceBuffer> {
+    allocate_device_buffer(
+        instance,
+        rrdevice,
+        AABB_SIZE,
+        vk::BufferUsageFlags::ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR
+            | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+        vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+    )
+}
+
+unsafe fn allocate_hit_record_input(
+    instance: &Instance,
+    rrdevice: &RRDevice,
+) -> Result<DeviceBuffer> {
+    allocate_device_buffer(
+        instance,
+        rrdevice,
+        HIT_RECORD_SIZE,
+        vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
+        vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+    )
+}
+
+unsafe fn allocate_procedural_refit_input(
+    instance: &Instance,
+    rrdevice: &RRDevice,
+) -> Result<ProceduralRefitInput> {
+    let aabb = allocate_aabb_input(instance, rrdevice)?;
+
+    match allocate_hit_record_input(instance, rrdevice) {
+        Ok(hit_record) => Ok(ProceduralRefitInput { aabb, hit_record }),
+        Err(error) => {
+            destroy_device_buffer(rrdevice.device(), &aabb);
+            Err(error)
+        }
+    }
+}
+
+const HIT_RECORD_SIZE: vk::DeviceSize = std::mem::size_of::<HitShadingRecord>() as vk::DeviceSize;
+
+unsafe fn write_input<T: Copy>(rrdevice: &RRDevice, input: &DeviceBuffer, value: T) -> Result<()> {
+    let mapped = rrdevice.device().map_memory(
+        input.memory,
+        0,
+        std::mem::size_of::<T>() as vk::DeviceSize,
+        vk::MemoryMapFlags::empty(),
+    )? as *mut T;
+    mapped.write(value);
+    rrdevice.device().unmap_memory(input.memory);
+
+    Ok(())
+}
+
+fn procedural_hit_record(primitive: &GpuPrimitive) -> HitShadingRecord {
+    HitShadingRecord {
+        geometry_address: 0,
+        index_address: 0,
+        effect_data_address: primitive.effect_data_address,
+        attribute_address: 0,
+        model: GpuMat4::from_mat4(primitive.model),
+        normal_matrix: GpuMat4::normal_matrix_of(primitive.model),
+        base_color: primitive.base_color,
+        params: primitive.params,
+    }
 }
 
 unsafe fn fill_instances_buffer(
@@ -372,6 +465,7 @@ impl RRAccelerationStructure {
             buffer_memory: Some(as_buffer_memory),
             device_address,
             update_scratch: None,
+            refit_inputs: Default::default(),
             transform: vk::TransformMatrixKHR {
                 matrix: AffineRows3x4::IDENTITY.rows,
             },
@@ -389,25 +483,7 @@ impl RRAccelerationStructure {
 
         let aabb_addr = rrdevice.buffer_address(*aabb_buffer);
 
-        let _aabbs_data = vk::AccelerationStructureGeometryAabbsDataKHR::builder()
-            .data(vk::DeviceOrHostAddressConstKHR {
-                device_address: aabb_addr,
-            })
-            .stride(24)
-            .build();
-
-        let geometry = vk::AccelerationStructureGeometryKHR::builder()
-            .geometry_type(vk::GeometryTypeKHR::AABBS)
-            .geometry(vk::AccelerationStructureGeometryDataKHR {
-                aabbs: vk::AccelerationStructureGeometryAabbsDataKHR::builder()
-                    .data(vk::DeviceOrHostAddressConstKHR {
-                        device_address: aabb_addr,
-                    })
-                    .stride(std::mem::size_of::<vk::AabbPositionsKHR>() as u64)
-                    .build(),
-            })
-            .flags(vk::GeometryFlagsKHR::OPAQUE)
-            .build();
+        let geometry = build_aabb_geometry(aabb_addr);
 
         let build_info = vk::AccelerationStructureBuildGeometryInfoKHR::builder()
             .type_(vk::AccelerationStructureTypeKHR::BOTTOM_LEVEL)
@@ -460,6 +536,7 @@ impl RRAccelerationStructure {
             buffer_memory: Some(as_buffer_memory),
             device_address,
             update_scratch: None,
+            refit_inputs: Default::default(),
             transform: vk::TransformMatrixKHR {
                 matrix: AffineRows3x4::IDENTITY.rows,
             },
@@ -472,24 +549,11 @@ impl RRAccelerationStructure {
         rrcommand_pool: &RRCommandPool,
         primitive: &GpuPrimitive,
     ) -> Result<Option<RRBLAS>> {
-        let crate::raytracing::BlasGeometry::ProceduralAabb { aabb } = primitive.geometry else {
+        let BlasGeometry::ProceduralAabb { aabb } = primitive.geometry else {
             return Ok(None);
         };
-        let size = std::mem::size_of::<vk::AabbPositionsKHR>() as vk::DeviceSize;
-        let buf = allocate_device_buffer(
-            instance,
-            rrdevice,
-            size,
-            vk::BufferUsageFlags::ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR
-                | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
-            vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
-        )?;
-        let ptr = rrdevice
-            .device()
-            .map_memory(buf.memory, 0, size, vk::MemoryMapFlags::empty())?
-            as *mut vk::AabbPositionsKHR;
-        ptr.write(aabb);
-        rrdevice.device().unmap_memory(buf.memory);
+        let buf = allocate_aabb_input(instance, rrdevice)?;
+        write_input(rrdevice, &buf, aabb)?;
         let mut blas = Self::create_aabb_blas(instance, rrdevice, rrcommand_pool, &buf.buffer, 1)?;
         destroy_device_buffer(&rrdevice.device(), &buf);
         blas.transform = vk::TransformMatrixKHR {
@@ -621,14 +685,54 @@ impl RRAccelerationStructure {
         index_count: u32,
         command_buffer: vk::CommandBuffer,
     ) -> Result<()> {
-        let device = &rrdevice.device();
-
         let vertex_addr = rrdevice.buffer_address(*vertex_buffer);
         let index_addr = rrdevice.buffer_address(*index_buffer);
 
         let geometry =
             build_triangle_geometry(vertex_addr, vertex_count, vertex_stride, index_addr);
-        let primitive_count = index_count / 3;
+
+        Self::record_blas_refit(
+            instance,
+            rrdevice,
+            blas,
+            &geometry,
+            index_count / 3,
+            command_buffer,
+        )
+    }
+
+    /// Writes what the refit of `blas` reads into the buffers of `frame_slot`, which no pending frame reads.
+    unsafe fn write_procedural_refit_input(
+        instance: &Instance,
+        rrdevice: &RRDevice,
+        blas: &mut RRBLAS,
+        aabb: vk::AabbPositionsKHR,
+        hit_record: HitShadingRecord,
+        frame_slot: usize,
+    ) -> Result<ProceduralRefitInput> {
+        let input = match &blas.refit_inputs[frame_slot] {
+            Some(input) => input.clone(),
+            None => {
+                let input = allocate_procedural_refit_input(instance, rrdevice)?;
+                blas.refit_inputs[frame_slot] = Some(input.clone());
+                input
+            }
+        };
+        write_input(rrdevice, &input.aabb, aabb)?;
+        write_input(rrdevice, &input.hit_record, hit_record)?;
+
+        Ok(input)
+    }
+
+    unsafe fn record_blas_refit(
+        instance: &Instance,
+        rrdevice: &RRDevice,
+        blas: &mut RRBLAS,
+        geometry: &vk::AccelerationStructureGeometryKHR,
+        primitive_count: u32,
+        command_buffer: vk::CommandBuffer,
+    ) -> Result<()> {
+        let device = &rrdevice.device();
 
         let accel_structure = blas
             .acceleration_structure
@@ -638,7 +742,7 @@ impl RRAccelerationStructure {
             .type_(vk::AccelerationStructureTypeKHR::BOTTOM_LEVEL)
             .flags(AS_BUILD_FLAGS)
             .mode(vk::BuildAccelerationStructureModeKHR::UPDATE)
-            .geometries(std::slice::from_ref(&geometry));
+            .geometries(std::slice::from_ref(geometry));
 
         let mut size_info = vk::AccelerationStructureBuildSizesInfoKHR::default();
         device.get_acceleration_structure_build_sizes_khr(
@@ -682,7 +786,7 @@ impl RRAccelerationStructure {
             .mode(vk::BuildAccelerationStructureModeKHR::UPDATE)
             .src_acceleration_structure(accel_structure)
             .dst_acceleration_structure(accel_structure)
-            .geometries(std::slice::from_ref(&geometry))
+            .geometries(std::slice::from_ref(geometry))
             .scratch_data(vk::DeviceOrHostAddressKHR {
                 device_address: scratch.address,
             });
@@ -847,6 +951,10 @@ impl RRAccelerationStructure {
             if let Some(ref scratch) = blas.update_scratch {
                 destroy_device_buffer(device, scratch);
             }
+            for refit_input in blas.refit_inputs.iter().flatten() {
+                destroy_device_buffer(device, &refit_input.aabb);
+                destroy_device_buffer(device, &refit_input.hit_record);
+            }
         }
 
         if let Some(table) = self.hit_shading_table.take() {
@@ -881,18 +989,7 @@ impl RRAccelerationStructure {
             });
         }
 
-        for primitive in procedurals {
-            records.push(HitShadingRecord {
-                geometry_address: 0,
-                index_address: 0,
-                effect_data_address: primitive.effect_data_address,
-                attribute_address: 0,
-                model: GpuMat4::from_mat4(primitive.model),
-                normal_matrix: GpuMat4::normal_matrix_of(primitive.model),
-                base_color: primitive.base_color,
-                params: primitive.params,
-            });
-        }
+        records.extend(procedurals.iter().map(procedural_hit_record));
 
         if records.is_empty() {
             records.push(HitShadingRecord::default_record());
@@ -909,7 +1006,50 @@ impl RRAccelerationStructure {
                     self.hit_shading_table.insert(new_table)
                 }
             };
-            table.upload(rrdevice, &records)?;
+            table.upload(rrdevice, 0, &records)?;
+        }
+
+        Ok(())
+    }
+
+    /// Refits the BLAS of each primitive to its box and rewrites the record its hit shaders read, both
+    /// with the frame's commands, so a frame still pending reads the box and the record it was recorded with.
+    pub(crate) unsafe fn record_procedural_refits(
+        &mut self,
+        instance: &Instance,
+        rrdevice: &RRDevice,
+        refits: &[ProceduralRefit],
+        frame_slot: usize,
+        command_buffer: vk::CommandBuffer,
+    ) -> Result<()> {
+        let first_procedural_record = self.blas_list.len();
+
+        for refit in refits {
+            let BlasGeometry::ProceduralAabb { aabb } = refit.primitive.geometry else {
+                continue;
+            };
+            let Some(blas) = self.procedural_blas.get_mut(refit.procedural_index) else {
+                continue;
+            };
+            let input = Self::write_procedural_refit_input(
+                instance,
+                rrdevice,
+                blas,
+                aabb,
+                procedural_hit_record(&refit.primitive),
+                frame_slot,
+            )?;
+
+            let geometry = build_aabb_geometry(input.aabb.address);
+            Self::record_blas_refit(instance, rrdevice, blas, &geometry, 1, command_buffer)?;
+            if let Some(table) = &self.hit_shading_table {
+                table.record_staged_record_copy(
+                    rrdevice,
+                    command_buffer,
+                    input.hit_record.buffer,
+                    first_procedural_record + refit.procedural_index,
+                )?;
+            }
         }
 
         Ok(())

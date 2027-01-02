@@ -1,8 +1,9 @@
 use std::collections::HashSet;
 
+use super::pose_library::PoseLibrary;
 use super::timeline::CurveTrackRef;
 use thyllore_anim_core::editable::{
-    BezierHandle, EditableAnimationClip, KeyframeId, PropertyType, TweenKind,
+    BezierHandle, EditableAnimationClip, KeyframeId, PropertyType, SourceClipId, TweenKind,
 };
 use thyllore_anim_core::BoneId;
 
@@ -116,7 +117,8 @@ pub enum CurveEditorPlacement {
     Window,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct CurveEditorState {
     pub is_open: bool,
     pub placement: CurveEditorPlacement,
@@ -140,6 +142,7 @@ pub struct CurveEditorState {
     pub frame_request: Option<FrameRequest>,
     pub value_display: CurveValueDisplay,
     pub view_mode: CurveViewMode,
+    pub selected_pose_id: Option<SourceClipId>,
     pub time_field: String,
     pub value_field: String,
     pub tween: Option<TweenSession>,
@@ -174,6 +177,11 @@ impl CurveEditorState {
             }
         }
         self.view_initialized = false;
+    }
+
+    /// `None` once the selected pose left the library.
+    pub fn selected_pose(&self, poses: &PoseLibrary) -> Option<SourceClipId> {
+        self.selected_pose_id.filter(|id| poses.contains(*id))
     }
 
     pub fn select_scalars(&mut self) {
@@ -227,6 +235,7 @@ impl Default for CurveEditorState {
             frame_request: None,
             value_display: CurveValueDisplay::default(),
             view_mode: CurveViewMode::default(),
+            selected_pose_id: None,
             time_field: String::new(),
             value_field: String::new(),
             tween: None,

@@ -1,16 +1,20 @@
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
-use crate::ecs::resource::{ClipDeletionEffects, ClipLibrary, EditHistory, RemovedClip};
-use crate::ecs::systems::delete_library_clip;
+use crate::ecs::resource::ClipLibrary;
+use crate::ecs::systems::{delete_library_clip, ClipDeletion};
 use crate::ecs::world::World;
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum ClipBrowserEvent {
+    #[edit_label("Add clip")]
     CreateEmpty,
+    #[edit_label("Duplicate clip")]
     Duplicate(SourceClipId),
+    #[edit_label("Delete clip")]
     Delete(SourceClipId),
+    #[edit_label("Resample clip")]
     ResampleSelectedModelAnimations { fps: f32 },
 }
 
@@ -29,50 +33,38 @@ fn dispatch_clip_browser_events(
         match event {
             ClipBrowserEvent::CreateEmpty => {
                 let mut clip_library = world.resource_mut::<ClipLibrary>();
-                let editable = crate::ecs::systems::new_empty_clip("New Clip");
                 let id = crate::ecs::systems::clip_library_register_and_activate(
                     &mut clip_library,
                     assets,
-                    editable,
+                    "New Clip",
+                    crate::ecs::systems::new_empty_clip(),
                 );
 
-                let source = clip_library.source_clips.get(&id).cloned();
                 drop(clip_library);
 
-                if let Some(source) = source {
-                    record_clip_added(world, id, source);
-                }
                 log!("Created empty clip (id={})", id);
             }
 
             ClipBrowserEvent::Duplicate(source_id) => {
                 let mut clip_library = world.resource_mut::<ClipLibrary>();
-                if let Some(original) = clip_library.get(*source_id).cloned() {
-                    let mut duplicate = original;
-                    duplicate.name = format!("{} (copy)", duplicate.name);
-                    duplicate.source_path = None;
+                if let Some(original) = clip_library.get_source(*source_id).cloned() {
                     let new_id = crate::ecs::systems::clip_library_register_and_activate(
                         &mut clip_library,
                         assets,
-                        duplicate,
+                        &format!("{} (copy)", original.name),
+                        original.editable_clip,
                     );
 
-                    let source = clip_library.source_clips.get(&new_id).cloned();
                     drop(clip_library);
 
-                    if let Some(source) = source {
-                        record_clip_added(world, new_id, source);
-                    }
                     log!("Duplicated clip {} -> {}", source_id, new_id);
                 }
             }
 
             ClipBrowserEvent::Delete(source_id) => {
-                let Some((removed, effects)) = delete_library_clip(world, assets, *source_id)
-                else {
+                if delete_library_clip(world, assets, *source_id) == ClipDeletion::NotInLibrary {
                     continue;
-                };
-                record_clip_removed(world, *source_id, removed, effects);
+                }
                 log!("Deleted clip (id={})", source_id);
             }
 
@@ -88,28 +80,5 @@ fn dispatch_clip_browser_events(
                 }
             }
         }
-    }
-}
-
-fn record_clip_added(
-    world: &mut World,
-    clip_id: SourceClipId,
-    source: thyllore_anim_core::editable::SourceClip,
-) {
-    if world.contains_resource::<EditHistory>() {
-        let mut edit_history = world.resource_mut::<EditHistory>();
-        edit_history.push_clip_added(clip_id, source, "add clip");
-    }
-}
-
-fn record_clip_removed(
-    world: &mut World,
-    clip_id: SourceClipId,
-    removed: RemovedClip,
-    effects: ClipDeletionEffects,
-) {
-    if world.contains_resource::<EditHistory>() {
-        let mut edit_history = world.resource_mut::<EditHistory>();
-        edit_history.push_clip_removed(clip_id, removed, effects, "delete clip");
     }
 }

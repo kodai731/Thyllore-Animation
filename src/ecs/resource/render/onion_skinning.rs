@@ -1,6 +1,6 @@
 use thyllore_vulkan_core::data::Vertex;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::Recorded)]
 pub struct OnionSkinningConfig {
     pub enabled: bool,
     pub past_count: u32,

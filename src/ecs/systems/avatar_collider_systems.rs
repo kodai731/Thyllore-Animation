@@ -5,7 +5,6 @@ use crate::ecs::systems::avatar_setup_systems::{
 };
 use crate::ecs::systems::avatar_submesh_role_systems::skin_role_skins;
 use crate::ecs::systems::find_active_skeleton;
-use crate::ecs::systems::spring_bone_edit_systems::reset_spring_bone_state;
 use crate::ecs::world::World;
 use glam::{Mat4, Vec3};
 use thyllore_anim_core::spring_bone::replace_fitted_body_colliders;
@@ -50,8 +49,6 @@ pub fn fit_body_colliders(
         return;
     };
     replace_fitted_body_colliders(&mut setup, &fitted);
-
-    reset_spring_bone_state(world);
 
     msg_info!("Fitted {} body colliders", fitted.len());
 }

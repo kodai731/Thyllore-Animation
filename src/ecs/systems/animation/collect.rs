@@ -38,7 +38,7 @@ pub(crate) fn collect_animated_entities(
         && world.get_resource::<SpringBoneState>().map_or(false, |s| {
             s.simulations
                 .values()
-                .all(|simulation| simulation.frame_count < 3)
+                .all(|running| running.simulation.frame_count < 3)
         });
 
     for (parent_entity, animator) in world.iter_components::<Animator>() {
@@ -254,11 +254,12 @@ mod tests {
     use thyllore_anim_core::editable::{EditableAnimationClip, SourceClip};
 
     fn register_clip(clip_library: &mut ClipLibrary, clip_id: SourceClipId, duration: f32) {
-        let mut clip = EditableAnimationClip::new(clip_id, format!("clip_{clip_id}"));
+        let mut clip = EditableAnimationClip::new(clip_id);
         clip.duration = duration;
-        clip_library
-            .source_clips
-            .insert(clip_id, SourceClip::new(clip_id, clip));
+        clip_library.insert_source(
+            clip_id,
+            SourceClip::new(clip_id, format!("clip_{clip_id}").to_string(), clip),
+        );
         clip_library
             .source_to_asset_id
             .insert(clip_id, clip_id + 100);
@@ -442,11 +443,9 @@ mod tests {
     #[test]
     fn clip_instance_plays_the_baked_asset() {
         let mut clip_library = ClipLibrary::new();
-        let mut clip = EditableAnimationClip::new(1, "role".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         clip.duration = 2.0;
-        clip_library
-            .source_clips
-            .insert(1, SourceClip::new(1, clip));
+        clip_library.insert_source(1, SourceClip::new(1, "role".to_string(), clip));
 
         let baked = {
             let mut baked = BakedHumanoidClips::default();
@@ -455,7 +454,7 @@ mod tests {
                 crate::ecs::resource::BakedHumanoidClip {
                     fps: 30,
                     asset_id: 999,
-                    clip: EditableAnimationClip::new(1, "baked".to_string()),
+                    clip: EditableAnimationClip::new(1),
                 },
             );
             baked
@@ -474,11 +473,9 @@ mod tests {
     #[test]
     fn clip_without_bake_is_skipped() {
         let mut clip_library = ClipLibrary::new();
-        let mut clip = EditableAnimationClip::new(1, "role".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         clip.duration = 2.0;
-        clip_library
-            .source_clips
-            .insert(1, SourceClip::new(1, clip));
+        clip_library.insert_source(1, SourceClip::new(1, "role".to_string(), clip));
 
         let baked = BakedHumanoidClips::default();
 

@@ -133,6 +133,11 @@ At the top of each file, include a brief summary of the issue and its resolution
 ### Repository
 repository is separated to ../AnimationModelTraining
 
+The engine launches the generation server itself, with `uv run python -m anim_ml.server.service --config
+configs/env/server.yaml` in that repository (`ANIMATION_TRAINING_PATH` overrides its location). The machine
+the engine runs on therefore needs a native checkout of the repository and `uv` on its `PATH`; a Windows
+engine does not reach a server installed inside WSL.
+
 ### Model Storage
 
 `${ModelStoragePath}` is the single location for large ML model weights (HuggingFace snapshots,

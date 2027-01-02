@@ -266,12 +266,12 @@ fn build_curve_resample_panel(ui: &imgui::Ui, ecs_world: &World) {
     {
         let clip_library = ecs_world.resource::<crate::ecs::resource::ClipLibrary>();
         for source_id in &clip_ids {
-            if let Some(clip) = clip_library.get(*source_id) {
+            if let Some(source) = clip_library.get_source(*source_id) {
                 ui.bullet_text(format!(
                     "{} ({} keyframes, {:.2}s)",
-                    clip.name,
-                    clip.total_keyframe_count(),
-                    clip.duration
+                    source.name,
+                    source.editable_clip.total_keyframe_count(),
+                    source.duration()
                 ));
             }
         }

@@ -1,7 +1,7 @@
-use thyllore_anim_core::editable::EditableAnimationClip;
 use thyllore_anim_core::Skeleton;
 use thyllore_file_format_core::fbx::FbxModel;
 
+use crate::components::exported_clip::ExportedClip;
 use crate::fbx_animation::FbxExportData;
 
 pub(crate) struct FbxGeometryExport {
@@ -83,5 +83,5 @@ pub(crate) struct FullFbxExportData {
 pub struct FbxExportCopy {
     pub fbx_model: Option<FbxModel>,
     pub skeleton: Skeleton,
-    pub bone_clip: Option<EditableAnimationClip>,
+    pub bone_clip: Option<ExportedClip>,
 }

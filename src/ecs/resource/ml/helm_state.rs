@@ -109,6 +109,8 @@ pub struct PendingCall {
 }
 
 /// Helm state stored as an ECS resource.
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct HelmState {
     pub mode: HelmMode,
     pub submitted_utterance: Option<String>,

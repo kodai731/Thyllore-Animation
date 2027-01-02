@@ -14,7 +14,6 @@ use crate::ecs::systems::avatar_submesh_role_systems::{
 use crate::ecs::systems::model_load_systems::{
     find_active_model_component, find_active_model_component_mut,
 };
-use crate::ecs::systems::spring_bone_edit_systems::reset_spring_bone_state;
 use crate::ecs::systems::spring_bone_systems::spring_space_for_entity;
 use crate::ecs::systems::{
     begin_skeleton_edit, find_active_skeleton_id, record_skeleton_edit,
@@ -502,7 +501,7 @@ pub fn generate_and_apply_chain_bones(
     match replace_generated_chains(world, assets, graphics, &mut edit, request) {
         Ok((replaced, generated)) => {
             apply_chain_generation(world, assets, graphics, generated, replaced);
-            record_skeleton_edit(world, assets, graphics, edit, "Generate chains");
+            record_skeleton_edit(world, assets, edit, "Generate chains");
             Ok(())
         }
         Err(e) => {
@@ -607,8 +606,6 @@ fn register_spring_chains(
         return;
     };
     add_generated_chains(&mut setup, chains, root_collider, spring_space);
-
-    reset_spring_bone_state(world);
 }
 
 /// The generation the setup asks for on one submesh: `None` when its role has no chain root or the

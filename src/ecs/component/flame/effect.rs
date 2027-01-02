@@ -13,12 +13,10 @@ crate::scene_owner!(FlameEffect {
     ),
 });
 
-crate::kept_across_removal!(FlameBaked);
-
 /// Provenance of the last style applied to this flame. Values are baked into
 /// FlameEffect on apply; this records only which style they came from, so a
 /// saved scene names its look without depending on the style file.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thyllore_history_core::Recorded)]
 pub struct AppliedFlameStyle {
     pub name: String,
     pub version: u32,
@@ -31,7 +29,7 @@ impl SceneComponent for AppliedFlameStyle {
 
 crate::scene_attachment!(AppliedFlameStyle);
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, thyllore_history_core::Recorded)]
 pub struct AppliedFlamePreset {
     pub name: String,
 }

@@ -5,8 +5,7 @@ use crate::ecs::world::{Entity, World};
 
 use super::fit_browser::validate_texture_fit_path;
 use crate::platform::ui::effect::sections::EffectSectionView;
-
-const TRAIL_FADE_SECONDS_WITHOUT_TRAIL: f32 = 0.8;
+use thyllore_effect_core::flame::FLAME_TRAIL_DEFAULT_FADE_SECONDS;
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub(super) struct FlameRequests {
@@ -82,8 +81,8 @@ pub(super) fn read_flame_extra(world: &World, selected: Option<Entity>) -> Flame
     });
     let (trail_enabled, trail_fade) = selected
         .and_then(|entity| world.get_component::<FlameTrail>(entity))
-        .map(|trail| (trail.state.enabled, trail.state.fade_seconds))
-        .unwrap_or((false, TRAIL_FADE_SECONDS_WITHOUT_TRAIL));
+        .map(|trail| (trail.enabled, trail.fade_seconds))
+        .unwrap_or((false, FLAME_TRAIL_DEFAULT_FADE_SECONDS));
     let viewport_size = world
         .get_resource::<ViewportInput>()
         .map(|viewport| viewport.size)

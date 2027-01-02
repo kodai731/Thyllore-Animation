@@ -2,7 +2,14 @@ use glam::{Mat4, Quat, Vec3};
 
 use crate::wind::WindParameterOwner;
 
-#[derive(Clone, Debug, PartialEq, crate::UboPack, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    crate::UboPack,
+    thyllore_scene_core::SceneFields,
+    thyllore_history_core::Recorded,
+)]
 #[ubo(target = crate::wind::WindUBO)]
 #[scene(key = "wind_tornado", tag = WindParameterOwner, owner = Frame, tags = WIND_PARAMETER_OWNERSHIP, snapshot = wind_parameter_snapshot, scalars = WIND_SCALAR_PARAMS, ui = WIND_UI_PARAMS, overwrite = overwrite_wind_persisted_fields)]
 pub struct WindTornadoEffect {

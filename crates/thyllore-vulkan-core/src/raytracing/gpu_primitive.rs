@@ -30,6 +30,21 @@ impl BlasGeometry<'_> {
     }
 }
 
+/// The box a procedural primitive is traced in, in its own space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProceduralBounds {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+}
+
+/// A procedural primitive whose box changed since its BLAS was built, at its place among the procedural
+/// primitives of the acceleration structures.
+#[derive(Clone, Debug)]
+pub struct ProceduralRefit {
+    pub procedural_index: usize,
+    pub primitive: GpuPrimitive<'static>,
+}
+
 #[derive(Clone, Debug)]
 pub struct GpuPrimitive<'a> {
     pub geometry: BlasGeometry<'a>,
@@ -53,6 +68,17 @@ impl<'a> GpuPrimitive<'a> {
             base_color,
             params,
             effect_data_address: 0,
+        }
+    }
+
+    /// `None` for triangles, whose shape is in their buffers.
+    pub fn procedural_bounds(&self) -> Option<ProceduralBounds> {
+        match &self.geometry {
+            BlasGeometry::Triangles { .. } => None,
+            BlasGeometry::ProceduralAabb { aabb } => Some(ProceduralBounds {
+                min: [aabb.min_x, aabb.min_y, aabb.min_z],
+                max: [aabb.max_x, aabb.max_y, aabb.max_z],
+            }),
         }
     }
 

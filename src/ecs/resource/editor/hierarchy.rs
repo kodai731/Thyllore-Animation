@@ -1,7 +1,3 @@
-use std::collections::HashSet;
-
-use crate::ecs::world::Entity;
-
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum HierarchyDisplayMode {
     #[default]
@@ -28,11 +24,9 @@ impl TypeAheadBuffer {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct HierarchyState {
-    pub selected_entity: Option<Entity>,
-    pub multi_selection: HashSet<Entity>,
-    pub selection_anchor: Option<Entity>,
     pub search_filter: String,
     pub scroll_to_selected: bool,
     pub type_ahead: TypeAheadBuffer,

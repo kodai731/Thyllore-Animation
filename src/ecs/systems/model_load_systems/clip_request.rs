@@ -50,9 +50,9 @@ fn find_model_clip_request(world: &World, model_entity: Entity) -> Option<ModelC
     let library = world.get_resource::<ClipLibrary>()?;
     let played_model_clip = find_entity_clip_id(world, model_entity)
         .filter(|clip_id| library.model_clip_owner(*clip_id) == Some(model_entity))
-        .and_then(|clip_id| library.get(clip_id))
-        .map(|clip| ModelClipRequest {
-            clip_name: clip.name.clone(),
+        .and_then(|clip_id| library.clip_name(clip_id))
+        .map(|clip_name| ModelClipRequest {
+            clip_name: clip_name.to_string(),
         });
 
     played_model_clip.or_else(|| {

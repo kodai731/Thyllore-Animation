@@ -1,7 +1,6 @@
 use anyhow::Result;
 use thyllore_scene_core::SceneComponent;
 
-use super::source::model_mesh_indices;
 use crate::asset::AssetStorage;
 use crate::ecs::component::{ModelLengthScale, ModelSource};
 use crate::ecs::systems::{scale_loaded_model_lengths, validate_scale_factor};
@@ -59,15 +58,8 @@ pub(super) unsafe fn bake_held_length_scale(
         return Ok(());
     }
 
-    for mesh_index in model_mesh_indices(world, assets, model_entity) {
-        gpu.graphics.upload_mesh_vertices(
-            gpu.instance,
-            gpu.device,
-            gpu.command_pool,
-            mesh_index,
-        )?;
-    }
-    Ok(())
+    gpu.graphics
+        .upload_stale_mesh_vertices(gpu.instance, gpu.device, gpu.command_pool)
 }
 
 #[cfg(test)]

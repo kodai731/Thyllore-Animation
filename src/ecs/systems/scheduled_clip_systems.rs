@@ -15,8 +15,7 @@ use crate::hooks::scene::{
 };
 use crate::scene::find_scene_clip_file;
 use thyllore_anim_core::editable::{
-    BlendMode, ClipGroup, ClipInstance, ClipInstanceId, EaseType, EditableAnimationClip,
-    Extrapolation, SourceClipId,
+    BlendMode, ClipGroup, ClipInstance, ClipInstanceId, EaseType, Extrapolation, SourceClipId,
 };
 
 impl SceneComponent for ClipScheduleRecord {
@@ -242,13 +241,13 @@ fn record_clip_ref(
     reader: ScheduleRecordReader,
 ) -> Option<ScheduledClipRef> {
     let library = world.get_resource::<ClipLibrary>()?;
-    let clip = library.get(clip_id)?;
+    let clip_name = library.clip_name(clip_id)?;
 
     if library.model_clip_owner(clip_id) == Some(entity) {
         let same_name_position = library.same_name_position(clip_id)?;
 
         return Some(ScheduledClipRef {
-            clip: clip.name.clone(),
+            clip: clip_name.to_string(),
             file: None,
             brought_by_model: true,
             same_name_position,
@@ -261,8 +260,8 @@ fn record_clip_ref(
         return None;
     }
     Some(ScheduledClipRef {
-        clip: clip.name.clone(),
-        file: find_scene_clip_file(world, clip),
+        clip: clip_name.to_string(),
+        file: find_scene_clip_file(world, clip_id),
         brought_by_model: false,
         same_name_position: 0,
         library_clip: Some(clip_id),
@@ -509,12 +508,12 @@ fn find_saved_clip(
         .flat_map(|(_, schedule)| schedule.instances.iter().map(|i| i.source_id))
         .collect();
     let library = world.get_resource::<ClipLibrary>()?;
-    let find_clip = |is_saved_clip: &dyn Fn(&EditableAnimationClip) -> bool| {
+    let find_clip = |is_saved_clip: &dyn Fn(SourceClipId, &str) -> bool| {
         let named_clip_ids = || {
             library
                 .source_clips
                 .iter()
-                .filter(|(_, source)| is_saved_clip(&source.editable_clip))
+                .filter(|(id, source)| is_saved_clip(**id, source.name()))
                 .map(|(id, _)| *id)
         };
         let unscheduled_clip = named_clip_ids()
@@ -530,9 +529,9 @@ fn find_saved_clip(
     };
 
     let clip_from_file = scene_file.and_then(|scene_file| {
-        find_clip(&|clip| find_scene_clip_file(world, clip).as_deref() == Some(scene_file))
+        find_clip(&|clip_id, _| find_scene_clip_file(world, clip_id).as_deref() == Some(scene_file))
     });
-    clip_from_file.or_else(|| find_clip(&|clip| clip.name == clip_name))
+    clip_from_file.or_else(|| find_clip(&|_, library_clip_name| library_clip_name == clip_name))
 }
 
 #[cfg(test)]
@@ -542,6 +541,7 @@ mod tests {
         clip_library_register_and_activate, clip_schedule_add_to_group, clip_schedule_create_group,
         clip_schedule_place_instance, find_entity_clip_id,
     };
+    use thyllore_anim_core::editable::EditableAnimationClip;
 
     fn world_with_clips_named_take(
         clip_files: &[&str],
@@ -552,9 +552,11 @@ mod tests {
         let clip_ids = clip_files
             .iter()
             .map(|clip_file| {
-                let mut clip = EditableAnimationClip::new(0, "take".to_string());
-                clip.source_path = Some(clip_file.to_string());
-                clip_library_register_and_activate(&mut library, &mut assets, clip)
+                let clip = EditableAnimationClip::new(0);
+                let clip_id =
+                    clip_library_register_and_activate(&mut library, &mut assets, "take", clip);
+                library.bind_read_file(clip_id, std::path::Path::new(clip_file));
+                clip_id
             })
             .collect();
         world.insert_resource(library);
@@ -566,7 +568,8 @@ mod tests {
         clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             assets,
-            EditableAnimationClip::new(0, name.to_string()),
+            name,
+            EditableAnimationClip::new(0),
         )
     }
 

@@ -26,6 +26,8 @@ pub struct HelmFeedbackPaths {
 }
 
 /// The command bar turns of this run on their way to the feedback queue.
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct HelmFeedbackRecorder {
     pub consent: HelmConsent,
     pub limits: HelmFeedbackLimits,

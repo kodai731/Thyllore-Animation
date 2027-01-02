@@ -4,7 +4,7 @@ use super::*;
 use crate::ecs::component::{
     EditorDisplay, EntityIcon, Icon, LightningEffect, LightningPath, LightningTarget, Locator,
 };
-use crate::ecs::resource::{HierarchyState, LightningRenderSettings, PickRay};
+use crate::ecs::resource::{EntitySelection, LightningRenderSettings, PickRay};
 use crate::ecs::systems::effect_edit::{apply_effect_preset, resolve_selected_effect};
 use crate::ecs::world::{Children, GlobalTransform, Name, Parent, Transform, World};
 use crate::hooks::scene::spawn_scene_owner;
@@ -45,7 +45,7 @@ fn selected_lightning_wins_over_the_first_lightning() {
         Some(first)
     );
 
-    let mut hierarchy = HierarchyState::default();
+    let mut hierarchy = EntitySelection::default();
     hierarchy.selected_entity = Some(second);
     world.insert_resource(hierarchy);
     assert_eq!(

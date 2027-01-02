@@ -1,4 +1,6 @@
-use crate::ecs::component::{FlameBaked, FlameEffect, FlameTemporalAccum, FlameTrail};
+use crate::ecs::component::{
+    FlameBaked, FlameEffect, FlameTemporalAccum, FlameTrail, FlameTrailRun,
+};
 use crate::ecs::resource::{FlameDumpSink, FlameHistorySnapshotState};
 use crate::ecs::FrameContext;
 
@@ -49,9 +51,20 @@ fn dump_flame_frame(ctx: &mut FrameContext) {
             Some((effect, baked, temporal_accum))
         })
         .collect();
-    let trails: Vec<Option<FlameTrail>> = flame_entities
+    let trails: Vec<(FlameTrail, FlameTrailRun)> = flame_entities
         .iter()
-        .map(|e| ctx.world.get_component::<FlameTrail>(*e).cloned())
+        .map(|entity| {
+            (
+                ctx.world
+                    .get_component::<FlameTrail>(*entity)
+                    .map(|trail| *trail)
+                    .unwrap_or_default(),
+                ctx.world
+                    .get_component::<FlameTrailRun>(*entity)
+                    .cloned()
+                    .unwrap_or_default(),
+            )
+        })
         .collect();
 
     flame_dump_system(&mut sink, &*temporal, &effects, &trails);

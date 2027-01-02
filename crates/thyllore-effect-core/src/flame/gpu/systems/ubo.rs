@@ -2,7 +2,7 @@ use super::warp_strain::build_warp_form_params;
 use super::wave::{
     build_segment_params, build_wave_cf_params, build_wave_ubo_fields, WaveUboFields,
 };
-use crate::flame::FlameTrailState;
+use crate::flame::FadingFlameTrail;
 use crate::flame::*;
 use glam::{Mat4, Vec3};
 use thyllore_math_core::{evaluate_chebyshev, fit_erf_response};
@@ -63,7 +63,7 @@ pub struct FlameUboInputs<'a> {
     pub effect: &'a FlameEffect,
     pub baked: &'a FlameBaked,
     pub temporal: &'a FlameTemporalAccum,
-    pub trail: Option<&'a FlameTrailState>,
+    pub trail: Option<FadingFlameTrail<'a>>,
 }
 
 struct FlameUboScratch {
@@ -90,7 +90,7 @@ struct FlameUboPlacement {
     trail_coefficients: [[f32; 4]; 4],
 }
 
-fn build_placement(effect: &FlameEffect, trail: Option<&FlameTrailState>) -> FlameUboPlacement {
+fn build_placement(effect: &FlameEffect, trail: Option<FadingFlameTrail>) -> FlameUboPlacement {
     let Some(trail) = trail else {
         return FlameUboPlacement {
             model: build_flame_model_matrix(effect),
@@ -105,7 +105,7 @@ fn build_placement(effect: &FlameEffect, trail: Option<&FlameTrailState>) -> Fla
         };
     };
 
-    let model = build_flame_trail_expanded_matrix(effect, &trail.samples);
+    let model = build_flame_trail_expanded_matrix(effect, trail.samples);
     let inverse_model = Mat4::from_scale(Vec3::new(
         1.0 / model.col(0)[0],
         1.0 / model.col(1)[1],
@@ -143,11 +143,10 @@ pub fn build_flame_ubo_with_trail(
     effect: &FlameEffect,
     baked: &FlameBaked,
     temporal: &FlameTemporalAccum,
-    trail: Option<&FlameTrailState>,
+    trail: Option<FadingFlameTrail>,
     trail_render_active: bool,
 ) -> FlameUBO {
-    let active_trail =
-        trail.filter(|trail| trail_render_active && trail.enabled && !trail.samples.is_empty());
+    let active_trail = trail.filter(|trail| trail_render_active && !trail.samples.is_empty());
     build_flame_ubo_from_inputs(&FlameUboInputs {
         effect,
         baked,

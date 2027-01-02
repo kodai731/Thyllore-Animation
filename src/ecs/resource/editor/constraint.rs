@@ -5,7 +5,8 @@ pub struct BakeForm {
     pub sample_fps: f32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct ConstraintEditorState {
     pub add_type_index: usize,
     pub bake: BakeForm,

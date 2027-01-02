@@ -1,7 +1,14 @@
 use crate::flame::*;
 
 /// Azimuthal swirl-shear of the RTE medium (differential rotation).
-#[derive(Clone, Copy, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    thyllore_scene_core::SceneFields,
+    thyllore_history_core::HeldMemory,
+)]
 #[params(tag = ParameterOwner, owner = Style)]
 pub struct FlameSwirl {
     /// Medium swirl share: strain budget spent on azimuthal shear (0 = off; raising it thins the carve warp)
@@ -22,7 +29,15 @@ impl Default for FlameSwirl {
 }
 
 /// Node-frozen azimuthal rotation of the noise coordinate (V design).
-#[derive(Clone, Copy, Debug, Default, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    thyllore_scene_core::SceneFields,
+    thyllore_history_core::HeldMemory,
+)]
 #[params(tag = ParameterOwner, owner = Style, group = "motion")]
 pub struct FlameTwist {
     /// Azimuthal twist of the noise pattern around the axis (radians at the tip; a rotation never folds, so any amplitude is structurally safe; 0 = off)
@@ -34,7 +49,14 @@ pub struct FlameTwist {
 }
 
 /// Animated horizontal displacement of the centerline.
-#[derive(Clone, Copy, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    thyllore_scene_core::SceneFields,
+    thyllore_history_core::HeldMemory,
+)]
 #[params(tag = ParameterOwner, owner = Style, group = "motion")]
 pub struct FlameMeander {
     /// Horizontal meandering motion of the flame (0 = off)
@@ -55,7 +77,14 @@ impl Default for FlameMeander {
 }
 
 /// Sinusoidal displacement of the density boundary; amp 0 = off.
-#[derive(Clone, Copy, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    thyllore_scene_core::SceneFields,
+    thyllore_history_core::HeldMemory,
+)]
 #[params(tag = ParameterOwner)]
 pub struct FlameBoundary {
     #[runtime]
@@ -81,7 +110,14 @@ impl Default for FlameBoundary {
 
 /// Discrete branch element layer: a deterministic spawner of vortex transport
 /// elements that wrap the RTE medium around a rising core; period 0 or gain 0 = off.
-#[derive(Clone, Copy, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    thyllore_scene_core::SceneFields,
+    thyllore_history_core::HeldMemory,
+)]
 #[params(tag = ParameterOwner, owner = Style, group = "branch")]
 pub struct FlameBranch {
     /// Spawn period [s] of the branch elements (vortex lines that roll the medium into side tongues); raised to life/31 when the table is full, so shorter periods never shrink the tongues; 0 = off

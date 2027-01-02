@@ -1,5 +1,5 @@
 use crate::ecs::component::ClipSchedule;
-use crate::ecs::resource::{ClipLibrary, HierarchyState, TimelineState};
+use crate::ecs::resource::{ClipLibrary, EntitySelection, TimelineState};
 use crate::ecs::systems::humanoid_rig_systems::find_model_rig;
 use crate::ecs::systems::timeline::timeline_select_clip;
 use crate::ecs::systems::unresolved_clip_roles;
@@ -89,11 +89,7 @@ fn warn_unresolved_roles(world: &World, entity: Entity, clip: &EditableAnimation
     };
     let unresolved = unresolved_clip_roles(clip, Some(&rig.mapping));
     if !unresolved.is_empty() {
-        log_warn!(
-            "clip '{}' has unresolved roles: {:?}",
-            clip.name,
-            unresolved
-        );
+        log_warn!("clip {} has unresolved roles: {:?}", clip.id, unresolved);
     }
 }
 
@@ -119,7 +115,7 @@ pub fn select_clip_instance(world: &mut World, entity: Entity, instance_id: Clip
 
 /// Keeps a selection that already names the schedule (a bone of the model); any other gives way to its entity.
 fn select_schedule_owner(world: &World, schedule_entity: Entity) {
-    let Some(mut hierarchy) = world.get_resource_mut::<HierarchyState>() else {
+    let Some(mut hierarchy) = world.get_resource_mut::<EntitySelection>() else {
         return;
     };
 
@@ -137,7 +133,7 @@ pub fn find_inspected_clip_instance(world: &World) -> Option<(Entity, ClipInstan
     let (schedule_entity, instance_id) = world
         .get_resource::<TimelineState>()?
         .selected_clip_instance?;
-    let selected_entity = world.get_resource::<HierarchyState>()?.selected_entity?;
+    let selected_entity = world.get_resource::<EntitySelection>()?.selected_entity?;
 
     (find_clip_schedule_owner(world, selected_entity) == Some(schedule_entity))
         .then_some((schedule_entity, instance_id))
@@ -196,7 +192,7 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(TimelineState::default());
         world.insert_resource(ClipLibrary::new());
-        world.insert_resource(HierarchyState::default());
+        world.insert_resource(EntitySelection::default());
         let scheduled_entities = [world.spawn(), world.spawn()];
         for entity in scheduled_entities {
             let mut schedule = ClipSchedule::new();
@@ -208,13 +204,13 @@ mod tests {
     }
 
     fn selected_entity(world: &World) -> Option<Entity> {
-        world.resource::<HierarchyState>().selected_entity
+        world.resource::<EntitySelection>().selected_entity
     }
 
     #[test]
     fn selecting_an_instance_selects_the_entity_that_schedules_it() {
         let (mut world, first, second) = world_with_two_schedules();
-        hierarchy_select(&mut world.resource_mut::<HierarchyState>(), second);
+        hierarchy_select(&mut world.resource_mut::<EntitySelection>(), second);
 
         select_clip_instance(&mut world, first, 0);
 
@@ -227,7 +223,7 @@ mod tests {
         let (mut world, first, _) = world_with_two_schedules();
         let bone = world.spawn();
         world.insert_component(bone, Parent(first));
-        hierarchy_select(&mut world.resource_mut::<HierarchyState>(), bone);
+        hierarchy_select(&mut world.resource_mut::<EntitySelection>(), bone);
 
         select_clip_instance(&mut world, first, 0);
 
@@ -240,7 +236,7 @@ mod tests {
         let (mut world, first, second) = world_with_two_schedules();
         select_clip_instance(&mut world, first, 0);
 
-        hierarchy_select(&mut world.resource_mut::<HierarchyState>(), second);
+        hierarchy_select(&mut world.resource_mut::<EntitySelection>(), second);
 
         assert_eq!(find_inspected_clip_instance(&world), None);
     }

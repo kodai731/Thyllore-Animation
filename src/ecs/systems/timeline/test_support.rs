@@ -6,7 +6,7 @@ use thyllore_anim_core::editable::{
 
 pub(crate) fn clip_with_three_keys() -> (TimelineState, ClipLibrary) {
     let clip_id: SourceClipId = 1;
-    let mut clip = EditableAnimationClip::new(clip_id, "test".to_string());
+    let mut clip = EditableAnimationClip::new(clip_id);
     let bone_id = 0;
     clip.add_track(bone_id, "bone0".to_string());
 
@@ -19,9 +19,7 @@ pub(crate) fn clip_with_three_keys() -> (TimelineState, ClipLibrary) {
     clip_recalculate_duration(&mut clip);
 
     let mut library = ClipLibrary::new();
-    library
-        .source_clips
-        .insert(clip_id, SourceClip::new(clip_id, clip));
+    library.insert_source(clip_id, SourceClip::new(clip_id, "test".to_string(), clip));
 
     let mut state = TimelineState::new();
     state.current_clip_id = Some(clip_id);

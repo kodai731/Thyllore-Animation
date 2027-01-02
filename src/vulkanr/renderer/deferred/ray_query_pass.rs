@@ -2,7 +2,7 @@ use anyhow::Result;
 
 use crate::app::App;
 use crate::asset::AssetStorage;
-use crate::ecs::resource::HierarchyState;
+use crate::ecs::resource::EntitySelection;
 use crate::ecs::world::MeshRef;
 use crate::ecs::world::World;
 use thyllore_vulkan_core::types::CommandBuffer;
@@ -44,7 +44,7 @@ pub unsafe fn record_ray_query_pass(app: &App, command_buffer: CommandBuffer) ->
 }
 
 pub(super) fn collect_selected_mesh_ids(world: &World, assets: &AssetStorage) -> Vec<u32> {
-    let hierarchy_state = world.resource::<HierarchyState>();
+    let hierarchy_state = world.resource::<EntitySelection>();
     let mut selected_ids = Vec::new();
 
     for &entity in hierarchy_state.multi_selection.iter() {

@@ -5,7 +5,7 @@ use super::MIN_REST_CLEARANCE;
 use crate::BoneId;
 
 /// Whether a chain's radii still need the rest tolerance projected onto them, or already carry it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum RestClearance {
     #[default]
     Tolerated,

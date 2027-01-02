@@ -35,7 +35,8 @@ impl ButtonState {
 /// Farther than this between press and release, a middle button gesture is a pan, not a click.
 pub const CLICK_MAX_TRAVEL_PIXELS: f32 = 4.0;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct PointerState {
     pub left: ButtonState,
     pub right: ButtonState,

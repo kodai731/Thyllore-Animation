@@ -2,6 +2,7 @@
 
 use crate::asset::AssetStorage;
 use crate::ecs::resource::{CommandFeedback, HelmFeedbackRecorder, HelmState, ViewportInput};
+use crate::ecs::systems::helm::dispatcher::{read_removal_extent, RemovalExtent};
 use crate::ecs::systems::phases::event_dispatch::helm::HelmInput;
 use crate::ecs::world::World;
 use crate::helm::components::route::{routes_for_mode, HelmMode, Route};
@@ -15,7 +16,8 @@ use thyllore_vulkan_core::resource::GraphicsResources;
 
 const COMMAND_BAR_WIDTH: f32 = 420.0;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub(crate) struct CommandBarState {
     pub input_buffer: String,
 }
@@ -24,6 +26,7 @@ pub(crate) struct CommandBarState {
 struct PendingConfirmation {
     tool_name: &'static str,
     object_name: Option<String>,
+    removal_extent: Option<RemovalExtent>,
     reason: &'static str,
 }
 
@@ -98,6 +101,7 @@ fn read_command_bar_view(helm_state: &HelmState, input: &str) -> CommandBarView 
                 .call
                 .object_name()
                 .map(|name| name.as_str().to_owned()),
+            removal_extent: None,
             reason: confirm_reason_text(&pending.reason),
         });
     let settled_input_can_be_corrected =
@@ -158,9 +162,26 @@ fn draw_pending_confirmation(ui: &imgui::Ui, _: &World, view: &CommandBarView) {
     if let Some(pending) = &view.pending {
         ui.text(format!("ツール: {}", pending.tool_name));
         if let Some(object_name) = &pending.object_name {
-            ui.text(format!("対象: {}", object_name));
+            ui.text(pending_object_text(object_name, pending.removal_extent));
         }
         ui.text(format!("理由: {}", pending.reason));
+    }
+}
+
+fn pending_object_text(object_name: &str, removal_extent: Option<RemovalExtent>) -> String {
+    let Some(extent) = removal_extent else {
+        return format!("対象: {}", object_name);
+    };
+
+    let child_count = format!("子 {}", extent.descendant_count);
+    match extent.icon {
+        Some(icon) => format!(
+            "対象: {} ({}、{})",
+            object_name,
+            icon.kind_name(),
+            child_count
+        ),
+        None => format!("対象: {} ({})", object_name, child_count),
     }
 }
 
@@ -271,10 +292,18 @@ fn command_bar_form(world: &World, _: &AssetStorage, _: &GraphicsResources) -> O
     let view = {
         let helm_state = world.get_resource::<HelmState>()?;
         let input = &world.resource::<CommandBarState>().input_buffer;
-        CommandBarView {
+        let removal_target = helm_state
+            .pending
+            .as_ref()
+            .and_then(|pending| pending.removal_target);
+        let mut view = CommandBarView {
             records_feedback: world.contains_resource::<HelmFeedbackRecorder>(),
             ..read_command_bar_view(&helm_state, input)
+        };
+        if let (Some(pending), Some(target)) = (view.pending.as_mut(), removal_target) {
+            pending.removal_extent = Some(read_removal_extent(world, target));
         }
+        view
     };
 
     let viewport = world.resource::<ViewportInput>();
@@ -367,6 +396,7 @@ mod tests {
             pending: Some(PendingConfirmation {
                 tool_name: "play_animation",
                 object_name: None,
+                removal_extent: None,
                 reason: confirm_reason_text(&ConfirmReason::Mutating),
             }),
             ..idle_view()
@@ -426,6 +456,22 @@ mod tests {
             pending.and_then(|pending| pending.object_name).as_deref(),
             Some("Hero")
         );
+    }
+
+    #[test]
+    fn a_removal_awaiting_confirmation_says_what_leaves_with_its_object() {
+        use crate::ecs::component::EntityIcon;
+
+        let whole_model = RemovalExtent {
+            icon: Some(EntityIcon::Model),
+            descendant_count: 12,
+        };
+
+        assert_eq!(
+            pending_object_text("Hero", Some(whole_model)),
+            "対象: Hero (model、子 12)"
+        );
+        assert_eq!(pending_object_text("Hero", None), "対象: Hero");
     }
 
     #[test]

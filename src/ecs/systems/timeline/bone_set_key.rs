@@ -120,7 +120,8 @@ mod tests {
         let baked_clip_id = clip_library_register_and_activate(
             &mut library,
             &mut AssetStorage::new(),
-            EditableAnimationClip::new(0, "take_spring_baked".to_string()),
+            "take_spring_baked",
+            EditableAnimationClip::new(0),
         );
         library.adopt_bake_clip(baked_clip_id);
         let timeline_state = TimelineState {

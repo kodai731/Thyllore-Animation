@@ -13,7 +13,7 @@ use crate::ecs::systems::helm::feedback_consent::{
 use crate::ecs::systems::helm::feedback_sending::{start_feedback_sender, stop_feedback_sender};
 use crate::ecs::world::World;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum HelmFeedbackEdit {
     Grant,
     Decline,

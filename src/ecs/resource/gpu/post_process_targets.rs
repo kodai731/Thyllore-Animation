@@ -29,7 +29,8 @@ impl BoundGenerations {
 
 /// The bloom mips and descriptor bindings the core post-process nodes prepared for the transients
 /// the graph assigned this frame.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct PostProcessFrameTargets {
     pub bloom_mips: Vec<BloomMipTarget>,
     pub tonemap_bound: BoundGenerations,

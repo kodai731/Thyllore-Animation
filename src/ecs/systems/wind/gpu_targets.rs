@@ -24,7 +24,8 @@ pub(crate) fn wind_shadow_volume_extent() -> Extent3D {
 /// the reduced resolution render pass used by the upsampled resolve path, and the
 /// shadow volume baked once per frame for every instance slot.
 #[must_use]
-#[derive(Debug, Default, GpuResource)]
+#[derive(Debug, Default, GpuResource, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct WindRenderTargets {
     pub(crate) render_pass: thyllore_vulkan_core::types::RenderPass,
     pub framebuffer: thyllore_vulkan_core::types::Framebuffer,

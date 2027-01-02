@@ -43,6 +43,7 @@ def bake_request(avatar_api, prefix: str, scale_length: float, **extra) -> dict:
     specs = tpose_specs(avatar_api, prefix, scale_length)
     return {
         "bones": specs,
+        "clip_file": str(HIPS_SWAY),
         "clip_ron": HIPS_SWAY.read_text(encoding="utf-8"),
         "fps": 2,
         "armature_world": IDENTITY_ROWS,

@@ -6,7 +6,7 @@ use clap::builder::{PossibleValuesParser, RangedU64ValueParser};
 use clap::Args;
 use thyllore_effect_core::flame::{
     apply_flame_preset, refresh_flame_coefficients, FlameBaked, FlameColor, FlameDebugView,
-    FlameTrailState, StyleGroups, TextureFitGroups, FLAME_PRESET_NAMES, FLAME_SCALAR_PARAMS,
+    StyleGroups, TextureFitGroups, FLAME_PRESET_NAMES, FLAME_SCALAR_PARAMS,
 };
 use thyllore_scene_core::find_scalar_param;
 
@@ -180,12 +180,8 @@ impl FlameOverrides {
                 world.insert_component(
                     entity,
                     FlameTrail {
-                        state: FlameTrailState {
-                            enabled: true,
-                            fade_seconds: fade,
-                            ..Default::default()
-                        },
-                        ..Default::default()
+                        enabled: true,
+                        fade_seconds: fade,
                     },
                 );
             }

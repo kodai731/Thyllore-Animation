@@ -21,6 +21,7 @@ python = ["dep:pyo3", "dep:numpy", "dep:pythonize", "thyllore-ml-api/python"]
 debug-log = ["thyllore-ml-api/debug-log"]
 
 [dependencies]
+thyllore-history-core = { path = "../thyllore-history-core" }
 thyllore-ml-api = { path = "../thyllore-ml-api" }
 thyllore-model-core = { path = "../thyllore-model-core" }
 thyllore-anim-core = { path = "../thyllore-anim-core" }

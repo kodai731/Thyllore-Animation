@@ -1,9 +1,9 @@
-mod awaited_clip_schedules;
 mod bone_entity;
 mod clip_schedule;
 mod clip_schedule_record;
 mod clip_track_snapshot;
 mod constraint_set;
+mod effect_clock;
 mod effect_scalar_domain;
 mod meta;
 mod motion_path;
@@ -12,12 +12,12 @@ mod scalar_channel;
 mod spring_bake;
 mod spring_bone;
 
-pub use awaited_clip_schedules::*;
 pub use bone_entity::*;
 pub use clip_schedule::*;
 pub use clip_schedule_record::*;
 pub use clip_track_snapshot::*;
 pub use constraint_set::*;
+pub use effect_clock::*;
 pub use effect_scalar_domain::*;
 pub use meta::*;
 pub use motion_path::*;

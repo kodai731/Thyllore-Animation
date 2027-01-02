@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use crate::ecs::world::Entity;
 
 use super::component_storage::{Component, ComponentStorage};
+use super::detached_entity::DetachedComponent;
 use super::typed_storage::TypedStorage;
 
 pub struct Components {
@@ -104,6 +105,56 @@ impl Components {
     pub fn remove_entity(&mut self, entity: Entity) {
         for storage in self.storages.values_mut() {
             storage.remove(entity);
+        }
+    }
+
+    pub fn contains_entity(&self, entity: Entity) -> bool {
+        self.storages
+            .values()
+            .any(|storage| storage.contains(entity))
+    }
+
+    pub fn take_entity(&mut self, entity: Entity) -> Vec<DetachedComponent> {
+        self.storages
+            .iter_mut()
+            .filter_map(|(type_id, storage)| {
+                let taken = storage.take(entity)?;
+
+                Some(DetachedComponent {
+                    type_id: *type_id,
+                    taken,
+                })
+            })
+            .collect()
+    }
+
+    /// The components of `type_ids` the entity carries; its other components stay.
+    pub fn take_components(
+        &mut self,
+        entity: Entity,
+        type_ids: &[TypeId],
+    ) -> Vec<DetachedComponent> {
+        type_ids
+            .iter()
+            .filter_map(|type_id| {
+                let taken = self.storages.get_mut(type_id)?.take(entity)?;
+
+                Some(DetachedComponent {
+                    type_id: *type_id,
+                    taken,
+                })
+            })
+            .collect()
+    }
+
+    /// The storages of the components still exist: a storage is never dropped once a type was inserted.
+    pub fn put_entity(&mut self, entity: Entity, components: Vec<DetachedComponent>) {
+        for component in components {
+            let storage = self
+                .storages
+                .get_mut(&component.type_id)
+                .expect("the storage a component was taken from stays registered");
+            storage.put(entity, component.taken.value, component.taken.position);
         }
     }
 

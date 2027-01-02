@@ -1,16 +1,23 @@
 mod clip_request;
 mod clips;
+mod detach;
 mod entities;
 mod gpu;
 mod length_scale;
 mod placement;
 mod release;
+mod reload;
 mod replace;
 mod scene_model;
 mod source;
 
-pub(crate) use release::release_entity_contents;
+pub use detach::{
+    attach_entity_trees, check_entity_trees_attachable, collect_entity_trees,
+    destroy_detached_entities, detach_entity_trees, find_clips_leaving_with,
+};
+pub use release::deselect_entities;
 pub(crate) use replace::append_meshes_to_entity;
+pub use scene_model::describe_model_load;
 #[cfg(feature = "auto-rig")]
 pub use scene_model::load_generated_mesh;
 pub use scene_model::load_scene_model;

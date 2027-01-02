@@ -35,17 +35,23 @@ impl CaptureSchedule {
             output: CaptureOutput::Single(output),
         }
     }
-
-    pub fn frame_of_capture(&self, index: u32) -> u64 {
-        self.first_frame + self.stride as u64 * index as u64
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum BatchRunState {
-    WaitingForFrame { next_frame: u64, captured: u32 },
-    CaptureRequested { index: u32 },
-    Completed { result: Result<String, String> },
+    /// The scene the run starts from is not there yet: a startup command or a model load is waiting,
+    /// or the run's animation edits are not applied.
+    Preparing,
+    WaitingForFrame {
+        next_frame: u64,
+        captured: u32,
+    },
+    CaptureRequested {
+        index: u32,
+    },
+    Completed {
+        result: Result<String, String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -55,7 +61,8 @@ pub struct BatchPlayback {
 
 /// A headless run: what to capture, how far it got, and whether playback was requested.
 /// The frame it is measured against is `FrameClock`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct BatchRun {
     pub capture: CaptureSchedule,
     pub state: BatchRunState,
@@ -65,12 +72,19 @@ pub struct BatchRun {
 impl BatchRun {
     pub fn new(capture: CaptureSchedule) -> Self {
         Self {
-            state: BatchRunState::WaitingForFrame {
-                next_frame: capture.first_frame,
-                captured: 0,
-            },
+            state: BatchRunState::Preparing,
             capture,
             playback: None,
+        }
+    }
+
+    /// The captures follow the schedule from here on.
+    pub fn finish_preparation(&mut self) {
+        if self.state == BatchRunState::Preparing {
+            self.state = BatchRunState::WaitingForFrame {
+                next_frame: self.capture.first_frame,
+                captured: 0,
+            };
         }
     }
 

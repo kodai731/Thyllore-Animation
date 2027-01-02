@@ -2,7 +2,8 @@ use thyllore_vulkan_core::types::DeviceAddress;
 
 /// Device address of every water instance's UBO slot, read by the water closest hit shader
 /// through the hit record; filled once when the water pipeline is created.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct WaterTraceBlocks {
     slot_addresses: Vec<DeviceAddress>,
 }

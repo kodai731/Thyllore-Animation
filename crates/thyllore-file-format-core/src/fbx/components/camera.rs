@@ -1,6 +1,6 @@
 use glam::Mat4;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub enum CameraProjection {
     Perspective {
         yfov: f32,
@@ -16,7 +16,7 @@ pub enum CameraProjection {
     },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct LoadedCamera {
     pub node_index: usize,
     pub name: String,

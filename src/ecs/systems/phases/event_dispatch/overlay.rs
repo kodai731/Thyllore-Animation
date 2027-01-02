@@ -4,7 +4,7 @@ use crate::ecs::resource::BoneGizmoData;
 use crate::ecs::resource::CoordinateSpace;
 use crate::ecs::resource::TransformGizmoMode;
 use crate::ecs::resource::{
-    AutoExposure, DepthOfField, GridMeshData, HierarchyState, MessageLog, OnionSkinningConfig,
+    AutoExposure, DepthOfField, EntitySelection, GridMeshData, MessageLog, OnionSkinningConfig,
     PhysicalCameraParameters, SceneBrightness, TransformGizmoState, WeightHeatmapState,
 };
 use crate::ecs::systems::model_load_systems::find_active_model_with;
@@ -12,7 +12,7 @@ use crate::ecs::world::{Animator, World};
 use crate::hooks::effect_spawn::EffectSpawnHooks;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum OverlayEvent {
     SetBoneGizmoVisible(bool),
     SetWeightHeatmapEnabled(bool),
@@ -112,7 +112,7 @@ impl UiCommand for OverlayEvent {
 
 fn auto_select_animator_entity(world: &mut World) {
     let already_selected = world
-        .get_resource::<HierarchyState>()
+        .get_resource::<EntitySelection>()
         .and_then(|h| h.selected_entity)
         .is_some();
     if already_selected {
@@ -120,7 +120,7 @@ fn auto_select_animator_entity(world: &mut World) {
     }
 
     if let Some(entity) = find_active_model_with::<Animator>(world) {
-        let mut hierarchy = world.resource_mut::<HierarchyState>();
+        let mut hierarchy = world.resource_mut::<EntitySelection>();
         crate::ecs::systems::hierarchy_select(&mut hierarchy, entity);
     }
 }
@@ -135,7 +135,7 @@ fn select_effect_instance(world: &mut World, key: &str, index: usize) {
     let Some(&target) = entities.get(index.min(entities.len().saturating_sub(1))) else {
         return;
     };
-    if let Some(mut hierarchy) = world.get_resource_mut::<HierarchyState>() {
+    if let Some(mut hierarchy) = world.get_resource_mut::<EntitySelection>() {
         hierarchy.selected_entity = Some(target);
     }
 }

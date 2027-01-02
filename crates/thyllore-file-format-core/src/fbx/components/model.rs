@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use super::{BoneNode, FbxAnimation, FbxAxesInfo, FbxData, LoadedCamera, LoadedConstraint};
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::HeldMemory)]
 pub struct FbxModel {
     pub fbx_data: Vec<FbxData>,
     pub animations: Vec<FbxAnimation>,

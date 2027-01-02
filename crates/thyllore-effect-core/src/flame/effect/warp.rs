@@ -2,7 +2,14 @@ use crate::flame::*;
 use glam::Vec2;
 
 /// Rising warp of the noise coordinate.
-#[derive(Clone, Copy, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    thyllore_scene_core::SceneFields,
+    thyllore_history_core::HeldMemory,
+)]
 #[params(tag = ParameterOwner, owner = Style)]
 pub struct FlameWarp {
     #[persist(curve, debug_range = (0.0, 1.5))]
@@ -35,7 +42,14 @@ impl Default for FlameWarp {
 }
 
 /// Horizontal wind bending the column.
-#[derive(Clone, Copy, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    thyllore_scene_core::SceneFields,
+    thyllore_history_core::HeldMemory,
+)]
 #[params(tag = ParameterOwner, owner = Frame)]
 pub struct FlameWind {
     #[persist(curve, as = [f32; 2], scalars, debug_range = (-1.0, 1.0))]

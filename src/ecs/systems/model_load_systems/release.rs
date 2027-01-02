@@ -1,38 +1,18 @@
+use std::any::TypeId;
+
 use anyhow::Result;
 
 use crate::asset::AssetStorage;
 use crate::ecs::component::{
     AnimationMeta, AvatarSetupState, ClipSchedule, Constrained, ConstraintSet, ImportedFbx,
-    ImportedModel, MaterialTextureState, ModelHumanoidRig, ModelSource, SkeletonBones,
-    SpringBoneSetup, WithSpringBone,
+    ImportedModel, MaterialTextureState, ModelHumanoidRig, SkeletonBones, SpringBoneSetup,
+    WithSpringBone,
 };
-use crate::ecs::resource::{
-    BakedHumanoidClips, ClipLibrary, EditHistory, HierarchyState, PoseApplyCache, SpringBoneState,
-    TimelineState,
-};
-use crate::ecs::systems::spring_bone_bake_systems::{
-    release_spring_bake_source, release_untouched_spring_bake,
-};
+use crate::ecs::resource::{ClipLibrary, EntitySelection, PoseApplyCache, TimelineState};
+use crate::ecs::systems::spring_bone_bake_systems::release_spring_bake_source;
 use crate::ecs::world::{Animator, Children, Entity, MeshRef, World};
 use crate::ecs::GpuSceneContext;
 use thyllore_anim_core::editable::SourceClipId;
-
-/// Releases what an entity about to leave the scene holds: its own mesh and, for a model, its contents.
-pub(crate) unsafe fn release_entity_contents(
-    entity: Entity,
-    gpu: &mut GpuSceneContext,
-    world: &mut World,
-    assets: &mut AssetStorage,
-) -> Result<()> {
-    release_model_contents(entity, gpu, world, assets)?;
-    release_spring_bake_clip(entity, world);
-
-    if world.has_component::<MeshRef>(entity) {
-        gpu.device.wait_idle()?;
-        release_meshes(&[entity], gpu, world, assets);
-    }
-    Ok(())
-}
 
 /// Takes what a load gave the model entity out of the scene; the entity stays and can load again.
 pub(super) unsafe fn release_model_contents(
@@ -41,33 +21,43 @@ pub(super) unsafe fn release_model_contents(
     world: &mut World,
     assets: &mut AssetStorage,
 ) -> Result<()> {
-    let loaded_entities = collect_descendants(world, model_entity);
-    if loaded_entities.is_empty() && !world.has_component::<ImportedModel>(model_entity) {
+    if !holds_loaded_contents(world, model_entity) {
         return Ok(());
     }
+    let loaded_entities = collect_descendants(world, model_entity);
 
-    gpu.device.wait_idle()?;
-    if let Some(mut onion_skin) = gpu.onion_skin.take() {
-        onion_skin.destroy(gpu.device);
-    }
+    release_onion_skin(gpu)?;
 
     release_meshes(&loaded_entities, gpu, world, assets);
     deselect_entities(world, &loaded_entities);
     for entity in &loaded_entities {
         world.despawn(*entity);
     }
-    world.remove_component::<Children>(model_entity);
 
     release_skeletons(model_entity, world, assets);
-    forget_model_scales(model_entity, world);
     release_spring_bake_source(world, model_entity);
-    release_model_clips(model_entity, world, assets);
+    release_model_clips(model_entity, world);
     remove_loaded_components(model_entity, world);
 
     Ok(())
 }
 
-fn collect_descendants(world: &World, root: Entity) -> Vec<Entity> {
+/// The ghosts are drawn from a mesh of the scene, so they go before a mesh leaves it.
+pub(super) unsafe fn release_onion_skin(gpu: &mut GpuSceneContext) -> Result<()> {
+    gpu.device.wait_idle()?;
+    if let Some(mut onion_skin) = gpu.onion_skin.take() {
+        onion_skin.destroy(gpu.device);
+    }
+
+    Ok(())
+}
+
+pub(super) fn holds_loaded_contents(world: &World, model_entity: Entity) -> bool {
+    world.has_component::<Children>(model_entity)
+        || world.has_component::<ImportedModel>(model_entity)
+}
+
+pub(super) fn collect_descendants(world: &World, root: Entity) -> Vec<Entity> {
     let mut descendants = Vec::new();
     let mut pending = vec![root];
 
@@ -106,8 +96,8 @@ unsafe fn release_meshes(
     }
 }
 
-fn deselect_entities(world: &World, entities: &[Entity]) {
-    let Some(mut hierarchy) = world.get_resource_mut::<HierarchyState>() else {
+pub fn deselect_entities(world: &World, entities: &[Entity]) {
+    let Some(mut hierarchy) = world.get_resource_mut::<EntitySelection>() else {
         return;
     };
 
@@ -131,51 +121,29 @@ fn release_skeletons(model_entity: Entity, world: &World, assets: &mut AssetStor
     assets
         .skeletons
         .retain(|_, skeleton_asset| !imported.skeleton_ids.contains(&skeleton_asset.skeleton_id));
-    if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
-        edit_history.forget_skeletons(&imported.skeleton_ids);
-    }
-}
-
-fn forget_model_scales(model_entity: Entity, world: &World) {
-    if let Some(mut edit_history) = world.get_resource_mut::<EditHistory>() {
-        edit_history.forget_model_scales(model_entity);
-    }
 }
 
 /// The clips the file brought leave with the model, out of every schedule that plays them.
-fn release_model_clips(model_entity: Entity, world: &mut World, assets: &mut AssetStorage) {
+fn release_model_clips(model_entity: Entity, world: &mut World) {
     let released_clip_ids = match world.get_resource_mut::<ClipLibrary>() {
         Some(mut library) => library.release_model_clips(model_entity),
         None => Vec::new(),
     };
-    forget_released_clips_of_lost_models(world);
 
-    unschedule_clips(world, &released_clip_ids);
+    unschedule_model_clips(world, model_entity, &released_clip_ids);
+    deselect_clips(world, &released_clip_ids);
+}
+
+/// Takes the clips that left with the contents of `model_entity` out of every schedule; the model keeps
+/// no schedule without instances.
+pub(super) fn unschedule_model_clips(
+    world: &mut World,
+    model_entity: Entity,
+    left_clip_ids: &[SourceClipId],
+) {
+    unschedule_clips(world, left_clip_ids);
     if is_schedule_empty(world, model_entity) {
         world.remove_component::<ClipSchedule>(model_entity);
-    }
-    deselect_clips(world, &released_clip_ids);
-    release_baked_clips(model_entity, world, assets, &released_clip_ids);
-}
-
-/// A model loads again while the scene holds it or the history can bring it back.
-fn forget_released_clips_of_lost_models(world: &World) {
-    let Some(mut library) = world.get_resource_mut::<ClipLibrary>() else {
-        return;
-    };
-    let edit_history = world.get_resource::<EditHistory>();
-
-    library.keep_released_clips_of(|model_entity| {
-        world.has_component::<ModelSource>(model_entity)
-            || edit_history
-                .as_ref()
-                .is_some_and(|history| history.holds_removed_entity(model_entity))
-    });
-}
-
-fn release_spring_bake_clip(model_entity: Entity, world: &mut World) {
-    if let Some(baked_clip_id) = release_untouched_spring_bake(world, model_entity) {
-        deselect_clips(world, &[baked_clip_id]);
     }
 }
 
@@ -197,58 +165,37 @@ fn is_schedule_empty(world: &World, entity: Entity) -> bool {
         .is_some_and(|schedule| schedule.instances.is_empty())
 }
 
-fn release_baked_clips(
-    model_entity: Entity,
-    world: &World,
-    assets: &mut AssetStorage,
-    released_clip_ids: &[SourceClipId],
-) {
-    let Some(mut baked_clips) = world.get_resource_mut::<BakedHumanoidClips>() else {
-        return;
-    };
-
-    let mut released_asset_ids = baked_clips.invalidate_entity(model_entity);
-    for clip_id in released_clip_ids {
-        released_asset_ids.extend(baked_clips.invalidate_source(*clip_id));
-    }
-    for asset_id in released_asset_ids {
-        assets.animation_clips.remove(&asset_id);
-    }
-}
-
-fn deselect_clips(world: &World, released_clip_ids: &[SourceClipId]) {
+pub(super) fn deselect_clips(world: &World, released_clip_ids: &[SourceClipId]) {
     let Some(mut timeline) = world.get_resource_mut::<TimelineState>() else {
         return;
     };
-    let shows_released_clip = timeline
-        .current_clip_id
-        .is_some_and(|clip_id| released_clip_ids.contains(&clip_id));
-    if !shows_released_clip {
-        return;
-    }
 
-    timeline.current_clip_id = None;
-    timeline.selected_keyframes.clear();
-    timeline.expanded_tracks.clear();
+    for clip_id in released_clip_ids {
+        timeline.stop_showing_clip(*clip_id);
+    }
+}
+
+/// The components a load gives a model entity; they leave with its contents.
+pub(super) fn loaded_component_types() -> Vec<TypeId> {
+    vec![
+        TypeId::of::<Children>(),
+        TypeId::of::<ImportedModel>(),
+        TypeId::of::<ImportedFbx>(),
+        TypeId::of::<SkeletonBones>(),
+        TypeId::of::<ModelHumanoidRig>(),
+        TypeId::of::<Animator>(),
+        TypeId::of::<AnimationMeta>(),
+        TypeId::of::<SpringBoneSetup>(),
+        TypeId::of::<WithSpringBone>(),
+        TypeId::of::<ConstraintSet>(),
+        TypeId::of::<Constrained>(),
+        TypeId::of::<AvatarSetupState>(),
+        TypeId::of::<MaterialTextureState>(),
+    ]
 }
 
 fn remove_loaded_components(model_entity: Entity, world: &mut World) {
-    world.remove_component::<ImportedModel>(model_entity);
-    world.remove_component::<ImportedFbx>(model_entity);
-    world.remove_component::<SkeletonBones>(model_entity);
-    world.remove_component::<ModelHumanoidRig>(model_entity);
-    world.remove_component::<Animator>(model_entity);
-    world.remove_component::<AnimationMeta>(model_entity);
-    world.remove_component::<SpringBoneSetup>(model_entity);
-    world.remove_component::<WithSpringBone>(model_entity);
-    world.remove_component::<ConstraintSet>(model_entity);
-    world.remove_component::<Constrained>(model_entity);
-    world.remove_component::<AvatarSetupState>(model_entity);
-    world.remove_component::<MaterialTextureState>(model_entity);
-
-    if let Some(mut spring_state) = world.get_resource_mut::<SpringBoneState>() {
-        spring_state.simulations.remove(&model_entity);
-    }
+    drop(world.detach_components(model_entity, &loaded_component_types()));
 }
 
 #[cfg(test)]
@@ -258,8 +205,13 @@ mod tests {
     use thyllore_anim_core::editable::EditableAnimationClip;
 
     fn register_clip(world: &World, assets: &mut AssetStorage, name: &str) -> SourceClipId {
-        let clip = EditableAnimationClip::new(0, name.to_string());
-        clip_library_register_and_activate(&mut world.resource_mut::<ClipLibrary>(), assets, clip)
+        let clip = EditableAnimationClip::new(0);
+        clip_library_register_and_activate(
+            &mut world.resource_mut::<ClipLibrary>(),
+            assets,
+            name,
+            clip,
+        )
     }
 
     fn schedule_clips(world: &mut World, entity: Entity, clip_ids: &[SourceClipId]) {
@@ -285,7 +237,6 @@ mod tests {
         let mut world = World::new();
         let mut assets = AssetStorage::default();
         world.insert_resource(ClipLibrary::default());
-        world.insert_resource(BakedHumanoidClips::default());
         let releasing_model = world.spawn();
         let other_model = world.spawn();
 
@@ -296,15 +247,10 @@ mod tests {
             .adopt_clip_of_model(model_clip_id, releasing_model);
         schedule_clips(&mut world, releasing_model, &[model_clip_id]);
         schedule_clips(&mut world, other_model, &[model_clip_id, user_clip_id]);
-        world
-            .resource_mut::<BakedHumanoidClips>()
-            .failed
-            .insert((model_clip_id, other_model));
 
-        release_model_clips(releasing_model, &mut world, &mut assets);
+        release_model_clips(releasing_model, &mut world);
 
         assert!(!world.has_component::<ClipSchedule>(releasing_model));
         assert_eq!(scheduled_clip_ids(&world, other_model), vec![user_clip_id]);
-        assert!(world.resource::<BakedHumanoidClips>().failed.is_empty());
     }
 }

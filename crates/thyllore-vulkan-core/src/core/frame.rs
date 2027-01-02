@@ -117,6 +117,8 @@ pub unsafe fn submit_and_present(
     })
 }
 
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct FrameSync {
     pub image_available: Vec<Semaphore>,
     pub render_finished: Vec<Semaphore>,
@@ -177,6 +179,8 @@ impl GpuResource for FrameSync {
     }
 }
 
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct CommandState {
     pub pool: Rc<RRCommandPool>,
     pub buffers: RRCommandBuffer,
@@ -211,6 +215,8 @@ impl GpuResource for CommandState {
     }
 }
 
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct SurfaceState {
     pub(crate) surface: vk::SurfaceKHR,
     pub(crate) messenger: vk::DebugUtilsMessengerEXT,

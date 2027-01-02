@@ -3,16 +3,16 @@ use std::path::Path;
 use fbxcel::low::FbxVersion;
 use fbxcel::writer::v7400::binary::Writer;
 
-use thyllore_anim_core::editable::EditableAnimationClip;
 use thyllore_anim_core::Skeleton;
 use thyllore_file_format_core::fbx::FbxModel;
 
+use crate::components::exported_clip::ExportedClip;
 use crate::systems::fbx::build::build_full_export_data;
 use crate::systems::fbx::writer::*;
 
 pub fn export_full_fbx(
     fbx_model: &FbxModel,
-    clip: Option<&EditableAnimationClip>,
+    clip: Option<&ExportedClip>,
     skeleton: &Skeleton,
     path: &Path,
 ) -> anyhow::Result<()> {

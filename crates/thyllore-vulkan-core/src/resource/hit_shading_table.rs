@@ -70,15 +70,27 @@ impl HitShadingTable {
         })
     }
 
-    /// Upload records to the buffer via memory mapping.
-    pub unsafe fn upload(&self, rrdevice: &RRDevice, records: &[HitShadingRecord]) -> Result<()> {
+    /// Writes `records` over the records from `first_record` on, via memory mapping.
+    pub unsafe fn upload(
+        &self,
+        rrdevice: &RRDevice,
+        first_record: usize,
+        records: &[HitShadingRecord],
+    ) -> Result<()> {
+        anyhow::ensure!(
+            first_record + records.len() <= self.capacity,
+            "hit shading records {}..{} exceed the table of {}",
+            first_record,
+            first_record + records.len(),
+            self.capacity
+        );
         let record_size = std::mem::size_of::<HitShadingRecord>();
         let data_len = records.len() * record_size;
         let data = std::slice::from_raw_parts(records.as_ptr() as *const u8, data_len);
 
         let mapped = rrdevice.device().map_memory(
             self.memory,
-            0,
+            (first_record * record_size) as vk::DeviceSize,
             data.len() as vk::DeviceSize,
             vk::MemoryMapFlags::empty(),
         )?;
@@ -86,6 +98,34 @@ impl HitShadingTable {
         std::ptr::copy_nonoverlapping(data.as_ptr(), mapped as *mut u8, data.len());
 
         rrdevice.device().unmap_memory(self.memory);
+
+        Ok(())
+    }
+
+    /// Records the copy of one record from `staged_record` into the table: the device orders it after
+    /// the reads of the frames submitted before, which a write through the mapping is not.
+    pub(crate) unsafe fn record_staged_record_copy(
+        &self,
+        rrdevice: &RRDevice,
+        command_buffer: vk::CommandBuffer,
+        staged_record: vk::Buffer,
+        record_index: usize,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            record_index < self.capacity,
+            "hit shading record {} exceeds the table of {}",
+            record_index,
+            self.capacity
+        );
+        let record_size = std::mem::size_of::<HitShadingRecord>() as vk::DeviceSize;
+        let region = vk::BufferCopy::builder()
+            .src_offset(0)
+            .dst_offset(record_index as vk::DeviceSize * record_size)
+            .size(record_size);
+
+        rrdevice
+            .device()
+            .cmd_copy_buffer(command_buffer, staged_record, self.buffer, &[region]);
 
         Ok(())
     }

@@ -1,6 +1,6 @@
 use super::icon::Icon;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, thyllore_history_core::HeldMemory)]
 pub enum EntityIcon {
     #[default]
     Empty,
@@ -14,7 +14,26 @@ pub enum EntityIcon {
     Effect(Icon),
 }
 
-#[derive(Clone, Debug, Default)]
+impl EntityIcon {
+    pub fn kind_name(self) -> &'static str {
+        match self {
+            Self::Empty => "empty",
+            Self::Model => "model",
+            Self::Mesh => "mesh",
+            Self::Light => "light",
+            Self::Camera => "camera",
+            Self::Grid => "grid",
+            Self::Gizmo => "gizmo",
+            Self::Billboard => "billboard",
+            Self::Effect(_) => "effect",
+        }
+    }
+}
+
+#[derive(
+    Clone, Debug, Default, thyllore_history_core::Unrecorded, thyllore_history_core::HeldMemory,
+)]
+#[unrecorded(view)]
 pub struct EditorDisplay {
     pub icon: EntityIcon,
     pub expanded: bool,

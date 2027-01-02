@@ -34,7 +34,10 @@ fn test_gltf_export_preserves_structure() {
 
     thyllore_exporter_core::gltf::export_gltf_animation(
         source_path,
-        &clip,
+        &thyllore_exporter_core::ExportedClip {
+            name: "test".to_string(),
+            clip: clip.clone(),
+        },
         &skeleton,
         &output_path,
         &[],
@@ -98,7 +101,7 @@ fn test_gltf_blender_roundtrip_node_animation() {
     let skeleton = build_skeleton_from_gltf(&original_root);
 
     let clip = build_roundtrip_test_clip(&skeleton);
-    let baked_clip = thyllore_anim_core::editable::clip_to_animation(&clip);
+    let baked_clip = thyllore_anim_core::editable::clip_to_animation("clip", &clip);
 
     let exported_path = std::env::temp_dir().join("gltf_roundtrip_node_exported.glb");
     let blender_output_path = std::env::temp_dir().join("gltf_roundtrip_node_blender.glb");
@@ -137,7 +140,7 @@ fn test_gltf_blender_roundtrip_skeletal_animation() {
     );
 
     let clip = build_skeletal_roundtrip_test_clip(&skeleton);
-    let baked_clip = thyllore_anim_core::editable::clip_to_animation(&clip);
+    let baked_clip = thyllore_anim_core::editable::clip_to_animation("clip", &clip);
 
     let exported_path = std::env::temp_dir().join("gltf_roundtrip_skeletal_exported.glb");
     let blender_output_path = std::env::temp_dir().join("gltf_roundtrip_skeletal_blender.glb");
@@ -183,7 +186,10 @@ fn run_roundtrip_and_verify(
 
     thyllore_exporter_core::gltf::export_gltf_animation(
         source_path,
-        clip,
+        &thyllore_exporter_core::ExportedClip {
+            name: "test".to_string(),
+            clip: clip.clone(),
+        },
         skeleton,
         exported_path,
         &[],
@@ -437,7 +443,7 @@ fn find_parent_node(root: &gltf::json::Root, target: usize) -> Option<usize> {
 }
 
 fn build_test_clip_translation_only(skeleton: &Skeleton) -> EditableAnimationClip {
-    let mut clip = EditableAnimationClip::new(0, "test_animation".to_string());
+    let mut clip = EditableAnimationClip::new(0);
     clip.duration = 1.0;
 
     for bone in &skeleton.bones {
@@ -454,7 +460,7 @@ fn build_test_clip_translation_only(skeleton: &Skeleton) -> EditableAnimationCli
 }
 
 fn build_roundtrip_test_clip(skeleton: &Skeleton) -> EditableAnimationClip {
-    let mut clip = EditableAnimationClip::new(0, "roundtrip_test".to_string());
+    let mut clip = EditableAnimationClip::new(0);
     clip.duration = 1.0;
 
     for bone in &skeleton.bones {
@@ -494,7 +500,7 @@ fn build_roundtrip_test_clip(skeleton: &Skeleton) -> EditableAnimationClip {
 }
 
 fn build_skeletal_roundtrip_test_clip(skeleton: &Skeleton) -> EditableAnimationClip {
-    let mut clip = EditableAnimationClip::new(0, "skeletal_roundtrip_test".to_string());
+    let mut clip = EditableAnimationClip::new(0);
     clip.duration = 1.0;
 
     for bone in &skeleton.bones {

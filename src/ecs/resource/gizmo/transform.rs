@@ -5,7 +5,8 @@ use crate::ecs::world::{Entity, Transform};
 
 pub use thyllore_render_core::TransformGizmoHandle;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct TransformGizmoData {
     pub visible: bool,
     pub position: GizmoPosition,

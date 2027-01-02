@@ -8,7 +8,8 @@ use thyllore_vulkan_core::types::AccelerationStructure;
 use crate::gpu_resource;
 
 #[must_use]
-#[derive(Debug, Default, GpuResource)]
+#[derive(Debug, Default, GpuResource, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct WaterGpuState {
     pub shading_pipeline: Option<RRPipeline>,
     pub descriptor: Option<ReflectedDescriptorSets>,

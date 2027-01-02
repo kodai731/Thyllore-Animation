@@ -17,7 +17,6 @@ const ALL_PROPERTIES: [PropertyType; 9] = [
 ];
 
 pub fn capture_current_pose(
-    name: &str,
     clip_library: &ClipLibrary,
     current_clip_id: Option<SourceClipId>,
     current_time: f32,
@@ -25,7 +24,7 @@ pub fn capture_current_pose(
     let clip_id = current_clip_id?;
     let source_clip = clip_library.get(clip_id)?;
 
-    let mut pose_clip = EditableAnimationClip::new(0, name.to_string());
+    let mut pose_clip = EditableAnimationClip::new(0);
     pose_clip.duration = 0.0;
 
     for (&bone_id, source_track) in &source_clip.tracks {
@@ -72,13 +71,13 @@ mod tests {
     #[test]
     fn test_capture_without_clip_returns_none() {
         let clip_library = ClipLibrary::default();
-        let result = capture_current_pose("Test", &clip_library, None, 0.0);
+        let result = capture_current_pose(&clip_library, None, 0.0);
         assert!(result.is_none());
     }
 
     #[test]
     fn test_apply_inserts_keyframes_at_target_time() {
-        let mut pose_clip = EditableAnimationClip::new(0, "Pose".to_string());
+        let mut pose_clip = EditableAnimationClip::new(0);
         pose_clip.duration = 0.0;
         let track = pose_clip.add_track(0, "Bone0".to_string());
         curve_add_keyframe(&mut track.translation_x, 0.0, 1.5);
@@ -91,7 +90,7 @@ mod tests {
         curve_add_keyframe(&mut track.scale_y, 0.0, 1.0);
         curve_add_keyframe(&mut track.scale_z, 0.0, 1.0);
 
-        let mut target = EditableAnimationClip::new(1, "Target".to_string());
+        let mut target = EditableAnimationClip::new(1);
         target.duration = 5.0;
         let t_track = target.add_track(0, "Bone0".to_string());
         curve_add_keyframe(&mut t_track.translation_x, 0.0, 0.0);
@@ -112,11 +111,11 @@ mod tests {
 
     #[test]
     fn applying_a_pose_at_a_keyed_time_replaces_the_key() {
-        let mut pose_clip = EditableAnimationClip::new(0, "Pose".to_string());
+        let mut pose_clip = EditableAnimationClip::new(0);
         let pose_track = pose_clip.add_track(0, "Bone0".to_string());
         curve_add_keyframe(&mut pose_track.translation_x, 0.0, 1.5);
 
-        let mut target = EditableAnimationClip::new(1, "Target".to_string());
+        let mut target = EditableAnimationClip::new(1);
         let target_track = target.add_track(0, "Bone0".to_string());
         curve_add_keyframe(&mut target_track.translation_x, 2.5, 0.0);
 
@@ -130,11 +129,11 @@ mod tests {
 
     #[test]
     fn test_apply_creates_track_if_missing() {
-        let mut pose_clip = EditableAnimationClip::new(0, "Pose".to_string());
+        let mut pose_clip = EditableAnimationClip::new(0);
         let track = pose_clip.add_track(5, "NewBone".to_string());
         curve_add_keyframe(&mut track.translation_x, 0.0, 7.0);
 
-        let mut target = EditableAnimationClip::new(1, "Target".to_string());
+        let mut target = EditableAnimationClip::new(1);
         assert!(target.get_track(5).is_none());
 
         apply_pose_to_clip(&pose_clip, &mut target, 1.0);
@@ -149,11 +148,11 @@ mod tests {
 
     #[test]
     fn test_apply_recalculates_duration() {
-        let mut pose_clip = EditableAnimationClip::new(0, "Pose".to_string());
+        let mut pose_clip = EditableAnimationClip::new(0);
         let track = pose_clip.add_track(0, "Bone".to_string());
         curve_add_keyframe(&mut track.translation_x, 0.0, 1.0);
 
-        let mut target = EditableAnimationClip::new(1, "Target".to_string());
+        let mut target = EditableAnimationClip::new(1);
         target.duration = 1.0;
 
         apply_pose_to_clip(&pose_clip, &mut target, 3.0);
@@ -170,8 +169,9 @@ mod tests {
         let mut registered = clip;
         registered.id = id;
 
-        let source = thyllore_anim_core::editable::SourceClip::new(id, registered);
-        clip_library.source_clips.insert(id, source);
+        let source =
+            thyllore_anim_core::editable::SourceClip::new(id, "clip".to_string(), registered);
+        clip_library.insert_source(id, source);
         id
     }
 
@@ -179,7 +179,7 @@ mod tests {
     fn test_capture_then_apply_preserves_values() {
         let mut clip_library = ClipLibrary::default();
 
-        let mut source = EditableAnimationClip::new(0, "Source".to_string());
+        let mut source = EditableAnimationClip::new(0);
         source.duration = 4.0;
         let track = source.add_track(0, "Hips".to_string());
         curve_add_keyframe(&mut track.translation_x, 0.0, 0.0);
@@ -193,11 +193,11 @@ mod tests {
         let source_id = register_clip_for_test(&mut clip_library, source);
         let capture_time = 2.0;
 
-        let pose = capture_current_pose("TestPose", &clip_library, Some(source_id), capture_time);
+        let pose = capture_current_pose(&clip_library, Some(source_id), capture_time);
         assert!(pose.is_some());
         let pose = pose.unwrap();
 
-        let mut target = EditableAnimationClip::new(0, "Target".to_string());
+        let mut target = EditableAnimationClip::new(0);
         target.duration = 6.0;
         let apply_time = 5.0;
         apply_pose_to_clip(&pose, &mut target, apply_time);
@@ -231,7 +231,7 @@ mod tests {
     fn test_capture_then_apply_multiple_bones() {
         let mut clip_library = ClipLibrary::default();
 
-        let mut source = EditableAnimationClip::new(0, "MultiBone".to_string());
+        let mut source = EditableAnimationClip::new(0);
         source.duration = 3.0;
 
         let track0 = source.add_track(0, "Spine".to_string());
@@ -249,10 +249,9 @@ mod tests {
         let source_id = register_clip_for_test(&mut clip_library, source);
         let capture_time = 1.5;
 
-        let pose = capture_current_pose("MultiPose", &clip_library, Some(source_id), capture_time)
-            .unwrap();
+        let pose = capture_current_pose(&clip_library, Some(source_id), capture_time).unwrap();
 
-        let mut target = EditableAnimationClip::new(0, "Target".to_string());
+        let mut target = EditableAnimationClip::new(0);
         let apply_time = 0.5;
         apply_pose_to_clip(&pose, &mut target, apply_time);
 
@@ -294,7 +293,7 @@ mod tests {
     fn test_capture_at_boundary_times() {
         let mut clip_library = ClipLibrary::default();
 
-        let mut source = EditableAnimationClip::new(0, "Boundary".to_string());
+        let mut source = EditableAnimationClip::new(0);
         source.duration = 2.0;
         let track = source.add_track(0, "Root".to_string());
         curve_add_keyframe(&mut track.translation_x, 0.0, 100.0);
@@ -302,13 +301,12 @@ mod tests {
 
         let source_id = register_clip_for_test(&mut clip_library, source);
 
-        let pose_start =
-            capture_current_pose("Start", &clip_library, Some(source_id), 0.0).unwrap();
+        let pose_start = capture_current_pose(&clip_library, Some(source_id), 0.0).unwrap();
         let pose_track = pose_start.get_track(0).unwrap();
         let start_val = curve_sample(&pose_track.translation_x, 0.0).unwrap();
         assert!((start_val - 100.0).abs() < 0.001);
 
-        let pose_end = capture_current_pose("End", &clip_library, Some(source_id), 2.0).unwrap();
+        let pose_end = capture_current_pose(&clip_library, Some(source_id), 2.0).unwrap();
         let pose_track = pose_end.get_track(0).unwrap();
         let end_val = curve_sample(&pose_track.translation_x, 0.0).unwrap();
         assert!((end_val - 200.0).abs() < 0.001);

@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum WaterSecondaryRays {
     #[default]
     RayQuery,
@@ -51,7 +51,7 @@ impl std::str::FromStr for WaterSecondaryRays {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, thyllore_history_core::Recorded)]
 pub struct WaterRenderSettings {
     pub secondary_rays: WaterSecondaryRays,
     pub debug_view: i32,

@@ -114,6 +114,26 @@ impl<T> SparseSet<T> {
         self.dense.pop()
     }
 
+    pub fn dense_position(&self, entity: Entity) -> Option<usize> {
+        self.sparse.get(entity)
+    }
+
+    /// The inverse of `remove`: the value takes `position` and the value there moves to the end.
+    pub fn insert_at(&mut self, entity: Entity, value: T, position: usize) {
+        self.insert(entity, value);
+
+        let last_idx = self.dense.len() - 1;
+        if position >= last_idx || self.entities[last_idx] != entity {
+            return;
+        }
+
+        let displaced_entity = self.entities[position];
+        self.sparse.set(displaced_entity, Some(last_idx));
+        self.sparse.set(entity, Some(position));
+        self.entities.swap(position, last_idx);
+        self.dense.swap(position, last_idx);
+    }
+
     pub fn clear(&mut self) {
         self.sparse.clear();
         self.dense.clear();

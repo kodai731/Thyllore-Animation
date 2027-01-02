@@ -11,7 +11,8 @@ pub struct CameraShotTween {
     pub duration: f32,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct CameraShotMotion {
     pub active: Option<CameraShotTween>,
 }

@@ -1,6 +1,7 @@
 use super::PanelLayout;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct LayoutSnapshot {
     pub hierarchy_width: f32,
     pub inspector_width: f32,

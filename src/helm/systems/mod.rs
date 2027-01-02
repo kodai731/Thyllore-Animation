@@ -7,4 +7,5 @@ pub mod normalize;
 pub mod reading_memory;
 pub mod resolution;
 pub mod router;
+pub mod script;
 pub mod seek;

@@ -1,6 +1,6 @@
 use crate::asset::AssetStorage;
 use crate::ecs::events::apply_queued_ui_commands;
-use crate::ecs::systems::validation_report_sync;
+use crate::ecs::systems::{advance_edit_gesture, validation_report_sync};
 use crate::ecs::world::World;
 use crate::hooks::dispatch_prep::run_dispatch_prep_hooks;
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -17,6 +17,7 @@ pub fn run_event_dispatch_phase(
         );
     }
 
+    advance_edit_gesture(world);
     run_dispatch_prep_hooks(world, assets);
 
     apply_queued_ui_commands(world, assets, graphics);
@@ -29,12 +30,13 @@ mod tests {
     use super::*;
     use crate::ecs::events::{UiCommand, UiCommandQueue};
 
-    #[derive(Debug)]
+    #[derive(Debug, thyllore_history_core::EditLabel)]
     enum ProbeUiCommand {
         Ping,
     }
 
-    #[derive(Default)]
+    #[derive(Default, thyllore_history_core::Unrecorded)]
+    #[unrecorded(transient)]
     struct ProbeDispatchCounter {
         count: usize,
     }

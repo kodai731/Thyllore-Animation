@@ -2,6 +2,7 @@ use anyhow::Context;
 use glam::{Quat, Vec3};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use thyllore_history_core::Recorded;
 use thyllore_scene_core::SceneComponent;
 
 use crate::asset::AssetStorage;
@@ -35,7 +36,7 @@ pub struct SceneComponentHook {
 
 /// A component that defines the entity it sits on: the entity is spawned from its name and
 /// placement, gets the hierarchy icon and then the component itself.
-pub trait SceneOwner: SceneComponent {
+pub trait SceneOwner: SceneComponent + Recorded {
     const ICON: EntityIcon;
     fn placement(&self) -> (Vec3, Quat);
     /// Runs on a component decoded from a scene before it is attached.
@@ -54,7 +55,7 @@ impl SceneComponentHook {
     }
 
     /// A component stored as its serde form and restored by insertion onto the owner's entity.
-    pub const fn attachment<C: SceneComponent>() -> Self {
+    pub const fn attachment<C: SceneComponent + Recorded>() -> Self {
         Self {
             type_key: C::TYPE_KEY,
             role: SceneComponentRole::Attachment,
@@ -98,7 +99,7 @@ fn attach_loaded_owner<C: SceneOwner>(
     Ok(())
 }
 
-pub fn entities_with<C: 'static>(world: &World) -> Vec<Entity> {
+pub fn entities_with<C: crate::ecs::storage::Component>(world: &World) -> Vec<Entity> {
     let mut entities: Vec<Entity> = world.iter_components::<C>().map(|(e, _)| e).collect();
     entities.sort();
     entities
@@ -112,7 +113,10 @@ pub fn decode_scene_value<T: DeserializeOwned>(value: &SceneValue) -> anyhow::Re
     Ok(value.clone().into_rust()?)
 }
 
-pub fn capture_component<C: SceneComponent>(world: &World, entity: Entity) -> Option<SceneValue> {
+pub fn capture_component<C: SceneComponent + Recorded>(
+    world: &World,
+    entity: Entity,
+) -> Option<SceneValue> {
     let component = world.get_component::<C>(entity)?;
     match encode_scene_value(&*component) {
         Ok(value) => Some(value),
@@ -131,7 +135,7 @@ pub fn decode_component<C: SceneComponent>(value: &SceneValue) -> anyhow::Result
     decode_scene_value(value).with_context(|| format!("scene component {}", C::TYPE_KEY))
 }
 
-fn insert_component<C: SceneComponent>(
+fn insert_component<C: SceneComponent + Recorded>(
     world: &mut World,
     _assets: &mut AssetStorage,
     entity: Entity,
@@ -179,7 +183,8 @@ macro_rules! scene_attachment {
 }
 
 /// Registry the scene loader and saver consult; owners are listed before attachments.
-#[derive(Default)]
+#[derive(Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct SceneComponentHooks {
     entries: Vec<SceneComponentHook>,
 }

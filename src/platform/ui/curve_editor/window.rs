@@ -63,7 +63,7 @@ pub(crate) fn draw_curve_editor_contents(
     editor_state: &mut CurveEditorState,
     curve_buffer: &CurveEditorBuffer,
     suggestion_overlays: &[SuggestionOverlay],
-    pose_library: &mut PoseLibrary,
+    pose_library: &PoseLibrary,
     scalar_domain: Option<&'static ScalarChannelDomain>,
     bone_roles: &[(BoneId, HumanoidRole)],
 ) {
@@ -125,7 +125,7 @@ pub(super) fn build_curve_view(
     editor_state: &mut CurveEditorState,
     curve_buffer: &CurveEditorBuffer,
     suggestion_overlays: &[SuggestionOverlay],
-    pose_library: &mut PoseLibrary,
+    pose_library: &PoseLibrary,
 ) {
     build_curve_toolbar(
         ui,
@@ -442,7 +442,13 @@ pub(super) fn draw_clipped_curve_content(
         ),
     }
 
-    draw_pose_markers(draw_list, vt, curve_area_height, pose_library);
+    draw_pose_markers(
+        draw_list,
+        vt,
+        curve_area_height,
+        pose_library,
+        editor_state.selected_pose(pose_library),
+    );
 
     let playhead_x = vt.time_to_x(timeline_state.current_time);
     draw_list
@@ -604,7 +610,7 @@ pub(super) fn build_curve_toolbar(
     world: &World,
     editor_state: &mut CurveEditorState,
     curve_buffer: &CurveEditorBuffer,
-    pose_library: &mut PoseLibrary,
+    pose_library: &PoseLibrary,
     clip_library: &ClipLibrary,
 ) {
     build_placement_toggle(ui, editor_state);
@@ -641,27 +647,23 @@ pub(super) fn build_curve_toolbar(
     }
 
     ui.same_line();
+    let selected_pose_id = editor_state.selected_pose(pose_library);
     if !pose_library.poses.is_empty() {
-        let preview = pose_library
-            .selected_pose_id
-            .and_then(|id| clip_library.get(id))
-            .map(|c| c.name.as_str())
+        let preview = selected_pose_id
+            .and_then(|id| clip_library.clip_name(id))
             .unwrap_or("(none)");
 
         ui.set_next_item_width(120.0);
         if let Some(_token) = ui.begin_combo("##pose_select", preview) {
             let pose_ids = pose_library.pose_ids();
             for &pose_id in &pose_ids {
-                let name = clip_library
-                    .get(pose_id)
-                    .map(|c| c.name.as_str())
-                    .unwrap_or("(unknown)");
+                let name = clip_library.clip_name(pose_id).unwrap_or("(unknown)");
 
-                let is_selected = pose_library.selected_pose_id == Some(pose_id);
+                let is_selected = selected_pose_id == Some(pose_id);
                 let label = format!("{}##pose_{}", name, pose_id);
 
                 if ui.selectable_config(&label).selected(is_selected).build() {
-                    pose_library.selected_pose_id = Some(pose_id);
+                    editor_state.selected_pose_id = Some(pose_id);
                 }
             }
         }
@@ -669,7 +671,7 @@ pub(super) fn build_curve_toolbar(
         ui.same_line();
     }
 
-    if let Some(id) = pose_library.selected_pose_id {
+    if let Some(id) = selected_pose_id {
         if ui.small_button("Apply##pose") {
             world.send_command(PoseLibraryEvent::Apply(id));
         }
@@ -734,7 +736,7 @@ pub(crate) fn build_curve_editor_tab(
     clip_library: &ClipLibrary,
     editor_state: &mut CurveEditorState,
     curve_buffer: &CurveEditorBuffer,
-    pose_library: &mut PoseLibrary,
+    pose_library: &PoseLibrary,
 ) {
     let scalar_domain = {
         let current = timeline_state.current_clip_id;

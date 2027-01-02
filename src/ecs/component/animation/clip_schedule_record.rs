@@ -2,30 +2,17 @@ use serde::{Deserialize, Serialize};
 use thyllore_anim_core::editable::SourceClipId;
 
 /// A clip schedule as a scene file holds it; on an entity it is the schedule that waits for its clips.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Serialize, Deserialize, thyllore_history_core::Recorded,
+)]
 pub struct ClipScheduleRecord {
     pub instances: Vec<ClipInstanceRecord>,
     #[serde(default)]
     pub groups: Vec<ClipGroupRecord>,
 }
 
-impl ClipScheduleRecord {
-    /// `reloaded` pairs the id a clip had before its model's release with the id it has now.
-    pub fn rebind_library_clips(&mut self, reloaded: &[(SourceClipId, Option<SourceClipId>)]) {
-        for instance in &mut self.instances {
-            let reloaded_id = reloaded
-                .iter()
-                .find(|(released_id, _)| Some(*released_id) == instance.clip.library_clip)
-                .and_then(|(_, reloaded_id)| *reloaded_id);
-            if reloaded_id.is_some() {
-                instance.clip.library_clip = reloaded_id;
-            }
-        }
-    }
-}
-
 /// Enum fields are held by name: a scene value cannot carry a unit variant.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, thyllore_history_core::HeldMemory)]
 pub struct ClipInstanceRecord {
     pub clip: ScheduledClipRef,
     pub track: usize,
@@ -44,7 +31,9 @@ pub struct ClipInstanceRecord {
 
 /// A clip named as the scene finds it again: by its file, by name when it was never saved, or by
 /// name among the clips the entity's own model file brings.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thyllore_history_core::HeldMemory,
+)]
 pub struct ScheduledClipRef {
     pub clip: String,
     #[serde(default)]
@@ -63,7 +52,7 @@ pub struct ScheduledClipRef {
 }
 
 /// A group names its instances by their position in `ClipScheduleRecord::instances`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, thyllore_history_core::HeldMemory)]
 pub struct ClipGroupRecord {
     pub name: String,
     pub instances: Vec<usize>,

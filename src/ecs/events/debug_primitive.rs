@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub enum DebugPrimitiveKind {
     Cube,
     Sphere,

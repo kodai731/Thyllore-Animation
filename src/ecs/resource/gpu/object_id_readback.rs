@@ -16,7 +16,8 @@ pub enum PickPurpose {
     CameraDepthAnchor,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct ObjectIdReadback {
     pub pending_pixel: Option<(u32, u32)>,
     pub purpose: PickPurpose,

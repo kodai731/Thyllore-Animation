@@ -3,7 +3,7 @@ pub type InferenceRequestId = u64;
 
 pub const CURVE_COPILOT_ACTOR_ID: InferenceActorId = 2;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 #[non_exhaustive]
 pub enum InferenceModelKind {
     CurveCopilot,

@@ -4,8 +4,10 @@
 //! existing undo/redo and event dispatch phase keep working unchanged, and no
 //! second mutation path is created.
 
-use crate::ecs::resource::{HierarchyState, TimelineState};
+use crate::ecs::component::{EditorDisplay, EntityIcon};
+use crate::ecs::resource::{EntitySelection, TimelineState};
 use crate::ecs::systems::helm::HelmCommand;
+use crate::ecs::systems::model_load_systems::collect_entity_trees;
 use crate::ecs::systems::role_chain_requests;
 use crate::ecs::world::{Entity, World};
 use crate::helm::components::tool_call::{
@@ -155,6 +157,24 @@ pub fn find_removal_target(world: &World, call: &ToolCall) -> Option<Entity> {
     }
 }
 
+/// What a removal of one entity takes with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RemovalExtent {
+    pub icon: Option<EntityIcon>,
+    pub descendant_count: usize,
+}
+
+pub fn read_removal_extent(world: &World, target: Entity) -> RemovalExtent {
+    let leaving_entities = collect_entity_trees(world, &[target]);
+
+    RemovalExtent {
+        icon: world
+            .get_component::<EditorDisplay>(target)
+            .map(|display| display.icon),
+        descendant_count: leaving_entities.len().saturating_sub(1),
+    }
+}
+
 /// Dispatches a call the user confirmed while it would remove `confirmed_removal_target`; a
 /// removal whose name means another entity by now is rejected.
 pub fn dispatch_confirmed_tool_call(
@@ -270,7 +290,7 @@ fn dispatch_generate_springs(world: &World, target: SpringTarget) -> DispatchOut
 
 fn read_selected_entity(world: &World) -> Option<Entity> {
     world
-        .get_resource::<HierarchyState>()
+        .get_resource::<EntitySelection>()
         .and_then(|state| state.selected_entity)
 }
 
@@ -321,7 +341,7 @@ mod tests {
     }
 
     fn select(world: &mut World, entity: Entity) {
-        let mut state = HierarchyState::default();
+        let mut state = EntitySelection::default();
         state.selected_entity = Some(entity);
         world.insert_resource(state);
     }
@@ -519,6 +539,32 @@ mod tests {
     }
 
     #[test]
+    fn the_extent_of_a_removal_counts_every_entity_under_its_target() {
+        let mut world = World::new();
+        let model = spawn_named(&mut world, "Hero");
+        world.insert_component(model, EditorDisplay::new(EntityIcon::Model));
+        let mesh = spawn_named(&mut world, "Hero Sword");
+        let blade = spawn_named(&mut world, "Blade");
+        world.add_child(model, mesh);
+        world.add_child(mesh, blade);
+
+        assert_eq!(
+            read_removal_extent(&world, model),
+            RemovalExtent {
+                icon: Some(EntityIcon::Model),
+                descendant_count: 2,
+            }
+        );
+        assert_eq!(
+            read_removal_extent(&world, blade),
+            RemovalExtent {
+                icon: None,
+                descendant_count: 0,
+            }
+        );
+    }
+
+    #[test]
     fn deleting_resolves_the_name_among_the_entities_the_scene_holds() {
         let mut world = crate::scene::world_with_scene_hooks();
         let hero = crate::hooks::scene::spawn_scene_owner(
@@ -584,12 +630,15 @@ mod tests {
     #[test]
     fn deleting_an_object_the_scene_does_not_hold_is_rejected() {
         let mut world = crate::scene::world_with_scene_hooks();
-        spawn_named(&mut world, "Prop");
+        spawn_named(&mut world, "Hero Sword");
 
-        let outcome = dispatch(&world, ToolCall::DeleteObject(ObjectName("Prop".into())));
+        let outcome = dispatch(
+            &world,
+            ToolCall::DeleteObject(ObjectName("Hero Sword".into())),
+        );
         assert_eq!(
             expect_rejection(outcome),
-            DispatchError::ObjectNotHeldByScene("Prop".into())
+            DispatchError::ObjectNotHeldByScene("Hero Sword".into())
         );
     }
 

@@ -14,7 +14,7 @@ pub enum ChainGenOwner {
     Setup,
 }
 
-#[derive(Clone, Debug, PartialEq, SceneFields)]
+#[derive(Clone, Debug, PartialEq, SceneFields, thyllore_history_core::HeldMemory)]
 #[params(tag = ChainGenOwner, owner = Setup)]
 pub struct ChainGenSettings {
     /// Joints per chain
@@ -43,7 +43,7 @@ pub struct ChainGenSettings {
 /// Settings of the azimuth placement, which rings the hair around the skin's widest cross-section.
 /// Columns are placed by the spherical azimuth φ about the world up axis (+Y), measured from the
 /// reference axis of `tangent_frame_around(up)` (+X) toward its side axis (−Z).
-#[derive(Clone, Debug, Default, PartialEq, SceneFields)]
+#[derive(Clone, Debug, Default, PartialEq, SceneFields, thyllore_history_core::HeldMemory)]
 #[params(tag = ChainGenOwner, owner = Setup)]
 pub struct AzimuthStrandSettings {
     /// Shift of the hair root band from the skin's widest cross-section in model units (positive = toward tips, negative = toward the root bone)
@@ -52,7 +52,7 @@ pub struct AzimuthStrandSettings {
 }
 
 /// Settings of the card placement, which follows each hair card's UV strand.
-#[derive(Clone, Debug, Default, PartialEq, SceneFields)]
+#[derive(Clone, Debug, Default, PartialEq, SceneFields, thyllore_history_core::HeldMemory)]
 #[params(tag = ChainGenOwner, owner = Setup)]
 pub struct CardStrandSettings {
     /// Length from each card's base kept as a rigid root in model units (0 = the full card is chain)
@@ -61,7 +61,7 @@ pub struct CardStrandSettings {
 }
 
 /// Settings of the garment placement, which starts the chain below the lowest ring the body supports.
-#[derive(Clone, Debug, PartialEq, SceneFields)]
+#[derive(Clone, Debug, PartialEq, SceneFields, thyllore_history_core::HeldMemory)]
 #[params(tag = ChainGenOwner, owner = Setup)]
 pub struct GarmentSupportSettings {
     /// Gap in model units between a garment ring and the body under which the ring counts as fitted or caught
@@ -285,13 +285,15 @@ pub struct VertexInfluences {
     pub influences: Vec<(InfluenceTarget, f32)>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, thyllore_history_core::HeldMemory,
+)]
 pub enum StrandMode {
     Card,
     Azimuth,
 }
 
-#[derive(Debug, Clone, Default, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct GeneratedBoneRecord {
     pub name: String,
     pub parent: String,
@@ -300,7 +302,7 @@ pub struct GeneratedBoneRecord {
     pub tail: Option<[f32; 3]>,
 }
 
-#[derive(Debug, Clone, Default, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct ChainWeightRecord {
     pub mesh: String,
     pub vertex: u32,
@@ -311,7 +313,7 @@ pub struct ChainWeightRecord {
 }
 
 /// The hair root band as model-space heights along the up axis
-#[derive(Debug, Clone, Default, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct RootBandRecord {
     pub equator_height: f32,
     pub height: f32,
@@ -319,14 +321,14 @@ pub struct RootBandRecord {
 }
 
 /// The head capsule the hair chains collide with, as model-space points
-#[derive(Debug, Clone, Default, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct HeadCapsuleRecord {
     pub bottom: [f32; 3],
     pub top: [f32; 3],
     pub radius: f32,
 }
 
-#[derive(Debug, Clone, Default, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct StrandCenterlineRecord {
     pub component: u32,
     pub chain: usize,
@@ -350,7 +352,7 @@ pub struct ChainPlacement {
     pub support: Option<GarmentSupport>,
 }
 
-#[derive(Debug, Clone, Default, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct ChainGenReport {
     pub target: String,
     pub bones: Vec<GeneratedBoneRecord>,

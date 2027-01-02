@@ -23,7 +23,7 @@ mod tests {
 
     #[test]
     fn sample_interpolates_between_two_keys() {
-        let mut clip = EditableAnimationClip::new(1, "morph".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         let track = clip.get_or_add_morph_track("face", "smile");
         curve_add_keyframe(&mut track.curve, 0.0, 0.0);
         curve_add_keyframe(&mut track.curve, 2.0, 1.0);
@@ -37,7 +37,7 @@ mod tests {
 
     #[test]
     fn sample_skips_empty_curves() {
-        let mut clip = EditableAnimationClip::new(1, "morph".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         clip.get_or_add_morph_track("face", "smile");
 
         let samples = sample_morph_tracks(&clip, 0.0);

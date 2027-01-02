@@ -56,13 +56,7 @@ fn resolve_parses_output_and_default_frames() {
         resolved.capture,
         CaptureSchedule::single(PathBuf::from("/tmp/out.png"), DEFAULT_SCREENSHOT_FRAME)
     );
-    assert_eq!(
-        resolved.state,
-        BatchRunState::WaitingForFrame {
-            next_frame: DEFAULT_SCREENSHOT_FRAME,
-            captured: 0
-        }
-    );
+    assert_eq!(resolved.state, BatchRunState::Preparing);
 }
 
 #[test]
@@ -190,7 +184,7 @@ fn apply_engine_overrides_inserts_the_batch_run_and_applies_registered_actions()
     .unwrap();
     let mut world = World::new();
     world.insert_resource(DebugViewState::default());
-    apply_engine_overrides(&mut world, &mut AssetStorage::new(), &overrides);
+    apply_engine_overrides(&mut world, &overrides);
 
     assert_eq!(world.resource::<BatchRun>().capture.first_frame, 7);
     assert!(world.resource::<DebugViewState>().black_background);
@@ -681,7 +675,7 @@ fn dump_includes_bone_tracks_when_requested() {
     let tmp = tempdir().unwrap();
     let (world, mut assets) = humanoid_rig_world(tmp.path());
 
-    let mut clip = EditableAnimationClip::new(0, "t".into());
+    let mut clip = EditableAnimationClip::new(0);
     let track = clip.add_track(
         role_track_bone(&world, "RightUpperArm"),
         "RightUpperArm".into(),
@@ -689,7 +683,12 @@ fn dump_includes_bone_tracks_when_requested() {
     curve_add_keyframe(&mut track.rotation_z, 0.0, 0.0);
     curve_add_keyframe(&mut track.rotation_z, 1.0, 45.0);
 
-    clip_library_register_and_activate(&mut world.resource_mut::<ClipLibrary>(), &mut assets, clip);
+    clip_library_register_and_activate(
+        &mut world.resource_mut::<ClipLibrary>(),
+        &mut assets,
+        "t",
+        clip,
+    );
 
     let dump = batch_anim_dump_json(&world, true);
     let bone_track = &dump["clips"][0]["bone_tracks"][0];
@@ -762,7 +761,7 @@ fn template_then_save_round_trips_a_clip() {
     let template_path = tmp.path().join("template.anim.json");
     let save_path = tmp.path().join("saved.anim.json");
 
-    let clip = new_empty_clip("walk");
+    let clip = new_empty_clip();
     crate::scene::save_animation_clip(&template_path, &clip).unwrap();
 
     batch_apply_anim_edits(
@@ -801,9 +800,9 @@ fn template_replaces_a_same_named_bone_clip_with_a_playable_asset() {
     let mut assets = AssetStorage::new();
     let tmp = tempdir().unwrap();
 
-    let template_path = tmp.path().join("template.anim.json");
+    let template_path = tmp.path().join("walk.anim.ron");
 
-    let clip = thyllore_anim_core::editable::EditableAnimationClip::new(99, "walk".to_string());
+    let clip = thyllore_anim_core::editable::EditableAnimationClip::new(99);
     crate::scene::save_animation_clip(&template_path, &clip).unwrap();
 
     batch_apply_anim_edits(
@@ -910,10 +909,11 @@ fn key_edit_rejects_role_on_bone_clip() {
 
     let mut assets = AssetStorage::new();
 
-    let clip = thyllore_anim_core::editable::EditableAnimationClip::new(1, "bone".to_string());
+    let clip = thyllore_anim_core::editable::EditableAnimationClip::new(1);
     let id = crate::ecs::systems::clip_library_register_and_activate(
         &mut world.resource_mut::<ClipLibrary>(),
         &mut assets,
+        "bone",
         clip,
     );
     world.resource_mut::<TimelineState>().current_clip_id = Some(id);
@@ -1147,8 +1147,11 @@ fn helm_compose_motion_registers_a_new_clip_and_schedules_it_on_the_target() {
     let clip_id = world.resource::<TimelineState>().current_clip_id.unwrap();
     let lib = world.resource::<ClipLibrary>();
     let clip = lib.get(clip_id).unwrap();
-    assert_eq!(clip.name, composed_clip_name(&spec));
-    assert_eq!(clip.name, "left_wave");
+    assert_eq!(
+        lib.clip_name(clip_id),
+        Some(composed_clip_name(&spec).as_str())
+    );
+    assert_eq!(lib.clip_name(clip_id), Some("left_wave"));
     assert!(
         clip.get_track(role_track_bone(&world, "LeftUpperArm"))
             .is_some_and(|track| track.has_rotation_keyframes()),
@@ -1158,11 +1161,6 @@ fn helm_compose_motion_registers_a_new_clip_and_schedules_it_on_the_target() {
     assert_eq!(schedule.instances.len(), 1);
     assert_eq!(schedule.instances[0].source_id, clip_id);
     assert!((schedule.instances[0].start_time - 0.5).abs() < 1e-6);
-    assert!(
-        world
-            .resource::<crate::ecs::resource::BakedHumanoidClips>()
-            .scan_requested
-    );
 }
 
 #[test]
@@ -1209,6 +1207,55 @@ fn pending_anim_edits_apply_in_a_scene_without_a_model() {
 }
 
 #[test]
+fn a_batch_run_is_prepared_once_the_model_is_loaded_and_the_edits_are_applied() {
+    let (mut world, mut assets) = world_with_pending_probe_key();
+    world.insert_resource(BatchRun::new(CaptureSchedule::single(
+        PathBuf::from("/tmp/out.png"),
+        1,
+    )));
+    let model_entity = spawn_scene_owner(&mut world, "model", ModelSource::new("model.fbx"));
+
+    batch_apply_pending_anim_edits(&mut world, &mut assets);
+    let state_while_the_model_loads = world.resource::<BatchRun>().state.clone();
+    world
+        .entity()
+        .with_name("mesh")
+        .with_parent(model_entity)
+        .build();
+    batch_apply_pending_anim_edits(&mut world, &mut assets);
+
+    assert_eq!(state_while_the_model_loads, BatchRunState::Preparing);
+    assert_eq!(count_scalar_keys(&world), 1);
+    assert_eq!(
+        world.resource::<BatchRun>().state,
+        BatchRunState::WaitingForFrame {
+            next_frame: 1,
+            captured: 0
+        }
+    );
+}
+
+#[test]
+fn a_batch_run_without_edits_is_prepared_once_the_startup_commands_are_applied() {
+    let mut world = World::new();
+    let mut assets = AssetStorage::new();
+    world.insert_resource(UiCommandQueue::default());
+    world.insert_resource(BatchRun::new(CaptureSchedule::single(
+        PathBuf::from("/tmp/out.png"),
+        1,
+    )));
+    batch_apply_debug_actions(&mut world, &[&LoadModel("model.fbx".to_string())]);
+
+    batch_apply_pending_anim_edits(&mut world, &mut assets);
+    let state_while_the_command_waits = world.resource::<BatchRun>().state.clone();
+    drained_command_names(&world);
+    batch_apply_pending_anim_edits(&mut world, &mut assets);
+
+    assert_eq!(state_while_the_command_waits, BatchRunState::Preparing);
+    assert_ne!(world.resource::<BatchRun>().state, BatchRunState::Preparing);
+}
+
+#[test]
 fn pending_anim_edits_wait_for_the_model_load() {
     let (mut world, mut assets) = world_with_pending_probe_key();
     let model_entity = spawn_scene_owner(&mut world, "model", ModelSource::new("model.fbx"));
@@ -1226,4 +1273,46 @@ fn pending_anim_edits_wait_for_the_model_load() {
 
     assert_eq!(count_scalar_keys(&world), 1);
     assert!(!world.contains_resource::<PendingBatchAnimEdits>());
+}
+
+#[test]
+fn pending_anim_edits_wait_for_the_commands_sent_before_them() {
+    let (mut world, mut assets) = world_with_pending_probe_key();
+    world.insert_resource(UiCommandQueue::default());
+    batch_apply_debug_actions(&mut world, &[&LoadModel("model.fbx".to_string())]);
+
+    batch_apply_pending_anim_edits(&mut world, &mut assets);
+    assert_eq!(count_scalar_keys(&world), 0);
+    assert!(world.contains_resource::<PendingBatchAnimEdits>());
+
+    drained_command_names(&world);
+    batch_apply_pending_anim_edits(&mut world, &mut assets);
+
+    assert_eq!(count_scalar_keys(&world), 1);
+    assert!(!world.contains_resource::<PendingBatchAnimEdits>());
+}
+
+#[test]
+fn pending_anim_edits_are_applied_by_a_dispatch_prep_hook_and_become_one_history_entry() {
+    use crate::ecs::resource::EditHistory;
+    use crate::hooks::dispatch_prep::{
+        run_dispatch_prep_hooks, DispatchPrepHook, DispatchPrepHooks,
+    };
+
+    let registered_hooks = DispatchPrepHooks::collect().expect("dispatch prep hooks");
+    let anim_edit_hooks: Vec<DispatchPrepHook> = registered_hooks
+        .ordered()
+        .into_iter()
+        .filter(|hook| hook.name == "batch_anim_edits")
+        .collect();
+    let (mut world, mut assets) = world_with_pending_probe_key();
+    world.insert_resource(DispatchPrepHooks::from_hooks(anim_edit_hooks).expect("hooks"));
+
+    run_dispatch_prep_hooks(&mut world, &mut assets);
+
+    assert_eq!(count_scalar_keys(&world), 1);
+    assert_eq!(
+        world.resource::<EditHistory>().undo_descriptions(),
+        ["batch_anim_edits"]
+    );
 }

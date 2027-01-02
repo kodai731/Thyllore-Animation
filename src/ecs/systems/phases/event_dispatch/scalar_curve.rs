@@ -1,6 +1,6 @@
 use crate::asset::AssetStorage;
 use crate::ecs::events::UiCommand;
-use crate::ecs::resource::{ClipLibrary, CurveEditorState, EditHistory, TimelineState};
+use crate::ecs::resource::{ClipLibrary, CurveEditorState, TimelineState};
 use crate::ecs::systems::{
     clip_schedule_settle_instance_track, ensure_entity_clip, resolve_selected_scalar_entity,
     scalar_clip_clear_keys, scalar_clip_insert_debug_keys, scalar_clip_insert_key,
@@ -11,7 +11,7 @@ use thyllore_anim_core::editable::PropertyType;
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum ScalarCurveEvent {
     AddEffect(&'static str),
     InsertScalarKey {
@@ -25,6 +25,7 @@ pub enum ScalarCurveEvent {
     InsertScalarDebugKeys {
         seed: u64,
     },
+    #[edit_label("Set clip length")]
     ClipSetMinDuration {
         source_id: SourceClipId,
         seconds: f32,
@@ -62,7 +63,7 @@ pub fn dispatch_scalar_clip_events(
                     .get_resource::<TimelineState>()
                     .map(|t| t.current_time)
                     .unwrap_or(0.0);
-                edit_clip(world, clip_id, "Scalar key edit", |clip| {
+                edit_clip(world, clip_id, |clip| {
                     scalar_clip_insert_key(clip, *property_type, current_time, *value);
                 });
             }
@@ -77,7 +78,7 @@ pub fn dispatch_scalar_clip_events(
                 let Some(value) = (domain.read)(world, entity, *property_type) else {
                     continue;
                 };
-                edit_clip(world, clip_id, "Scalar key edit", |clip| {
+                edit_clip(world, clip_id, |clip| {
                     scalar_clip_insert_key(clip, *property_type, current_time, value);
                 });
             }
@@ -85,7 +86,7 @@ pub fn dispatch_scalar_clip_events(
                 let Some((clip_id, entity, domain)) = resolve_scalar_clip(world, assets) else {
                     continue;
                 };
-                edit_clip(world, clip_id, "Scalar debug keys", |clip| {
+                edit_clip(world, clip_id, |clip| {
                     scalar_clip_insert_debug_keys(
                         clip,
                         domain,
@@ -99,13 +100,13 @@ pub fn dispatch_scalar_clip_events(
                 let Some(clip_id) = existing_scalar_clip(world) else {
                     continue;
                 };
-                edit_clip(world, clip_id, "Scalar keys clear", |clip| {
+                edit_clip(world, clip_id, |clip| {
                     scalar_clip_clear_keys(clip);
                 });
             }
             ScalarCurveEvent::ClipSetMinDuration { source_id, seconds } => {
                 let seconds = seconds.max(0.0);
-                edit_clip(world, *source_id, "Clip length edit", |clip| {
+                edit_clip(world, *source_id, |clip| {
                     clip.min_duration = seconds;
                     thyllore_anim_core::editable::clip_recalculate_duration(clip);
                 });
@@ -204,10 +205,7 @@ fn sync_instances_to_clip_duration(world: &mut World, clip_id: SourceClipId) {
             inst.clip_in = inst.clip_in.min(duration);
         }
         settle_instance_tracks_of_clip(&mut after, clip_id);
-        world.insert_component(entity, after.clone());
-        if let Some(mut history) = world.get_resource_mut::<EditHistory>() {
-            history.push_schedule_edit(entity, before, after, "Clip length edit");
-        }
+        world.insert_component(entity, after);
     }
 }
 
@@ -235,37 +233,20 @@ fn existing_scalar_clip(world: &World) -> Option<SourceClipId> {
 pub(crate) fn edit_clip(
     world: &mut World,
     clip_id: SourceClipId,
-    description: &'static str,
     apply: impl FnOnce(&mut thyllore_anim_core::editable::EditableAnimationClip),
 ) {
-    let (before, after) = {
-        let mut clip_library = world.resource_mut::<ClipLibrary>();
-        let Some(before) = clip_library.revision(clip_id) else {
-            return;
-        };
-        let Some(clip) = clip_library.get_mut(clip_id) else {
-            return;
-        };
+    if let Some(clip) = world.resource_mut::<ClipLibrary>().get_mut(clip_id) {
         apply(clip);
-        (before, clip.clone())
-    };
-
-    if let Some(mut history) = world.get_resource_mut::<EditHistory>() {
-        crate::ecs::systems::edit_history_systems::edit_history_push_clip_mergeable(
-            &mut history,
-            clip_id,
-            before,
-            after,
-            description,
-        );
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ecs::resource::EditHistory;
+    use crate::ecs::resource::HistoryCommand;
+    use crate::ecs::systems::edit_history_systems::test_support::apply_history;
     use crate::ecs::systems::find_entity_clip_id;
-    use crate::ecs::systems::phases::event_dispatch::edit_history::EditHistoryEvent;
     use crate::ecs::systems::scalar_clip_systems::test_support::{
         probe_property, spawn_probe, spawn_probe_with_clip, PROBE_DOMAIN, PROBE_HEIGHT, PROBE_LEVEL,
     };
@@ -311,35 +292,27 @@ mod tests {
     }
 
     #[test]
-    fn test_insert_then_undo_restores_empty_clip() {
+    fn test_insert_then_undo_takes_the_created_clip_out_and_redo_puts_it_back() {
         let (mut world, mut assets) = make_world_with_probe();
         let entity = world.entities_with::<ProbeOwner>()[0];
 
-        dispatch_scalar_clip_events(
-            &[ScalarCurveEvent::InsertScalarKey {
-                property_type: probe_property(&PROBE_LEVEL),
-                value: 2.5,
-            }],
-            &mut world,
-            &mut assets,
-        );
+        crate::ecs::systems::run_edit_scope(&mut world, "insert key", |world| {
+            dispatch_scalar_clip_events(
+                &[ScalarCurveEvent::InsertScalarKey {
+                    property_type: probe_property(&PROBE_LEVEL),
+                    value: 2.5,
+                }],
+                world,
+                &mut assets,
+            )
+        });
         let clip_id = find_entity_clip_id(&world, entity).unwrap();
 
-        Box::new(EditHistoryEvent::Undo).apply(
-            &mut world,
-            &mut assets,
-            &GraphicsResources::default(),
-        );
-        {
-            let lib = world.get_resource::<ClipLibrary>().unwrap();
-            assert!(lib.get(clip_id).unwrap().scalar_curves.is_empty());
-        }
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        assert!(find_entity_clip_id(&world, entity).is_none());
+        assert!(world.resource::<ClipLibrary>().get(clip_id).is_none());
 
-        Box::new(EditHistoryEvent::Redo).apply(
-            &mut world,
-            &mut assets,
-            &GraphicsResources::default(),
-        );
+        apply_history(&mut world, &mut assets, HistoryCommand::Redo);
         let lib = world.get_resource::<ClipLibrary>().unwrap();
         let clip = lib.get(clip_id).unwrap();
         assert_eq!(clip.scalar_curves.len(), 1);
@@ -393,7 +366,7 @@ mod tests {
             find_entity_clip_id(&world, new_probe).expect("new probe has a scheduled clip");
         let lib = world.get_resource::<ClipLibrary>().unwrap();
         let clip = lib.get(clip_id).expect("clip registered");
-        assert_eq!(clip.name, PROBE_DOMAIN.name);
+        assert_eq!(lib.clip_name(clip_id), Some(PROBE_DOMAIN.name));
         assert!(clip.scalar_curves.is_empty());
     }
 

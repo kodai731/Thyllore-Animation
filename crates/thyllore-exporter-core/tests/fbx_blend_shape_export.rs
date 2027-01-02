@@ -4,6 +4,7 @@ use std::path::Path;
 
 use thyllore_anim_core::editable::{curve_add_keyframe, EditableAnimationClip};
 use thyllore_anim_core::Skeleton;
+use thyllore_exporter_core::ExportedClip;
 
 fn copy_morph_cube_fixture_to_temp() -> std::path::PathBuf {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -70,7 +71,7 @@ fn test_morph_track_exports_as_deform_percent_curve() {
         thyllore_importer_core::fbx::load_fbx_with_ufbx(source_path.to_str().unwrap())
             .expect("load morph_cube");
 
-    let mut clip = EditableAnimationClip::new(0, "smile".to_string());
+    let mut clip = EditableAnimationClip::new(0);
     let smile_curve = &mut clip.get_or_add_morph_track("Cube", "smile").curve;
     curve_add_keyframe(smile_curve, 0.0, 0.0);
     curve_add_keyframe(smile_curve, 1.0, 1.0);
@@ -78,7 +79,7 @@ fn test_morph_track_exports_as_deform_percent_curve() {
     let export_path = std::env::temp_dir().join("morph_cube_weight_anim_exported.fbx");
     thyllore_exporter_core::fbx::export_full_fbx(
         &source_model,
-        Some(&clip),
+        Some(&exported(&clip)),
         &Skeleton::default(),
         &export_path,
     )
@@ -111,4 +112,11 @@ fn test_morph_track_exports_as_deform_percent_curve() {
 
     std::fs::remove_file(&source_path).ok();
     std::fs::remove_file(&export_path).ok();
+}
+
+fn exported(clip: &EditableAnimationClip) -> ExportedClip {
+    ExportedClip {
+        name: "take".to_string(),
+        clip: clip.clone(),
+    }
 }

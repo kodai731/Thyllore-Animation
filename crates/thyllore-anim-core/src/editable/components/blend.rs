@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, thyllore_history_core::HeldMemory)]
 pub enum BlendMode {
     #[default]
     Override,
@@ -37,7 +37,7 @@ impl BlendMode {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, thyllore_history_core::HeldMemory)]
 pub enum EaseType {
     #[default]
     Linear,

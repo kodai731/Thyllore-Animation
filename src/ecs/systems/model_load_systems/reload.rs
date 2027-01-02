@@ -1,0 +1,562 @@
+use anyhow::{bail, ensure, Result};
+
+use super::detach::{attach_entity_trees, check_entity_trees_attachable, detach_model_contents};
+use super::release::{
+    collect_descendants, deselect_entities, loaded_component_types, unschedule_model_clips,
+};
+use crate::ecs::resource::{ClipLibrary, DetachedEntities};
+use crate::ecs::systems::spring_bone_bake_systems::release_spring_bake_source;
+use crate::ecs::systems::{note_edit, scene_without_history};
+use crate::ecs::world::Entity;
+use crate::ecs::{SceneEdit, SceneEditFamily};
+use thyllore_history_core::HistoryEntry;
+
+pub(super) const RELOAD_DESCRIPTION: &str = "Reload model";
+
+/// What a load gave a model entity, on the other side of a reload: a swap takes the contents the
+/// model holds out of the scene and puts these back under the ids they had.
+#[derive(Debug, thyllore_history_core::HeldMemory)]
+struct ModelContents {
+    model_entity: Entity,
+    other: Option<DetachedEntities>,
+}
+
+impl HistoryEntry<SceneEditFamily> for ModelContents {
+    fn description(&self) -> &'static str {
+        RELOAD_DESCRIPTION
+    }
+
+    fn check(&self, scene: &SceneEdit) -> Result<()> {
+        ensure!(
+            scene.world.is_alive(self.model_entity),
+            "model entity {} left the scene",
+            self.model_entity
+        );
+        let Some(other) = &self.other else {
+            bail!("the contents left the history");
+        };
+
+        check_entity_trees_attachable(scene, other)
+    }
+
+    fn swap(&mut self, scene: &mut SceneEdit) -> Result<()> {
+        let Some(other) = self.other.take() else {
+            bail!("the contents left the history");
+        };
+
+        let current = detach_model_contents(scene, self.model_entity);
+        attach_entity_trees(scene, other);
+        self.other = Some(current);
+        Ok(())
+    }
+
+    fn take_detached(&mut self) -> Vec<DetachedEntities> {
+        self.other.take().into_iter().collect()
+    }
+}
+
+/// Takes what the last load gave `model_entity` out of the scene and into the open edit scope: the
+/// contents leave as one entry, and what the reload writes outside them is recorded as it is written.
+pub(super) fn detach_replaced_contents(scene: &mut SceneEdit, model_entity: Entity) {
+    scene
+        .world
+        .hold_contents_in_entry(model_entity, loaded_component_types());
+
+    release_spring_bake_source(scene.world, model_entity);
+    let model_clip_ids = scene
+        .world
+        .get_resource::<ClipLibrary>()
+        .map(|library| library.model_clip_ids(model_entity))
+        .unwrap_or_default();
+    deselect_entities(scene.world, &collect_descendants(scene.world, model_entity));
+
+    let replaced_contents =
+        scene_without_history(scene, |scene| detach_model_contents(scene, model_entity));
+    note_edit(
+        scene.world,
+        ModelContents {
+            model_entity,
+            other: Some(replaced_contents),
+        },
+    );
+    unschedule_model_clips(scene.world, model_entity, &model_clip_ids);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::asset::{AssetStorage, SkeletonAsset};
+    use crate::ecs::component::{ClipSchedule, ImportedModel, SpringBake, SpringBakeSource};
+    use crate::ecs::resource::{EditHistory, EntitySelection};
+    use crate::ecs::resource::{HistoryCommand, TimelineState};
+    use crate::ecs::systems::edit_history_systems::test_support::apply_history;
+    use crate::ecs::systems::model_load_systems::release::holds_loaded_contents;
+    use crate::ecs::systems::{
+        clip_library_register_and_activate, clip_schedule_add_instance, close_edit_scope,
+        open_edit_scope, roll_back_edit_scope,
+    };
+    use crate::ecs::world::{Children, World};
+    use thyllore_anim_core::editable::{EditableAnimationClip, SourceClipId};
+    use thyllore_anim_core::SkeletonId;
+    use thyllore_model_core::Skeleton;
+    use thyllore_vulkan_core::resource::GraphicsResources;
+
+    #[derive(
+        Clone,
+        Debug,
+        PartialEq,
+        thyllore_history_core::Unrecorded,
+        thyllore_history_core::HeldMemory,
+    )]
+    #[unrecorded(transient)]
+    struct KeptByModel(u32);
+
+    struct ReloadScene {
+        world: World,
+        assets: AssetStorage,
+        graphics: GraphicsResources,
+        model: Entity,
+        other_model: Entity,
+    }
+
+    /// What one load gave the model.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct LoadedContents {
+        mesh_entity: Entity,
+        skeleton_id: SkeletonId,
+        clip_id: SourceClipId,
+    }
+
+    impl ReloadScene {
+        fn new() -> Self {
+            let mut world = World::new();
+            world.insert_resource(EditHistory::new(8));
+            world.insert_resource(ClipLibrary::new());
+            world.insert_resource(EntitySelection::default());
+            world.insert_resource(TimelineState::default());
+            let model = world.entity().with_name("model").build();
+            let other_model = world.entity().with_name("other").build();
+            world.insert_component(model, KeptByModel(3));
+
+            Self {
+                world,
+                assets: AssetStorage::default(),
+                graphics: GraphicsResources::default(),
+                model,
+                other_model,
+            }
+        }
+
+        fn edit(&mut self) -> SceneEdit<'_> {
+            SceneEdit::new(&mut self.world, &mut self.assets, &mut self.graphics)
+        }
+
+        /// Attaches what a load of the model's file brings; both models play its clip.
+        fn load_contents(&mut self, skeleton_id: SkeletonId) -> LoadedContents {
+            let mesh_entity = self
+                .world
+                .entity()
+                .with_name("mesh")
+                .with_parent(self.model)
+                .build();
+            self.assets.add_skeleton(SkeletonAsset {
+                id: 0,
+                skeleton_id,
+                skeleton: Skeleton::default(),
+            });
+            self.world.insert_component(
+                self.model,
+                ImportedModel {
+                    nodes: Vec::new(),
+                    skeleton_ids: vec![skeleton_id],
+                    has_skinned_meshes: false,
+                    imported_humanoid: None,
+                },
+            );
+
+            let clip_id = clip_library_register_and_activate(
+                &mut self.world.resource_mut::<ClipLibrary>(),
+                &mut self.assets,
+                "take",
+                EditableAnimationClip::new(0),
+            );
+            self.world
+                .resource_mut::<ClipLibrary>()
+                .adopt_clip_of_model(clip_id, self.model);
+            for entity in [self.model, self.other_model] {
+                let mut schedule = self
+                    .world
+                    .get_component::<ClipSchedule>(entity)
+                    .cloned()
+                    .unwrap_or_else(ClipSchedule::new);
+                clip_schedule_add_instance(&mut schedule, clip_id, 1.0);
+                self.world.insert_component(entity, schedule);
+            }
+
+            LoadedContents {
+                mesh_entity,
+                skeleton_id,
+                clip_id,
+            }
+        }
+
+        /// Opens the edit scope of a reload and takes the contents of the last load out.
+        fn begin_reload(&mut self) {
+            open_edit_scope(&mut self.world);
+            let model = self.model;
+            detach_replaced_contents(&mut self.edit(), model);
+        }
+
+        fn record_reload(&mut self) {
+            close_edit_scope(&mut self.world, RELOAD_DESCRIPTION);
+        }
+
+        fn take_reload_back(&mut self) {
+            roll_back_edit_scope(&mut self.edit()).expect("contents return");
+        }
+
+        fn reload(&mut self, skeleton_id: SkeletonId) -> LoadedContents {
+            self.begin_reload();
+            let reloaded = self.load_contents(skeleton_id);
+            self.record_reload();
+            reloaded
+        }
+
+        fn apply(&mut self, command: HistoryCommand) {
+            apply_history(&mut self.world, &mut self.assets, command);
+        }
+
+        fn scheduled_clip_ids(&self, entity: Entity) -> Vec<SourceClipId> {
+            self.world
+                .get_component::<ClipSchedule>(entity)
+                .map(|schedule| {
+                    schedule
+                        .instances
+                        .iter()
+                        .map(|instance| instance.source_id)
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
+
+        fn has_contents(&self, contents: &LoadedContents) -> bool {
+            let holds_mesh = self
+                .world
+                .get_component::<Children>(self.model)
+                .is_some_and(|children| children.0 == [contents.mesh_entity]);
+            let names_skeleton = self
+                .world
+                .get_component::<ImportedModel>(self.model)
+                .is_some_and(|imported| imported.skeleton_ids == [contents.skeleton_id]);
+            let holds_skeleton = self
+                .assets
+                .get_skeleton_by_skeleton_id(contents.skeleton_id)
+                .is_some();
+            let owns_clip = self
+                .world
+                .resource::<ClipLibrary>()
+                .model_clip_owner(contents.clip_id)
+                == Some(self.model);
+
+            holds_mesh && names_skeleton && holds_skeleton && owns_clip
+        }
+
+        fn holds_nothing_of(&self, contents: &LoadedContents) -> bool {
+            !self.world.is_alive(contents.mesh_entity)
+                && self
+                    .assets
+                    .get_skeleton_by_skeleton_id(contents.skeleton_id)
+                    .is_none()
+                && self
+                    .world
+                    .resource::<ClipLibrary>()
+                    .get(contents.clip_id)
+                    .is_none()
+        }
+    }
+
+    #[test]
+    fn a_model_holds_contents_only_once_a_load_gave_it_some() {
+        let mut scene = ReloadScene::new();
+        let holds_contents_before_a_load = holds_loaded_contents(&scene.world, scene.model);
+
+        scene.load_contents(1);
+
+        assert!(!holds_contents_before_a_load);
+        assert!(holds_loaded_contents(&scene.world, scene.model));
+    }
+
+    #[test]
+    fn a_reload_takes_the_contents_out_and_keeps_the_other_components_of_the_model() {
+        let mut scene = ReloadScene::new();
+        let first = scene.load_contents(1);
+
+        scene.begin_reload();
+
+        assert!(scene.holds_nothing_of(&first));
+        assert!(!scene.world.has_component::<Children>(scene.model));
+        assert!(!scene.world.has_component::<ImportedModel>(scene.model));
+        assert!(scene.scheduled_clip_ids(scene.other_model).is_empty());
+        assert!(!scene.world.has_component::<ClipSchedule>(scene.model));
+        assert_eq!(
+            scene.world.get_component::<KeptByModel>(scene.model),
+            Some(&KeptByModel(3))
+        );
+        scene.take_reload_back();
+    }
+
+    #[test]
+    fn undo_of_a_reload_gives_the_replaced_contents_back_under_their_ids() {
+        let mut scene = ReloadScene::new();
+        let first = scene.load_contents(1);
+        let reloaded = scene.reload(2);
+
+        scene.apply(HistoryCommand::Undo);
+
+        assert!(scene.has_contents(&first));
+        assert!(scene.holds_nothing_of(&reloaded));
+        assert_eq!(scene.scheduled_clip_ids(scene.model), [first.clip_id]);
+        assert_eq!(scene.scheduled_clip_ids(scene.other_model), [first.clip_id]);
+    }
+
+    #[test]
+    fn undo_of_a_reload_selects_the_mesh_that_was_selected_before_it() {
+        use crate::ecs::systems::hierarchy_systems::hierarchy_select;
+
+        let mut scene = ReloadScene::new();
+        let first = scene.load_contents(1);
+        hierarchy_select(
+            &mut scene.world.resource_mut::<EntitySelection>(),
+            first.mesh_entity,
+        );
+        scene.reload(2);
+        let selected_after_reload = scene.world.resource::<EntitySelection>().selected_entity;
+
+        scene.apply(HistoryCommand::Undo);
+
+        assert_eq!(selected_after_reload, None);
+        assert_eq!(
+            scene.world.resource::<EntitySelection>().selected_entity,
+            Some(first.mesh_entity)
+        );
+    }
+
+    #[test]
+    fn redo_of_a_reload_gives_the_reloaded_contents_back_under_their_ids() {
+        let mut scene = ReloadScene::new();
+        let first = scene.load_contents(1);
+        let reloaded = scene.reload(2);
+        let schedule_after_reload = scene.scheduled_clip_ids(scene.model);
+
+        scene.apply(HistoryCommand::Undo);
+        scene.apply(HistoryCommand::Redo);
+
+        assert!(scene.has_contents(&reloaded));
+        assert!(scene.holds_nothing_of(&first));
+        assert_eq!(scene.scheduled_clip_ids(scene.model), schedule_after_reload);
+        assert_eq!(
+            scene.scheduled_clip_ids(scene.other_model),
+            [reloaded.clip_id]
+        );
+    }
+
+    #[test]
+    fn a_reload_that_attaches_nothing_gives_the_replaced_contents_back() {
+        let mut scene = ReloadScene::new();
+        let first = scene.load_contents(1);
+        scene.begin_reload();
+
+        scene.take_reload_back();
+
+        assert!(scene.has_contents(&first));
+        assert_eq!(scene.scheduled_clip_ids(scene.model), [first.clip_id]);
+        assert_eq!(scene.scheduled_clip_ids(scene.other_model), [first.clip_id]);
+        assert!(!scene.world.resource::<EditHistory>().can_undo());
+    }
+
+    #[test]
+    fn undo_of_a_reload_that_discarded_the_bake_gives_the_baked_clip_back_under_its_id() {
+        use crate::ecs::systems::spring_bone_bake_systems::discard_spring_bake;
+
+        let mut scene = ReloadScene::new();
+        let first = scene.load_contents(1);
+        let baked_clip_id = bake_model_clip(&mut scene, first.clip_id);
+
+        scene.begin_reload();
+        scene.load_contents(2);
+        discard_spring_bake(&mut scene.world, scene.model);
+        scene.record_reload();
+        let is_baked_clip_held_after_reload = scene
+            .world
+            .resource::<ClipLibrary>()
+            .get(baked_clip_id)
+            .is_some();
+        scene.apply(HistoryCommand::Undo);
+
+        assert!(!is_baked_clip_held_after_reload);
+        assert_eq!(
+            scene
+                .world
+                .resource::<ClipLibrary>()
+                .clip_name(baked_clip_id),
+            Some("take (baked)")
+        );
+        assert_eq!(
+            scene
+                .world
+                .get_component::<SpringBake>(scene.model)
+                .map(|bake| bake.baked_clip_id),
+            Some(baked_clip_id)
+        );
+    }
+
+    #[test]
+    fn undo_of_a_reload_gives_a_bake_the_source_it_had() {
+        let mut scene = ReloadScene::new();
+        let first = scene.load_contents(1);
+        let bake_before_reload = SpringBake {
+            baked_clip_id: first.clip_id + 100,
+            source: SpringBakeSource::Clip(first.clip_id),
+            baked_bone_ids: Vec::new(),
+        };
+        scene
+            .world
+            .insert_component(scene.model, bake_before_reload.clone());
+        scene.reload(2);
+        let source_after_reload = scene
+            .world
+            .get_component::<SpringBake>(scene.model)
+            .map(|bake| bake.source.clone());
+
+        scene.apply(HistoryCommand::Undo);
+
+        assert_ne!(source_after_reload, Some(bake_before_reload.source.clone()));
+        assert_eq!(
+            scene
+                .world
+                .get_component::<SpringBake>(scene.model)
+                .map(|bake| bake.source.clone()),
+            Some(bake_before_reload.source)
+        );
+    }
+
+    #[test]
+    fn undo_of_a_reload_gives_a_scheduled_descendant_back_with_its_schedule() {
+        let mut scene = ReloadScene::new();
+        let first = scene.load_contents(1);
+        let mut descendant_schedule = ClipSchedule::new();
+        clip_schedule_add_instance(&mut descendant_schedule, first.clip_id, 1.0);
+        scene
+            .world
+            .insert_component(first.mesh_entity, descendant_schedule);
+        scene.reload(2);
+
+        scene.apply(HistoryCommand::Undo);
+
+        assert!(scene.has_contents(&first));
+        assert_eq!(scene.scheduled_clip_ids(first.mesh_entity), [first.clip_id]);
+    }
+
+    fn bake_model_clip(scene: &mut ReloadScene, source_clip_id: SourceClipId) -> SourceClipId {
+        let baked_clip_id = clip_library_register_and_activate(
+            &mut scene.world.resource_mut::<ClipLibrary>(),
+            &mut scene.assets,
+            "take (baked)",
+            EditableAnimationClip::new(0),
+        );
+        scene.world.insert_component(
+            scene.model,
+            SpringBake {
+                baked_clip_id,
+                source: SpringBakeSource::Clip(source_clip_id),
+                baked_bone_ids: Vec::new(),
+            },
+        );
+
+        baked_clip_id
+    }
+
+    #[test]
+    fn a_failed_reload_that_discarded_the_bake_gives_the_baked_clip_back() {
+        use crate::ecs::systems::spring_bone_bake_systems::discard_spring_bake;
+
+        let mut scene = ReloadScene::new();
+        let first = scene.load_contents(1);
+        let baked_clip_id = bake_model_clip(&mut scene, first.clip_id);
+
+        scene.begin_reload();
+        discard_spring_bake(&mut scene.world, scene.model);
+        scene.take_reload_back();
+
+        assert!(scene
+            .world
+            .resource::<ClipLibrary>()
+            .get(baked_clip_id)
+            .is_some());
+        assert_eq!(
+            scene
+                .world
+                .get_component::<SpringBake>(scene.model)
+                .map(|bake| bake.baked_clip_id),
+            Some(baked_clip_id)
+        );
+    }
+
+    fn register_user_clip(scene: &mut ReloadScene, duration: f32) -> SourceClipId {
+        let mut clip = EditableAnimationClip::new(0);
+        clip.duration = duration;
+
+        clip_library_register_and_activate(
+            &mut scene.world.resource_mut::<ClipLibrary>(),
+            &mut scene.assets,
+            "user",
+            clip,
+        )
+    }
+
+    fn rebind_user_clip(scene: &mut ReloadScene, clip_id: SourceClipId, duration: f32) {
+        let mut library = scene.world.resource_mut::<ClipLibrary>();
+        let clip = library.rebind_mut(clip_id).expect("user clip");
+
+        clip.duration = duration;
+    }
+
+    fn user_clip_duration(scene: &ReloadScene, clip_id: SourceClipId) -> Option<f32> {
+        scene
+            .world
+            .resource::<ClipLibrary>()
+            .get(clip_id)
+            .map(|clip| clip.duration)
+    }
+
+    #[test]
+    fn undo_and_redo_of_a_reload_trade_the_user_clip_the_load_rebound() {
+        let mut scene = ReloadScene::new();
+        scene.load_contents(1);
+        let user_clip_id = register_user_clip(&mut scene, 1.0);
+
+        scene.begin_reload();
+        scene.load_contents(2);
+        rebind_user_clip(&mut scene, user_clip_id, 2.0);
+        scene.record_reload();
+        scene.apply(HistoryCommand::Undo);
+        let duration_after_undo = user_clip_duration(&scene, user_clip_id);
+        scene.apply(HistoryCommand::Redo);
+
+        assert_eq!(duration_after_undo, Some(1.0));
+        assert_eq!(user_clip_duration(&scene, user_clip_id), Some(2.0));
+    }
+
+    #[test]
+    fn a_failed_reload_gives_the_user_clip_the_load_rebound_back() {
+        let mut scene = ReloadScene::new();
+        scene.load_contents(1);
+        let user_clip_id = register_user_clip(&mut scene, 1.0);
+
+        scene.begin_reload();
+        rebind_user_clip(&mut scene, user_clip_id, 2.0);
+        scene.take_reload_back();
+
+        assert_eq!(user_clip_duration(&scene, user_clip_id), Some(1.0));
+    }
+}

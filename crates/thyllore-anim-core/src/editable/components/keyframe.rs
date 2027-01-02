@@ -6,7 +6,17 @@ pub type ClipTrackIndex = usize;
 pub type KeyframeId = u64;
 pub type CurveId = u64;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    thyllore_history_core::HeldMemory,
+)]
 pub enum InterpolationType {
     #[default]
     Linear,
@@ -14,14 +24,34 @@ pub enum InterpolationType {
     Stepped,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    thyllore_history_core::HeldMemory,
+)]
 pub enum TangentWeightMode {
     #[default]
     NonWeighted,
     Weighted,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    thyllore_history_core::HeldMemory,
+)]
 pub enum TangentType {
     #[default]
     Manual,
@@ -32,14 +62,26 @@ pub enum TangentType {
     Plateau,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    thyllore_history_core::HeldMemory,
+)]
 pub enum TangentContinuity {
     #[default]
     Unified,
     Broken,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(
+    PartialEq, Clone, Debug, Default, Serialize, Deserialize, thyllore_history_core::HeldMemory,
+)]
 pub struct BezierHandle {
     pub time_offset: f32,
     pub value_offset: f32,
@@ -61,7 +103,7 @@ impl BezierHandle {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Debug, Serialize, Deserialize, thyllore_history_core::HeldMemory)]
 pub struct EditableKeyframe {
     pub id: KeyframeId,
     pub time: f32,

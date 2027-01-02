@@ -1,6 +1,8 @@
 use crate::lightning::LightningParameterOwner;
 /// Emission of the core and rim, the beam variant and the screen flash.
-#[derive(Clone, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone, Debug, PartialEq, thyllore_scene_core::SceneFields, thyllore_history_core::HeldMemory,
+)]
 #[params(tag = LightningParameterOwner, owner = Frame, group = "look")]
 pub struct LightningLook {
     /// Radiance of the saturated channel core

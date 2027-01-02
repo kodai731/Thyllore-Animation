@@ -102,8 +102,8 @@ pub(super) fn build_clip_selector(
 
     let current_display = state
         .current_clip_id
-        .and_then(|id| clip_library.get(id))
-        .map(|c| build_clip_display_name(&c.name, c.source_path.as_deref()))
+        .and_then(|id| Some((id, clip_library.clip_name(id)?)))
+        .map(|(id, name)| build_clip_display_name(name, clip_library.clip_file(id)))
         .unwrap_or_else(|| "Select Clip".to_string());
 
     ui.same_line();
@@ -112,8 +112,7 @@ pub(super) fn build_clip_selector(
     if let Some(_token) = ui.begin_combo("##clip_select", &current_display) {
         for (id, name) in &clip_names {
             let is_selected = state.current_clip_id == Some(*id);
-            let source_path = clip_library.get(*id).and_then(|c| c.source_path.clone());
-            let display = build_clip_display_name(name, source_path.as_deref());
+            let display = build_clip_display_name(name, clip_library.clip_file(*id));
             let label = format!("{}##clip_select_{}", display, id);
             if ui.selectable_config(&label).selected(is_selected).build() {
                 world.send_command(TimelineEvent::SelectClip(*id));

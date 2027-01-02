@@ -1,8 +1,8 @@
 use crate::ecs::component::{AvatarSetupState, MaterialTextureState};
 use crate::ecs::resource::AvatarSetupWindowState;
-use crate::ecs::systems::find_active_avatar_setup;
 use crate::ecs::systems::model_load_systems::find_active_model_component;
 use crate::ecs::systems::phases::event_dispatch::avatar_setup::AvatarSetupEvent;
+use crate::ecs::systems::{find_active_avatar_setup, find_active_material_save_state};
 use crate::ecs::world::World;
 use crate::platform::ui::form_window::{FormPlacement, FormWindow, TabsSection};
 use thyllore_avatar_core::humanoid::GeometryWarning;
@@ -27,6 +27,7 @@ fn avatar_setup_form(
     let material_view = MaterialView::from_state(
         find_active_model_component::<MaterialTextureState>(world)
             .unwrap_or(&MaterialTextureState::default()),
+        find_active_material_save_state(world),
     );
     let tabs: Vec<(
         &'static str,

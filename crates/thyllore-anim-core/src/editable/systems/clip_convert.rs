@@ -15,7 +15,7 @@ pub fn clip_from_animation(
     clip: &AnimationClip,
     bone_names: &HashMap<BoneId, String>,
 ) -> EditableAnimationClip {
-    let mut editable = EditableAnimationClip::new(id, clip.name.clone());
+    let mut editable = EditableAnimationClip::new(id);
     editable.duration = clip.duration;
 
     for (&bone_id, channel) in &clip.channels {
@@ -79,8 +79,8 @@ pub fn clip_from_animation(
     editable
 }
 
-pub fn clip_to_animation(clip: &EditableAnimationClip) -> AnimationClip {
-    let mut anim = AnimationClip::new(&clip.name);
+pub fn clip_to_animation(clip_name: &str, clip: &EditableAnimationClip) -> AnimationClip {
+    let mut anim = AnimationClip::new(clip_name);
     anim.duration = clip.duration;
 
     for (&bone_id, track) in &clip.tracks {
@@ -253,7 +253,7 @@ mod tests {
     fn morph_tracks_round_trip_to_animation_clip() {
         let editable = clip_from_animation(1, &morph_clip(), &HashMap::new());
 
-        let clip = clip_to_animation(&editable);
+        let clip = clip_to_animation("morph", &editable);
 
         assert_eq!(clip.morph_channels.len(), 1);
         let channel = &clip.morph_channels[0];

@@ -96,7 +96,8 @@ pub enum ZoomFit {
     AwaitingVisibleWidth,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct TimelineState {
     pub current_clip_id: Option<SourceClipId>,
     pub preview: ClipPreview,
@@ -162,6 +163,31 @@ impl TimelineState {
 
     pub fn remove_keyframe_from_selection(&mut self, keyframe: &SelectedKeyframe) {
         self.selected_keyframes.remove(keyframe);
+    }
+
+    /// Stops showing `clip_id`, with the key selection and the track expansion made on it; false when
+    /// the timeline shows another clip.
+    pub fn stop_showing_clip(&mut self, clip_id: SourceClipId) -> bool {
+        if self.current_clip_id != Some(clip_id) {
+            return false;
+        }
+
+        self.current_clip_id = None;
+        self.selected_keyframes.clear();
+        self.expanded_tracks.clear();
+        true
+    }
+
+    /// Shows `clip_id` in place of the clip on display, whose key selection and track expansion
+    /// leave with it.
+    pub fn replace_shown_clip(&mut self, clip_id: Option<SourceClipId>) {
+        if self.current_clip_id == clip_id {
+            return;
+        }
+
+        self.selected_keyframes.clear();
+        self.expanded_tracks.clear();
+        self.current_clip_id = clip_id;
     }
 
     pub fn clear_selection(&mut self) {

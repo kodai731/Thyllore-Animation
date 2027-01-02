@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum WindResolveScale {
     #[default]
     Full,
@@ -35,7 +35,7 @@ impl std::str::FromStr for WindResolveScale {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum WindShadingMode {
     #[default]
     ClosedForm,
@@ -80,7 +80,7 @@ impl std::str::FromStr for WindShadingMode {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum WindDebugView {
     #[default]
     Off,
@@ -136,7 +136,9 @@ impl std::str::FromStr for WindDebugView {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, thyllore_scene_core::SceneFields, thyllore_history_core::Recorded,
+)]
 #[params(tag = thyllore_scene_core::SingleOwner, owner = Component)]
 pub struct WindRenderSettings {
     pub shading_mode: WindShadingMode,

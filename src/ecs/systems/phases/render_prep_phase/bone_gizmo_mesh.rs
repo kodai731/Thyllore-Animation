@@ -1,7 +1,7 @@
 use crate::asset::AssetStorage;
 use crate::ecs::component::{SpringBoneSetup, WithSpringBone};
 use crate::ecs::resource::Camera;
-use crate::ecs::resource::HierarchyState;
+use crate::ecs::resource::EntitySelection;
 use crate::ecs::resource::ProjectionData;
 use crate::ecs::resource::{BoneDisplayStyle, BoneGizmoData};
 use crate::ecs::systems::model_load_systems::find_active_model_with;
@@ -133,7 +133,7 @@ pub(super) fn chains_of_selected_mesh(
     setup: &SpringBoneSetup,
 ) -> Vec<SpringChainId> {
     let Some(entity) = world
-        .get_resource::<HierarchyState>()
+        .get_resource::<EntitySelection>()
         .and_then(|state| state.selected_entity)
     else {
         return Vec::new();

@@ -8,6 +8,7 @@ use thyllore_anim_core::editable::{curve_add_keyframe, EditableAnimationClip, Pr
 use thyllore_anim_core::Skeleton;
 
 use thyllore_exporter_core::gltf::export_gltf_animation_only;
+use thyllore_exporter_core::ExportedClip;
 
 fn create_test_skeleton() -> Skeleton {
     let mut skeleton = Skeleton::new("test");
@@ -18,7 +19,7 @@ fn create_test_skeleton() -> Skeleton {
 }
 
 fn create_test_clip() -> EditableAnimationClip {
-    let mut clip = EditableAnimationClip::new(1, "test_anim".to_string());
+    let mut clip = EditableAnimationClip::new(1);
     let track = clip.add_track(0, "Hips".to_string());
     let curve = track.get_curve_mut(PropertyType::TranslationX);
     curve_add_keyframe(curve, 0.0, 0.0);
@@ -33,7 +34,7 @@ fn test_export_gltf_animation_only_creates_file() {
     let clip = create_test_clip();
 
     let output_path = std::env::temp_dir().join("test_export_gltf_animation_only.glb");
-    export_gltf_animation_only(&clip, &skeleton, &output_path, &[]).unwrap();
+    export_gltf_animation_only(&exported(&clip), &skeleton, &output_path, &[]).unwrap();
 
     assert!(
         output_path.exists(),
@@ -51,7 +52,7 @@ fn test_export_gltf_animation_only_node_count_matches_bone_count() {
     let clip = create_test_clip();
 
     let output_path = std::env::temp_dir().join("test_node_count.glb");
-    export_gltf_animation_only(&clip, &skeleton, &output_path, &[]).unwrap();
+    export_gltf_animation_only(&exported(&clip), &skeleton, &output_path, &[]).unwrap();
 
     let bytes = fs::read(&output_path).unwrap();
     let glb = Glb::from_slice(&bytes).unwrap();
@@ -71,7 +72,7 @@ fn test_export_gltf_animation_only_has_animation_channels() {
     let clip = create_test_clip();
 
     let output_path = std::env::temp_dir().join("test_channels.glb");
-    export_gltf_animation_only(&clip, &skeleton, &output_path, &[]).unwrap();
+    export_gltf_animation_only(&exported(&clip), &skeleton, &output_path, &[]).unwrap();
 
     let bytes = fs::read(&output_path).unwrap();
     let glb = Glb::from_slice(&bytes).unwrap();
@@ -91,7 +92,7 @@ fn test_export_gltf_animation_only_node_hierarchy_matches_skeleton() {
     let clip = create_test_clip();
 
     let output_path = std::env::temp_dir().join("test_hierarchy.glb");
-    export_gltf_animation_only(&clip, &skeleton, &output_path, &[]).unwrap();
+    export_gltf_animation_only(&exported(&clip), &skeleton, &output_path, &[]).unwrap();
 
     let bytes = fs::read(&output_path).unwrap();
     let glb = Glb::from_slice(&bytes).unwrap();
@@ -139,7 +140,7 @@ fn test_export_gltf_animation_only_scene_contains_root_bones() {
     let clip = create_test_clip();
 
     let output_path = std::env::temp_dir().join("test_scene.glb");
-    export_gltf_animation_only(&clip, &skeleton, &output_path, &[]).unwrap();
+    export_gltf_animation_only(&exported(&clip), &skeleton, &output_path, &[]).unwrap();
 
     let bytes = fs::read(&output_path).unwrap();
     let glb = Glb::from_slice(&bytes).unwrap();
@@ -175,7 +176,7 @@ fn test_export_gltf_animation_only_writes_vrm_humanoid() {
     let humanoid_bones = [("hips".to_string(), 0), ("spine".to_string(), 1)];
 
     let output_path = std::env::temp_dir().join("test_vrm_humanoid.glb");
-    export_gltf_animation_only(&clip, &skeleton, &output_path, &humanoid_bones).unwrap();
+    export_gltf_animation_only(&exported(&clip), &skeleton, &output_path, &humanoid_bones).unwrap();
 
     let bytes = fs::read(&output_path).unwrap();
     let glb = Glb::from_slice(&bytes).unwrap();
@@ -200,4 +201,11 @@ fn test_export_gltf_animation_only_writes_vrm_humanoid() {
     }
     assert!(root.extensions_used.contains(&"VRMC_vrm".to_string()));
     fs::remove_file(output_path).ok();
+}
+
+fn exported(clip: &EditableAnimationClip) -> ExportedClip {
+    ExportedClip {
+        name: "take".to_string(),
+        clip: clip.clone(),
+    }
 }

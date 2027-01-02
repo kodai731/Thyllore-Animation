@@ -8,7 +8,7 @@ use thyllore_vulkan_core::descriptor::MaterialId;
 
 pub type AssetId = u64;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::HeldMemory)]
 pub struct MeshAsset {
     pub id: AssetId,
     pub name: String,
@@ -28,7 +28,7 @@ pub struct MaterialAsset {
     pub properties: MaterialUBO,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct SkeletonAsset {
     pub id: AssetId,
     pub skeleton_id: SkeletonId,

@@ -1,140 +1,99 @@
 use crate::asset::AssetStorage;
 use crate::ecs::component::{scalar_domain_for_entity, ClipSchedule};
-use crate::ecs::resource::{
-    BakedHumanoidClips, ClipDeletionEffects, ClipLibrary, PoseLibrary, RemovedClip, RemovedPose,
-    TimelineState,
-};
+use crate::ecs::resource::{ClipLibrary, PoseLibrary, TimelineState};
+use crate::ecs::systems::spring_bone_bake_systems::end_spring_bakes_of_clip;
 use crate::ecs::systems::timeline::timeline_select_clip;
 use crate::ecs::systems::{
-    clip_library_register_empty_model_clip, clip_schedule_add_instance,
-    keep_instances_of_library_clips, select_first_animated_clip,
+    clip_library_register_empty_model_clip, clip_schedule_add_instance, select_first_animated_clip,
 };
 use crate::ecs::world::{Entity, World};
 use thyllore_anim_core::editable::SourceClipId;
 
-/// Deletes a clip even while schedules play it; `None` for a clip the library does not hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipDeletion {
+    Deleted,
+    NotInLibrary,
+}
+
+/// Deletes a clip even while schedules play it, with its bakes, its pose and its instances.
+/// A model left without a clip takes the selected clip, else the first animated one, else a new empty clip.
+/// Every write is one the open edit scope captures, so the deletion makes no entry of its own.
 pub fn delete_library_clip(
     world: &mut World,
     assets: &mut AssetStorage,
     clip_id: SourceClipId,
-) -> Option<(RemovedClip, ClipDeletionEffects)> {
-    let selected_clip = world.resource::<TimelineState>().current_clip_id;
-    let removed = world.resource_mut::<ClipLibrary>().remove(clip_id)?;
-    release_baked_clips(world, assets, clip_id);
-    let schedules = release_clip_from_schedules(world, clip_id);
-    let mut effects = ClipDeletionEffects {
-        schedules,
-        selected_clip,
-        created_clip: None,
-        pose: take_pose(world, clip_id),
-    };
+) -> ClipDeletion {
+    let shown_clip = world.resource::<TimelineState>().current_clip_id;
+    if world
+        .resource_mut::<ClipLibrary>()
+        .remove(clip_id)
+        .is_none()
+    {
+        return ClipDeletion::NotInLibrary;
+    }
+    let released_entities = release_clip_from_schedules(world, clip_id);
+    remove_pose(world, clip_id);
+    end_spring_bakes_of_clip(world, clip_id);
 
-    let was_selected = selected_clip == Some(clip_id);
-    let models_without_clip = find_models_without_clip(world, &effects.schedules);
-    if !was_selected && models_without_clip.is_empty() {
-        return Some((removed, effects));
+    let was_shown = shown_clip == Some(clip_id);
+    let models_without_clip = find_models_without_clip(world, &released_entities);
+    if !was_shown && models_without_clip.is_empty() {
+        return ClipDeletion::Deleted;
     }
 
     let scalar_clip_ids = find_scalar_clip_ids(world);
-    let kept_selection = selected_clip
-        .filter(|_| !was_selected)
-        .filter(|selected| !scalar_clip_ids.contains(selected));
-    let successor = kept_selection.or_else(|| find_model_clip_candidate(world, &scalar_clip_ids));
-    let successor = match successor {
-        Some(successor) => Some(successor),
-        None if models_without_clip.is_empty() => None,
-        None => {
-            let created = clip_library_register_empty_model_clip(
+    let kept_clip = shown_clip
+        .filter(|_| !was_shown)
+        .filter(|shown| !scalar_clip_ids.contains(shown));
+    let successor = kept_clip
+        .or_else(|| find_model_clip_candidate(world, &scalar_clip_ids))
+        .or_else(|| {
+            let model = models_without_clip.first()?;
+            Some(clip_library_register_empty_model_clip(
                 &mut world.resource_mut::<ClipLibrary>(),
                 assets,
-                models_without_clip[0],
-            );
-            effects.created_clip = Some(created);
-            Some(created)
-        }
-    };
+                *model,
+            ))
+        });
 
-    if was_selected {
-        select_successor_clip(world, successor);
+    if was_shown {
+        show_successor_clip(world, successor);
     }
     if let Some(successor) = successor {
         schedule_clip_on(world, &models_without_clip, successor);
     }
 
-    Some((removed, effects))
+    ClipDeletion::Deleted
 }
 
-/// Puts back what `delete_library_clip` took: the clip, the schedules that played it and the selection.
-pub fn restore_deleted_clip(
-    world: &mut World,
-    clip_id: SourceClipId,
-    removed: &RemovedClip,
-    effects: &ClipDeletionEffects,
-) {
-    {
-        let mut library = world.resource_mut::<ClipLibrary>();
-        if let Some(created_clip) = effects.created_clip {
-            library.remove(created_clip);
-        }
-        library.restore(clip_id, removed.clone());
+fn remove_pose(world: &World, clip_id: SourceClipId) {
+    if let Some(mut poses) = world.get_resource_mut::<PoseLibrary>() {
+        poses.remove_pose(clip_id);
     }
+}
 
-    for (entity, schedule_before) in &effects.schedules {
-        let restored = keep_instances_of_library_clips(world, schedule_before);
+/// Returns the entities whose schedule played the clip.
+fn release_clip_from_schedules(world: &mut World, clip_id: SourceClipId) -> Vec<Entity> {
+    let playing_entities: Vec<Entity> = world
+        .iter_components::<ClipSchedule>()
+        .filter(|(_, schedule)| schedule.instances.iter().any(|i| i.source_id == clip_id))
+        .map(|(entity, _)| entity)
+        .collect();
+
+    for entity in &playing_entities {
         if let Some(schedule) = world.get_component_mut::<ClipSchedule>(*entity) {
-            *schedule = restored;
+            schedule.instances.retain(|i| i.source_id != clip_id);
         }
     }
 
-    if effects.selected_clip == Some(clip_id) {
-        select_successor_clip(world, Some(clip_id));
-    }
-    if let (Some(pose), Some(mut poses)) = (&effects.pose, world.get_resource_mut::<PoseLibrary>())
-    {
-        poses.restore_pose(pose.clone());
-    }
-}
-
-fn release_baked_clips(world: &World, assets: &mut AssetStorage, clip_id: SourceClipId) {
-    let Some(mut baked_clips) = world.get_resource_mut::<BakedHumanoidClips>() else {
-        return;
-    };
-
-    for asset_id in baked_clips.invalidate_source(clip_id) {
-        assets.animation_clips.remove(&asset_id);
-    }
-}
-
-fn take_pose(world: &World, clip_id: SourceClipId) -> Option<RemovedPose> {
-    world.get_resource_mut::<PoseLibrary>()?.take_pose(clip_id)
-}
-
-fn release_clip_from_schedules(
-    world: &mut World,
-    clip_id: SourceClipId,
-) -> Vec<(Entity, ClipSchedule)> {
-    let mut schedules_before = Vec::new();
-
-    for entity in world.component_entities::<ClipSchedule>() {
-        let Some(schedule) = world.get_component_mut::<ClipSchedule>(entity) else {
-            continue;
-        };
-        if !schedule.instances.iter().any(|i| i.source_id == clip_id) {
-            continue;
-        }
-
-        schedules_before.push((entity, schedule.clone()));
-        schedule.instances.retain(|i| i.source_id != clip_id);
-    }
-
-    schedules_before
+    playing_entities
 }
 
 /// Scalar-domain entities play their own per-entity clip and may stay without one.
-fn find_models_without_clip(world: &World, released: &[(Entity, ClipSchedule)]) -> Vec<Entity> {
-    released
+fn find_models_without_clip(world: &World, released_entities: &[Entity]) -> Vec<Entity> {
+    released_entities
         .iter()
-        .map(|(entity, _)| *entity)
+        .copied()
         .filter(|entity| scalar_domain_for_entity(world, *entity).is_none())
         .filter(|entity| {
             world
@@ -169,7 +128,7 @@ fn find_model_clip_candidate(
     select_first_animated_clip(&library, &candidate_ids)
 }
 
-fn select_successor_clip(world: &mut World, successor: Option<SourceClipId>) {
+fn show_successor_clip(world: &mut World, successor: Option<SourceClipId>) {
     let library = world.resource::<ClipLibrary>();
     let mut timeline = world.resource_mut::<TimelineState>();
 
@@ -195,15 +154,24 @@ fn schedule_clip_on(world: &mut World, entities: &[Entity], clip_id: SourceClipI
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ecs::component::{SpringBake, SpringBakeSource};
+    use crate::ecs::resource::{EditGesture, EditHistory, HistoryCommand, HistoryQueue, UiToast};
+    use crate::ecs::systems::edit_history_systems::test_support::apply_history;
     use crate::ecs::systems::scalar_clip_systems::test_support::spawn_probe_with_clip;
     use crate::ecs::systems::{
-        clip_library_register_and_activate, find_entity_clip_id, schedule_entity_clip,
+        clip_library_register_and_activate, find_entity_clip_id, run_edit_scope,
+        schedule_entity_clip,
     };
     use thyllore_anim_core::editable::EditableAnimationClip;
 
     fn world_with_model() -> (World, AssetStorage, Entity) {
         let mut world = World::new();
+        world.insert_resource(EditHistory::new(8));
+        world.insert_resource(HistoryQueue::default());
+        world.insert_resource(UiToast::default());
+        world.insert_resource(EditGesture::default());
         world.insert_resource(ClipLibrary::new());
+        world.insert_resource(PoseLibrary::default());
         world.insert_resource(TimelineState::default());
         let model = world.spawn();
         (world, AssetStorage::new(), model)
@@ -213,144 +181,262 @@ mod tests {
         clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             assets,
-            EditableAnimationClip::new(0, name.to_string()),
+            name,
+            EditableAnimationClip::new(0),
         )
     }
 
-    fn select_and_schedule(world: &mut World, model: Entity, clip_id: SourceClipId) {
+    fn show_and_schedule(world: &mut World, model: Entity, clip_id: SourceClipId) {
         schedule_entity_clip(world, model, clip_id);
         world.resource_mut::<TimelineState>().current_clip_id = Some(clip_id);
     }
 
-    fn selected_clip(world: &World) -> Option<SourceClipId> {
+    fn shown_clip(world: &World) -> Option<SourceClipId> {
         world.resource::<TimelineState>().current_clip_id
     }
 
+    fn is_in_library(world: &World, clip_id: SourceClipId) -> bool {
+        world.resource::<ClipLibrary>().get(clip_id).is_some()
+    }
+
+    fn delete_in_scope(
+        world: &mut World,
+        assets: &mut AssetStorage,
+        clip_id: SourceClipId,
+    ) -> ClipDeletion {
+        run_edit_scope(world, "delete clip", |world| {
+            delete_library_clip(world, assets, clip_id)
+        })
+    }
+
+    fn undo(world: &mut World, assets: &mut AssetStorage) {
+        apply_history(world, assets, HistoryCommand::Undo);
+    }
+
+    fn redo(world: &mut World, assets: &mut AssetStorage) {
+        apply_history(world, assets, HistoryCommand::Redo);
+    }
+
     #[test]
-    fn deleting_the_selected_clip_moves_the_model_to_another_clip() {
+    fn deleting_the_shown_clip_moves_the_model_to_another_clip() {
         let (mut world, mut assets, model) = world_with_model();
         let kept_clip = register_clip(&mut world, &mut assets, "kept");
         let deleted_clip = register_clip(&mut world, &mut assets, "deleted");
-        select_and_schedule(&mut world, model, deleted_clip);
+        show_and_schedule(&mut world, model, deleted_clip);
 
-        let (_, effects) =
-            delete_library_clip(&mut world, &mut assets, deleted_clip).expect("deleted");
+        delete_in_scope(&mut world, &mut assets, deleted_clip);
 
-        assert!(world.resource::<ClipLibrary>().get(deleted_clip).is_none());
-        assert_eq!(selected_clip(&world), Some(kept_clip));
+        assert!(!is_in_library(&world, deleted_clip));
+        assert_eq!(shown_clip(&world), Some(kept_clip));
         assert_eq!(find_entity_clip_id(&world, model), Some(kept_clip));
-        assert_eq!(effects.created_clip, None);
     }
 
     #[test]
     fn deleting_the_last_clip_gives_the_model_an_empty_clip() {
         let (mut world, mut assets, model) = world_with_model();
         let only_clip = register_clip(&mut world, &mut assets, "only");
-        select_and_schedule(&mut world, model, only_clip);
+        show_and_schedule(&mut world, model, only_clip);
 
-        let (_, effects) =
-            delete_library_clip(&mut world, &mut assets, only_clip).expect("deleted");
+        delete_in_scope(&mut world, &mut assets, only_clip);
 
-        let created_clip = effects.created_clip.expect("an empty clip was created");
-        assert_eq!(selected_clip(&world), Some(created_clip));
-        assert_eq!(find_entity_clip_id(&world, model), Some(created_clip));
+        let created_clip = find_entity_clip_id(&world, model).expect("an empty clip was created");
+        assert_ne!(created_clip, only_clip);
+        assert_eq!(shown_clip(&world), Some(created_clip));
         assert_eq!(world.resource::<ClipLibrary>().clip_count(), 1);
     }
 
     #[test]
-    fn restoring_a_deleted_clip_puts_back_the_schedule_and_the_selection() {
+    fn undo_of_a_deletion_puts_back_the_clip_the_schedule_and_the_shown_clip() {
         let (mut world, mut assets, model) = world_with_model();
         let only_clip = register_clip(&mut world, &mut assets, "only");
-        select_and_schedule(&mut world, model, only_clip);
-        let (removed, effects) =
-            delete_library_clip(&mut world, &mut assets, only_clip).expect("deleted");
+        show_and_schedule(&mut world, model, only_clip);
+        delete_in_scope(&mut world, &mut assets, only_clip);
 
-        restore_deleted_clip(&mut world, only_clip, &removed, &effects);
+        undo(&mut world, &mut assets);
 
         let library = world.resource::<ClipLibrary>();
         assert_eq!(library.clip_count(), 1);
-        assert_eq!(
-            library.get(only_clip).map(|c| c.name.as_str()),
-            Some("only")
-        );
-        assert_eq!(selected_clip(&world), Some(only_clip));
+        assert_eq!(library.clip_name(only_clip), Some("only"));
+        assert_eq!(shown_clip(&world), Some(only_clip));
         assert_eq!(find_entity_clip_id(&world, model), Some(only_clip));
     }
 
     #[test]
-    fn restoring_a_deleted_clip_leaves_out_a_clip_that_left_the_library_since() {
+    fn redo_of_a_deletion_gives_the_model_the_empty_clip_under_the_id_it_had() {
         let (mut world, mut assets, model) = world_with_model();
-        let deleted_clip = register_clip(&mut world, &mut assets, "deleted");
-        let lost_clip = register_clip(&mut world, &mut assets, "lost");
-        let mut schedule = ClipSchedule::new();
-        clip_schedule_add_instance(&mut schedule, deleted_clip, 1.0);
-        clip_schedule_add_instance(&mut schedule, lost_clip, 1.0);
-        world.insert_component(model, schedule);
-        let (removed, effects) =
-            delete_library_clip(&mut world, &mut assets, deleted_clip).expect("deleted");
-        world.resource_mut::<ClipLibrary>().remove(lost_clip);
+        let only_clip = register_clip(&mut world, &mut assets, "only");
+        show_and_schedule(&mut world, model, only_clip);
+        delete_in_scope(&mut world, &mut assets, only_clip);
+        let created_clip = find_entity_clip_id(&world, model).expect("an empty clip was created");
+        let schedule_after_deletion = world.get_component::<ClipSchedule>(model).cloned();
 
-        restore_deleted_clip(&mut world, deleted_clip, &removed, &effects);
+        undo(&mut world, &mut assets);
+        let is_created_clip_held_after_undo = is_in_library(&world, created_clip);
+        redo(&mut world, &mut assets);
 
-        let scheduled_clips: Vec<SourceClipId> = world
-            .get_component::<ClipSchedule>(model)
-            .expect("schedule")
-            .instances
-            .iter()
-            .map(|instance| instance.source_id)
-            .collect();
-        assert_eq!(scheduled_clips, [deleted_clip]);
+        assert!(!is_created_clip_held_after_undo);
+        assert!(!is_in_library(&world, only_clip));
+        assert!(is_in_library(&world, created_clip));
+        assert_eq!(shown_clip(&world), Some(created_clip));
+        assert_eq!(
+            world.get_component::<ClipSchedule>(model).cloned(),
+            schedule_after_deletion
+        );
     }
 
     #[test]
-    fn deleting_an_unselected_clip_keeps_the_selection() {
+    fn a_clip_created_and_deleted_in_one_scope_leaves_no_entry() {
+        let (mut world, mut assets, _) = world_with_model();
+
+        run_edit_scope(&mut world, "replace clip", |world| {
+            let created_clip = register_clip(world, &mut assets, "short lived");
+            delete_library_clip(world, &mut assets, created_clip)
+        });
+
+        assert!(!world.resource::<EditHistory>().can_undo());
+    }
+
+    #[test]
+    fn undo_of_a_clip_edited_and_deleted_in_one_scope_puts_back_the_clip_before_the_edit() {
+        let (mut world, mut assets, _) = world_with_model();
+        let clip_id = register_clip(&mut world, &mut assets, "edited");
+        let duration_before = world
+            .resource::<ClipLibrary>()
+            .get(clip_id)
+            .map(|clip| clip.duration);
+
+        run_edit_scope(&mut world, "replace clip", |world| {
+            world
+                .resource_mut::<ClipLibrary>()
+                .get_mut(clip_id)
+                .expect("clip")
+                .duration = 9.0;
+            delete_library_clip(world, &mut assets, clip_id)
+        });
+        undo(&mut world, &mut assets);
+
+        assert_eq!(
+            world
+                .resource::<ClipLibrary>()
+                .get(clip_id)
+                .map(|clip| clip.duration),
+            duration_before
+        );
+    }
+
+    #[test]
+    fn redo_of_a_deletion_moves_the_model_to_a_clip_the_same_scope_created() {
         let (mut world, mut assets, model) = world_with_model();
-        let selected = register_clip(&mut world, &mut assets, "selected");
-        let unused_clip = register_clip(&mut world, &mut assets, "unused");
-        select_and_schedule(&mut world, model, selected);
+        let played_clip = register_clip(&mut world, &mut assets, "played");
+        show_and_schedule(&mut world, model, played_clip);
 
-        let (_, effects) =
-            delete_library_clip(&mut world, &mut assets, unused_clip).expect("deleted");
+        let created_clip = run_edit_scope(&mut world, "replace clip", |world| {
+            let created_clip = register_clip(world, &mut assets, "new");
+            world.resource_mut::<TimelineState>().current_clip_id = Some(created_clip);
+            delete_library_clip(world, &mut assets, played_clip);
+            created_clip
+        });
+        let schedule_after_deletion = world.get_component::<ClipSchedule>(model).cloned();
+        undo(&mut world, &mut assets);
+        let clip_of_model_after_undo = find_entity_clip_id(&world, model);
+        redo(&mut world, &mut assets);
 
-        assert_eq!(selected_clip(&world), Some(selected));
-        assert_eq!(find_entity_clip_id(&world, model), Some(selected));
-        assert!(effects.schedules.is_empty());
+        assert_eq!(clip_of_model_after_undo, Some(played_clip));
+        assert!(is_in_library(&world, created_clip));
+        assert_eq!(shown_clip(&world), Some(created_clip));
+        assert_eq!(
+            world.get_component::<ClipSchedule>(model).cloned(),
+            schedule_after_deletion
+        );
+    }
+
+    fn bake_model_into(world: &mut World, model: Entity, baked_clip: SourceClipId) -> SpringBake {
+        let bake = SpringBake {
+            baked_clip_id: baked_clip,
+            source: SpringBakeSource::Clip(baked_clip),
+            baked_bone_ids: Vec::new(),
+        };
+        world.insert_component(model, bake.clone());
+        bake
+    }
+
+    #[test]
+    fn deleting_a_baked_clip_ends_the_bake_and_its_undo_brings_the_bake_back() {
+        let (mut world, mut assets, model) = world_with_model();
+        let baked_clip = register_clip(&mut world, &mut assets, "take_spring_baked");
+        show_and_schedule(&mut world, model, baked_clip);
+        let bake = bake_model_into(&mut world, model, baked_clip);
+
+        delete_in_scope(&mut world, &mut assets, baked_clip);
+        let is_baked_after_deletion = world.has_component::<SpringBake>(model);
+        undo(&mut world, &mut assets);
+
+        assert!(!is_baked_after_deletion);
+        assert_eq!(
+            world.get_component::<SpringBake>(model).as_deref(),
+            Some(&bake)
+        );
+    }
+
+    #[test]
+    fn deleting_another_clip_keeps_the_bake() {
+        let (mut world, mut assets, model) = world_with_model();
+        let baked_clip = register_clip(&mut world, &mut assets, "take_spring_baked");
+        let other_clip = register_clip(&mut world, &mut assets, "other");
+        show_and_schedule(&mut world, model, baked_clip);
+        bake_model_into(&mut world, model, baked_clip);
+
+        delete_in_scope(&mut world, &mut assets, other_clip);
+
+        assert!(world.has_component::<SpringBake>(model));
+    }
+
+    #[test]
+    fn deleting_a_clip_that_is_not_shown_keeps_the_shown_clip() {
+        let (mut world, mut assets, model) = world_with_model();
+        let shown = register_clip(&mut world, &mut assets, "shown");
+        let other_clip = register_clip(&mut world, &mut assets, "other");
+        show_and_schedule(&mut world, model, shown);
+
+        delete_in_scope(&mut world, &mut assets, other_clip);
+
+        assert_eq!(shown_clip(&world), Some(shown));
+        assert_eq!(find_entity_clip_id(&world, model), Some(shown));
     }
 
     #[test]
     fn deleting_a_scalar_entity_clip_leaves_that_entity_without_a_clip() {
-        let (mut world, mut assets, model) = world_with_model();
-        let model_clip = register_clip(&mut world, &mut assets, "model");
-        select_and_schedule(&mut world, model, model_clip);
+        let (mut world, mut assets, _) = world_with_model();
         let probe = spawn_probe_with_clip(&mut world, &mut assets, "probe");
         let probe_clip = find_entity_clip_id(&world, probe).expect("probe clip");
+        let clip_count_before = world.resource::<ClipLibrary>().clip_count();
 
-        let (_, effects) =
-            delete_library_clip(&mut world, &mut assets, probe_clip).expect("deleted");
+        delete_in_scope(&mut world, &mut assets, probe_clip);
 
         assert_eq!(find_entity_clip_id(&world, probe), None);
-        assert_eq!(selected_clip(&world), Some(model_clip));
-        assert_eq!(effects.created_clip, None);
+        assert_eq!(
+            world.resource::<ClipLibrary>().clip_count(),
+            clip_count_before - 1
+        );
     }
 
     #[test]
-    fn deleted_selection_never_falls_on_a_scalar_entity_clip() {
+    fn the_shown_clip_never_falls_on_a_scalar_entity_clip() {
         let (mut world, mut assets, model) = world_with_model();
         let probe = spawn_probe_with_clip(&mut world, &mut assets, "probe");
         let probe_clip = find_entity_clip_id(&world, probe).expect("probe clip");
         let model_clip = register_clip(&mut world, &mut assets, "model");
-        select_and_schedule(&mut world, model, model_clip);
+        show_and_schedule(&mut world, model, model_clip);
 
-        let (_, effects) =
-            delete_library_clip(&mut world, &mut assets, model_clip).expect("deleted");
+        delete_in_scope(&mut world, &mut assets, model_clip);
 
-        assert_ne!(selected_clip(&world), Some(probe_clip));
-        assert_eq!(selected_clip(&world), effects.created_clip);
+        assert_ne!(shown_clip(&world), Some(probe_clip));
+        assert_eq!(shown_clip(&world), find_entity_clip_id(&world, model));
         assert_eq!(find_entity_clip_id(&world, probe), Some(probe_clip));
     }
 
     #[test]
-    fn model_left_without_a_clip_never_takes_the_selected_scalar_entity_clip() {
+    fn a_model_left_without_a_clip_never_takes_the_shown_scalar_entity_clip() {
         let (mut world, mut assets, model) = world_with_model();
         let model_clip = register_clip(&mut world, &mut assets, "model");
         schedule_entity_clip(&mut world, model, model_clip);
@@ -358,49 +444,46 @@ mod tests {
         let probe_clip = find_entity_clip_id(&world, probe).expect("probe clip");
         world.resource_mut::<TimelineState>().current_clip_id = Some(probe_clip);
 
-        let (_, effects) =
-            delete_library_clip(&mut world, &mut assets, model_clip).expect("deleted");
+        delete_in_scope(&mut world, &mut assets, model_clip);
 
-        assert_eq!(find_entity_clip_id(&world, model), effects.created_clip);
-        assert!(effects.created_clip.is_some());
-        assert_eq!(selected_clip(&world), Some(probe_clip));
+        let clip_of_model = find_entity_clip_id(&world, model);
+        assert!(clip_of_model.is_some());
+        assert_ne!(clip_of_model, Some(probe_clip));
+        assert_eq!(shown_clip(&world), Some(probe_clip));
     }
 
     #[test]
-    fn restoring_a_deleted_pose_puts_it_back_in_the_pose_library() {
+    fn undo_of_a_deleted_pose_puts_it_back_in_the_pose_library_at_its_place() {
         let (mut world, mut assets, _) = world_with_model();
-        world.insert_resource(PoseLibrary::default());
-        let pose_clip = register_clip(&mut world, &mut assets, "pose");
-        world.resource_mut::<PoseLibrary>().add_pose(pose_clip, 1.5);
+        let first_pose = register_clip(&mut world, &mut assets, "first");
+        let second_pose = register_clip(&mut world, &mut assets, "second");
+        world
+            .resource_mut::<PoseLibrary>()
+            .add_pose(first_pose, 1.5);
+        world
+            .resource_mut::<PoseLibrary>()
+            .add_pose(second_pose, 2.5);
 
-        let (removed, effects) =
-            delete_library_clip(&mut world, &mut assets, pose_clip).expect("deleted");
-        assert!(!world.resource::<PoseLibrary>().contains(pose_clip));
-
-        restore_deleted_clip(&mut world, pose_clip, &removed, &effects);
+        delete_in_scope(&mut world, &mut assets, first_pose);
+        let pose_ids_after_deletion = world.resource::<PoseLibrary>().pose_ids();
+        undo(&mut world, &mut assets);
 
         let poses = world.resource::<PoseLibrary>();
-        assert_eq!(poses.pose_ids(), vec![pose_clip]);
+        assert_eq!(pose_ids_after_deletion, vec![second_pose]);
+        assert_eq!(poses.pose_ids(), vec![first_pose, second_pose]);
         assert_eq!(poses.poses[0].captured_time, 1.5);
     }
 
     #[test]
-    fn deleting_a_baked_clip_releases_its_bakes() {
-        let (mut world, mut assets, model) = world_with_model();
-        let baked_clip = register_clip(&mut world, &mut assets, "baked");
-        let mut baked_clips = BakedHumanoidClips::default();
-        baked_clips.failed.insert((baked_clip, model));
-        world.insert_resource(baked_clips);
-
-        delete_library_clip(&mut world, &mut assets, baked_clip).expect("deleted");
-
-        assert!(world.resource::<BakedHumanoidClips>().failed.is_empty());
-    }
-
-    #[test]
     fn deleting_an_unknown_clip_changes_nothing() {
-        let (mut world, mut assets, _) = world_with_model();
+        let (mut world, mut assets, model) = world_with_model();
+        let only_clip = register_clip(&mut world, &mut assets, "only");
+        show_and_schedule(&mut world, model, only_clip);
 
-        assert!(delete_library_clip(&mut world, &mut assets, 42).is_none());
+        let deletion = delete_in_scope(&mut world, &mut assets, only_clip + 100);
+
+        assert_eq!(deletion, ClipDeletion::NotInLibrary);
+        assert_eq!(shown_clip(&world), Some(only_clip));
+        assert!(!world.resource::<EditHistory>().can_undo());
     }
 }

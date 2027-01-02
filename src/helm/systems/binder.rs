@@ -3,7 +3,7 @@
 //! For routes with no slot (e.g. `SetPlaybackSpeed`) the mapping is direct.
 //! For routes carrying an `ObjectName` slot (`SelectObject`, `SetObjectVisibility`, `DeleteObject`)
 //! the scene names are matched by normalized substring inclusion with longest-match
-//! tiebreaking. A deletion binds only a name the utterance holds as a whole.
+//! tiebreaking. A deletion binds only a name the utterance holds as a whole word.
 
 use thyllore_avatar_core::motion::seed::MotionSide;
 
@@ -12,6 +12,7 @@ use crate::helm::components::tool_call::{ComposeRequest, ObjectName, SpeedPreset
 
 use super::modifier::{extract_count_modifier, extract_side_modifier, extract_speed_modifier};
 use super::normalize::normalize_utterance;
+use super::script::{word_script, WordScript};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BindOutcome {
@@ -126,32 +127,58 @@ fn resolve_object_name(
     }
 }
 
-/// True when `name` stands in the utterance without being part of a longer name: "hero" is in
-/// "delete hero", not in "delete herosword" or "delete hero.001".
+/// True when `name` stands in the utterance without being part of a longer word: "hero" is in
+/// "delete hero", not in "delete herosword" or "delete hero.001", and "椅子" is in "椅子削除", not in "長椅子".
 fn contains_whole_name(utterance: &str, name: &str) -> bool {
     utterance.match_indices(name).any(|(start, matched)| {
         let text_before = &utterance[..start];
         let text_after = &utterance[start + matched.len()..];
-        let runs_on_before = name.starts_with(is_name_letter)
-            && text_before
-                .trim_end_matches(NAME_JOINERS)
-                .ends_with(is_name_letter);
-        let runs_on_after = name.ends_with(is_name_letter)
-            && text_after
-                .trim_start_matches(NAME_JOINERS)
-                .starts_with(is_name_letter);
+        let runs_on_before = name
+            .chars()
+            .next()
+            .and_then(word_script)
+            .is_some_and(|script| {
+                find_neighbour(text_before.chars().rev(), script).and_then(word_script)
+                    == Some(script)
+            });
+        let runs_on_after = !starts_with_removal_word(text_after)
+            && name
+                .chars()
+                .next_back()
+                .and_then(word_script)
+                .is_some_and(|script| {
+                    find_neighbour(text_after.chars(), script).and_then(word_script) == Some(script)
+                });
 
         !runs_on_before && !runs_on_after
     })
 }
 
-/// The marks that join the parts of one object name ("hero_sword", "hero.001").
-const NAME_JOINERS: [char; 3] = ['_', '-', '.'];
+/// The words for a removal that follow a name without a particle and in the script a name may end in.
+const REMOVAL_WORDS: [&str; 3] = ["削除", "消去", "デリート"];
 
-/// Only ASCII letters and digits run on into one name; Japanese text has no such boundary to read.
-fn is_name_letter(character: char) -> bool {
-    character.is_ascii_alphanumeric()
+fn starts_with_removal_word(text_after_name: &str) -> bool {
+    REMOVAL_WORDS
+        .iter()
+        .any(|word| text_after_name.starts_with(word))
 }
+
+/// The character a name edge of `script` meets, walking away from the name: ASCII names continue
+/// across the marks that join their parts.
+fn find_neighbour(
+    mut away_from_name: impl Iterator<Item = char>,
+    script: WordScript,
+) -> Option<char> {
+    match script {
+        WordScript::AsciiAlphanumeric => {
+            away_from_name.find(|character| !NAME_JOINERS.contains(character))
+        }
+        WordScript::Kanji | WordScript::Katakana => away_from_name.next(),
+    }
+}
+
+/// The marks that join the parts of one ASCII object name ("hero_sword", "hero.001").
+const NAME_JOINERS: [char; 3] = ['_', '-', '.'];
 
 fn make_object_tool_call(route: Route, name: &str) -> ToolCall {
     match route {
@@ -330,6 +357,63 @@ mod tests {
             assert_eq!(
                 bind(Route::DeleteObject, utterance, &["Hero"]),
                 BindOutcome::Call(ToolCall::DeleteObject(ObjectName("Hero".to_string()))),
+                "{utterance}"
+            );
+        }
+    }
+
+    #[test]
+    fn delete_object_binds_the_longest_whole_name() {
+        let cases: &[(&str, &[&str], &str)] = &[
+            ("delete hero sword", &["Hero", "Hero Sword"], "Hero Sword"),
+            ("delete hero", &["Hero", "Hero Sword"], "Hero"),
+            ("椅子を削除", &["椅子", "長椅子"], "椅子"),
+            ("長椅子を削除", &["椅子", "長椅子"], "長椅子"),
+            ("赤い椅子を消して", &["椅子"], "椅子"),
+        ];
+
+        for (utterance, scene_names, expected) in cases {
+            assert_eq!(
+                bind(Route::DeleteObject, utterance, scene_names),
+                BindOutcome::Call(ToolCall::DeleteObject(ObjectName(expected.to_string()))),
+                "{utterance}"
+            );
+        }
+    }
+
+    #[test]
+    fn delete_object_binds_a_name_the_removal_word_or_a_middle_dot_follows_directly() {
+        let cases: &[(&str, &[&str], &str)] = &[
+            ("椅子削除", &["椅子"], "椅子"),
+            ("椅子消去", &["椅子", "長椅子"], "椅子"),
+            ("テーブルデリート", &["テーブル"], "テーブル"),
+            ("テーブル・椅子を削除", &["テーブル"], "テーブル"),
+        ];
+
+        for (utterance, scene_names, expected) in cases {
+            assert_eq!(
+                bind(Route::DeleteObject, utterance, scene_names),
+                BindOutcome::Call(ToolCall::DeleteObject(ObjectName(expected.to_string()))),
+                "{utterance}"
+            );
+        }
+    }
+
+    #[test]
+    fn delete_object_never_binds_a_name_inside_a_longer_japanese_word() {
+        let cases: &[(&str, &[&str])] = &[
+            ("長椅子を削除", &["椅子"]),
+            ("長椅子削除", &["椅子"]),
+            ("サイドテーブルを消して", &["テーブル"]),
+        ];
+
+        for (utterance, scene_names) in cases {
+            assert_eq!(
+                bind(Route::DeleteObject, utterance, scene_names),
+                BindOutcome::MissingSlot {
+                    route: Route::DeleteObject,
+                    slot: SlotKind::ObjectName,
+                },
                 "{utterance}"
             );
         }

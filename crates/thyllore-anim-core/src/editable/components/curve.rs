@@ -4,7 +4,17 @@ use super::keyframe::{
     BezierHandle, CurveId, EditableKeyframe, InterpolationType, KeyframeId, TangentWeightMode,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    thyllore_history_core::HeldMemory,
+)]
 pub enum PropertyType {
     TranslationX,
     TranslationY,
@@ -55,7 +65,17 @@ impl PropertyType {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    thyllore_history_core::HeldMemory,
+)]
 pub enum CurveExtrapolation {
     #[default]
     Constant,
@@ -64,7 +84,7 @@ pub enum CurveExtrapolation {
     CycleWithOffset,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Debug, Serialize, Deserialize, thyllore_history_core::HeldMemory)]
 pub struct PropertyCurve {
     pub id: CurveId,
     pub property_type: PropertyType,

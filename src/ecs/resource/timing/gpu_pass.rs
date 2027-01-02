@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct GpuPassTimings {
     pub frame: u64,
     pub passes: Vec<(String, f32)>,

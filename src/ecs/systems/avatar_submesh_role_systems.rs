@@ -6,7 +6,7 @@ use glam::{Mat4, UVec4, Vec3, Vec4};
 
 use crate::asset::{AssetStorage, MeshAsset};
 use crate::ecs::component::{AvatarSetupState, ImportedModel};
-use crate::ecs::resource::HierarchyState;
+use crate::ecs::resource::EntitySelection;
 use crate::ecs::systems::avatar_setup_systems::compute_bone_global_transform;
 use crate::ecs::systems::hierarchy_systems::{hierarchy_reveal_entity, hierarchy_select};
 use crate::ecs::systems::model_load_systems::{
@@ -173,13 +173,14 @@ pub fn select_submesh_entity(
         log_warn!("No entity renders submesh ({}, {})", key.mesh, key.material);
         return;
     };
-    hierarchy_select(&mut world.resource_mut::<HierarchyState>(), entity);
+    hierarchy_select(&mut world.resource_mut::<EntitySelection>(), entity);
     hierarchy_reveal_entity(world, entity);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ecs::resource::HierarchyState;
     use crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test;
 
     fn submeshes_of_every_mesh(
@@ -250,6 +251,7 @@ mod tests {
     fn select_submesh_entity_selects_and_reveals_the_mesh_entity() {
         let mut world = World::new();
         world.insert_resource(HierarchyState::default());
+        world.insert_resource(EntitySelection::default());
         let mut assets = AssetStorage::new();
         let graphics = GraphicsResources::default();
         let asset_id = assets.add_mesh(make_mesh_asset("test_humanoid_01"));
@@ -263,9 +265,11 @@ mod tests {
 
         select_submesh_entity(&mut world, &assets, &graphics, &key("test_humanoid_01", ""));
 
-        let state = world.resource::<HierarchyState>();
-        assert_eq!(state.selected_entity, Some(entity));
-        assert!(state.scroll_to_selected);
+        assert_eq!(
+            world.resource::<EntitySelection>().selected_entity,
+            Some(entity)
+        );
+        assert!(world.resource::<HierarchyState>().scroll_to_selected);
         assert_eq!(
             find_submesh_entity(&world, &assets, &graphics, &key("missing", "")),
             None

@@ -1,86 +1,54 @@
 use glam::{UVec4, Vec3, Vec4};
 
-use crate::ecs::resource::{HeatmapApplication, WeightHeatmapState};
+use crate::ecs::resource::WeightHeatmapState;
 use thyllore_anim_core::{BoneId, SkinData};
 use thyllore_vulkan_core::data::Vertex;
 use thyllore_vulkan_core::resource::GraphicsResources;
 use thyllore_vulkan_core::resource::MeshBuffer;
 
+/// Colors every mesh by the weights of `active_bone` while the heatmap is on and returns the meshes whose
+/// colors changed.
 pub fn update_weight_heatmap(
     graphics: &mut GraphicsResources,
-    heatmap: &mut WeightHeatmapState,
+    heatmap: &WeightHeatmapState,
     active_bone: Option<BoneId>,
 ) -> Vec<usize> {
-    let desired = if heatmap.enabled {
-        HeatmapApplication::Applied(active_bone)
-    } else {
-        HeatmapApplication::NotApplied
-    };
+    let shown_bone = active_bone.filter(|_| heatmap.enabled);
 
-    if &desired == heatmap.last_applied() {
-        return Vec::new();
-    }
-
-    log!(
-        "WeightHeatmap: state transition {:?} -> {:?} (meshes={})",
-        heatmap.last_applied(),
-        desired,
-        graphics.meshes.len()
-    );
-
-    let mut changed_meshes = Vec::new();
-    let mut skipped_no_base_colors = 0;
-    let mut skipped_length_mismatch = 0;
-    for (mesh_index, mesh) in graphics.meshes.iter_mut().enumerate() {
-        match update_mesh_colors(mesh, &desired) {
-            MeshUpdateOutcome::Updated => changed_meshes.push(mesh_index),
-            MeshUpdateOutcome::SkippedNoBaseColors => skipped_no_base_colors += 1,
-            MeshUpdateOutcome::SkippedLengthMismatch => skipped_length_mismatch += 1,
-        }
-    }
-
-    log!(
-        "WeightHeatmap: updated={}, skipped_no_base_colors={}, skipped_length_mismatch={}",
-        changed_meshes.len(),
-        skipped_no_base_colors,
-        skipped_length_mismatch
-    );
-
-    heatmap.set_last_applied(desired);
-    changed_meshes
+    graphics
+        .meshes
+        .iter_mut()
+        .enumerate()
+        .filter_map(|(mesh_index, mesh)| {
+            color_mesh_by_weights_of(mesh, shown_bone).then_some(mesh_index)
+        })
+        .collect()
 }
 
-enum MeshUpdateOutcome {
-    Updated,
-    SkippedNoBaseColors,
-    SkippedLengthMismatch,
-}
-
-fn update_mesh_colors(mesh: &mut MeshBuffer, desired: &HeatmapApplication) -> MeshUpdateOutcome {
+/// Returns whether the vertex colors changed.
+fn color_mesh_by_weights_of(mesh: &mut MeshBuffer, shown_bone: Option<BoneId>) -> bool {
+    let colored_bone = shown_bone.filter(|_| mesh.skin_data().is_some());
+    if mesh.weight_colored_bone == colored_bone {
+        return false;
+    }
     let Some(base_colors) = mesh.base_colors.as_ref() else {
-        return MeshUpdateOutcome::SkippedNoBaseColors;
+        return false;
     };
     if base_colors.len() != mesh.vertex_data.vertices.len() {
-        return MeshUpdateOutcome::SkippedLengthMismatch;
+        return false;
     }
-
-    let target_bone = match desired {
-        HeatmapApplication::Applied(bone_opt) => *bone_opt,
-        HeatmapApplication::NotApplied => None,
-    };
 
     let mut vertices = std::mem::take(&mut mesh.vertex_data.vertices);
-    match (desired, target_bone, mesh.skin_data()) {
-        (HeatmapApplication::Applied(_), Some(bone_id), Some(skin)) => {
+    match (colored_bone, mesh.skin_data()) {
+        (Some(bone_id), Some(skin)) => {
             apply_heatmap_to_vertices(&mut vertices, skin, base_colors, bone_id);
         }
-        _ => {
-            restore_base_colors(&mut vertices, base_colors);
-        }
+        (Some(_), None) | (None, _) => restore_base_colors(&mut vertices, base_colors),
     }
     mesh.vertex_data.vertices = vertices;
+    mesh.weight_colored_bone = colored_bone;
 
-    MeshUpdateOutcome::Updated
+    true
 }
 
 fn apply_heatmap_to_vertices(
@@ -274,15 +242,17 @@ mod tests {
         graphics
     }
 
+    fn enabled_heatmap() -> WeightHeatmapState {
+        WeightHeatmapState { enabled: true }
+    }
+
     #[test]
     fn update_weight_heatmap_is_idempotent_when_state_unchanged() {
         let mut graphics = build_graphics_with_single_skinned_mesh(5);
-        let mut heatmap = WeightHeatmapState::default();
-        heatmap.enabled = true;
         let selection = Some(5);
 
-        let first = update_weight_heatmap(&mut graphics, &mut heatmap, selection);
-        let second = update_weight_heatmap(&mut graphics, &mut heatmap, selection);
+        let first = update_weight_heatmap(&mut graphics, &enabled_heatmap(), selection);
+        let second = update_weight_heatmap(&mut graphics, &enabled_heatmap(), selection);
 
         assert_eq!(first.len(), 1);
         assert!(second.is_empty());
@@ -291,53 +261,66 @@ mod tests {
     #[test]
     fn update_weight_heatmap_applies_red_when_enabled_with_matching_bone() {
         let mut graphics = build_graphics_with_single_skinned_mesh(5);
-        let mut heatmap = WeightHeatmapState::default();
-        heatmap.enabled = true;
-        let selection = Some(5);
 
-        update_weight_heatmap(&mut graphics, &mut heatmap, selection);
+        update_weight_heatmap(&mut graphics, &enabled_heatmap(), Some(5));
 
         for vertex in &graphics.meshes[0].vertex_data.vertices {
             assert!((vertex.color[0] - 1.0).abs() < 1e-5);
         }
-        assert_eq!(
-            heatmap.last_applied(),
-            &HeatmapApplication::Applied(Some(5))
-        );
     }
 
     #[test]
     fn update_weight_heatmap_restores_base_colors_when_disabled() {
         let mut graphics = build_graphics_with_single_skinned_mesh(5);
-        let mut heatmap = WeightHeatmapState::default();
         let selection = Some(5);
+        update_weight_heatmap(&mut graphics, &enabled_heatmap(), selection);
 
-        heatmap.enabled = true;
-        update_weight_heatmap(&mut graphics, &mut heatmap, selection);
-
-        heatmap.enabled = false;
-        let changed = update_weight_heatmap(&mut graphics, &mut heatmap, selection);
+        let changed =
+            update_weight_heatmap(&mut graphics, &WeightHeatmapState::default(), selection);
 
         assert_eq!(changed.len(), 1);
         for vertex in &graphics.meshes[0].vertex_data.vertices {
             assert!((vertex.color[0] - 0.2).abs() < 1e-5);
             assert!((vertex.color[3] - 1.0).abs() < 1e-5);
         }
-        assert_eq!(heatmap.last_applied(), &HeatmapApplication::NotApplied);
     }
 
     #[test]
-    fn update_weight_heatmap_enabled_with_no_selection_restores_base_colors() {
+    fn update_weight_heatmap_enabled_with_no_selection_keeps_base_colors() {
         let mut graphics = build_graphics_with_single_skinned_mesh(5);
-        let mut heatmap = WeightHeatmapState::default();
-        let selection = None;
-        heatmap.enabled = true;
 
-        update_weight_heatmap(&mut graphics, &mut heatmap, selection);
+        let changed = update_weight_heatmap(&mut graphics, &enabled_heatmap(), None);
 
+        assert!(changed.is_empty());
+        for vertex in &graphics.meshes[0].vertex_data.vertices {
+            assert!((vertex.color[0] - Vertex::default().color[0]).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn a_mesh_that_joined_with_heatmap_colors_takes_its_base_colors_while_the_heatmap_is_off() {
+        let mut colored_graphics = build_graphics_with_single_skinned_mesh(5);
+        update_weight_heatmap(&mut colored_graphics, &enabled_heatmap(), Some(5));
+        let mut graphics = GraphicsResources::default();
+
+        graphics.meshes.append(&mut colored_graphics.meshes);
+        let changed = update_weight_heatmap(&mut graphics, &WeightHeatmapState::default(), Some(5));
+
+        assert_eq!(changed, vec![0]);
         for vertex in &graphics.meshes[0].vertex_data.vertices {
             assert!((vertex.color[0] - 0.2).abs() < 1e-5);
         }
-        assert_eq!(heatmap.last_applied(), &HeatmapApplication::Applied(None));
+    }
+
+    #[test]
+    fn a_mesh_that_joined_with_base_colors_is_colored_while_the_heatmap_is_on() {
+        let mut graphics = build_graphics_with_single_skinned_mesh(5);
+        update_weight_heatmap(&mut graphics, &enabled_heatmap(), Some(5));
+        let mut joining_graphics = build_graphics_with_single_skinned_mesh(5);
+
+        graphics.meshes.append(&mut joining_graphics.meshes);
+        let changed = update_weight_heatmap(&mut graphics, &enabled_heatmap(), Some(5));
+
+        assert_eq!(changed, vec![1]);
     }
 }

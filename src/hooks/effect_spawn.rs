@@ -26,6 +26,8 @@ macro_rules! effect_spawn_hook {
     };
 }
 
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct EffectSpawnHooks {
     entries: Vec<EffectSpawnHook>,
 }
@@ -80,31 +82,6 @@ pub fn spawn_effect_instance(
         return None;
     }
     Some((hook.spawn)(world, assets, ordinal))
-}
-
-/// The feature `entity` is an instance of, as the key of its spawn hook.
-pub fn find_effect_key(world: &World, entity: Entity) -> Option<&'static str> {
-    let hooks = world.get_resource::<EffectSpawnHooks>()?;
-    let hook = hooks
-        .ordered()
-        .find(|hook| (hook.entities)(world).contains(&entity))?;
-
-    Some(hook.key)
-}
-
-/// The first feature whose instance limit `added_keys`, one key per new instance, would exceed.
-pub fn find_effect_without_room(
-    world: &World,
-    added_keys: &[&'static str],
-) -> Option<&'static str> {
-    let hooks = world.get_resource::<EffectSpawnHooks>()?;
-    let exceeds_limit = |hook: &&EffectSpawnHook| {
-        let added = added_keys.iter().filter(|key| **key == hook.key).count();
-        added > 0 && (hook.entities)(world).len() + added > hook.max_instances
-    };
-
-    let full_effect_key = hooks.ordered().find(exceeds_limit).map(|hook| hook.key);
-    full_effect_key
 }
 
 /// Spawns every feature that wants to be present when the app starts without a scene.

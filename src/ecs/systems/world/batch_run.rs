@@ -13,7 +13,7 @@ pub fn advance_frame_clock(world: &World) {
     world.resource_mut::<FrameClock>().advance();
 }
 
-/// Asks for a capture once the clock reaches the schedule's next frame.
+/// Asks for a capture once the run is prepared and the clock reaches the schedule's next frame.
 pub fn batch_run_request_scheduled_capture(world: &World) {
     let Some(mut batch) = world.get_resource_mut::<BatchRun>() else {
         return;
@@ -52,7 +52,7 @@ pub fn capture_output_path(schedule: &CaptureSchedule, index: u32) -> PathBuf {
     }
 }
 
-/// Post-render: stores the capture result and either waits for the next frame or completes.
+/// Post-render: stores the capture result and either waits a stride from this frame or completes.
 pub fn batch_run_record_capture(world: &World, saved: Result<String, String>) {
     let Some(mut batch) = world.get_resource_mut::<BatchRun>() else {
         return;
@@ -72,8 +72,9 @@ pub fn batch_run_record_capture(world: &World, saved: Result<String, String>) {
 
     let captured = index + 1;
     if captured < batch.capture.count {
+        let captured_frame = world.resource::<FrameClock>().frame;
         batch.state = BatchRunState::WaitingForFrame {
-            next_frame: batch.capture.frame_of_capture(captured),
+            next_frame: captured_frame + batch.capture.stride as u64,
             captured,
         };
         return;
@@ -143,7 +144,9 @@ pub fn batch_run_report(batch: &BatchRun, validation: &ValidationReport) -> (boo
             false,
             json!({"ok": false, "error": error, "validation": validation_json}).to_string(),
         ),
-        BatchRunState::WaitingForFrame { .. } | BatchRunState::CaptureRequested { .. } => (
+        BatchRunState::Preparing
+        | BatchRunState::WaitingForFrame { .. }
+        | BatchRunState::CaptureRequested { .. } => (
             false,
             json!({"ok": false, "error": "batch run ended before screenshot completed", "validation": validation_json})
                 .to_string(),
@@ -164,7 +167,12 @@ mod tests {
         ))
     }
 
-    fn batch_world(batch: BatchRun) -> World {
+    fn batch_world(mut batch: BatchRun) -> World {
+        batch.finish_preparation();
+        preparing_batch_world(batch)
+    }
+
+    fn preparing_batch_world(batch: BatchRun) -> World {
         let mut world = World::new();
         world.insert_resource(FrameClock::fixed(FrameClock::BATCH_DELTA_SECONDS));
         world.insert_resource(AppExit::default());
@@ -193,6 +201,18 @@ mod tests {
                 sequence_dir: None
             })
         );
+    }
+
+    #[test]
+    fn schedule_holds_the_capture_until_the_run_is_prepared() {
+        let world = preparing_batch_world(single_run(1));
+
+        run_frame(&world);
+        assert!(requested_capture(&world).is_none());
+
+        world.resource_mut::<BatchRun>().finish_preparation();
+        run_frame(&world);
+        assert!(requested_capture(&world).is_some());
     }
 
     #[test]
@@ -297,6 +317,30 @@ mod tests {
         assert_eq!(meta["count"], 2);
         assert_eq!(meta["stride"], 3);
         assert!((meta["fps"].as_f64().unwrap() - 20.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn sequence_keeps_its_stride_after_a_capture_held_back_by_the_preparation() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let world = preparing_batch_world(BatchRun::new(CaptureSchedule {
+            first_frame: 1,
+            stride: 2,
+            count: 2,
+            output: CaptureOutput::Sequence(temp_dir.path().to_path_buf()),
+        }));
+
+        run_frame(&world);
+        world.resource_mut::<BatchRun>().finish_preparation();
+        run_frame(&world);
+        batch_run_record_capture(&world, Ok("frame_00.png".to_string()));
+
+        assert_eq!(
+            world.resource::<BatchRun>().state,
+            BatchRunState::WaitingForFrame {
+                next_frame: 4,
+                captured: 1
+            }
+        );
     }
 
     #[test]

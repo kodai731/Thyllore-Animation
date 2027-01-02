@@ -1,6 +1,7 @@
+use crate::ecs::component::EffectClock;
 use crate::ecs::resource::{ClipLibrary, FrameClock, TimelineState};
 use crate::ecs::storage::Component;
-use crate::ecs::systems::{find_entity_clip_id, sampled_scalar_values};
+use crate::ecs::systems::{find_entity_clip_id, sampled_scalar_values, without_history};
 use crate::ecs::world::{Entity, Transform, World};
 use crate::ecs::FrameContext;
 use thyllore_anim_core::editable::EditableAnimationClip;
@@ -31,21 +32,54 @@ pub fn advance_effect_time<E: TimedEffect>(ctx: &mut FrameContext) {
     let time_sources = E::time_sources(ctx.world, ctx.delta_time);
     let world_inputs = E::collect_world_inputs(ctx.world);
 
-    for &entity in &entities {
-        let Some(effect) = ctx.world.get_component_mut::<E>(entity) else {
-            continue;
-        };
-        let (time_scale, time_offset) = (effect.time_scale(), effect.time_offset());
-        resolve_effect_time(effect.time_mut(), time_scale, time_offset, time_sources);
-        effect.apply_world_inputs(world_inputs);
-        if let Some(transform) = inputs.transform_of(entity) {
-            effect.place(transform);
+    without_history(ctx.world, |world| {
+        for &entity in &entities {
+            let Some(time) = advance_effect_clock::<E>(world, entity, time_sources) else {
+                continue;
+            };
+            let Some(effect) = world.get_component_mut::<E>(entity) else {
+                continue;
+            };
+            pose_effect(effect, time, world_inputs, &inputs, entity);
         }
+    });
+}
 
-        for (property_type, value) in inputs.sampled_scalars_of(entity, effect.time()) {
-            effect.apply_scalar(property_type, value);
-        }
+/// What a frame gives an effect: its clock's time, the world inputs, its placement and its keyed scalars.
+fn pose_effect<E: TimedEffect>(
+    effect: &mut E,
+    time: f32,
+    world_inputs: E::WorldInputs,
+    inputs: &EffectEntityInputs,
+    entity: Entity,
+) {
+    *effect.time_mut() = time;
+    effect.apply_world_inputs(world_inputs);
+    if let Some(transform) = inputs.transform_of(entity) {
+        effect.place(transform);
     }
+
+    for (property_type, value) in inputs.sampled_scalars_of(entity, effect.time()) {
+        effect.apply_scalar(property_type, value);
+    }
+}
+
+/// An entity without a clock starts one at the time its effect component holds.
+pub(crate) fn advance_effect_clock<E: TimedEffect>(
+    world: &mut World,
+    entity: Entity,
+    time_sources: EffectTimeSources,
+) -> Option<f32> {
+    let effect = world.get_component::<E>(entity)?;
+    let (time_scale, time_offset) = (effect.time_scale(), effect.time_offset());
+    let mut time = world
+        .get_component::<EffectClock>(entity)
+        .map_or(effect.time(), |clock| clock.time);
+
+    resolve_effect_time(&mut time, time_scale, time_offset, time_sources);
+    world.insert_component(entity, EffectClock { time });
+
+    Some(time)
 }
 
 #[derive(Clone, Copy)]

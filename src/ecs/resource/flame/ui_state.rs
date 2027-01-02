@@ -1,4 +1,5 @@
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct FlameUIState {
     pub texture_fit_path: String,
     pub texture_fit_blend: f32,

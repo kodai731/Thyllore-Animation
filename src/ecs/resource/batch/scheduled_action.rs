@@ -5,7 +5,8 @@ pub struct ScheduledBatchAction {
     pub action: String,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct ScheduledBatchActions {
     pub pending: Vec<ScheduledBatchAction>,
 }

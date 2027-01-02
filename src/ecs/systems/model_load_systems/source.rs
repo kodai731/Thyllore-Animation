@@ -5,24 +5,28 @@ use anyhow::Result;
 use super::entities::{find_entity_name, model_display_name, GENERATED_MODEL_NAME};
 use crate::asset::{AssetStorage, MeshAsset};
 use crate::ecs::component::{GeneratedGlb, ImportedModel, ModelLoadMark, ModelSource};
-use crate::ecs::resource::{HierarchyState, SceneLoadCommand, SceneLoadQueue, SceneState};
+use crate::ecs::resource::{EntitySelection, SceneLoadCommand, SceneLoadQueue, SceneState};
 use crate::ecs::storage::Component;
+use crate::ecs::systems::without_history;
 use crate::ecs::world::{Children, Entity, MeshRef, Parent, World};
 use crate::hooks::scene::{entities_with, spawn_scene_owner};
 use thyllore_vulkan_core::resource::NodeData;
 
-/// Adds the entity of a model file to the scene; its meshes are loaded by the next dispatch.
+/// Adds the entity of a model file to the scene; its meshes are loaded by the next dispatch, and the
+/// load that succeeds records the addition.
 pub fn spawn_model_source(world: &mut World, model_file: &str) -> Entity {
     let source_path = express_for_scene(world, Path::new(model_file));
 
-    let model_entity = spawn_scene_owner(
-        world,
-        &model_display_name(model_file, "model"),
-        ModelSource::new(&source_path.to_string_lossy()),
-    );
-    world.insert_component(model_entity, ModelLoadMark::Added);
+    without_history(world, |world| {
+        let model_entity = spawn_scene_owner(
+            world,
+            &model_display_name(model_file, "model"),
+            ModelSource::new(&source_path.to_string_lossy()),
+        );
+        world.insert_component(model_entity, ModelLoadMark::Added);
 
-    model_entity
+        model_entity
+    })
 }
 
 /// Whether the load serves a model the user just added or one the scene already holds.
@@ -97,7 +101,7 @@ pub fn loaded_model_entities(world: &World) -> Vec<Entity> {
 pub fn find_active_model_entity(world: &World) -> Option<Entity> {
     let models = loaded_model_entities(world);
     let selected_model = world
-        .get_resource::<HierarchyState>()
+        .get_resource::<EntitySelection>()
         .and_then(|hierarchy| hierarchy.selected_entity)
         .and_then(|selected| find_model_holding(world, &models, selected));
 
@@ -486,6 +490,103 @@ mod tests {
         fail_model_load(&mut world, added_entity, load_origin);
 
         assert!(entities_with::<ModelSource>(&world).is_empty());
+    }
+
+    #[test]
+    fn a_model_whose_load_fails_leaves_the_history_as_it_was() {
+        use crate::ecs::resource::EditHistory;
+        use crate::ecs::systems::run_edit_scope;
+
+        let mut world = world_with_load_queue();
+        world.insert_resource(EditHistory::default());
+        let model_entity = run_edit_scope(&mut world, "Load model", |world| {
+            spawn_model_source(world, "models/missing/missing.fbx")
+        });
+
+        run_edit_scope(&mut world, "Add to scene", |world| {
+            let load_origin = begin_model_load(world, model_entity);
+            fail_model_load(world, model_entity, load_origin);
+        });
+
+        assert!(!world.is_alive(model_entity));
+        assert!(!world.resource::<EditHistory>().can_undo());
+    }
+
+    #[test]
+    fn a_loaded_model_the_user_added_is_one_entry_of_the_history() {
+        use crate::ecs::resource::EditHistory;
+        use crate::ecs::systems::run_edit_scope;
+
+        let mut world = world_with_load_queue();
+        world.insert_resource(EditHistory::default());
+        let model_entity = spawn_model_source(&mut world, "models/avatar/avatar.fbx");
+
+        run_edit_scope(&mut world, "Add model", |world| {
+            begin_model_load(world, model_entity);
+            world.adopt_into_edit_scope(model_entity);
+        });
+
+        assert_eq!(
+            world.resource::<EditHistory>().undo_descriptions(),
+            ["Add model"]
+        );
+    }
+
+    #[test]
+    fn undo_of_an_added_model_gives_the_user_clips_its_load_rewrote_back() {
+        use crate::asset::AssetStorage;
+        use crate::ecs::resource::{
+            ClipLibrary, EditHistory, EntitySelection, HistoryCommand, TimelineState,
+        };
+        use crate::ecs::systems::edit_history_systems::test_support::apply_history;
+        use crate::ecs::systems::{clip_library_register_and_activate, run_edit_scope};
+        use thyllore_anim_core::editable::EditableAnimationClip;
+
+        let mut world = world_with_load_queue();
+        let mut assets = AssetStorage::default();
+        world.insert_resource(EditHistory::default());
+        world.insert_resource(ClipLibrary::new());
+        world.insert_resource(EntitySelection::default());
+        world.insert_resource(TimelineState::default());
+        let user_clip_id = clip_library_register_and_activate(
+            &mut world.resource_mut::<ClipLibrary>(),
+            &mut assets,
+            "user",
+            EditableAnimationClip::new(0),
+        );
+        let duration_before_load = clip_duration(&world, user_clip_id);
+        let model_entity = spawn_model_source(&mut world, "models/avatar/avatar.fbx");
+
+        run_edit_scope(&mut world, "Add model", |world| {
+            begin_model_load(world, model_entity);
+            world.adopt_into_edit_scope(model_entity);
+            world
+                .entity()
+                .with_name("mesh")
+                .with_parent(model_entity)
+                .build();
+            world
+                .resource_mut::<ClipLibrary>()
+                .rebind_mut(user_clip_id)
+                .expect("user clip")
+                .duration += 1.0;
+        });
+        let duration_after_load = clip_duration(&world, user_clip_id);
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+
+        assert_ne!(duration_after_load, duration_before_load);
+        assert_eq!(clip_duration(&world, user_clip_id), duration_before_load);
+        assert!(!world.is_alive(model_entity));
+    }
+
+    fn clip_duration(
+        world: &World,
+        clip_id: thyllore_anim_core::editable::SourceClipId,
+    ) -> Option<f32> {
+        world
+            .resource::<crate::ecs::resource::ClipLibrary>()
+            .get(clip_id)
+            .map(|clip| clip.duration)
     }
 
     #[test]

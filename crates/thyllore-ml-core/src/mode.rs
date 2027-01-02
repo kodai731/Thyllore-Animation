@@ -16,7 +16,8 @@ use crate::v2::inference::CONTEXT_LENGTH;
 /// `THYLLORE_INGEST_TOKEN` for the free-text message channel (`/v1/message`).
 /// Modes A and C ship without any network permission and need no environment
 /// variables.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub enum CurveCopilotMode {
     Full,
     Degrade,

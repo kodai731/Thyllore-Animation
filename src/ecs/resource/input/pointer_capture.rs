@@ -1,4 +1,5 @@
-#[derive(Default)]
+#[derive(Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct PointerCapture {
     pub active: bool,
 }

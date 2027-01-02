@@ -90,9 +90,10 @@ pub fn constraint_bake_rest_pose(
 pub fn constraint_bake_register(
     clip_library: &mut ClipLibrary,
     assets: &mut crate::asset::AssetStorage,
+    name: &str,
     baked_clip: EditableAnimationClip,
 ) -> thyllore_anim_core::editable::SourceClipId {
-    clip_library_register_and_activate(clip_library, assets, baked_clip)
+    clip_library_register_and_activate(clip_library, assets, name, baked_clip)
 }
 
 fn collect_bone_names(skeleton: &Skeleton) -> HashMap<BoneId, String> {

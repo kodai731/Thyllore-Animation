@@ -3,7 +3,14 @@ use thyllore_color_core::blackbody_rgb;
 
 /// Emission color: either the authored base/tip pair or a blackbody pair
 /// sampled from the base/tip temperatures.
-#[derive(Clone, Copy, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    thyllore_scene_core::SceneFields,
+    thyllore_history_core::HeldMemory,
+)]
 #[params(tag = ParameterOwner, owner = Style)]
 pub struct FlameColor {
     /// Emission color at the flame base (used when blackbody is off)

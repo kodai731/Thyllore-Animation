@@ -99,7 +99,6 @@ crates/thyllore-anim-core/src/editable/
 │   ├── bake.rs          # bake constraints / spring bones into keyframes
 │   ├── mirror.rs        # build_mirror_mapping, mirror_keyframes
 │   ├── snap.rs          # snap_time, compute_snap_threshold_time
-│   ├── manager.rs       # EditableClipManager (I/O and lifecycle management)
 │   └── mod.rs
 │
 └── mod.rs
@@ -211,7 +210,10 @@ after).
   caller. One queue exists per stage whose order is required, and `App` drains them in that order
   (`src/app/command.rs::apply_queued_commands`): `EntityRemovalQueue` (ids of the scene before any load)
   → `SceneLoadQueue` (model loads, spawns) → `AssetEditQueue` (edits of the loaded model's assets) →
-  `OutputQueue` (screenshots, dumps, saves, exports, which only read). Inside a queue the order is
+  `HistoryQueue` (undo and redo, after every edit of the frame) →
+  `OutputQueue` (screenshots, dumps, saves, exports, which only read). Between the history and the outputs
+  `App` brings the device state that follows the scene up to date (`rewrite_stale_hidden_masks`,
+  `bring_scene_gpu_state_up_to_date`), with no queue: nothing asks for it. Inside a queue the order is
   unspecified; a command that needs a new ordering guarantee gets a new queue, not a position in a list
 
 ### Adding New Phases
@@ -330,6 +332,185 @@ Editor windows are the other half: each file in `src/platform/ui/` registers its
 (`src/hooks/ui_window.rs`), reads `LayoutSnapshot` / `ViewportInput` and its own state resource from `World`, and
 sends commands. When to use a hook and when a command is decided in `hierarchy.md`, "Hook or command?".
 
+## Undo History
+
+An undo returns the scene to the state before the edit, ids included. Whether a write is recorded is decided
+by the type and by when it is written, never by the code that edits.
+
+- Every component and resource type derives `thyllore_history_core::Recorded` (`Clone + PartialEq`) or
+  `Unrecorded` with its reason: `view` (viewpoint, selection, panels, playback position), `derived` (rebuilt
+  from other state), `transient` (queues, requests, worker state), `asset` (a container whose contents are
+  recorded one by one, such as `ClipLibrary`). A type with neither cannot be a component or a resource.
+- The storage captures the value of a `Recorded` type before its first write inside an edit scope
+  (`src/ecs/edit_journal.rs`), and the scope closes into one history entry holding only what changed. A scope
+  is one `UiCommand::apply`, the Input phase, one command of an `App` command stage or one dispatch prep hook
+  (`src/ecs/systems/edit_scope.rs`); a command or system never opens one and never calls a record function.
+  That a component or a resource is absent is a value too: adding or removing one inside a scope is undone
+  and redone like any other write (`ComponentEdit` and `ResourceEdit` hold `None` for the absent side).
+- The phases whose writes are edits are declared by `FramePhase::writes`. A write of a simulation phase is
+  not recorded, so an edit never happens there. A debug build runs every simulation phase under a journal
+  that records nothing and warns once for each `Recorded` type, component or resource, the phase changed
+  (`report_simulation_writes`, `src/ecs/systems/world/simulation_write_check.rs`). A simulation system that
+  writes a `Recorded` value by design wraps that write in `without_history`: the pose of the bone entities
+  (`run_animation_phase_ecs`), the time, placement and keyed scalars of an effect (`advance_effect_time`),
+  the pose the curves and the aim give a camera entity (`advance_camera_rig`), a
+  companion or a sidecar a per-frame system gives an entity that has none (`ensure_flame_runtime_components`,
+  `sync_avatar_setup`). There is no list of exempt types. Edits a batch run asks for
+  (`PendingBatchAnimEdits`) are applied by a dispatch prep hook (`batch_anim_edits`), never by the Timeline
+  phase.
+- An edit whose other side is more than a value (entities that leave with their GPU meshes, a skeleton edit
+  with its `BoneRemap`) builds its own `HistoryEntry` and hands it over with
+  `note_edit`. An entry has one `swap`, which is both its undo and its redo.
+- Deleting a clip is a write like any other (`delete_library_clip`): the clip leaves the library, the
+  schedules that played it, its pose (`PoseLibrary`) and its spring bakes are edited, and the model left
+  without a clip takes a successor, all inside the scope of the command. The scope's entry holds every one
+  of those values, so its redo puts back what the deletion left and never runs the deletion again.
+- `without_history` is the only way around the capture: for state another entry of the same scope already
+  holds, and for writes that are not the user's (applying an entry, opening a scene, a simulation write).
+  A step that runs many domains' code (a model load with its hooks) is never paused as a whole: a domain
+  that writes a recorded value there would be missed. The entry that holds part of what such a step
+  writes says so to the journal instead (`World::hold_contents_in_entry`: the descendants of an entity and
+  its components of the given types; `World::adopt_into_edit_scope`: an entity an earlier scope spawned
+  unrecorded joins the scene in this one), and everything else the step writes is captured.
+- A command that fails after it wrote leaves its writes as an entry the user can undo. Only a command
+  whose contract is that a failure changes nothing takes them back (`roll_back_edit_scope`: the scope's
+  entry is swapped once and released, both stacks stay as they were); today that is a model load.
+- A scope that leaves an entry also holds the clip the timeline showed when it opened and when it closed
+  (`ShownClip`, added by `close_edit_scope`), so an undo and a redo show the clip of their side; the clip on
+  display stays view state, and a scope that only changes it leaves no entry. An edit never notes it.
+- The scopes of one pointer gesture that wrote the same values stay one entry (`EditGesture`); a widget or a
+  gizmo does nothing for it.
+- What the history calls an edit is the `EditLabel` of its command: `#[derive(EditLabel)]` reads the name of
+  the command struct or of the enum variant as a sentence (`MoveKeyframes` → `Move keyframes`), and
+  `#[edit_label("..")]` on the struct or the variant replaces a name that does not say what the edit is.
+  `UiCommand` and `AssetEditCommand` require it; there is no table of labels.
+- The entry trait, the stack, gesture merging and the memory budget are `crates/thyllore-history-core`, which
+  does not know `World`; the entry types that touch the scene are in `src/ecs/resource/editor/history/`.
+
+### Held memory
+
+What the history keeps alive is measured by the types, never by a function an entry writes.
+
+- `HeldMemory::held_bytes` is the memory a value owns outside its own bytes, as CPU and device bytes. It has
+  no default: `#[derive(HeldMemory)]` adds up every field of a struct or of the enum variant, and a field of
+  a type without `HeldMemory` does not compile. Adding a field therefore counts it or fails the build.
+- `HistoryEntry`, `Recorded` and `Component` require it. `#[derive(Recorded)]` generates it; an
+  `Unrecorded` component derives `HeldMemory` itself, because a removed entity takes it into the history.
+  An `Unrecorded` resource needs nothing: no entry ever holds one.
+- A type nested in such a value derives `HeldMemory` in the crate that defines it. Numbers, `glam` values,
+  `String`, `Box`, `Option`, tuples, arrays and the std collections are measured by
+  `thyllore-history-core` (`held_memory.rs`).
+- A field is left out only by its declaration: `#[held(skip = "reason")]` for memory the history does not
+  keep alive (a value shared with the scene), `#[held(with = path)]` for a type that cannot implement the
+  trait. A hand-written `impl HeldMemory` is for a leaf the derive cannot see into (`DetachedMesh`: device
+  buffers; `TakenComponent`: a component behind `dyn Any`, measured when it is taken).
+
+```rust
+// Good: the declaration is the whole measure
+#[derive(Debug, thyllore_history_core::HeldMemory)]
+pub struct ClipEdit {
+    clip_id: SourceClipId,
+    other: ClipRevision,
+    description: &'static str,
+}
+
+// Bad: a sum beside the fields, which the next field is missing from
+fn held_bytes(&self) -> HeldBytes {
+    HeldBytes { cpu: self.other.clip.heap_bytes() as u64, gpu: 0 }
+}
+```
+
+### What undo covers
+
+Undo covers the document and nothing else. A new type is classified by the first question below that it
+answers with yes; the questions follow what Unreal (transactional objects, their serializable properties),
+Unity (serialized properties of scene objects; baked data follows the authoring data) and Blender (the
+data-blocks: "only data is stored, not UI changes") put on their undo stacks. The research is
+`${DocumentPath}/Rust_Rendering/Design/20261227_undo_history_redesign/comparison.md`.
+
+| # | Question | Derive | Examples |
+|---|---|---|---|
+| 1 | Is it what the user authored: would work be lost if it vanished, or would a render or an export of the scene differ? | `Recorded` | component values of scene entities, clips and keys, skeleton edits, constraints, spring setup, avatar setup, render settings, a camera entity, the entity selection (`EntitySelection`) |
+| 2 | Is it how the user looks at the document or drives the editor? | `Unrecorded(view)` | viewport camera, expansion, scroll and search of a tree, panel layout, the clip or curve on display, playback position and state, tool modes, application preferences |
+| 3 | Is it computed from state of question 1? | `Unrecorded(derived)` | `GlobalTransform`, pose caches, simulation state, GPU targets |
+| 4 | Is it a message or a job in flight? | `Unrecorded(transient)` | command queues, dialog requests, worker state and responses |
+| 5 | Is it a container whose contents answer question 1 one by one? | `Unrecorded(asset)` | `ClipLibrary`, whose clips are captured by its own journal |
+
+- Whether a file stores the value does not decide the class. Authored state no file holds yet (a constraint
+  added in the Inspector, avatar setup before its sidecar is written) is question 1. View state the scene file
+  stores so that the scene reopens as it was left (the viewport camera, the timeline's displayed clip, the
+  panel layout) stays question 2, and registers with the scene through `Persisted`.
+- The test between 1 and 2 is the result, not the widget: a value that changes a rendered frame or an
+  exported file is authored. A camera entity (`CameraComponent`) is authored; the viewport camera that looks
+  at the scene is view.
+- What leaves the process is not undone and not recorded: writing, overwriting or deleting a file, an export,
+  a screenshot, a request sent to a server. The in-memory edit before it is recorded as usual (Unreal does not
+  undo asset creation or deletion either). Whether authored state matches its file is therefore never a
+  field of the `Recorded` type: the file's side is its own `Unrecorded(derived)` value and the state is
+  compared with it (`SavedMaterialTextures::save_state`), so an undo across a save shows unsaved changes.
+- Which entities are selected is recorded although it changes no render: the next edit applies to the selection,
+  so undoing an edit without the selection it was made on leaves the user somewhere else (Blender and Unity
+  record it for the same reason). It is its own resource, apart from the view state of the window that shows
+  it (`HierarchyState`: search, scroll, tab). A removal clears the selection inside its edit scope, so its
+  undo selects the entities again.
+- `Unrecorded(structure)` is not a class to choose: it marks `Parent` and `Children`, which the entries that
+  detach and attach entity trees restore.
+- A type that fits two questions takes the earlier one, and a type in doubt is `Recorded`: a step too many
+  costs one key press, a step missing loses work.
+- The class is stated only by the derive on the type. An edit path never decides it by skipping the record,
+  and `without_history` is not a way to make an authored value view state.
+- Simulation state that an authored component mirrors is its own `Unrecorded(derived)` component: the
+  running time of an effect is `EffectClock` (`advance_effect_time` writes it into the effect's `time` every
+  frame), so an undo that puts the effect back does not rewind it. `apply_effect_update` removes the clock,
+  which restarts at the time the user's edit holds. A flame's trail is split the same way: `FlameTrail`
+  holds what the user sets (enabled, fade time) and `FlameTrailRun` the samples and the time last advanced.
+- What a clip poses is never written into the authored value it poses. `MorphWeights` holds the weights the
+  user set, and an edit writes only the channels it names (`set_morph_channel_weights`) together with the
+  timeline time they were edited at (`MorphClipOverride`); `ShownMorphWeights` is derived from it every frame
+  (`pose_morph_weights`): a channel the clip keys shows the clip, except a channel edited at that time while
+  the timeline is stopped. The Inspector and the mesh read the shown weights; a key and a captured preset
+  derive them when they are taken (`evaluate_shown_morph_weights`), because the frame has not posed an edit
+  made earlier in the same frame.
+- A camera shot poses the camera entity in the frames after it, through the aim and the keys it adds. Its
+  entry therefore holds the `Transform` the shot found (`hold_camera_pose_before_shot`), and the undo puts
+  the camera back there, as Unity's undo of an added constraint does. `Transform` itself is not split into
+  an authored and a posed value.
+
+### Derived state follows its inputs
+
+State computed from `Recorded` values is never told that an input changed. An edit, an undo, a redo and a load
+write the input the same way, and none of them knows what was computed from it; the generic
+`ComponentEdit::swap` cannot make the call an edit handler makes.
+
+- A derived value keeps the inputs it was built from and is rebuilt where it is used once they differ:
+  `SpringBoneState::simulation_of` compares the `SpringBoneSetup` and the `Skeleton` a simulation started from.
+- A derived collection is reconciled with what is needed where it is used: `refresh_baked_humanoid_clips`
+  bakes every needed clip that has no bake and drops the bakes of a clip that left the library or of a rig
+  that was rebuilt (`allocate_rig_revision` gives every build of a rig a revision no rig had), and
+  `SpringBoneState::keep_simulations_of` drops the simulations of the models that no longer simulate.
+- Derived state on the device is the same: a mesh holds what was applied to it, next to the buffers, and
+  travels with it through a detach. `MeshBuffer::hidden_triangles` is what the index buffer hides, compared
+  with `AvatarSetupState::hidden_triangles` once per frame (`find_stale_hidden_masks`);
+  `MeshBuffer::weight_colored_bone` is the bone whose weights the vertex colors show, compared with the
+  heatmap setting (`update_weight_heatmap`). The vertex buffers follow the rest geometry the same way
+  (`MeshBuffer::owes_vertex_upload`), and the box of a procedural primitive is compared with the one the
+  acceleration structures were given (`BuiltGpuPrimitives`, advanced only when a frame is submitted).
+- A rebuild that can fail is a `DeviceFollowed<Input>` (`thyllore-vulkan-core`
+  `resource/device_followed.rs`): it holds the input the device took and the input it refused, `owes`
+  asks for a needed input that is neither, and `settle` is the only way to mark an input applied.
+  `MeshBuffer::hidden_mask`, the rest revision behind `owes_vertex_upload` and the structures of
+  `SceneAcceleration` are the three; a fourth is a field of that type, never a hand-written
+  `refused_*` value beside an applied one. The input is what the device is given, compared as a value: a
+  request that is an event (an edit left the structures stale) is counted into it
+  (`SceneAcceleration::ask`), and the GPU primitives of the scene are part of it as they are. A refusal is
+  dropped once the needed input is the applied one again, so returning to the refused input asks the
+  device again. A device that cannot be asked (`wait_idle` fails) refuses everything that was owed
+  (`refuse`). A refusal is reported once, and a stage that follows a refused one still runs (the
+  acceleration structures are rebuilt after a refused vertex upload). Never retry a refused input every
+  frame, and never mark an input applied before the device took it.
+- Do not add a `reset_*` / `request_*` / `forget_*` call after a write of an input, in an edit handler or in
+  a `HistoryEntry::swap`, and do not queue the rebuild either.
+
 ## Bones are entities; the skeleton is an asset
 
 - The skeleton's structure (parent links, bind pose, names) is the `Skeleton` asset (`Skeleton.bones`), shared
@@ -344,12 +525,18 @@ sends commands. When to use a hook and when a command is decided in `hierarchy.m
 - The pose of a bone is its entity's `Transform` (local to the parent bone) and nowhere else: the animation
   phase writes it (`write_bone_pose`), propagation derives `GlobalTransform`, and skinning, gizmos and every
   reader take the bone's world transform from there (`bone_world_transforms`, `bone_model_transforms`). An
-  edit of the skeleton asset respawns the bone entities (`rebuild_bone_entities`).
+  edit of the skeleton asset respawns the bone entities (`rebuild_bone_entities`), and each bone id takes the
+  entity it had (`SkeletonBoneTable::spare_entities` keeps the entities of bone ids the skeleton lost), so
+  the selection and every history entry that names a bone entity names the same bone once the skeleton is
+  as it was.
 - A user edit of an animation-driven entity is a `PendingTransformEdit` on that entity, never a direct
   `Transform` write: the gizmo and the Inspector go through `write_edited_transform`, evaluation uses the
   pending value in place of the curve sample, setting a key removes the edits of the keyed skeleton and
-  starting playback removes all of them. A bone that loses its edit takes its rest transform until a pose is
-  evaluated for it (`rest_bone_transform`). A model with a `ClipSchedule` is posed every frame, from its rest
+  starting playback removes all of them. The edit is `Recorded`: an undo takes an un-keyed pose back, the
+  removal by a set key is undone with the key, and the removal by playback is an edit of its own
+  (`Discard un-keyed poses`), so every entry before it finds the pose it left. A bone that loses its edit
+  takes its rest transform until a pose is evaluated for it (`rest_bone_transform`; `PosedByPendingEdit` marks the bones whose `Transform` is their
+  edit, so the animation phase rests one whose edit an undo took). A model with a `ClipSchedule` is posed every frame, from its rest
   pose when no layer poses that time. In a frame that evaluates no pose for a skeleton (no `ClipSchedule`),
   the animation phase writes its pending edits to the bones' `Transform`
   (`write_pending_edits_of_unposed_bones`). The meshes of a model are posed from its bone entities every
@@ -395,8 +582,12 @@ sends commands. When to use a hook and when a command is decided in `hierarchy.m
   `RemoveBones`, `ReparentBones`, `SetBoneOffset`); bones that leave or move together are one command, so the
   ids are those of the skeleton before the edit. Only the batch command line names bones as text
   (`AssetEditCommand::EditSkeletonByName`), resolved when the edit runs, after the edits queued before it.
-  An edit records the `BoneRemap` of its steps (`SkeletonEdit`); undo passes its inverse and redo the remap itself to `restore_skeleton_snapshot`, so the
-  selection, the expansion and the timeline rows stay on the same bones.
+  An offset changes no bone id, skin weight or clip, so its entry holds only the rest transforms of the
+  moved subtree (`RecordedBoneOffset`) and the steps of one drag merge like any gesture.
+  An edit that adds, removes or reparents records the `BoneRemap` of its steps (`SkeletonEdit`); undo passes its inverse and redo the remap itself to `restore_skeleton_snapshot`, so the
+  selection, the expansion and the timeline rows stay on the same bones. Each side of the edit also holds
+  the `CarriedBoneState` of its skeleton (`SkeletonRevision`): a bone the edit removed gets its selection,
+  expansion and pending edit back when the undo returns it (`restore_skeleton_revision`).
 - Bone entities and skeleton roots carry `StructureLocked`: their existence and parent mirror the `Skeleton`
   asset. Generic entity code (selection delete, any future entity reparent) checks the marker and never deletes
   or reparents such an entity by itself; it leaves with its owner (deleting the model entity takes the tree)

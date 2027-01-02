@@ -22,7 +22,8 @@ pub enum CommandPaletteState {
     Open(CommandPaletteSession),
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct UiWidgetState {
     pub section_open: HashMap<u32, bool>,
     pub scene_panel: PanelVisibility,

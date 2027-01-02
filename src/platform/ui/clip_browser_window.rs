@@ -171,7 +171,9 @@ fn build_clip_list(
                 };
                 let row = ClipRow {
                     id: *id,
+                    name,
                     clip,
+                    file: clip_library.clip_file(*id),
                     is_selected: timeline_state.current_clip_id == Some(*id),
                     reference_count: count_clip_references(reference_counts, *id),
                 };
@@ -182,7 +184,9 @@ fn build_clip_list(
 
 struct ClipRow<'a> {
     id: SourceClipId,
+    name: &'a str,
     clip: &'a EditableAnimationClip,
+    file: Option<&'a str>,
     is_selected: bool,
     reference_count: usize,
 }
@@ -199,7 +203,7 @@ fn build_clip_row(ui: &imgui::Ui, world: &World, row: &ClipRow) {
         show_unbound_tracks_tooltip(ui, row.clip);
     }
 
-    build_clip_drag_source(ui, row.id, &row.clip.name);
+    build_clip_drag_source(ui, row.id, row.name);
     build_clip_row_menu(ui, world, row.id);
 }
 
@@ -207,12 +211,11 @@ fn format_clip_row_label(row: &ClipRow) -> String {
     let clip = row.clip;
     let mut label = format!(
         "{} ({:.1}s) [{}]",
-        clip.name, clip.duration, row.reference_count
+        row.name, clip.duration, row.reference_count
     );
 
-    let source_filename = extract_source_filename(clip);
-    if !source_filename.is_empty() {
-        label.push_str(&format!(" <{source_filename}>"));
+    if let Some(file_name) = row.file.and_then(extract_file_name) {
+        label.push_str(&format!(" <{file_name}>"));
     }
     if !clip.unbound_tracks.is_empty() {
         label.push_str(&format!(" ({} unbound)", clip.unbound_tracks.len()));
@@ -254,12 +257,8 @@ fn build_clip_row_menu(ui: &imgui::Ui, world: &World, clip_id: SourceClipId) {
     }
 }
 
-fn extract_source_filename(clip: &EditableAnimationClip) -> &str {
-    clip.source_path
-        .as_ref()
-        .and_then(|path| std::path::Path::new(path).file_name())
-        .and_then(|file_name| file_name.to_str())
-        .unwrap_or("")
+fn extract_file_name(clip_file: &str) -> Option<&str> {
+    std::path::Path::new(clip_file).file_name()?.to_str()
 }
 
 fn build_clip_browser_window(

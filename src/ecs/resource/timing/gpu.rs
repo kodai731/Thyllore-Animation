@@ -1,3 +1,5 @@
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct GpuTimingsSink {
     pub path: String,
     pub last_frame: u64,

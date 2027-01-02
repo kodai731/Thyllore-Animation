@@ -11,12 +11,13 @@ use crate::core::RRDevice;
 use crate::data::{Vertex, VertexAttributes, VertexData, VertexGeometry};
 use crate::resource::Rgba8Texture;
 use crate::resource::{
-    GpuResource, RRIndexBuffer, RRVertexBuffer, SkinBuffers, SkinStreamAddresses,
+    DeviceFollowed, GpuResource, RRIndexBuffer, RRVertexBuffer, SkinBuffers, SkinStreamAddresses,
     SkinStreamsVersion,
 };
 use crate::types::Instance;
+use thyllore_history_core::{HeldBytes, HeldMemory};
 use thyllore_model_core::{
-    pack_skin, skin_geometry, write_vertex_attributes, write_vertex_geometry, MeshMorph,
+    pack_skin, skin_geometry, write_vertex_attributes, write_vertex_geometry, BoneId, MeshMorph,
     PackedSkin, SkeletonId, SkinData,
 };
 
@@ -32,9 +33,12 @@ pub struct MeshBuffer {
     pub geometry_buffer: RRVertexBuffer,
     pub attribute_buffer: RRVertexBuffer,
     pub index_buffer: RRIndexBuffer,
+    /// The triangles of `vertex_data.indices` the index buffer does not draw.
+    pub hidden_mask: DeviceFollowed<Vec<u32>>,
     pub vertex_data: VertexData,
     pub(crate) image: vk::Image,
     pub(crate) image_memory: vk::DeviceMemory,
+    pub(crate) image_memory_bytes: u64,
     pub mip_level: u32,
     pub(crate) image_view: vk::ImageView,
     pub(crate) sampler: vk::Sampler,
@@ -49,7 +53,13 @@ pub struct MeshBuffer {
     pub node_index: Option<usize>,
     pub base_vertices: Vec<Vertex>,
     pub base_colors: Option<Vec<Vec4>>,
+    /// The bone whose skin weights the vertex colors show in place of `base_colors`.
+    pub weight_colored_bone: Option<BoneId>,
     pub morph: MeshMorph,
+    /// Counts the rewrites of the rest geometry.
+    rest_revision: u64,
+    /// The rest revision the vertex buffers hold.
+    uploaded_rest: DeviceFollowed<u64>,
 }
 
 impl Default for MeshBuffer {
@@ -58,9 +68,11 @@ impl Default for MeshBuffer {
             geometry_buffer: RRVertexBuffer::default(),
             attribute_buffer: RRVertexBuffer::default(),
             index_buffer: RRIndexBuffer::default(),
+            hidden_mask: DeviceFollowed::default(),
             vertex_data: VertexData::default(),
             image: vk::Image::null(),
             image_memory: vk::DeviceMemory::null(),
+            image_memory_bytes: 0,
             mip_level: 0,
             image_view: vk::ImageView::null(),
             sampler: vk::Sampler::null(),
@@ -75,7 +87,10 @@ impl Default for MeshBuffer {
             node_index: None,
             base_vertices: Vec::new(),
             base_colors: None,
+            weight_colored_bone: None,
             morph: MeshMorph::default(),
+            rest_revision: 0,
+            uploaded_rest: DeviceFollowed::default(),
         }
     }
 }
@@ -85,6 +100,7 @@ impl MeshBuffer {
         let mut mesh = Self::default();
         mesh.image = texture.image;
         mesh.image_memory = texture.memory;
+        mesh.image_memory_bytes = texture.memory_bytes;
         mesh.mip_level = texture.mip_levels;
         mesh.image_view = texture.view;
         mesh.sampler = texture.sampler;
@@ -128,6 +144,62 @@ impl MeshBuffer {
         )?;
 
         Ok(())
+    }
+
+    pub(crate) fn vertex_and_index_bytes(&self) -> u64 {
+        let vertex_bytes = std::mem::size_of_val(self.vertex_data.vertices.as_slice());
+        let index_bytes = std::mem::size_of_val(self.vertex_data.indices.as_slice());
+
+        (vertex_bytes + index_bytes) as u64
+    }
+
+    /// Every field is named, so a new one is counted here or stated to own no CPU memory.
+    pub(crate) fn cpu_held_bytes(&self) -> HeldBytes {
+        let Self {
+            geometry_buffer: _,
+            attribute_buffer: _,
+            index_buffer: _,
+            hidden_mask,
+            vertex_data,
+            image: _,
+            image_memory: _,
+            image_memory_bytes: _,
+            mip_level: _,
+            image_view: _,
+            sampler: _,
+            render_to_gbuffer: _,
+            object_index: _,
+            skin_data,
+            skin_revision: _,
+            skin_palette,
+            packed_skin,
+            skin_buffers: _,
+            skeleton_id: _,
+            node_index: _,
+            base_vertices,
+            base_colors,
+            weight_colored_bone: _,
+            morph,
+            rest_revision: _,
+            uploaded_rest: _,
+        } = self;
+
+        vertex_data.held_bytes()
+            + hidden_mask.held_bytes()
+            + skin_data.held_bytes()
+            + skin_palette.held_bytes()
+            + packed_skin
+                .get()
+                .map_or_else(HeldBytes::default, HeldMemory::held_bytes)
+            + base_vertices.held_bytes()
+            + base_colors.held_bytes()
+            + morph.held_bytes()
+    }
+
+    pub(crate) fn skin_buffer_bytes(&self) -> u64 {
+        self.skin_buffers
+            .as_ref()
+            .map_or(0, SkinBuffers::allocated_bytes)
     }
 
     pub fn skin_data(&self) -> Option<&SkinData> {
@@ -303,6 +375,17 @@ impl MeshBuffer {
         rrdevice: &RRDevice,
         command_pool: &RRCommandPool,
     ) -> Result<()> {
+        let written = self.write_vertex_buffers(instance, rrdevice, command_pool);
+        self.uploaded_rest.settle(self.rest_revision, &written);
+        written
+    }
+
+    unsafe fn write_vertex_buffers(
+        &mut self,
+        instance: &Instance,
+        rrdevice: &RRDevice,
+        command_pool: &RRCommandPool,
+    ) -> Result<()> {
         let geometry = self.posed_geometry();
         self.geometry_buffer.update(
             instance,
@@ -314,6 +397,27 @@ impl MeshBuffer {
         )?;
 
         self.upload_attributes(instance, rrdevice, command_pool)
+    }
+
+    /// The rest geometry was rewritten in place (a length scale); the vertex buffers follow at the next
+    /// `upload_vertices`, wherever the mesh is by then.
+    pub fn note_rest_geometry_rewritten(&mut self) {
+        self.rest_revision += 1;
+    }
+
+    pub fn owes_vertex_upload(&mut self) -> bool {
+        self.uploaded_rest.owes(&self.rest_revision)
+    }
+
+    /// The device could not be asked for the rest geometry that waits.
+    pub fn refuse_vertex_upload(&mut self) {
+        if self.owes_vertex_upload() {
+            self.uploaded_rest.refuse(self.rest_revision);
+        }
+    }
+
+    pub fn hidden_triangles(&self) -> &[u32] {
+        self.hidden_mask.applied()
     }
 
     pub unsafe fn upload_attributes(
@@ -354,6 +458,7 @@ impl MeshBuffer {
         if self.image_memory != vk::DeviceMemory::null() {
             rrdevice.device().free_memory(self.image_memory, None);
             self.image_memory = vk::DeviceMemory::null();
+            self.image_memory_bytes = 0;
         }
     }
 }

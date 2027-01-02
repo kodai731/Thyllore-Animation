@@ -24,11 +24,11 @@ pub fn build_camera_export(world: &World, entity: Entity) -> Option<CameraExport
     let clip = find_entity_clip_id(world, entity).and_then(|clip_id| {
         world
             .get_resource::<ClipLibrary>()
-            .and_then(|library| library.get(clip_id).map(|clip| clip.clone()))
+            .and_then(|library| library.get_source(clip_id).cloned())
     });
     let (translation_keys, rotation_keys) = clip
         .as_ref()
-        .map(|clip| camera_pose_keys(clip, &transform))
+        .map(|clip| camera_pose_keys(&clip.editable_clip, &transform))
         .unwrap_or_default();
 
     Some(CameraExport {

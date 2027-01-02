@@ -6,7 +6,8 @@ pub use thyllore_render_core::{BillboardMesh, BillboardTransform, BillboardVerte
 pub use thyllore_vulkan_core::resource::BillboardRenderState;
 
 #[must_use]
-#[derive(Clone, Debug, Default, GpuResource)]
+#[derive(Clone, Debug, Default, GpuResource, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct BillboardData {
     #[gpu_resource(skip)]
     pub mesh: BillboardMesh,

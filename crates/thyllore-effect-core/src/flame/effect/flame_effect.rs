@@ -1,7 +1,9 @@
 use crate::flame::*;
 use glam::{Mat4, Quat, Vec3};
 
-#[derive(Clone, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone, Debug, PartialEq, thyllore_scene_core::SceneFields, thyllore_history_core::Recorded,
+)]
 #[scene(key = "flame", tag = ParameterOwner, owner = Frame, tags = PARAMETER_OWNERSHIP, snapshot = flame_parameter_snapshot, scalars = FLAME_SCALAR_PARAMS, ui = FLAME_UI_PARAMS, overwrite = overwrite_persisted_fields)]
 pub struct FlameEffect {
     #[persist(as = [f32; 3])]

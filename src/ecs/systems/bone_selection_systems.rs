@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use crate::ecs::component::{BoneEntity, SkeletonBones};
-use crate::ecs::resource::{BoneGizmoData, HierarchyState};
+use crate::ecs::resource::{BoneGizmoData, EntitySelection};
 use crate::ecs::systems::{
     find_bone_entity, hierarchy_deselect_all, hierarchy_select, hierarchy_toggle_selection,
 };
@@ -43,13 +43,13 @@ pub fn displayed_bone_entity(world: &World, bone_id: BoneId) -> Option<Entity> {
 }
 
 pub fn active_selected_bone(world: &World) -> Option<BoneId> {
-    let selected_entity = world.get_resource::<HierarchyState>()?.selected_entity?;
+    let selected_entity = world.get_resource::<EntitySelection>()?.selected_entity?;
 
     displayed_bone_id(world, selected_entity)
 }
 
 pub fn selected_bones(world: &World) -> Vec<BoneId> {
-    let Some(state) = world.get_resource::<HierarchyState>() else {
+    let Some(state) = world.get_resource::<EntitySelection>() else {
         return Vec::new();
     };
 
@@ -84,7 +84,7 @@ pub fn select_bone(world: &World, bone_id: BoneId) {
         return;
     };
 
-    hierarchy_select(&mut world.resource_mut::<HierarchyState>(), bone_entity);
+    hierarchy_select(&mut world.resource_mut::<EntitySelection>(), bone_entity);
 }
 
 /// Adds the bone to the selection as its active bone, or takes it out when it was selected.
@@ -93,7 +93,7 @@ pub fn toggle_bone_selection(world: &World, bone_id: BoneId) {
         return;
     };
 
-    let mut state = world.resource_mut::<HierarchyState>();
+    let mut state = world.resource_mut::<EntitySelection>();
     hierarchy_toggle_selection(&mut state, bone_entity);
     if state.multi_selection.contains(&bone_entity) {
         state.selected_entity = Some(bone_entity);
@@ -102,14 +102,14 @@ pub fn toggle_bone_selection(world: &World, bone_id: BoneId) {
 
 pub fn deselect_bones(world: &mut World) {
     let selected_bone_entities: Vec<Entity> = world
-        .resource::<HierarchyState>()
+        .resource::<EntitySelection>()
         .multi_selection
         .iter()
         .copied()
         .filter(|&entity| world.has_component::<BoneEntity>(entity))
         .collect();
 
-    let mut state = world.resource_mut::<HierarchyState>();
+    let mut state = world.resource_mut::<EntitySelection>();
     for bone_entity in selected_bone_entities {
         state.multi_selection.remove(&bone_entity);
     }
@@ -122,7 +122,7 @@ pub fn deselect_bones(world: &mut World) {
 }
 
 /// A selection that is not empty has an active entity: one that left the selection hands over to the lowest one.
-fn keep_active_entity_selected(state: &mut HierarchyState) {
+fn keep_active_entity_selected(state: &mut EntitySelection) {
     let multi_selection = state.multi_selection.clone();
     let still_selected = |entity: &Entity| multi_selection.contains(entity);
 
@@ -134,7 +134,7 @@ fn keep_active_entity_selected(state: &mut HierarchyState) {
 }
 
 /// The bone part of the selection, named by bone instead of by entity so that it outlives the bone entities.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::HeldMemory)]
 pub struct CarriedBoneSelection {
     active: Option<BoneEntity>,
     anchor: Option<BoneEntity>,
@@ -156,15 +156,24 @@ impl CarriedBoneSelection {
             selected: self.selected.into_iter().filter_map(renumber).collect(),
         }
     }
+
+    /// The part of the selection on the bones `is_kept` names.
+    pub fn of_bones(self, is_kept: &impl Fn(&BoneEntity) -> bool) -> Self {
+        Self {
+            active: self.active.filter(is_kept),
+            anchor: self.anchor.filter(is_kept),
+            selected: self.selected.into_iter().filter(is_kept).collect(),
+        }
+    }
 }
 
-pub fn take_bone_selection(world: &mut World) -> CarriedBoneSelection {
-    let Some(state) = world.get_resource::<HierarchyState>() else {
+pub fn copy_bone_selection(world: &World) -> CarriedBoneSelection {
+    let Some(state) = world.get_resource::<EntitySelection>() else {
         return CarriedBoneSelection::default();
     };
     let bone_of = |entity: Entity| world.get_component::<BoneEntity>(entity).cloned();
 
-    let carried = CarriedBoneSelection {
+    CarriedBoneSelection {
         active: state.selected_entity.and_then(bone_of),
         anchor: state.selection_anchor.and_then(bone_of),
         selected: state
@@ -173,8 +182,14 @@ pub fn take_bone_selection(world: &mut World) -> CarriedBoneSelection {
             .copied()
             .filter_map(bone_of)
             .collect(),
-    };
-    drop(state);
+    }
+}
+
+pub fn take_bone_selection(world: &mut World) -> CarriedBoneSelection {
+    if !world.contains_resource::<EntitySelection>() {
+        return CarriedBoneSelection::default();
+    }
+    let carried = copy_bone_selection(world);
 
     deselect_bones(world);
     carried
@@ -186,7 +201,7 @@ pub fn restore_bone_selection(world: &mut World, carried: CarriedBoneSelection) 
     let anchor = carried.anchor.as_ref().and_then(entity_of);
     let selected: Vec<Entity> = carried.selected.iter().filter_map(entity_of).collect();
 
-    let Some(mut state) = world.get_resource_mut::<HierarchyState>() else {
+    let Some(mut state) = world.get_resource_mut::<EntitySelection>() else {
         return;
     };
     state.multi_selection.extend(selected);
@@ -246,6 +261,7 @@ mod tests {
                     skeleton_id: SKELETON,
                     root,
                     entities: entities.clone(),
+                    spare_entities: Vec::new(),
                 }],
             },
         );
@@ -254,7 +270,7 @@ mod tests {
 
     fn world_with_bones(bone_count: u32) -> (World, Vec<Entity>) {
         let mut world = World::new();
-        world.insert_resource(HierarchyState::default());
+        world.insert_resource(EntitySelection::default());
         let mut bone_gizmo = BoneGizmoData::default();
         bone_gizmo.cached_skeleton_id = Some(SKELETON);
         world.insert_resource(bone_gizmo);
@@ -268,7 +284,7 @@ mod tests {
 
         select_bone(&mut world, 1);
 
-        let state = world.resource::<HierarchyState>();
+        let state = world.resource::<EntitySelection>();
         assert_eq!(state.selected_entity, Some(entities[1]));
         assert_eq!(state.multi_selection.len(), 1);
         drop(state);
@@ -299,7 +315,7 @@ mod tests {
         toggle_bone_selection(&mut world, 2);
         assert_eq!(selected_bones(&world), vec![0]);
         assert_eq!(
-            world.resource::<HierarchyState>().selected_entity,
+            world.resource::<EntitySelection>().selected_entity,
             Some(entities[0])
         );
     }
@@ -309,11 +325,11 @@ mod tests {
         let (mut world, _) = world_with_bones(2);
         let other = world.spawn();
         select_bone(&mut world, 1);
-        hierarchy_toggle_selection(&mut world.resource_mut::<HierarchyState>(), other);
+        hierarchy_toggle_selection(&mut world.resource_mut::<EntitySelection>(), other);
 
         deselect_bones(&mut world);
 
-        let state = world.resource::<HierarchyState>();
+        let state = world.resource::<EntitySelection>();
         assert_eq!(state.selected_entity, Some(other));
         assert_eq!(state.multi_selection, HashSet::from([other]));
     }
@@ -326,7 +342,7 @@ mod tests {
 
         renumber_bone_state(&mut world, other_skeleton, |_| None);
 
-        let state = world.resource::<HierarchyState>();
+        let state = world.resource::<EntitySelection>();
         assert_eq!(state.selected_entity, Some(entities[1]));
         assert_eq!(state.multi_selection, HashSet::from([entities[1]]));
     }
@@ -342,7 +358,7 @@ mod tests {
             later => Some(later - 1),
         });
 
-        let state = world.resource::<HierarchyState>();
+        let state = world.resource::<EntitySelection>();
         assert_eq!(state.selected_entity, Some(entities[2]));
         assert_eq!(state.multi_selection, HashSet::from([entities[2]]));
     }
@@ -357,7 +373,7 @@ mod tests {
             (bone_id != 3).then_some(bone_id)
         });
 
-        let state = world.resource::<HierarchyState>();
+        let state = world.resource::<EntitySelection>();
         assert_eq!(state.selected_entity, Some(entities[1]));
         assert_eq!(state.multi_selection, HashSet::from([entities[1]]));
     }

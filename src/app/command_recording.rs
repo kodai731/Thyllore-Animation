@@ -2,7 +2,7 @@ use anyhow::Result;
 
 use super::App;
 use crate::app::build_pass_context;
-use crate::ecs::resource::{GpuPassTimings, InstanceTransforms, PendingAnimatedMeshUploads};
+use crate::ecs::resource::{GpuPassTimings, PendingAnimatedMeshUploads};
 use crate::hooks::pass::{TargetUse, TransientRequest};
 use crate::vulkanr::context::PipelineState;
 use crate::vulkanr::renderer::deferred;
@@ -56,10 +56,7 @@ impl App {
             .ecs_world
             .resource::<PendingAnimatedMeshUploads>()
             .clone();
-        let animated_mesh_uploads = pending_uploads.uploads();
-        if !animated_mesh_uploads.is_empty()
-            || pending_uploads.instance_transforms == InstanceTransforms::Changed
-        {
+        if pending_uploads.owes_acceleration_update() {
             let skinning_pipeline = self.resource::<PipelineState>().skinning_pipeline.clone();
             record_animated_mesh_uploads(
                 &self.instance,
@@ -67,7 +64,8 @@ impl App {
                 &self.data.graphics_resources,
                 &mut self.data.raytracing,
                 &skinning_pipeline,
-                animated_mesh_uploads,
+                pending_uploads.uploads(),
+                pending_uploads.procedural_refits(),
                 frame_slot,
                 command_buffer,
             )?;

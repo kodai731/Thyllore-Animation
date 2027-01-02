@@ -4,7 +4,7 @@ use crate::asset::AssetStorage;
 use crate::ecs::component::{LineMesh, MeshScale};
 use crate::ecs::resource::BillboardData;
 use crate::ecs::resource::Camera;
-use crate::ecs::resource::HierarchyState;
+use crate::ecs::resource::EntitySelection;
 use crate::ecs::resource::LightState;
 use crate::ecs::resource::ObjectIdReadback;
 use crate::ecs::resource::PointerCapture;
@@ -115,12 +115,8 @@ impl<'a> EcsContext<'a> {
         self.world.resource_mut::<TransformGizmoState>()
     }
 
-    pub fn hierarchy_state(&self) -> ResRef<'_, HierarchyState> {
-        self.world.resource::<HierarchyState>()
-    }
-
-    pub fn hierarchy_state_mut(&self) -> ResMut<'_, HierarchyState> {
-        self.world.resource_mut::<HierarchyState>()
+    pub fn entity_selection(&self) -> ResRef<'_, EntitySelection> {
+        self.world.resource::<EntitySelection>()
     }
 
     pub fn object_id_readback(&self) -> ResRef<'_, ObjectIdReadback> {

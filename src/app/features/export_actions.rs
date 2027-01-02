@@ -12,9 +12,9 @@ use crate::ecs::systems::{
     bake_to_bone_clip, exported_length_factor, find_active_model_rig, find_active_skeleton,
     vrm_humanoid_bones,
 };
-use thyllore_anim_core::editable::EditableAnimationClip;
 use thyllore_anim_core::Skeleton;
 use thyllore_exporter_core::fbx::{scale_fbx_export_copy, write_fbx_export_copy, FbxExportCopy};
+use thyllore_exporter_core::ExportedClip;
 
 pub(crate) fn export_clip_fbx(app: &App, source_id: u64, path: &Path) {
     let Some((bone_clip, skeleton)) = clip_with_skeleton(app, source_id) else {
@@ -34,7 +34,7 @@ pub(crate) fn export_clip_fbx(app: &App, source_id: u64, path: &Path) {
 fn write_edited_model_fbx(
     app: &App,
     skeleton: Skeleton,
-    bone_clip: Option<EditableAnimationClip>,
+    bone_clip: Option<ExportedClip>,
     path: &Path,
 ) -> anyhow::Result<()> {
     let world = &app.data.ecs_world;
@@ -160,28 +160,28 @@ pub(crate) fn export_model_gltf(app: &App, path: &Path) {
     }
 }
 
-pub(crate) fn clip_with_skeleton(
-    app: &App,
-    source_id: u64,
-) -> Option<(EditableAnimationClip, Skeleton)> {
-    let clip = app
+pub(crate) fn clip_with_skeleton(app: &App, source_id: u64) -> Option<(ExportedClip, Skeleton)> {
+    let source = app
         .data
         .ecs_world
         .resource::<ClipLibrary>()
-        .get(source_id)
+        .get_source(source_id)
         .cloned()?;
 
-    bone_clip_with_skeleton(app, clip)
+    bone_clip_with_skeleton(
+        app,
+        ExportedClip {
+            name: source.name,
+            clip: source.editable_clip,
+        },
+    )
 }
 
-fn bone_clip_with_skeleton(
-    app: &App,
-    clip: EditableAnimationClip,
-) -> Option<(EditableAnimationClip, Skeleton)> {
+fn bone_clip_with_skeleton(app: &App, exported: ExportedClip) -> Option<(ExportedClip, Skeleton)> {
     let skeleton = find_active_skeleton(&app.data.ecs_world, &app.data.ecs_assets).cloned()?;
 
     let Some(rig) = find_active_model_rig(&app.data.ecs_world) else {
-        return Some((clip, skeleton));
+        return Some((exported, skeleton));
     };
 
     let fps = app
@@ -191,21 +191,17 @@ fn bone_clip_with_skeleton(
         .snap_settings
         .frame_rate
         .round() as u32;
-    match bake_to_bone_clip(&clip, &skeleton, rig, fps) {
-        Ok(baked) => Some((baked, skeleton)),
+    match bake_to_bone_clip(&exported.clip, &skeleton, rig, fps) {
+        Ok(baked) => Some((
+            ExportedClip {
+                name: exported.name,
+                clip: baked,
+            },
+            skeleton,
+        )),
         Err(e) => {
             msg_error!("Role clip bake failed: {:?}", e);
             None
         }
     }
-}
-
-pub(crate) fn extract_clip_name_from_path(path: &Path) -> String {
-    let filename = path.file_name().and_then(|n| n.to_str()).unwrap_or("clip");
-
-    filename
-        .strip_suffix(".anim.ron")
-        .or_else(|| filename.strip_suffix(".ron"))
-        .unwrap_or(filename)
-        .to_string()
 }

@@ -19,11 +19,31 @@ function Test-CrateDeclaresDebugLog([string]$CrateName) {
     return $manifest -match '(?m)^debug-log\s*='
 }
 
+# Blender's Linux builds require glibc 2.28, so the wheel must not ask for a newer one than that.
+$LinuxWheelCompatibility = "manylinux_2_28"
+
+$MaturinPackage = "maturin"
+$MaturinPlatformArgs = @()
+if ($IsLinux) {
+    $MaturinPackage = "maturin[zig]"
+    $MaturinPlatformArgs = @("--zig", "--compatibility", $LinuxWheelCompatibility)
+    # zig cc skips the distro's multiarch include directory, where Debian keeps openssl/opensslconf.h.
+    $MultiarchIncludeFlag = "-idirafter /usr/include/$(uname -m)-linux-gnu"
+    $env:CFLAGS = if ($env:CFLAGS) { "$($env:CFLAGS) $MultiarchIncludeFlag" } else { $MultiarchIncludeFlag }
+}
+
+function Replace-WheelsOfCrate([string]$CrateName, [string]$BuiltWheelsDir) {
+    $WheelName = $CrateName -replace '-', '_'
+
+    Remove-Item (Join-Path $AbsWheels "$WheelName-*.whl") -Force -ErrorAction SilentlyContinue
+    Move-Item (Join-Path $BuiltWheelsDir "*.whl") $AbsWheels
+}
+
 if (-not $SkipMaturin) {
     $PrevErrorAction = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
-        & python -m pip install --quiet maturin *>&1 | Out-Null
+        & python -m pip install --quiet $MaturinPackage *>&1 | Out-Null
         if ($LASTEXITCODE -ne 0) {
             throw "maturin install failed"
         }
@@ -44,6 +64,10 @@ if (-not $SkipMaturin) {
             $Features = "python"
             Write-Host "[collect_wheels] Building $crateName wheel via maturin..." -ForegroundColor Cyan
         }
+
+        $BuiltWheelsDir = Join-Path ([System.IO.Path]::GetTempPath()) ([System.IO.Path]::GetRandomFileName())
+        New-Item -ItemType Directory -Path $BuiltWheelsDir | Out-Null
+
         $PrevErrorAction = $ErrorActionPreference
         $ErrorActionPreference = "Continue"
         try {
@@ -52,7 +76,7 @@ if (-not $SkipMaturin) {
             try {
                 $RemapFlag = "--remap-path-prefix=$HOME=."
                 $env:RUSTFLAGS = if ($PrevRustFlags) { "$PrevRustFlags $RemapFlag" } else { $RemapFlag }
-                & maturin build --release --features $Features --out $AbsWheels *>&1 | Out-Null
+                & maturin build --release --features $Features @MaturinPlatformArgs --out $BuiltWheelsDir *>&1 | Out-Null
                 if ($LASTEXITCODE -ne 0) {
                     throw "maturin build failed"
                 }
@@ -63,6 +87,9 @@ if (-not $SkipMaturin) {
         } finally {
             $ErrorActionPreference = $PrevErrorAction
         }
+
+        Replace-WheelsOfCrate $crateName $BuiltWheelsDir
+        Remove-Item $BuiltWheelsDir
     }
 }
 

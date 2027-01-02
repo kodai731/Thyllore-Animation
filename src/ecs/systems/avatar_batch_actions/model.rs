@@ -1,5 +1,5 @@
 use crate::ecs::resource::{
-    AssetEditCommand, AssetEditQueue, ClipLibrary, OutputCommand, OutputQueue, ScaleHistory,
+    AssetEditCommand, AssetEditQueue, ClipLibrary, OutputCommand, OutputQueue,
 };
 use crate::ecs::systems::avatar_export_systems::dump_morph_track_samples;
 use crate::ecs::systems::batch_run_systems::{unit_action_parse, BatchAction};
@@ -31,10 +31,7 @@ impl BatchAction for ApplyModelScale {
         let edit = model_scale_edit(world, model, self.factor);
         world
             .resource_mut::<AssetEditQueue>()
-            .push(AssetEditCommand::ApplyModelScale {
-                edit,
-                history: ScaleHistory::Record,
-            });
+            .push(AssetEditCommand::ApplyModelScale { edit });
     }
 }
 

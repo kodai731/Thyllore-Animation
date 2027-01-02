@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn test_morph_track_curves() {
-        let mut clip = EditableAnimationClip::new(1, "test".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         let track = clip.get_or_add_morph_track("Body", "blink");
         curve_add_keyframe(&mut track.curve, 0.0, 0.0);
         curve_add_keyframe(&mut track.curve, 1.0, 1.0);
@@ -144,7 +144,7 @@ mod tests {
 
     #[test]
     fn test_linear_keys_export_the_secant_slope() {
-        let mut clip = EditableAnimationClip::new(1, "test".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         let track = clip.get_or_add_morph_track("Body", "blink");
         curve_add_keyframe(&mut track.curve, 0.0, 1.0);
         curve_add_keyframe(&mut track.curve, 0.5, 0.0);
@@ -160,7 +160,7 @@ mod tests {
 
     #[test]
     fn test_stepped_key_exports_a_constant_segment() {
-        let mut clip = EditableAnimationClip::new(1, "test".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         let track = clip.get_or_add_morph_track("Body", "blink");
         curve_add_keyframe(&mut track.curve, 0.0, 1.0);
         curve_add_keyframe(&mut track.curve, 1.0, 0.0);
@@ -174,7 +174,7 @@ mod tests {
 
     #[test]
     fn test_bezier_key_exports_its_handle_slope() {
-        let mut clip = EditableAnimationClip::new(1, "test".to_string());
+        let mut clip = EditableAnimationClip::new(1);
         let track = clip.get_or_add_morph_track("Body", "blink");
         curve_add_keyframe(&mut track.curve, 0.0, 0.0);
         curve_add_keyframe(&mut track.curve, 1.0, 1.0);

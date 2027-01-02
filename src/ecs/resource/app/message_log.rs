@@ -14,6 +14,8 @@ impl Default for MessageFilter {
     }
 }
 
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct MessageLog {
     pub messages: Vec<Message>,
     pub filter: MessageFilter,

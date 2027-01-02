@@ -3,6 +3,7 @@ members = [
     "crates/*",
     "crates/thyllore-scene-core/derive",
     "crates/thyllore-effect-core/derive",
+    "crates/thyllore-history-core/derive",
     "scratch",
 ]
 
@@ -47,6 +48,7 @@ thyllore-log-core = { path = "crates/thyllore-log-core" }
 thyllore-math-core = { path = "crates/thyllore-math-core" }
 thyllore-color-core = { path = "crates/thyllore-color-core" }
 thyllore-model-core = { path = "crates/thyllore-model-core" }
+thyllore-history-core = { path = "crates/thyllore-history-core" }
 thyllore-anim-core = { path = "crates/thyllore-anim-core" }
 thyllore-ml-core = { path = "crates/thyllore-ml-core", optional = true }
 thyllore-importer-core = { path = "crates/thyllore-importer-core" }
@@ -86,6 +88,7 @@ fbxcel = { version = "0.9", features = ["writer"] }
 ort = { version = "2.0.0-rc.11", default-features = false, features = ["std", "ndarray", "load-dynamic", "download-binaries", "copy-dylibs", "tls-native"], optional = true }
 clap = { version = "4", features = ["derive"] }
 libloading = "0.8"
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 
 [features]
 default = ["ml"]

@@ -17,6 +17,7 @@ pub use thyllore_anim_core::spring_bone::{SubmeshKey, SubmeshSelector};
     serde::Serialize,
     serde::Deserialize,
     strum::VariantArray,
+    thyllore_history_core::HeldMemory,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum SubmeshRole {

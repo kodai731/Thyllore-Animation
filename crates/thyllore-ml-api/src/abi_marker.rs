@@ -1,1 +1,1 @@
-pub const ABI_MARKER: u32 = 7;
+pub const ABI_MARKER: u32 = 8;

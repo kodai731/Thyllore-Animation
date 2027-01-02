@@ -5,12 +5,12 @@ extern crate thyllore_log_core;
 mod grpc_thread;
 mod request;
 mod response_converter;
-#[cfg(feature = "auto-rig")]
+#[cfg(feature = "text-to-motion")]
 mod server_launcher;
 
 #[cfg(feature = "text-to-motion")]
 pub use grpc_thread::*;
 pub use request::*;
 pub use response_converter::*;
-#[cfg(feature = "auto-rig")]
+#[cfg(feature = "text-to-motion")]
 pub use server_launcher::*;

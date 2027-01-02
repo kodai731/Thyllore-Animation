@@ -43,23 +43,6 @@ pub fn find_scene_owner_entities(world: &World) -> Vec<Entity> {
     owned_entities(world, hooks.owners()).into_iter().collect()
 }
 
-/// What the scene holds of those of `entities` an owner hook reports.
-pub fn capture_owned_scene_entities(
-    world: &World,
-    entities: &[Entity],
-) -> Vec<(Entity, SceneEntity)> {
-    let Some(hooks) = world.get_resource::<SceneComponentHooks>() else {
-        return Vec::new();
-    };
-
-    let owned = owned_entities(world, hooks.owners());
-    entities
-        .iter()
-        .filter(|entity| owned.contains(entity))
-        .map(|&entity| (entity, capture_scene_entity(world, &hooks, entity)))
-        .collect()
-}
-
 fn capture_scene_entity(world: &World, hooks: &SceneComponentHooks, entity: Entity) -> SceneEntity {
     SceneEntity {
         name: entity_name(world, entity),
@@ -73,7 +56,7 @@ fn capture_scene_entity(world: &World, hooks: &SceneComponentHooks, entity: Enti
 }
 
 /// The clips owned entities schedule, to re-register after a library reset; the model file brings back a model clip.
-pub fn capture_scheduled_clips(world: &World) -> Vec<EditableAnimationClip> {
+pub fn capture_scheduled_clips(world: &World) -> Vec<(String, EditableAnimationClip)> {
     let Some(hooks) = world.get_resource::<SceneComponentHooks>() else {
         return Vec::new();
     };
@@ -88,7 +71,8 @@ pub fn capture_scheduled_clips(world: &World) -> Vec<EditableAnimationClip> {
         .collect();
     clip_ids
         .into_iter()
-        .filter_map(|clip_id| library.get(clip_id).cloned())
+        .filter_map(|clip_id| library.get_source(clip_id))
+        .map(|source| (source.name.clone(), source.editable_clip.clone()))
         .collect()
 }
 
@@ -124,21 +108,6 @@ pub fn add_scene_entities(world: &mut World, assets: &mut AssetStorage, entities
     for scene_entity in entities {
         apply_scene_entity(world, assets, &hooks, scene_entity);
     }
-}
-
-/// Gives `entity`, an id that left the world, the scene entity it was captured as; false when no
-/// owner component applies. The caller schedules its clip.
-pub fn restore_scene_entity(
-    world: &mut World,
-    assets: &mut AssetStorage,
-    entity: Entity,
-    scene_entity: &SceneEntity,
-) -> bool {
-    let Some(hooks) = collect_ordered_hooks(world) else {
-        return false;
-    };
-
-    attach_scene_entity(world, assets, &hooks, entity, scene_entity)
 }
 
 fn collect_ordered_hooks(world: &World) -> Option<Vec<SceneComponentHook>> {
@@ -242,7 +211,9 @@ pub(crate) mod test_support {
     use thyllore_scene_core::SceneComponent;
 
     /// Test-only owner so scene tests never depend on a concrete effect.
-    #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+    #[derive(
+        Clone, Debug, Default, Serialize, Deserialize, PartialEq, thyllore_history_core::Recorded,
+    )]
     pub(crate) struct ProbeOwner {
         pub position: [f32; 3],
         pub level: f32,
@@ -259,7 +230,7 @@ pub(crate) mod test_support {
     });
 
     /// Test-only attachment restored by insertion.
-    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, thyllore_history_core::Recorded)]
     pub(crate) struct ProbeLabel {
         pub label: String,
     }

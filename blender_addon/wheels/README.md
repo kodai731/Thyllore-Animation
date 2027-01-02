@@ -2,7 +2,7 @@
 
 This directory holds the Python wheels bundled into the Blender extension ZIP.
 The wheels themselves are **not committed** (large, OS-specific) and neither
-is `HASHES.txt` (host-glibc-dependent for maturin output). Run
+is `HASHES.txt`. Run
 `scripts/collect_wheels.ps1` (or `.sh`) to populate this directory locally
 and in CI.
 
@@ -22,9 +22,10 @@ Both wheels are `abi3`, so a single cp310 wheel covers Python 3.10+
 bash scripts/collect_wheels.sh
 ```
 
-The wheel filename's platform tag varies with the build host: maturin tags
-with the host's glibc, e.g., Ubuntu 22 = `manylinux_2_35`, Ubuntu 24 =
-`manylinux_2_34`. `build_blender_addon.sh/.ps1` accepts all forms
+On Linux the wheels are linked with zig against glibc 2.28 (Blender's minimum),
+so the platform tag is `manylinux_2_28` whatever the build host's glibc is.
+Building a crate replaces its previous wheel, including one with another tag.
+`build_blender_addon.sh/.ps1` accepts every `manylinux_2_*` form
 (multi-pattern filter).
 
 ## Supply-chain integrity

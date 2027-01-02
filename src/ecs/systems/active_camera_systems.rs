@@ -1,6 +1,8 @@
 use crate::ecs::component::CameraComponent;
 use crate::ecs::resource::{ActiveCamera, Camera, CameraPose};
-use crate::ecs::systems::{sync_active_camera_switch, sync_camera_aim, sync_camera_curves};
+use crate::ecs::systems::{
+    sync_active_camera_switch, sync_camera_aim, sync_camera_curves, without_history,
+};
 use crate::ecs::world::{Transform, World};
 use crate::ecs::FrameContext;
 use glam::{EulerRot, Vec3};
@@ -9,8 +11,10 @@ const ACTIVE_CAMERA_PIVOT_DISTANCE: f32 = 1.0;
 
 fn advance_camera_rig(ctx: &mut FrameContext) {
     sync_active_camera_switch(ctx.world);
-    sync_camera_curves(ctx.world);
-    sync_camera_aim(ctx.world);
+    without_history(ctx.world, |world| {
+        sync_camera_curves(world);
+        sync_camera_aim(world);
+    });
 }
 
 crate::frame_prep_hook!("camera_rig", Advance, advance_camera_rig);

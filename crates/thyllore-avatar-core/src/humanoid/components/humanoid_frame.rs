@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, thyllore_history_core::HeldMemory)]
 pub struct HumanoidFrame {
     pub right: [f32; 3],
     pub up: [f32; 3],

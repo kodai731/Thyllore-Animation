@@ -93,7 +93,7 @@ mod tests {
 
     #[test]
     fn editable_clip_scale_skips_tracks_outside_model_space() {
-        let mut clip = EditableAnimationClip::new(1, "c".into());
+        let mut clip = EditableAnimationClip::new(1);
         for bone in [0u32, 1] {
             let track = clip
                 .tracks

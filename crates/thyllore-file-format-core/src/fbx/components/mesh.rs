@@ -1,7 +1,7 @@
 use glam::{Mat4, Vec3};
 use thyllore_model_core::MeshMorph;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct ClusterInfo {
     pub bone_name: String,
     pub transform: Mat4,
@@ -11,7 +11,7 @@ pub struct ClusterInfo {
     pub vertex_weights: Vec<f32>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct MeshPart {
     pub mesh_name: String,
     pub local_positions: Vec<Vec3>,
@@ -21,7 +21,7 @@ pub struct MeshPart {
     pub vertex_count: usize,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct FbxData {
     pub positions: Vec<Vec3>,
     pub local_positions: Vec<Vec3>,

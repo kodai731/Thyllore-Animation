@@ -99,7 +99,7 @@ pub fn build_track_name_table(
 use thyllore_anim_core::editable::clip_remap_bone_ids;
 
 use crate::asset::AssetStorage;
-use crate::ecs::component::{ImportedModel, ModelHumanoidRig};
+use crate::ecs::component::{allocate_rig_revision, ImportedModel, ModelHumanoidRig};
 use crate::ecs::resource::ClipLibrary;
 use crate::ecs::systems::find_clip_scheduler;
 use crate::ecs::systems::model_load_systems::{
@@ -107,6 +107,7 @@ use crate::ecs::systems::model_load_systems::{
     model_sidecar_base,
 };
 use crate::ecs::world::{Entity, World};
+use crate::hooks::model_load::LoadedModel;
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_anim_core::SkeletonId;
 
@@ -117,11 +118,38 @@ pub fn sync_humanoid_rig(world: &mut World, assets: &AssetStorage) {
     }
 }
 
+/// A load builds the model's rig before it is recorded, so a reload holds the user clips it binds to the new bones.
+fn sync_humanoid_rig_of_loaded_model(
+    world: &mut World,
+    assets: &AssetStorage,
+    loaded: &LoadedModel,
+) {
+    sync_model_humanoid_rig(world, assets, loaded.entity);
+}
+
+crate::model_load_hook!("humanoid_rig", Rig, sync_humanoid_rig_of_loaded_model);
+
 pub(crate) fn sync_model_humanoid_rig(
     world: &mut World,
     assets: &AssetStorage,
     model_entity: Entity,
 ) {
+    if build_missing_humanoid_rig(world, assets, model_entity) == RigBuild::Built {
+        remap_user_clips_to_model(world, assets, model_entity);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RigBuild {
+    Built,
+    Kept,
+}
+
+fn build_missing_humanoid_rig(
+    world: &mut World,
+    assets: &AssetStorage,
+    model_entity: Entity,
+) -> RigBuild {
     let model_path = model_sidecar_base(world, model_entity)
         .to_string_lossy()
         .into_owned();
@@ -129,10 +157,10 @@ pub(crate) fn sync_model_humanoid_rig(
         .get_component::<ModelHumanoidRig>(model_entity)
         .is_some_and(|model_rig| model_rig.source_model_path == model_path);
     if is_synced {
-        return;
+        return RigBuild::Kept;
     }
     let Some(skeleton) = find_model_skeleton(world, assets, model_entity) else {
-        return;
+        return RigBuild::Kept;
     };
 
     let imported = world
@@ -140,19 +168,16 @@ pub(crate) fn sync_model_humanoid_rig(
         .and_then(|imported_model| imported_model.imported_humanoid.clone());
     let rig = build_humanoid_rig(Path::new(&model_path), skeleton, imported.as_ref());
 
-    let previous_revision = world
-        .get_component::<ModelHumanoidRig>(model_entity)
-        .map_or(0, |model_rig| model_rig.revision);
     world.insert_component(
         model_entity,
         ModelHumanoidRig {
             source_model_path: model_path,
-            revision: previous_revision + 1,
+            revision: allocate_rig_revision(),
             rig,
         },
     );
 
-    remap_user_clips_to_model(world, assets, model_entity);
+    RigBuild::Built
 }
 
 /// The skeleton a model's file brought; a file brings at most one skeleton the rig can describe.
@@ -218,8 +243,8 @@ fn remap_user_clips_to_model(world: &mut World, assets: &AssetStorage, model_ent
         clip_remap_bone_ids(clip, &table);
         if !clip.unbound_tracks.is_empty() {
             log_warn!(
-                "clip '{}' keeps tracks not on this model unbound: {:?}",
-                clip.name,
+                "clip {} keeps tracks not on this model unbound: {:?}",
+                id,
                 clip.unbound_track_names()
             );
         }
@@ -240,6 +265,17 @@ pub fn invalidate_humanoid_rig(world: &mut World, model_entity: Entity) {
 pub fn rebuild_humanoid_rig(world: &mut World, assets: &AssetStorage, model_entity: Entity) {
     invalidate_humanoid_rig(world, model_entity);
     sync_model_humanoid_rig(world, assets, model_entity);
+}
+
+/// For a skeleton whose bones kept their ids and names (a moved bone): the tracks bound to them stay
+/// bound, so no clip is touched.
+pub fn rebuild_humanoid_rig_of_kept_bones(
+    world: &mut World,
+    assets: &AssetStorage,
+    model_entity: Entity,
+) {
+    invalidate_humanoid_rig(world, model_entity);
+    build_missing_humanoid_rig(world, assets, model_entity);
 }
 
 fn model_bone_name_to_id(
@@ -346,7 +382,7 @@ mod tests {
     }
 
     #[test]
-    fn sync_is_idempotent_revision_increases_only_once() {
+    fn sync_is_idempotent_and_keeps_the_revision_of_a_synced_rig() {
         let temp_dir = match tempfile::tempdir() {
             Ok(d) => d,
             Err(e) => {
@@ -360,17 +396,37 @@ mod tests {
 
         sync_humanoid_rig(&mut world, &assets);
         let revision_after_first = test_model_rig(&world).revision;
-        assert_eq!(
-            revision_after_first, 1,
-            "first sync should increment revision to 1"
-        );
 
         sync_humanoid_rig(&mut world, &assets);
         let revision_after_second = test_model_rig(&world).revision;
-        assert_eq!(
-            revision_after_second, 1,
-            "second sync should not increment revision (idempotent)"
+        assert_eq!(revision_after_second, revision_after_first);
+    }
+
+    #[test]
+    fn a_loaded_model_has_its_rig_once_the_load_hooks_ran() {
+        use crate::hooks::model_load::{LoadedModel, ModelLoadHooks};
+        use thyllore_importer_core::ModelLoadResult;
+
+        let temp_dir = tempfile::tempdir().expect("failed to create temp dir");
+        let (fbx_path, _) = copy_test_humanoid_fixture(temp_dir.path());
+        let (mut world, assets) = test_humanoid_world(&fbx_path);
+        let model_entity = find_active_model_entity(&world).expect("the fixture holds a model");
+        let hooks = ModelLoadHooks::collect().expect("hook names are unique");
+        let rig_hook = hooks
+            .ordered()
+            .find(|hook| hook.name == "humanoid_rig")
+            .expect("the rig registers a model load hook");
+
+        (rig_hook.apply)(
+            &mut world,
+            &assets,
+            &LoadedModel {
+                entity: model_entity,
+                load_result: &ModelLoadResult::default(),
+            },
         );
+
+        assert!(find_model_rig(&world, model_entity).is_some());
     }
 
     #[test]
@@ -408,11 +464,10 @@ mod tests {
             .get_component::<ModelHumanoidRig>(second_model)
             .expect("the second model was synced");
         assert!(prop_rig.rig.is_none());
-        assert_eq!(prop_rig.revision, 1);
     }
 
     #[test]
-    fn invalidate_then_sync_increments_revision_again() {
+    fn a_rig_synced_after_an_invalidate_takes_a_new_revision() {
         let temp_dir = match tempfile::tempdir() {
             Ok(d) => d,
             Err(e) => {
@@ -425,7 +480,7 @@ mod tests {
         let (mut world, assets) = test_humanoid_world(&fbx_path);
 
         sync_humanoid_rig(&mut world, &assets);
-        assert_eq!(test_model_rig(&world).revision, 1);
+        let revision_before_invalidate = test_model_rig(&world).revision;
 
         let model_entity = find_active_model_entity(&world).expect("the fixture holds a model");
         invalidate_humanoid_rig(&mut world, model_entity);
@@ -440,10 +495,7 @@ mod tests {
 
         sync_humanoid_rig(&mut world, &assets);
         let revision_after_rebuild = test_model_rig(&world).revision;
-        assert_eq!(
-            revision_after_rebuild, 2,
-            "sync after invalidate should increment revision again"
-        );
+        assert_ne!(revision_after_rebuild, revision_before_invalidate);
     }
 
     #[test]
@@ -463,13 +515,14 @@ mod tests {
         let source_id: SourceClipId = 1;
         {
             let mut library = world.resource_mut::<ClipLibrary>();
-            let mut clip = EditableAnimationClip::new(source_id, "user".to_string());
+            let mut clip = EditableAnimationClip::new(source_id);
             let track = clip.add_track(999, "Head".to_string());
             let curve = track.get_curve_mut(thyllore_anim_core::editable::PropertyType::RotationX);
             thyllore_anim_core::editable::curve_add_keyframe(curve, 0.0, 0.5);
-            library
-                .source_clips
-                .insert(source_id, SourceClip::new(source_id, clip));
+            library.insert_source(
+                source_id,
+                SourceClip::new(source_id, "user".to_string(), clip),
+            );
         }
 
         sync_humanoid_rig(&mut world, &assets);
@@ -500,11 +553,12 @@ mod tests {
         let bone_id_on_the_playing_model = 999;
         {
             let mut library = world.resource_mut::<ClipLibrary>();
-            let mut clip = EditableAnimationClip::new(source_id, "user".to_string());
+            let mut clip = EditableAnimationClip::new(source_id);
             clip.add_track(bone_id_on_the_playing_model, "Head".to_string());
-            library
-                .source_clips
-                .insert(source_id, SourceClip::new(source_id, clip));
+            library.insert_source(
+                source_id,
+                SourceClip::new(source_id, "user".to_string(), clip),
+            );
         }
         let playing_model = world.spawn();
         let mut schedule = ClipSchedule::new();
@@ -536,13 +590,14 @@ mod tests {
         let source_id: SourceClipId = 1;
         {
             let mut library = world.resource_mut::<ClipLibrary>();
-            let mut clip = EditableAnimationClip::new(source_id, "other model".to_string());
+            let mut clip = EditableAnimationClip::new(source_id);
             let track = clip.add_track(0, "BoneOfAnotherModel".to_string());
             let curve = track.get_curve_mut(thyllore_anim_core::editable::PropertyType::RotationX);
             thyllore_anim_core::editable::curve_add_keyframe(curve, 0.0, 0.5);
-            library
-                .source_clips
-                .insert(source_id, SourceClip::new(source_id, clip));
+            library.insert_source(
+                source_id,
+                SourceClip::new(source_id, "other model".to_string(), clip),
+            );
         }
 
         sync_humanoid_rig(&mut world, &assets);
@@ -574,8 +629,8 @@ mod tests {
         {
             let state = test_model_rig(&world);
             assert!(state.rig.is_none(), "rig should be None for generic model");
-            assert_eq!(state.revision, 1, "revision should be 1 after first sync");
         }
+        let revision_after_first = test_model_rig(&world).revision;
 
         sync_humanoid_rig(&mut world, &assets);
         {
@@ -584,7 +639,7 @@ mod tests {
                 state.rig.is_none(),
                 "rig should still be None after second sync"
             );
-            assert_eq!(state.revision, 1, "revision should stay 1 (idempotent)");
+            assert_eq!(state.revision, revision_after_first);
         }
     }
 

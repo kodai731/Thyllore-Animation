@@ -1,181 +1,198 @@
 use std::fs::File;
-use std::process::{Child, Command, Stdio};
+use std::process::Stdio;
+use std::thread::JoinHandle;
 
+use thyllore_grpc_client::TrainingServerProcess;
+
+const STDOUT_LOG_PATH: &str = "log/grpc_server_stdout.txt";
+const STDERR_LOG_PATH: &str = "log/grpc_server_stderr.txt";
+
+#[derive(Default)]
+enum ServerLifecycle {
+    #[default]
+    Stopped,
+    Running(TrainingServerProcess),
+    Stopping {
+        exit: JoinHandle<()>,
+        after_stop: AfterStop,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AfterStop {
+    StayStopped,
+    Relaunch,
+}
+
+#[derive(Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct GrpcServerProcess {
-    child: Option<Child>,
+    lifecycle: ServerLifecycle,
     pub last_error: Option<String>,
 }
 
-impl Default for GrpcServerProcess {
-    fn default() -> Self {
-        Self {
-            child: None,
-            last_error: None,
-        }
-    }
-}
-
 impl GrpcServerProcess {
-    pub fn start(&mut self, working_dir: &str, config_path: &str) -> Result<(), String> {
+    /// A server that is still stopping is launched again once it exited (`finish_stop`).
+    pub fn start(&mut self) -> Result<(), String> {
         if self.is_running() {
             return Err("Server is already running".to_string());
         }
-
         self.last_error = None;
-        kill_process_on_port(50051);
 
-        let log_dir = std::path::Path::new("log");
-        let stdout_file = File::create(log_dir.join("grpc_server_stdout.txt"))
+        if let ServerLifecycle::Stopping { after_stop, .. } = &mut self.lifecycle {
+            *after_stop = AfterStop::Relaunch;
+            return Ok(());
+        }
+        self.launch()
+    }
+
+    fn launch(&mut self) -> Result<(), String> {
+        let stdout_file = File::create(STDOUT_LOG_PATH)
             .map_err(|e| format!("Failed to create stdout log: {}", e))?;
-        let stderr_file = File::create(log_dir.join("grpc_server_stderr.txt"))
+        let stderr_file = File::create(STDERR_LOG_PATH)
             .map_err(|e| format!("Failed to create stderr log: {}", e))?;
 
-        let wsl_dir = to_wsl_path(working_dir);
-        let python_code = format!(
-            "from anim_ml.server.service import main; import sys; sys.argv = ['service', '--config', '{}']; main()",
-            config_path
-        );
+        let process =
+            TrainingServerProcess::launch(Stdio::from(stdout_file), Stdio::from(stderr_file))?;
 
-        let shell_command = format!(
-            "cd \"{}\" && uv run python -c \"{}\"",
-            wsl_dir,
-            python_code.replace('"', "\\\""),
-        );
-
-        let child = Command::new("wsl")
-            .args(["--", "bash", "-l", "-c", &shell_command])
-            .stdout(Stdio::from(stdout_file))
-            .stderr(Stdio::from(stderr_file))
-            .spawn()
-            .map_err(|e| format!("Failed to start server via WSL: {}", e))?;
-
-        log!("gRPC server started via WSL (pid={})", child.id());
-        self.child = Some(child);
+        log!("gRPC server started (pid={})", process.id());
+        self.lifecycle = ServerLifecycle::Running(process);
         Ok(())
     }
 
     pub fn stop(&mut self) {
-        kill_wsl_server();
-
-        if let Some(mut child) = self.child.take() {
-            let pid = child.id();
-            let _ = child.kill();
-            let _ = child.wait();
-            log!("gRPC server stopped (pid={})", pid);
-        }
+        self.lifecycle = match std::mem::take(&mut self.lifecycle) {
+            ServerLifecycle::Stopped => ServerLifecycle::Stopped,
+            ServerLifecycle::Running(process) => {
+                log!("gRPC server asked to stop (pid={})", process.id());
+                ServerLifecycle::Stopping {
+                    exit: process.stop_in_background(),
+                    after_stop: AfterStop::StayStopped,
+                }
+            }
+            ServerLifecycle::Stopping { exit, .. } => ServerLifecycle::Stopping {
+                exit,
+                after_stop: AfterStop::StayStopped,
+            },
+        };
     }
 
     pub fn is_running(&mut self) -> bool {
-        let child = match self.child.as_mut() {
-            Some(c) => c,
-            None => return false,
+        let ServerLifecycle::Running(process) = &mut self.lifecycle else {
+            return false;
+        };
+        let exit_status = match process.poll_exit_status() {
+            Ok(None) => return true,
+            Ok(Some(status)) => Some(status),
+            Err(_) => None,
         };
 
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                if !status.success() {
-                    let stderr_content =
-                        std::fs::read_to_string("log/grpc_server_stderr.txt").unwrap_or_default();
-                    let last_line = stderr_content
-                        .lines()
-                        .rev()
-                        .find(|l| !l.trim().is_empty())
-                        .unwrap_or("Unknown error")
-                        .to_string();
-                    log_error!("gRPC server exited with {}: {}", status, last_line);
-                    self.last_error = Some(last_line);
-                }
-                self.child = None;
-                false
-            }
-            Ok(None) => true,
-            Err(_) => {
-                self.child = None;
-                false
-            }
+        if let Some(status) = exit_status.filter(|status| !status.success()) {
+            let last_line = read_last_stderr_line();
+            log_error!("gRPC server exited with {}: {}", status, last_line);
+            self.last_error = Some(last_line);
         }
-    }
-}
-
-fn kill_process_on_port(port: u16) {
-    kill_windows_process_on_port(port);
-    kill_wsl_server();
-    std::thread::sleep(std::time::Duration::from_millis(500));
-}
-
-fn kill_windows_process_on_port(port: u16) {
-    let output = Command::new("netstat")
-        .args(["-ano"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output();
-
-    let output = match output {
-        Ok(o) => o,
-        Err(_) => return,
-    };
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let port_str = format!(":{}", port);
-
-    for line in stdout.lines() {
-        if !line.contains(&port_str) || !line.contains("LISTENING") {
-            continue;
-        }
-
-        let pid_str = line.split_whitespace().last().unwrap_or("");
-        let pid: u32 = match pid_str.parse() {
-            Ok(p) if p > 0 => p,
-            _ => continue,
-        };
-
-        log_warn!(
-            "Port {} is in use by PID {}, killing to free port",
-            port,
-            pid
-        );
-        let _ = Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/F"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        return;
-    }
-}
-
-impl Drop for GrpcServerProcess {
-    fn drop(&mut self) {
         self.stop();
+        false
     }
+
+    pub fn is_stopping(&self) -> bool {
+        matches!(self.lifecycle, ServerLifecycle::Stopping { .. })
+    }
+
+    /// Once the stopping server exited, the server is stopped, or launched again when a start asked for it.
+    pub fn finish_stop(&mut self) {
+        let ServerLifecycle::Stopping { exit, after_stop } = &self.lifecycle else {
+            return;
+        };
+        if !exit.is_finished() {
+            return;
+        }
+        let after_stop = *after_stop;
+        self.lifecycle = ServerLifecycle::Stopped;
+
+        if after_stop == AfterStop::StayStopped {
+            return;
+        }
+        if let Err(error) = self.launch() {
+            log_error!("Failed to start gRPC server: {}", error);
+            self.last_error = Some(error);
+        }
+    }
+}
+
+fn read_last_stderr_line() -> String {
+    std::fs::read_to_string(STDERR_LOG_PATH)
+        .unwrap_or_default()
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("Unknown error")
+        .to_string()
 }
 
 #[cfg(feature = "text-to-motion")]
 crate::startup_resource!(GrpcServerProcess, CoreResources);
 
-fn kill_wsl_server() {
-    let _ = Command::new("wsl")
-        .args(["--", "pkill", "-f", "anim_ml.server.service"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn to_wsl_path(path: &str) -> String {
-    if path.starts_with('/') {
-        return path.to_string();
+    fn stopping_server() -> GrpcServerProcess {
+        GrpcServerProcess {
+            lifecycle: ServerLifecycle::Stopping {
+                exit: std::thread::spawn(|| ()),
+                after_stop: AfterStop::StayStopped,
+            },
+            last_error: None,
+        }
     }
 
-    let normalized = path.replace('\\', "/");
-    let stripped = normalized
-        .strip_prefix("//?/")
-        .or_else(|| normalized.strip_prefix("//./"))
-        .unwrap_or(&normalized);
-
-    if stripped.len() >= 2 && stripped.as_bytes()[1] == b':' {
-        let drive = (stripped.as_bytes()[0] as char).to_ascii_lowercase();
-        let rest = &stripped[2..];
-        return format!("/mnt/{}{}", drive, rest);
+    fn wait_until_exited(server: &GrpcServerProcess) {
+        while let ServerLifecycle::Stopping { exit, .. } = &server.lifecycle {
+            if exit.is_finished() {
+                return;
+            }
+            std::thread::yield_now();
+        }
     }
 
-    stripped.to_string()
+    fn after_stop_of(server: &GrpcServerProcess) -> Option<AfterStop> {
+        match &server.lifecycle {
+            ServerLifecycle::Stopping { after_stop, .. } => Some(*after_stop),
+            ServerLifecycle::Stopped | ServerLifecycle::Running(_) => None,
+        }
+    }
+
+    #[test]
+    fn a_start_of_a_stopping_server_waits_for_its_exit() {
+        let mut server = stopping_server();
+
+        let started = server.start();
+
+        assert!(started.is_ok());
+        assert!(server.is_stopping());
+        assert!(after_stop_of(&server) == Some(AfterStop::Relaunch));
+    }
+
+    #[test]
+    fn a_stop_takes_back_the_start_asked_of_a_stopping_server() {
+        let mut server = stopping_server();
+        server.start().expect("start is queued");
+
+        server.stop();
+
+        assert!(after_stop_of(&server) == Some(AfterStop::StayStopped));
+    }
+
+    #[test]
+    fn a_stopping_server_is_stopped_once_it_exited() {
+        let mut server = stopping_server();
+        wait_until_exited(&server);
+
+        server.finish_stop();
+
+        assert!(!server.is_stopping());
+        assert!(!server.is_running());
+    }
 }

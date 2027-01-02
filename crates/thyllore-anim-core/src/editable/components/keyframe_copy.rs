@@ -18,7 +18,8 @@ pub struct CopiedKeyframe {
     pub weight_mode: TangentWeightMode,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct KeyframeCopyBuffer {
     pub entries: Vec<CopiedKeyframe>,
     pub base_time: f32,

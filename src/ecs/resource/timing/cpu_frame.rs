@@ -1,4 +1,5 @@
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct CpuFrameTimings {
     pub frame: u64,
     pub dt_ms: f32,

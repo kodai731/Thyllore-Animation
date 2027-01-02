@@ -7,7 +7,7 @@ use crate::ecs::resource::BoneGizmoData;
 use crate::ecs::resource::CurveEditorState;
 use crate::ecs::resource::HierarchyDisplayMode;
 use crate::ecs::resource::{
-    AssetEditCommand, AssetEditQueue, ClipLibrary, HierarchyState, TimelineState,
+    AssetEditCommand, AssetEditQueue, ClipLibrary, EntitySelection, HierarchyState, TimelineState,
 };
 use crate::ecs::resource::{BoneDisplayStyle, BoneDrawMode};
 use crate::ecs::systems::{
@@ -23,7 +23,7 @@ use glam::Quat;
 use thyllore_anim_core::BoneId;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum HierarchyEvent {
     SelectEntity(Entity),
     DeselectAll,
@@ -149,18 +149,15 @@ fn dispatch_hierarchy_entity_events(events: &[HierarchyEvent], world: &mut World
     for event in events {
         match event {
             HierarchyEvent::SelectEntity(entity) => {
-                let mut hierarchy_state = world.resource_mut::<HierarchyState>();
-                hierarchy_select(&mut hierarchy_state, *entity);
+                hierarchy_select(&mut world.resource_mut::<EntitySelection>(), *entity);
             }
 
             HierarchyEvent::DeselectAll => {
-                let mut hierarchy_state = world.resource_mut::<HierarchyState>();
-                hierarchy_deselect_all(&mut hierarchy_state);
+                hierarchy_deselect_all(&mut world.resource_mut::<EntitySelection>());
             }
 
             HierarchyEvent::ToggleEntitySelection(entity) => {
-                let mut hierarchy_state = world.resource_mut::<HierarchyState>();
-                hierarchy_toggle_selection(&mut hierarchy_state, *entity);
+                hierarchy_toggle_selection(&mut world.resource_mut::<EntitySelection>(), *entity);
             }
 
             HierarchyEvent::ExpandEntity(entity) => {
@@ -215,7 +212,7 @@ fn dispatch_hierarchy_entity_events(events: &[HierarchyEvent], world: &mut World
 /// its children, unless it is structure locked and no edit is known for it.
 fn delete_selected_entities(world: &mut World) {
     let mut selected: Vec<Entity> = world
-        .resource::<HierarchyState>()
+        .resource::<EntitySelection>()
         .multi_selection
         .iter()
         .copied()
@@ -278,7 +275,7 @@ fn topmost_entities(world: &World, entities: &[Entity]) -> Vec<Entity> {
 /// Dragging a selected bone moves every topmost selected bone; dragging an unselected one moves it alone.
 fn dragged_bones(world: &World, dragged: Entity) -> Vec<Entity> {
     let mut selected: Vec<Entity> = world
-        .resource::<HierarchyState>()
+        .resource::<EntitySelection>()
         .multi_selection
         .iter()
         .copied()
@@ -472,6 +469,7 @@ mod tests {
     fn world_with_queues() -> World {
         let mut world = World::new();
         world.insert_resource(HierarchyState::default());
+        world.insert_resource(EntitySelection::default());
         world.insert_resource(AssetEditQueue::default());
         world.insert_resource(EntityRemovalQueue::default());
         let mut bone_gizmo = BoneGizmoData::default();
@@ -524,7 +522,7 @@ mod tests {
         let hand = spawn_bone(&mut world, "Hand", 1, Some(arm));
         let leg = spawn_bone(&mut world, "Leg", 2, None);
         {
-            let mut state = world.resource_mut::<HierarchyState>();
+            let mut state = world.resource_mut::<EntitySelection>();
             hierarchy_select(&mut state, arm);
             hierarchy_toggle_selection(&mut state, hand);
             hierarchy_toggle_selection(&mut state, leg);
@@ -552,6 +550,7 @@ mod tests {
                     skeleton_id: SKELETON,
                     root,
                     entities: Vec::new(),
+                    spare_entities: Vec::new(),
                 }],
             },
         );
@@ -582,7 +581,7 @@ mod tests {
         let leg = spawn_bone(&mut world, "Leg", 2, None);
         let spine = spawn_bone(&mut world, "Spine", 3, None);
         {
-            let mut state = world.resource_mut::<HierarchyState>();
+            let mut state = world.resource_mut::<EntitySelection>();
             hierarchy_select(&mut state, arm);
             hierarchy_toggle_selection(&mut state, hand);
             hierarchy_toggle_selection(&mut state, leg);
@@ -627,7 +626,7 @@ mod tests {
         let leg = spawn_bone(&mut world, "Leg", 1, None);
         let foot = spawn_bone(&mut world, "Foot", 2, Some(leg));
         {
-            let mut state = world.resource_mut::<HierarchyState>();
+            let mut state = world.resource_mut::<EntitySelection>();
             hierarchy_select(&mut state, arm);
             hierarchy_toggle_selection(&mut state, leg);
         }
@@ -648,7 +647,7 @@ mod tests {
         let hand = spawn_bone(&mut world, "Hand", 1, Some(arm));
         let leg = spawn_bone(&mut world, "Leg", 2, None);
         {
-            let mut state = world.resource_mut::<HierarchyState>();
+            let mut state = world.resource_mut::<EntitySelection>();
             hierarchy_select(&mut state, arm);
             hierarchy_toggle_selection(&mut state, leg);
         }
@@ -667,7 +666,7 @@ mod tests {
         world.insert_component(skeleton_root, StructureLocked);
         let prop = world.spawn();
         {
-            let mut state = world.resource_mut::<HierarchyState>();
+            let mut state = world.resource_mut::<EntitySelection>();
             hierarchy_select(&mut state, skeleton_root);
             hierarchy_toggle_selection(&mut state, prop);
         }
@@ -676,29 +675,28 @@ mod tests {
 
         assert!(removed_bones(&world).is_empty());
         let removals = world.resource_mut::<EntityRemovalQueue>().take();
-        let [EntityRemovalCommand::DeleteEntities { entities }] = removals.as_slice() else {
+        let [EntityRemovalCommand::DeleteEntities { roots }] = removals.as_slice() else {
             panic!("expected one removal, got {removals:?}");
         };
-        assert_eq!(entities, &vec![prop]);
+        assert_eq!(roots, &vec![prop]);
     }
 
     #[test]
-    fn deleting_a_selected_entity_removes_it_with_its_children() {
+    fn deleting_a_selected_entity_asks_for_the_removal_of_its_tree() {
         let mut world = world_with_queues();
         let parent = world.spawn();
         let child = world.spawn();
         world.insert_component(child, Parent(parent));
         world.add_child(parent, child);
-        hierarchy_select(&mut world.resource_mut::<HierarchyState>(), parent);
+        hierarchy_select(&mut world.resource_mut::<EntitySelection>(), parent);
 
         delete_selected_entities(&mut world);
 
         let removals = world.resource_mut::<EntityRemovalQueue>().take();
-        let [EntityRemovalCommand::DeleteEntities { entities }] = removals.as_slice() else {
+        let [EntityRemovalCommand::DeleteEntities { roots }] = removals.as_slice() else {
             panic!("expected one removal, got {removals:?}");
         };
-        assert_eq!(entities, &vec![parent, child]);
+        assert_eq!(roots, &vec![parent]);
         assert!(removed_bones(&world).is_empty());
-        assert_eq!(world.resource::<HierarchyState>().selected_entity, None);
     }
 }

@@ -20,7 +20,8 @@ pub struct WaterBindingKey {
 }
 
 #[must_use]
-#[derive(Debug, Default, GpuResource)]
+#[derive(Debug, Default, GpuResource, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct WaterRenderTargets {
     pub history: HistoryTargets,
     pub caustic_accum: AccumulationTarget,

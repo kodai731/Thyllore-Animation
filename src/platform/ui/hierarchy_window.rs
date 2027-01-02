@@ -5,7 +5,7 @@ use super::key_modifier::{current_key_modifier, KeyModifier};
 use crate::asset::AssetStorage;
 use crate::ecs::component::Icon;
 use crate::ecs::resource::{BoneDisplayStyle, BoneDrawMode, BoneGizmoData};
-use crate::ecs::resource::{HierarchyDisplayMode, HierarchyState};
+use crate::ecs::resource::{EntitySelection, HierarchyDisplayMode, HierarchyState};
 use crate::ecs::systems::phases::event_dispatch::camera::CameraEvent;
 use crate::ecs::systems::phases::event_dispatch::hierarchy::HierarchyEvent;
 use crate::ecs::systems::{
@@ -144,7 +144,7 @@ fn draw_hierarchy_window(
                 }
             }
 
-            handle_tree_keyboard(ui, world, state);
+            handle_tree_keyboard(ui, world);
         });
 }
 
@@ -215,7 +215,7 @@ fn resolve_tree_response(response: TreeRowResponse, ui: &imgui::Ui) -> RowClick 
 }
 
 fn build_entity_tree(ui: &imgui::Ui, world: &World, state: &HierarchyState) {
-    for entry in query_hierarchy_tree(world, state) {
+    for entry in query_hierarchy_tree(world) {
         let icon = entity_icon(entry.icon).map(Icon::glyph).unwrap_or_default();
         build_tree_row(ui, world, state, &entry, &icon);
     }
@@ -269,7 +269,7 @@ fn build_bone_tree(ui: &imgui::Ui, world: &World, state: &HierarchyState) {
     }
     ui.separator();
 
-    for entry in query_hierarchy_tree(world, state) {
+    for entry in query_hierarchy_tree(world) {
         build_tree_row(ui, world, state, &entry, BONE_ROW_ICON);
         build_bone_drag_source(ui, &entry);
         accept_bone_drop(ui, world, entry.entity);
@@ -292,7 +292,9 @@ fn build_tree_row(
         expanded: entry.expanded,
         selected: entry.selected,
     };
-    let follow_scroll = state.scroll_to_selected && state.selected_entity == Some(entry.entity);
+    let is_active_selection =
+        world.resource::<EntitySelection>().selected_entity == Some(entry.entity);
+    let follow_scroll = state.scroll_to_selected && is_active_selection;
     if follow_scroll {
         world.send_command(HierarchyEvent::ScrollToSelectionDone);
     }
@@ -380,7 +382,7 @@ fn draw_bone_draw_mode_combo(ui: &imgui::Ui, world: &World, current: BoneDrawMod
     }
 }
 
-fn handle_tree_keyboard(ui: &imgui::Ui, world: &World, state: &HierarchyState) {
+fn handle_tree_keyboard(ui: &imgui::Ui, world: &World) {
     if !ui.is_window_focused() || ui.is_any_item_active() {
         return;
     }
@@ -399,12 +401,12 @@ fn handle_tree_keyboard(ui: &imgui::Ui, world: &World, state: &HierarchyState) {
     }
 
     if modifier == KeyModifier::None {
-        handle_tree_activation_keys(ui, world, state);
+        handle_tree_activation_keys(ui, world);
         handle_type_ahead(ui, world);
     }
 }
 
-fn handle_tree_activation_keys(ui: &imgui::Ui, world: &World, state: &HierarchyState) {
+fn handle_tree_activation_keys(ui: &imgui::Ui, world: &World) {
     let frame_pressed = ui.is_key_pressed(Key::F)
         || ui.is_key_pressed(Key::Enter)
         || ui.is_key_pressed(Key::KeypadEnter);
@@ -415,7 +417,11 @@ fn handle_tree_activation_keys(ui: &imgui::Ui, world: &World, state: &HierarchyS
     if !ui.is_key_pressed(Key::Delete) {
         return;
     }
-    if state.selected_entity.is_some() {
+    if world
+        .resource::<EntitySelection>()
+        .selected_entity
+        .is_some()
+    {
         world.send_command(HierarchyEvent::DeleteSelectedEntities);
     }
 }

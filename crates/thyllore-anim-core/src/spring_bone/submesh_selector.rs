@@ -2,7 +2,16 @@ use std::fmt;
 use std::str::FromStr;
 
 #[derive(
-    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    thyllore_history_core::HeldMemory,
 )]
 pub struct SubmeshKey {
     pub mesh: String,
@@ -10,7 +19,7 @@ pub struct SubmeshKey {
 }
 
 /// One submesh (`mesh/material`) or every submesh of a mesh.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum SubmeshSelector {
     Submesh(SubmeshKey),
     Mesh(String),

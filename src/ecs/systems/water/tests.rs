@@ -557,7 +557,10 @@ fn water_scene_roundtrip_keeps_parameters_and_preset() {
     assert!(components.contains_key("water_torus"));
     assert!(components.contains_key("water_preset"));
     assert!(components.contains_key("clip_schedule"));
-    assert_eq!(loaded.clips[0].name, "Water");
+    assert_eq!(
+        thyllore_anim_core::editable::clip_name_of_file(&loaded.clips[0].file),
+        "Water"
+    );
 
     let mut restored = crate::scene::world_with_scene_hooks();
     let mut restored_assets = crate::asset::AssetStorage::new();
@@ -595,4 +598,193 @@ fn engine_overrides_carry_no_water_subsystem_flags() {
     assert!(overrides.batch_run.is_some());
     assert!(overrides.batch_play);
     assert!(overrides.debug_actions.is_empty());
+}
+
+#[test]
+fn removing_a_water_and_undoing_it_leave_the_acceleration_structures_stale() {
+    use crate::asset::AssetStorage;
+    use crate::ecs::resource::{
+        ClipLibrary, EditHistory, EntitySelection, HistoryCommand, UiToast,
+    };
+    use crate::ecs::systems::{apply_entity_tree_removal, apply_history_command};
+    use crate::ecs::{AccelerationState, SceneEdit};
+    use thyllore_vulkan_core::resource::GraphicsResources;
+
+    let mut world = World::new();
+    world.insert_resource(EditHistory::default());
+    world.insert_resource(ClipLibrary::new());
+    world.insert_resource(EntitySelection::default());
+    world.insert_resource(TimelineState::default());
+    world.insert_resource(UiToast::default());
+    let mut assets = AssetStorage::default();
+    let mut graphics = GraphicsResources::default();
+    let water = spawn_default_water(&mut world, DEFAULT_WATER_NAME);
+
+    let mut removal = SceneEdit::new(&mut world, &mut assets, &mut graphics);
+    apply_entity_tree_removal(&mut removal, &[water]);
+    let acceleration_after_removal = removal.acceleration;
+    let mut undo = SceneEdit::new(&mut world, &mut assets, &mut graphics);
+    apply_history_command(&mut undo, HistoryCommand::Undo);
+
+    assert_eq!(acceleration_after_removal, AccelerationState::Stale);
+    assert_eq!(undo.acceleration, AccelerationState::Stale);
+}
+
+#[test]
+fn a_spawned_water_leaves_the_acceleration_structures_stale_until_they_are_built_with_it() {
+    use crate::ecs::systems::gpu_primitive_procedural_instances;
+    use crate::ecs::{AccelerationState, SceneAcceleration};
+
+    let mut world = World::new();
+    let mut acceleration = SceneAcceleration::default();
+    acceleration.follow_gpu_primitives(gpu_primitive_procedural_instances(&world));
+    let owed_by_the_empty_scene = acceleration.owed();
+
+    spawn_default_water(&mut world, DEFAULT_WATER_NAME);
+    acceleration.follow_gpu_primitives(gpu_primitive_procedural_instances(&world));
+    let owed_after_the_spawn = acceleration.owed();
+    acceleration.settle(&Ok::<(), ()>(()));
+
+    assert_eq!(owed_by_the_empty_scene, None);
+    assert_eq!(owed_after_the_spawn, Some(AccelerationState::Stale));
+    assert_eq!(acceleration.owed(), None);
+}
+
+#[test]
+fn a_water_whose_radius_changed_is_refitted_without_a_rebuild_until_a_frame_submits_the_refit() {
+    use crate::ecs::resource::{BuiltGpuPrimitives, PendingAnimatedMeshUploads};
+    use crate::ecs::systems::{
+        gpu_primitive_procedural_instances, note_frame_uploads_submitted, queue_procedural_refits,
+    };
+
+    let mut world = World::new();
+    world.insert_resource(BuiltGpuPrimitives::default());
+    world.insert_resource(PendingAnimatedMeshUploads::default());
+    let water = spawn_default_water(&mut world, DEFAULT_WATER_NAME);
+    note_acceleration_built(&world);
+    let instances_the_structures_were_built_with = gpu_primitive_procedural_instances(&world);
+
+    world
+        .get_component_mut::<WaterTorusEffect>(water)
+        .expect("the spawned water")
+        .major_radius *= 0.5;
+    let scene_primitives = crate::hooks::gpu_primitive::collect_all(&world);
+    queue_procedural_refits(&world, &scene_primitives);
+    let refits_of_the_changed_frame = queued_refit_bounds(&world);
+    queue_procedural_refits(&world, &scene_primitives);
+    let refits_of_the_frame_after_a_failed_submit = queued_refit_bounds(&world);
+    note_frame_uploads_submitted(&world);
+    queue_procedural_refits(&world, &scene_primitives);
+
+    assert_eq!(
+        gpu_primitive_procedural_instances(&world),
+        instances_the_structures_were_built_with
+    );
+    assert_eq!(
+        refits_of_the_changed_frame,
+        vec![scene_primitives[0].procedural_bounds()]
+    );
+    assert_eq!(
+        refits_of_the_frame_after_a_failed_submit,
+        refits_of_the_changed_frame
+    );
+    assert!(queued_refit_bounds(&world).is_empty());
+}
+
+#[test]
+fn a_water_that_joined_the_scene_is_not_refitted_before_the_rebuild() {
+    use crate::ecs::resource::{BuiltGpuPrimitives, PendingAnimatedMeshUploads};
+    use crate::ecs::systems::queue_procedural_refits;
+
+    let mut world = World::new();
+    world.insert_resource(BuiltGpuPrimitives::default());
+    world.insert_resource(PendingAnimatedMeshUploads::default());
+    spawn_default_water(&mut world, DEFAULT_WATER_NAME);
+
+    queue_procedural_refits(&world, &crate::hooks::gpu_primitive::collect_all(&world));
+
+    assert!(queued_refit_bounds(&world).is_empty());
+}
+
+#[test]
+fn a_refit_that_was_never_submitted_is_not_asked_again_after_a_rebuild_of_the_acceleration_structures(
+) {
+    use crate::ecs::resource::{BuiltGpuPrimitives, PendingAnimatedMeshUploads};
+    use crate::ecs::systems::queue_procedural_refits;
+
+    let mut world = World::new();
+    world.insert_resource(BuiltGpuPrimitives::default());
+    world.insert_resource(PendingAnimatedMeshUploads::default());
+    let water = spawn_default_water(&mut world, DEFAULT_WATER_NAME);
+    note_acceleration_built(&world);
+    world
+        .get_component_mut::<WaterTorusEffect>(water)
+        .expect("the spawned water")
+        .major_radius *= 0.5;
+    queue_procedural_refits(&world, &crate::hooks::gpu_primitive::collect_all(&world));
+    let refit_count_before_the_rebuild = queued_refit_bounds(&world).len();
+
+    note_acceleration_built(&world);
+    queue_procedural_refits(&world, &crate::hooks::gpu_primitive::collect_all(&world));
+
+    assert_eq!(refit_count_before_the_rebuild, 1);
+    assert!(queued_refit_bounds(&world).is_empty());
+}
+
+fn queued_refit_bounds(
+    world: &World,
+) -> Vec<Option<thyllore_vulkan_core::raytracing::ProceduralBounds>> {
+    world
+        .resource::<crate::ecs::resource::PendingAnimatedMeshUploads>()
+        .procedural_refits()
+        .iter()
+        .map(|refit| refit.primitive.procedural_bounds())
+        .collect()
+}
+
+fn note_acceleration_built(world: &World) {
+    crate::ecs::systems::note_acceleration_rebuilt(
+        world,
+        &crate::hooks::gpu_primitive::collect_all(world),
+    );
+}
+
+#[test]
+fn a_free_running_water_keeps_its_time_when_its_component_is_put_back_as_it_was() {
+    use crate::ecs::systems::apply_effect_update;
+    use crate::ecs::systems::effect_time::{advance_effect_clock, EffectTimeSources};
+
+    let free_running = EffectTimeSources {
+        batch_fixed_time: None,
+        fixed_step_time: None,
+        timeline: None,
+        delta_time: 0.5,
+        free_run_when_paused: true,
+    };
+    let mut world = World::new();
+    let water = spawn_default_water(&mut world, DEFAULT_WATER_NAME);
+    let effect_before_the_edit = world
+        .get_component::<WaterTorusEffect>(water)
+        .expect("the spawned water")
+        .clone();
+    let advance = |world: &mut World| {
+        advance_effect_clock::<WaterTorusEffect>(world, water, free_running).expect("water time")
+    };
+
+    let time_after_two_frames = [advance(&mut world), advance(&mut world)][1];
+    world.insert_component(water, effect_before_the_edit.clone());
+    let time_after_the_undo = advance(&mut world);
+    apply_effect_update(
+        &mut world,
+        water,
+        WaterTorusEffect {
+            time: 10.0,
+            ..effect_before_the_edit
+        },
+    );
+    let time_after_the_user_set_it = advance(&mut world);
+
+    assert_eq!(time_after_two_frames, 1.0);
+    assert_eq!(time_after_the_undo, 1.5);
+    assert_eq!(time_after_the_user_set_it, 10.5);
 }

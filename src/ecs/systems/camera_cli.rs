@@ -17,10 +17,12 @@ pub struct CameraOverrides {
     pub export_path: Option<PathBuf>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct PendingActiveCamera(pub String);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct CameraExportRequest(pub PathBuf);
 
 impl BootstrapOverrides for CameraOverrides {

@@ -1,5 +1,5 @@
-use crate::ecs::component::{AnimationMeta, AwaitedClipSchedules, ClipSchedule};
-use crate::ecs::resource::{AnimationType, ClipLibrary, HierarchyState};
+use crate::ecs::component::{AnimationMeta, ClipSchedule};
+use crate::ecs::resource::{AnimationType, ClipLibrary, EntitySelection};
 use crate::ecs::systems::compute_crossfade_factor;
 use crate::ecs::systems::find_clip_schedule_owner;
 use crate::ecs::systems::spring_bone_bake_systems::find_clip_model;
@@ -620,30 +620,6 @@ pub fn keep_instances_of_library_clips(world: &World, schedule: &ClipSchedule) -
     playable
 }
 
-/// Gives the entities that played the clips of `model_entity` before it left their schedules back,
-/// on the ids its load gave those clips.
-pub fn restore_awaited_clip_schedules(
-    world: &mut World,
-    model_entity: Entity,
-    reloaded: &[(SourceClipId, Option<SourceClipId>)],
-) {
-    let Some(awaited) = world
-        .get_component::<AwaitedClipSchedules>(model_entity)
-        .cloned()
-    else {
-        return;
-    };
-    world.remove_component::<AwaitedClipSchedules>(model_entity);
-
-    for (entity, mut schedule_before) in awaited.schedules {
-        schedule_before.rebind_clips(reloaded);
-        let restored = keep_instances_of_library_clips(world, &schedule_before);
-        if let Some(schedule) = world.get_component_mut::<ClipSchedule>(entity) {
-            *schedule = restored;
-        }
-    }
-}
-
 /// The model a solo preview of the clip poses: the clip's own model, otherwise the one the selection names.
 pub fn find_preview_owner(world: &World, clip_id: SourceClipId) -> Option<Entity> {
     find_clip_model(world, clip_id).or_else(|| find_selected_schedule_owner(world))
@@ -651,7 +627,7 @@ pub fn find_preview_owner(world: &World, clip_id: SourceClipId) -> Option<Entity
 
 /// The entity whose schedule the selection names, otherwise the only skeletal schedule.
 pub fn find_selected_schedule_owner(world: &World) -> Option<Entity> {
-    if let Some(selected) = world.resource::<HierarchyState>().selected_entity {
+    if let Some(selected) = world.resource::<EntitySelection>().selected_entity {
         return find_clip_schedule_owner(world, selected);
     }
 
@@ -1262,7 +1238,7 @@ mod preview_owner_tests {
 
     fn make_world(schedule_count: usize) -> World {
         let mut world = World::new();
-        world.insert_resource(HierarchyState::default());
+        world.insert_resource(EntitySelection::default());
         for _ in 0..schedule_count {
             world
                 .entity()
@@ -1301,7 +1277,7 @@ mod preview_owner_tests {
         let mut library = ClipLibrary::default();
         library.adopt_clip_of_model(1, models[0]);
         world.insert_resource(library);
-        world.insert_resource(HierarchyState {
+        world.insert_resource(EntitySelection {
             selected_entity: Some(models[1]),
             ..Default::default()
         });

@@ -1,4 +1,5 @@
 use crate::asset::AssetStorage;
+use crate::ecs::systems::run_edit_scope;
 use crate::ecs::world::World;
 
 pub type DispatchPrepRunFn = fn(&mut World, &mut AssetStorage);
@@ -26,6 +27,8 @@ macro_rules! dispatch_prep_hook {
 }
 
 /// Every dispatch prep hook submitted at link time, sorted by name.
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct DispatchPrepHooks {
     entries: Vec<DispatchPrepHook>,
 }
@@ -63,7 +66,7 @@ pub fn run_dispatch_prep_hooks(world: &mut World, assets: &mut AssetStorage) {
         None => return,
     };
     for hook in hooks {
-        (hook.run)(world, assets);
+        run_edit_scope(world, hook.name, |world| (hook.run)(world, assets));
     }
 }
 
@@ -71,7 +74,8 @@ pub fn run_dispatch_prep_hooks(world: &mut World, assets: &mut AssetStorage) {
 mod tests {
     use super::*;
 
-    #[derive(Default)]
+    #[derive(Default, thyllore_history_core::Unrecorded)]
+    #[unrecorded(transient)]
     struct ProbePrepRuns(Vec<&'static str>);
 
     fn record_run(world: &mut World, name: &'static str) {

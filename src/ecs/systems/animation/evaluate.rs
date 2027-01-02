@@ -124,13 +124,18 @@ mod tests {
     }
 
     fn register_root_slide(world: &mut World, assets: &mut AssetStorage) -> u64 {
-        let mut clip = EditableAnimationClip::new(0, "slide".to_string());
+        let mut clip = EditableAnimationClip::new(0);
         let track = clip.add_track(ROOT_BONE as u32, "root".to_string());
         curve_add_keyframe(&mut track.translation_x, 0.0, 0.0);
         curve_add_keyframe(&mut track.translation_x, 2.0, 2.0);
         clip.duration = 2.0;
 
-        clip_library_register_and_activate(&mut world.resource_mut::<ClipLibrary>(), assets, clip)
+        clip_library_register_and_activate(
+            &mut world.resource_mut::<ClipLibrary>(),
+            assets,
+            "slide",
+            clip,
+        )
     }
 
     #[test]
@@ -195,13 +200,14 @@ mod tests {
             },
         );
 
-        let mut clip = EditableAnimationClip::new(0, "rise".to_string());
+        let mut clip = EditableAnimationClip::new(0);
         let track = clip.add_track(hips_bone, "Hips".to_string());
         curve_add_keyframe(&mut track.translation_y, 0.0, NORMALISED_HIPS_RISE);
         clip.duration = 1.0;
         let clip_id = clip_library_register_and_activate(
             &mut world.resource_mut::<ClipLibrary>(),
             &mut assets,
+            "rise",
             clip,
         );
         let mut schedule = ClipSchedule::new();

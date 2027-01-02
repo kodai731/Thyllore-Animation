@@ -26,8 +26,7 @@ pub fn timeline_select_clip(
     timeline_apply_fit_zoom(timeline_state, clip.duration);
 
     log!(
-        "Timeline: Selected clip '{}' (id={}, duration={:.2}s, tracks={})",
-        clip.name,
+        "Timeline: Selected clip (id={}, duration={:.2}s, tracks={})",
         clip_id,
         clip.duration,
         clip.track_count()
@@ -301,11 +300,12 @@ mod tests {
         let first_clip_id = state.current_clip_id.unwrap();
 
         let other_clip_id: SourceClipId = 99;
-        let mut other_clip = EditableAnimationClip::new(other_clip_id, "other".to_string());
+        let mut other_clip = EditableAnimationClip::new(other_clip_id);
         other_clip.add_track(0, "bone0".to_string());
-        library
-            .source_clips
-            .insert(other_clip_id, SourceClip::new(other_clip_id, other_clip));
+        library.insert_source(
+            other_clip_id,
+            SourceClip::new(other_clip_id, "other".to_string(), other_clip),
+        );
 
         let mut schedule = ClipSchedule::new();
         clip_schedule_add_instance(&mut schedule, first_clip_id, 1.0);

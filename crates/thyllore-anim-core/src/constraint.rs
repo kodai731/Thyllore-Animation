@@ -11,7 +11,7 @@ pub const PRIORITY_SCALE: u32 = 200;
 pub const PRIORITY_AIM: u32 = 300;
 pub const PRIORITY_IK: u32 = 400;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct IkConstraintData {
     pub chain_length: u32,
     pub target_bone: BoneId,
@@ -38,7 +38,7 @@ impl Default for IkConstraintData {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct AimConstraintData {
     pub source_bone: BoneId,
     pub target_bone: BoneId,
@@ -63,7 +63,7 @@ impl Default for AimConstraintData {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct ParentConstraintData {
     pub constrained_bone: BoneId,
     pub sources: Vec<(BoneId, f32)>,
@@ -86,7 +86,7 @@ impl Default for ParentConstraintData {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct PositionConstraintData {
     pub constrained_bone: BoneId,
     pub target_bone: BoneId,
@@ -109,7 +109,7 @@ impl Default for PositionConstraintData {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct RotationConstraintData {
     pub constrained_bone: BoneId,
     pub target_bone: BoneId,
@@ -132,7 +132,7 @@ impl Default for RotationConstraintData {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct ScaleConstraintData {
     pub constrained_bone: BoneId,
     pub target_bone: BoneId,
@@ -155,7 +155,7 @@ impl Default for ScaleConstraintData {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub enum ConstraintType {
     Ik(IkConstraintData),
     Aim(AimConstraintData),

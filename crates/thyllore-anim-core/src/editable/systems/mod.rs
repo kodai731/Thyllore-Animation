@@ -3,7 +3,6 @@ pub(super) mod clip_convert;
 pub(super) mod clip_ops;
 pub(super) mod clip_selection;
 pub(super) mod curve_ops;
-pub(super) mod manager;
 pub(super) mod mirror;
 pub(super) mod morph_sample;
 pub(super) mod parent_frame;

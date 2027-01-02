@@ -17,7 +17,7 @@ pub fn scale_fbx_export_copy(copy: &mut FbxExportCopy, length_factor: f32) {
     }
     scale_skeleton(&mut copy.skeleton, length_factor);
     if let Some(bone_clip) = &mut copy.bone_clip {
-        scale_editable_clip_translations(bone_clip, length_factor, |_| true);
+        scale_editable_clip_translations(&mut bone_clip.clip, length_factor, |_| true);
     }
 }
 
@@ -43,6 +43,7 @@ pub fn write_fbx_export_copy(copy: &FbxExportCopy, path: &Path) -> anyhow::Resul
 
 #[cfg(test)]
 mod tests {
+    use crate::components::exported_clip::ExportedClip;
     use glam::{Mat4, Vec3};
     use thyllore_anim_core::editable::{curve_add_keyframe, EditableAnimationClip, PropertyType};
     use thyllore_anim_core::{BoneId, Skeleton};
@@ -64,7 +65,7 @@ mod tests {
     }
 
     fn clip_with_root_translation_key() -> EditableAnimationClip {
-        let mut clip = EditableAnimationClip::new(0, "clip".to_string());
+        let mut clip = EditableAnimationClip::new(0);
         let track = clip.add_track(ROOT_BONE, "root".to_string());
         curve_add_keyframe(
             track.get_curve_mut(PropertyType::TranslationX),
@@ -89,7 +90,10 @@ mod tests {
         let mut copy = FbxExportCopy {
             fbx_model: Some(fbx_model_with_one_position()),
             skeleton: skeleton_with_root_offset(),
-            bone_clip: Some(clip_with_root_translation_key()),
+            bone_clip: Some(ExportedClip {
+                name: "clip".to_string(),
+                clip: clip_with_root_translation_key(),
+            }),
         };
 
         scale_fbx_export_copy(&mut copy, 0.5);
@@ -102,7 +106,10 @@ mod tests {
                 .local_transform
                 .w_axis
                 .x,
-            exported_clip.tracks[&ROOT_BONE].translation_x.keyframes[0].value,
+            exported_clip.clip.tracks[&ROOT_BONE]
+                .translation_x
+                .keyframes[0]
+                .value,
         ];
         assert_eq!(exported_lengths, [LENGTH_BEFORE * 0.5; 3]);
     }

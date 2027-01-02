@@ -1,6 +1,7 @@
 /// A viewport click requested from the command line, so headless runs can exercise the picking
 /// readback path. Fires once, on the first frame that reaches the input phase.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct BatchPickRequest {
     pub pixel: (u32, u32),
     pub fired: bool,

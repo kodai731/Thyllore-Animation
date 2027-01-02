@@ -1,7 +1,14 @@
 use crate::flame::ParameterOwner;
 
 /// Height envelope of the emission: peak height, base level and tail length.
-#[derive(Clone, Copy, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    thyllore_scene_core::SceneFields,
+    thyllore_history_core::HeldMemory,
+)]
 #[params(tag = ParameterOwner, owner = Shape)]
 pub struct FlameEnvelope {
     #[persist]

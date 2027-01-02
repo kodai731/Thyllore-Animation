@@ -1,7 +1,8 @@
 use crate::asset::AssetStorage;
 use crate::ecs::component::ClipSchedule;
+use crate::ecs::events::UiCommandQueue;
 use crate::ecs::resource::{
-    BatchAnimEdit, BoneAxis, ClipLibrary, PendingBatchAnimEdits, TimelineState,
+    BatchAnimEdit, BatchRun, BoneAxis, ClipLibrary, PendingBatchAnimEdits, TimelineState,
 };
 use crate::ecs::systems::delete_library_clip;
 use crate::ecs::systems::model_load_systems::is_model_load_pending;
@@ -34,20 +35,27 @@ fn remove_clip_by_name(world: &mut World, assets: &mut AssetStorage, name: &str)
     let Some(source_id) = world.resource::<ClipLibrary>().find_source_by_name(name) else {
         return;
     };
-
     delete_library_clip(world, assets, source_id);
 }
 
-/// The edits wait for the scene's model, whose skeleton and clips they may name.
+crate::dispatch_prep_hook!("batch_anim_edits", batch_apply_pending_anim_edits);
+
+/// The one place that decides a batch run is prepared: the commands sent at startup are applied, the
+/// scene's models, whose skeletons and clips the edits may name, are loaded, and the edits are applied.
 pub fn batch_apply_pending_anim_edits(world: &mut World, assets: &mut AssetStorage) {
-    if is_model_load_pending(world) {
+    let is_command_waiting = world
+        .get_resource::<UiCommandQueue>()
+        .is_some_and(|commands| !commands.is_empty());
+    if is_command_waiting || is_model_load_pending(world) {
         return;
     }
-    let Some(pending) = world.remove_resource::<PendingBatchAnimEdits>() else {
-        return;
-    };
 
-    batch_apply_anim_edits(world, assets, &pending.edits);
+    if let Some(pending) = world.remove_resource::<PendingBatchAnimEdits>() {
+        batch_apply_anim_edits(world, assets, &pending.edits);
+    }
+    if let Some(mut batch_run) = world.get_resource_mut::<BatchRun>() {
+        batch_run.finish_preparation();
+    }
 }
 
 pub fn batch_apply_anim_edits(
@@ -88,8 +96,6 @@ pub fn batch_apply_anim_edits(
             } => apply_copilot_extend(world, assets, bone_name, *axis, *time, *frames),
         }
     }
-
-    crate::ecs::systems::request_bake_scan(world);
 }
 
 fn apply_debug_keys(world: &mut World, assets: &mut AssetStorage, seed: u64) {
@@ -171,11 +177,11 @@ fn apply_trim_end(world: &mut World, assets: &mut AssetStorage, seconds: f32) {
 }
 
 fn apply_new_clip(world: &mut World, assets: &mut AssetStorage, name: &str) {
-    let clip = crate::ecs::systems::new_empty_clip(name);
     let id = crate::ecs::systems::clip_library_register_and_activate(
         &mut world.resource_mut::<ClipLibrary>(),
         assets,
-        clip,
+        name,
+        crate::ecs::systems::new_empty_clip(),
     );
     world.resource_mut::<TimelineState>().current_clip_id = Some(id);
 }
@@ -191,10 +197,12 @@ fn apply_template(world: &mut World, assets: &mut AssetStorage, path: &std::path
     if let Some(table) = crate::ecs::systems::engine_bone_name_to_id(world, assets) {
         thyllore_anim_core::editable::clip_remap_bone_ids(&mut loaded, &table);
     }
-    remove_clip_by_name(world, assets, &loaded.name);
+    let name = thyllore_anim_core::editable::clip_name_of_file(path);
+    remove_clip_by_name(world, assets, &name);
     let id = crate::ecs::systems::clip_library_register_and_activate(
         &mut world.resource_mut::<ClipLibrary>(),
         assets,
+        &name,
         loaded,
     );
     world.resource_mut::<TimelineState>().current_clip_id = Some(id);
@@ -308,4 +316,106 @@ fn apply_copilot_extend(
     _frames: usize,
 ) {
     log_warn!("copilot_extend: ml feature is disabled, skipping");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ecs::resource::{EditHistory, HistoryCommand};
+    use crate::ecs::systems::edit_history_systems::test_support::apply_history;
+    use crate::ecs::systems::{
+        clip_library_register_and_activate, find_entity_clip_id, run_edit_scope,
+        schedule_entity_clip,
+    };
+    use thyllore_anim_core::editable::EditableAnimationClip;
+
+    #[test]
+    fn undo_gives_back_the_clip_a_template_of_its_name_replaced() {
+        let mut world = World::new();
+        let mut assets = AssetStorage::new();
+        world.insert_resource(ClipLibrary::new());
+        world.insert_resource(TimelineState::default());
+        world.insert_resource(EditHistory::new(8));
+        let model = world.spawn();
+        let replaced_clip = clip_library_register_and_activate(
+            &mut world.resource_mut::<ClipLibrary>(),
+            &mut assets,
+            "walk",
+            EditableAnimationClip::new(0),
+        );
+        schedule_entity_clip(&mut world, model, replaced_clip);
+
+        run_edit_scope(&mut world, "batch_anim_edits", |world| {
+            remove_clip_by_name(world, &mut assets, "walk");
+        });
+        assert!(world.resource::<ClipLibrary>().get(replaced_clip).is_none());
+
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        assert!(world.resource::<ClipLibrary>().get(replaced_clip).is_some());
+        assert_eq!(find_entity_clip_id(&world, model), Some(replaced_clip));
+    }
+
+    #[test]
+    fn a_clip_edited_and_replaced_in_one_scope_returns_as_it_was_before_the_edit() {
+        let mut world = World::new();
+        let mut assets = AssetStorage::new();
+        world.insert_resource(ClipLibrary::new());
+        world.insert_resource(TimelineState::default());
+        world.insert_resource(EditHistory::new(8));
+        let duration_before_edit = 1.0;
+        let mut clip = EditableAnimationClip::new(0);
+        clip.duration = duration_before_edit;
+        let edited_clip = clip_library_register_and_activate(
+            &mut world.resource_mut::<ClipLibrary>(),
+            &mut assets,
+            "walk",
+            clip,
+        );
+
+        run_edit_scope(&mut world, "batch_anim_edits", |world| {
+            if let Some(clip) = world.resource_mut::<ClipLibrary>().get_mut(edited_clip) {
+                clip.duration = 2.0;
+            }
+            remove_clip_by_name(world, &mut assets, "walk");
+            apply_new_clip(world, &mut assets, "walk");
+        });
+        assert!(world.resource::<ClipLibrary>().get(edited_clip).is_none());
+
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        let duration_after_undo = world
+            .resource::<ClipLibrary>()
+            .get(edited_clip)
+            .map(|clip| clip.duration);
+        assert_eq!(duration_after_undo, Some(duration_before_edit));
+        assert_eq!(world.resource::<ClipLibrary>().all_clip_ids().count(), 1);
+
+        apply_history(&mut world, &mut assets, HistoryCommand::Redo);
+        assert!(world.resource::<ClipLibrary>().get(edited_clip).is_none());
+        assert_eq!(world.resource::<ClipLibrary>().all_clip_ids().count(), 1);
+
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        assert!(world.resource::<ClipLibrary>().get(edited_clip).is_some());
+    }
+
+    #[test]
+    fn undo_leaves_no_clip_that_the_same_scope_created_and_replaced() {
+        let mut world = World::new();
+        let mut assets = AssetStorage::new();
+        world.insert_resource(ClipLibrary::new());
+        world.insert_resource(TimelineState::default());
+        world.insert_resource(EditHistory::new(8));
+
+        run_edit_scope(&mut world, "batch_anim_edits", |world| {
+            apply_new_clip(world, &mut assets, "walk");
+            remove_clip_by_name(world, &mut assets, "walk");
+            apply_new_clip(world, &mut assets, "walk");
+        });
+        assert_eq!(world.resource::<ClipLibrary>().all_clip_ids().count(), 1);
+
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        assert_eq!(world.resource::<ClipLibrary>().all_clip_ids().count(), 0);
+
+        apply_history(&mut world, &mut assets, HistoryCommand::Redo);
+        assert_eq!(world.resource::<ClipLibrary>().all_clip_ids().count(), 1);
+    }
 }

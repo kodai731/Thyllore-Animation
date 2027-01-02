@@ -1,18 +1,16 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::asset::AssetId;
-use crate::ecs::resource::ClipPreview;
+use crate::asset::{AssetId, AssetStorage};
 use thyllore_anim_core::editable::{EditableAnimationClip, SourceClipId};
 
-#[derive(Default)]
+#[derive(Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct BakedHumanoidClips {
     pub by_key: HashMap<(SourceClipId, crate::ecs::world::Entity), BakedHumanoidClip>,
     pub failed: HashSet<(SourceClipId, crate::ecs::world::Entity)>,
     /// The rig revision of each model entity its baked clips were built with.
     pub rig_revisions: HashMap<crate::ecs::world::Entity, u64>,
     pub inferred_warned_revisions: HashMap<crate::ecs::world::Entity, u64>,
-    pub scan_requested: bool,
-    pub last_view: Option<(Option<SourceClipId>, ClipPreview, u32)>,
 }
 
 crate::startup_resource!(BakedHumanoidClips, Editor);
@@ -24,6 +22,7 @@ pub struct BakedHumanoidClip {
 }
 
 impl BakedHumanoidClips {
+    /// Drops what was baked from `source_id`; the next refresh bakes what is still needed.
     pub fn invalidate_source(&mut self, source_id: SourceClipId) -> Vec<AssetId> {
         self.failed.retain(|(sid, _)| *sid != source_id);
         let keys_to_remove: Vec<_> = self
@@ -41,6 +40,14 @@ impl BakedHumanoidClips {
         asset_ids.into_iter().collect()
     }
 
+    /// Drops what was baked from a clip that left the library, with the playable assets of the bakes.
+    pub fn release_source(&mut self, source_id: SourceClipId, assets: &mut AssetStorage) {
+        for asset_id in self.invalidate_source(source_id) {
+            assets.animation_clips.remove(&asset_id);
+        }
+    }
+
+    /// Drops what was baked for `entity`; the next refresh bakes what is still needed.
     pub fn invalidate_entity(&mut self, entity: crate::ecs::world::Entity) -> Vec<AssetId> {
         self.failed.retain(|(_, e)| *e != entity);
         let keys_to_remove: Vec<_> = self
@@ -71,7 +78,7 @@ mod tests {
         BakedHumanoidClip {
             fps: 30,
             asset_id,
-            clip: EditableAnimationClip::new(0, "test".to_string()),
+            clip: EditableAnimationClip::new(0),
         }
     }
 

@@ -16,9 +16,10 @@ workspace = true
 thyllore-model-core = { path = "../thyllore-model-core" }
 thyllore-anim-core = { path = "../thyllore-anim-core" }
 thyllore-log-core = { path = "../thyllore-log-core" }
+thyllore-history-core = { path = "../thyllore-history-core" }
 tonic = { version = "0.12", optional = true }
 prost = { version = "0.13", optional = true }
-tokio = { version = "1", features = ["rt"], optional = true }
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"], optional = true }
 
 [build-dependencies]
 tonic-build = { version = "0.12", optional = true }

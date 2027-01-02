@@ -11,13 +11,13 @@ use crate::ecs::systems::phases::event_dispatch::hierarchy::HierarchyEvent;
 use crate::ecs::systems::phases::event_dispatch::scene::SceneEvent;
 use crate::ecs::systems::phases::event_dispatch::timeline::TimelineEvent;
 use crate::ecs::systems::CameraMotion;
-use crate::ecs::systems::{remove_scene_held_entity_trees, role_chain_requests};
+use crate::ecs::systems::{remove_entity_trees, role_chain_requests};
 use crate::ecs::world::{Entity, Visibility, World};
 use crate::helm::components::tool_call::{ShotPreset, SpeedPreset, SpringTarget};
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::EditLabel)]
 pub enum HelmCommand {
     TakeScreenshot,
     Play,
@@ -40,6 +40,7 @@ pub enum HelmCommand {
         speed: SpeedPreset,
         target: Option<Entity>,
     },
+    #[edit_label("Add clip instance")]
     ClipInstanceAdd {
         entity: Entity,
         source_id: SourceClipId,
@@ -104,7 +105,7 @@ impl UiCommand for HelmCommand {
                     .apply(world, assets, graphics);
             }
             HelmCommand::RemoveSceneHeldEntity(entity) => {
-                remove_scene_held_entity_trees(world, &[entity]);
+                remove_entity_trees(world, &[entity]);
             }
             HelmCommand::MoveCameraToModel => {
                 Box::new(CameraEvent::MoveCameraToModel).apply(world, assets, graphics);

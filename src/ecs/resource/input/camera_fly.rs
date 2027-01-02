@@ -18,7 +18,8 @@ impl FlySpeedModifier {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct CameraFlyInput {
     pub forward: f32,
     pub right: f32,

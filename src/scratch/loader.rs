@@ -16,7 +16,8 @@ pub(super) struct RunningJob {
     pub reply: Sender<Value>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub(super) struct ScratchHost {
     // `running` before `libraries`: Rust drops in declaration order, so jobs (which may call
     // into their library code) must drop before the libraries are dlclose'd.
@@ -92,7 +93,7 @@ pub fn step_scratch_jobs(
     world.insert_resource(host);
 }
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::EditLabel)]
 pub struct LoadScratchJob {
     pub library: PathBuf,
     pub job: String,

@@ -1,4 +1,5 @@
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct AvatarSetupWindowState {
     pub is_open: bool,
 }

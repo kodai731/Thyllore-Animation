@@ -2,7 +2,7 @@ use std::any::Any;
 
 use crate::ecs::world::Entity;
 
-use super::component_storage::{Component, ComponentStorage};
+use super::component_storage::{Component, ComponentStorage, TakenComponent};
 use super::sparse_set::SparseSet;
 
 pub struct TypedStorage<T: Component> {
@@ -84,6 +84,24 @@ impl<T: Component> ComponentStorage for TypedStorage<T> {
 
     fn remove(&mut self, entity: Entity) {
         self.data.remove(entity);
+    }
+
+    fn take(&mut self, entity: Entity) -> Option<TakenComponent> {
+        let position = self.data.dense_position(entity)?;
+        let component = self.data.remove(entity)?;
+
+        Some(TakenComponent {
+            position,
+            held_bytes: component.held_bytes(),
+            value: Box::new(component),
+        })
+    }
+
+    fn put(&mut self, entity: Entity, component: Box<dyn Any>, position: usize) {
+        let component = component
+            .downcast::<T>()
+            .expect("a component returns to the storage of its type");
+        self.data.insert_at(entity, *component, position);
     }
 
     fn entities(&self) -> Vec<Entity> {

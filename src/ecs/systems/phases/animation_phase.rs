@@ -3,9 +3,10 @@ use std::time::Instant;
 
 use crate::ecs::resource::{ClipLibrary, PhaseSubTimings, PoseApplyCache, WeightHeatmapState};
 use crate::ecs::systems::{
-    apply_morph_weights, evaluate_morph_tracks, run_animation_pipeline, sync_avatar_setup,
+    apply_morph_weights, pose_morph_weights, run_animation_pipeline, sync_avatar_setup,
     sync_expression_library, sync_humanoid_rig, sync_material_textures, update_weight_heatmap,
-    write_bone_pose, write_pending_edits_of_unposed_bones, PosedNodeMesh, PosedSkinnedMesh,
+    without_history, write_bone_pose, write_pending_edits_of_unposed_bones, PosedNodeMesh,
+    PosedSkinnedMesh,
 };
 use crate::ecs::world::Entity;
 use crate::ecs::FrameContext;
@@ -54,9 +55,9 @@ pub fn run_animation_phase_ecs(ctx: &mut FrameContext) -> AnimationUpdates {
     );
 
     let t = Instant::now();
-    evaluate_morph_tracks(ctx.world, ctx.assets, ctx.graphics);
+    pose_morph_weights(ctx.world, ctx.assets, ctx.graphics);
     sub.insert(
-        "evaluate_morph_tracks".to_string(),
+        "pose_morph_weights".to_string(),
         t.elapsed().as_secs_f32() * 1000.0,
     );
 
@@ -92,20 +93,22 @@ pub fn run_animation_phase_ecs(ctx: &mut FrameContext) -> AnimationUpdates {
     );
 
     let t = Instant::now();
-    for evaluated in &eval_result.skeleton_poses {
-        write_bone_pose(
-            ctx.world,
-            evaluated.entity,
-            evaluated.skeleton_id,
-            &evaluated.pose,
-        );
-    }
     let posed_skeletons: Vec<(Entity, SkeletonId)> = eval_result
         .skeleton_poses
         .iter()
         .map(|evaluated| (evaluated.entity, evaluated.skeleton_id))
         .collect();
-    write_pending_edits_of_unposed_bones(ctx.world, &posed_skeletons);
+    without_history(ctx.world, |world| {
+        for evaluated in &eval_result.skeleton_poses {
+            write_bone_pose(
+                world,
+                evaluated.entity,
+                evaluated.skeleton_id,
+                &evaluated.pose,
+            );
+        }
+        write_pending_edits_of_unposed_bones(world, ctx.assets, &posed_skeletons);
+    });
     sub.insert(
         "write_bone_pose".to_string(),
         t.elapsed().as_secs_f32() * 1000.0,
@@ -134,9 +137,9 @@ pub fn run_animation_phase_ecs(ctx: &mut FrameContext) -> AnimationUpdates {
 fn apply_weight_heatmap_update(ctx: &mut FrameContext) -> Vec<usize> {
     let active_bone = crate::ecs::systems::active_selected_bone(ctx.world);
 
-    let Some(mut heatmap) = ctx.world.get_resource_mut::<WeightHeatmapState>() else {
+    let Some(heatmap) = ctx.world.get_resource::<WeightHeatmapState>() else {
         return Vec::new();
     };
 
-    update_weight_heatmap(ctx.graphics, &mut heatmap, active_bone)
+    update_weight_heatmap(ctx.graphics, &heatmap, active_bone)
 }

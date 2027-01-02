@@ -2,7 +2,14 @@ use glam::{Mat4, Quat, Vec3};
 
 use crate::water::WaterParameterOwner;
 
-#[derive(Clone, Debug, PartialEq, crate::UboPack, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    crate::UboPack,
+    thyllore_scene_core::SceneFields,
+    thyllore_history_core::Recorded,
+)]
 #[ubo(target = crate::water::WaterUBO)]
 #[scene(key = "water_torus", tag = WaterParameterOwner, owner = Frame, tags = WATER_PARAMETER_OWNERSHIP, snapshot = water_parameter_snapshot, scalars = WATER_SCALAR_PARAMS, ui = WATER_UI_PARAMS, overwrite = overwrite_water_persisted_fields)]
 pub struct WaterTorusEffect {

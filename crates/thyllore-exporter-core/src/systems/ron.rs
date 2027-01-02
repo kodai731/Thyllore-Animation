@@ -26,7 +26,7 @@ mod tests {
 
     #[test]
     fn test_export_and_reload_ron_clip() {
-        let clip = EditableAnimationClip::new(1, "test_clip".to_string());
+        let clip = EditableAnimationClip::new(1);
         let clip_file = AnimationClipFile::from_clip(&clip, |_| None).unwrap();
         let output_path = std::path::PathBuf::from("/tmp/test_ron_clip_export.ron");
 
@@ -36,7 +36,7 @@ mod tests {
         let loaded: AnimationClipFile = ron::from_str(&content).unwrap();
 
         assert_eq!(loaded.version, ANIMATION_FORMAT_VERSION);
-        assert_eq!(loaded.clip.name, "test_clip");
+        assert_eq!(loaded.clip.tracks, clip_file.clip.tracks);
 
         fs::remove_file(&output_path).ok();
     }

@@ -1,4 +1,4 @@
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct FbxAxesInfo {
     pub up_axis: i32,
     pub up_axis_sign: i32,

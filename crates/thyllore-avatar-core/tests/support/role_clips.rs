@@ -11,12 +11,11 @@ fn role_index(name: &str) -> usize {
 }
 
 pub(crate) fn role_clip(
-    name: &str,
     duration: f32,
     rotation_keys: &[(f32, &str, [f32; 3])],
     hips_keys: &[(f32, [f32; 3])],
 ) -> EditableAnimationClip {
-    let mut clip = EditableAnimationClip::new(1, name.to_string());
+    let mut clip = EditableAnimationClip::new(1);
     clip.duration = duration;
 
     let mut roles: Vec<&str> = Vec::new();
@@ -56,7 +55,6 @@ pub(crate) fn role_clip(
 
 pub(crate) fn wave() -> EditableAnimationClip {
     role_clip(
-        "wave_right_hand",
         2.8,
         &[
             (0.0, "RightUpperArm", [0.0, 0.0, 20.0]),
@@ -77,7 +75,6 @@ pub(crate) fn wave() -> EditableAnimationClip {
 
 pub(crate) fn bow() -> EditableAnimationClip {
     role_clip(
-        "bow",
         2.0,
         &[
             (0.0, "Spine", [0.0, 0.0, 0.0]),
@@ -100,7 +97,6 @@ pub(crate) fn bow() -> EditableAnimationClip {
 
 pub(crate) fn hands_on_hips_tilt() -> EditableAnimationClip {
     role_clip(
-        "hands_on_hips_tilt",
         2.0,
         &[
             (0.0, "LeftUpperArm", [0.0, 0.0, 0.0]),
@@ -126,7 +122,6 @@ pub(crate) fn hands_on_hips_tilt() -> EditableAnimationClip {
 
 pub(crate) fn mixed() -> EditableAnimationClip {
     role_clip(
-        "mixed_axes",
         2.0,
         &[
             (0.0, "Spine", [0.0, 0.0, 0.0]),

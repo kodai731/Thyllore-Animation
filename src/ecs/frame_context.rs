@@ -9,6 +9,7 @@ use crate::ecs::resource::DebugViewState;
 use crate::ecs::resource::{BoneGizmoData, GridGizmoData, LightGizmoData, TransformGizmoData};
 use crate::ecs::resource::{Camera, GridMeshData, LightState};
 use crate::ecs::world::{ResMut, ResRef, World};
+use crate::ecs::SceneAcceleration;
 use thyllore_vulkan_core::command::RRCommandPool;
 use thyllore_vulkan_core::core::RRDevice;
 use thyllore_vulkan_core::renderer::OnionSkinGpuState;
@@ -28,6 +29,7 @@ pub struct GpuSceneContext<'a> {
     pub graphics: &'a mut GraphicsResources,
     pub raytracing: &'a mut RayTracingData,
     pub onion_skin: &'a mut Option<OnionSkinGpuState>,
+    pub acceleration: &'a mut SceneAcceleration,
 }
 
 pub struct FrameContext<'a> {

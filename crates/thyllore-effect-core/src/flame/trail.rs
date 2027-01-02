@@ -1,30 +1,28 @@
 pub const FLAME_TRAIL_CAPACITY: usize = 16;
+pub const FLAME_TRAIL_DEFAULT_FADE_SECONDS: f32 = 0.8;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct FlameTrailSample {
     pub position: [f32; 3],
     pub age_seconds: f32,
 }
 
-#[derive(Clone, Debug)]
+/// The positions a moving flame left behind, newest first.
+#[derive(Clone, Debug, Default, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct FlameTrailState {
     pub samples: Vec<FlameTrailSample>,
-    pub fade_seconds: f32,
-    pub enabled: bool,
 }
 
-impl Default for FlameTrailState {
-    fn default() -> Self {
-        Self {
-            samples: Vec::new(),
-            fade_seconds: 0.8,
-            enabled: false,
-        }
-    }
+/// The samples of a trail with the time they fade over.
+#[derive(Clone, Copy, Debug)]
+pub struct FadingFlameTrail<'a> {
+    pub samples: &'a [FlameTrailSample],
+    pub fade_seconds: f32,
 }
 
 pub fn advance_flame_trail(
     state: &mut FlameTrailState,
+    fade_seconds: f32,
     emitter_position: [f32; 3],
     delta_seconds: f32,
 ) {
@@ -41,12 +39,12 @@ pub fn advance_flame_trail(
         sample.age_seconds += delta_seconds;
     }
 
-    state.samples.retain(|s| s.age_seconds < state.fade_seconds);
+    state.samples.retain(|s| s.age_seconds < fade_seconds);
 
     let should_insert = if state.samples.is_empty() {
         true
     } else {
-        state.samples[0].age_seconds >= state.fade_seconds / FLAME_TRAIL_CAPACITY as f32
+        state.samples[0].age_seconds >= fade_seconds / FLAME_TRAIL_CAPACITY as f32
     };
 
     if should_insert {
@@ -92,11 +90,9 @@ mod tests {
                     age_seconds: 0.9,
                 },
             ],
-            fade_seconds: 0.8,
-            enabled: false,
         };
 
-        advance_flame_trail(&mut state, [2.0, 2.0, 2.0], 0.1);
+        advance_flame_trail(&mut state, 0.8, [2.0, 2.0, 2.0], 0.1);
 
         assert_eq!(state.samples.len(), 2);
         assert_eq!(state.samples[0].position, [2.0, 2.0, 2.0]);
@@ -109,11 +105,11 @@ mod tests {
     fn test_oldest_dropped_when_capacity_exceeded() {
         let mut state = FlameTrailState::default();
         // fade large enough that no sample is removed during the test
-        state.fade_seconds = 1000.0;
+        let fade_seconds = 1000.0;
 
         // delta=63.0 >= threshold(1000/16=62.5) so every frame inserts
         for i in 0..FLAME_TRAIL_CAPACITY + 2 {
-            advance_flame_trail(&mut state, [i as f32, 0.0, 0.0], 63.0);
+            advance_flame_trail(&mut state, fade_seconds, [i as f32, 0.0, 0.0], 63.0);
         }
 
         assert_eq!(state.samples.len(), FLAME_TRAIL_CAPACITY);
@@ -140,11 +136,9 @@ mod tests {
                     age_seconds: 0.2,
                 },
             ],
-            fade_seconds: 0.8,
-            enabled: false,
         };
 
-        advance_flame_trail(&mut state, [5.0, 5.0, 5.0], -1.0);
+        advance_flame_trail(&mut state, 0.8, [5.0, 5.0, 5.0], -1.0);
 
         assert_eq!(state.samples.len(), 1);
         assert_eq!(state.samples[0].position, [5.0, 5.0, 5.0]);
@@ -180,8 +174,8 @@ mod tests {
         let mut state2 = FlameTrailState::default();
 
         for pos in &inputs {
-            advance_flame_trail(&mut state1, *pos, 0.1);
-            advance_flame_trail(&mut state2, *pos, 0.1);
+            advance_flame_trail(&mut state1, FLAME_TRAIL_DEFAULT_FADE_SECONDS, *pos, 0.1);
+            advance_flame_trail(&mut state2, FLAME_TRAIL_DEFAULT_FADE_SECONDS, *pos, 0.1);
         }
 
         assert_eq!(state1.samples.len(), state2.samples.len());
@@ -194,12 +188,12 @@ mod tests {
     #[test]
     fn test_time_decimation_covers_full_fade_window() {
         let mut state = FlameTrailState::default();
-        state.fade_seconds = 2.4;
+        let fade_seconds = 2.4;
 
         let delta: f32 = 1.0 / 60.0;
 
         for _ in 0..240 {
-            advance_flame_trail(&mut state, [0.0, 0.0, 0.0], delta);
+            advance_flame_trail(&mut state, fade_seconds, [0.0, 0.0, 0.0], delta);
         }
 
         assert_eq!(state.samples.len(), FLAME_TRAIL_CAPACITY);

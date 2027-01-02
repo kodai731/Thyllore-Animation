@@ -41,7 +41,8 @@ impl<V> MeshBuffers for StaticMesh<V> {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct DynamicMesh<V> {
     pub vertices: Vec<V>,
     pub indices: Vec<u32>,
@@ -122,7 +123,8 @@ impl RenderInfo {
 pub type LineMesh = DynamicMesh<crate::ColorVertex>;
 pub type StaticLineMesh = StaticMesh<crate::ColorVertex>;
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct MeshScale(pub f32);
 
 impl MeshScale {

@@ -88,7 +88,7 @@ pub(super) fn handle_camera_direction(
 
     let n = tuples.len();
 
-    super::scalar_curve::edit_clip(world, clip_id, "Camera direction", |clip| {
+    super::scalar_curve::edit_clip(world, clip_id, |clip| {
         for (time, param, value) in tuples {
             scalar_clip_insert_key(
                 clip,

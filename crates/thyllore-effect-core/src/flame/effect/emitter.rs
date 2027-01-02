@@ -1,7 +1,7 @@
 use crate::flame::*;
 use thyllore_scene_core::UiCondition;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum FlameEmitterKind {
     #[default]
     Cylinder,
@@ -64,7 +64,14 @@ pub fn emitter_ui_conditions(emitter: &FlameEmitter) -> Vec<&'static UiCondition
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    thyllore_scene_core::SceneFields,
+    thyllore_history_core::HeldMemory,
+)]
 #[params(tag = ParameterOwner)]
 pub struct FlameEmitter {
     #[runtime(as = u32, with = shader_value)]

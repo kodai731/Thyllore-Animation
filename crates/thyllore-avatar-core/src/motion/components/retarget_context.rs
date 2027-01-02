@@ -7,7 +7,7 @@ use crate::humanoid::components::mapping::HumanoidMapping;
 
 use super::retarget_skeleton::RetargetSkeleton;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct RetargetContext {
     pub skeleton: RetargetSkeleton,
     pub mapping: HumanoidMapping,

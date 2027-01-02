@@ -8,7 +8,7 @@ use crate::helm::components::route::{HelmMode, Route};
 use crate::helm::components::turn_fact::HelmFact;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum HelmInput {
     Submit(String),
     Confirm(bool),

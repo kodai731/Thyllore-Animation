@@ -15,7 +15,7 @@ use crate::command::RRCommandPool;
 use crate::core::RRDevice;
 use crate::data::{SceneUniformData, UniformBufferObject, VertexGeometry};
 use crate::pipeline::RRPipeline;
-use crate::raytracing::RRAccelerationStructure;
+use crate::raytracing::{ProceduralRefit, RRAccelerationStructure};
 use crate::renderer::record_skinning_dispatch;
 use crate::resource::GraphicsResources;
 use crate::resource::RRImage;
@@ -438,6 +438,7 @@ unsafe fn record_acceleration_structure_updates(
     graphics: &GraphicsResources,
     accel_struct: &mut RRAccelerationStructure,
     mesh_ids: &[MeshId],
+    procedural_refits: &[ProceduralRefit],
     frame_slot: usize,
     command_buffer: vk::CommandBuffer,
 ) -> Result<()> {
@@ -457,6 +458,13 @@ unsafe fn record_acceleration_structure_updates(
         graphics,
         accel_struct,
         mesh_ids,
+        command_buffer,
+    )?;
+    accel_struct.record_procedural_refits(
+        instance,
+        device,
+        procedural_refits,
+        frame_slot,
         command_buffer,
     )?;
 
@@ -561,6 +569,7 @@ pub unsafe fn record_animated_mesh_uploads(
     raytracing: &mut RayTracingData,
     skinning_pipeline: &RRPipeline,
     uploads: &[AnimatedMeshUpload],
+    procedural_refits: &[ProceduralRefit],
     frame_slot: usize,
     command_buffer: CommandBuffer,
 ) -> Result<()> {
@@ -595,6 +604,7 @@ pub unsafe fn record_animated_mesh_uploads(
             graphics,
             accel_struct,
             &mesh_ids,
+            procedural_refits,
             frame_slot,
             command_buffer,
         )?;

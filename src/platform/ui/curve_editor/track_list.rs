@@ -377,7 +377,7 @@ mod tests {
         };
         let hips = role_bone(HumanoidRole::Hips);
         let head = role_bone(HumanoidRole::Head);
-        let clip = EditableAnimationClip::new(0, "empty".to_string());
+        let clip = EditableAnimationClip::new(0);
 
         assert!(collect_listed_bone_ids(&clip, &bone_roles).contains(&head));
         assert!(is_curve_listed(
@@ -408,7 +408,7 @@ mod tests {
 
     #[test]
     fn unmapped_bones_list_only_keyed_curves() {
-        let mut clip = EditableAnimationClip::new(0, "bone".to_string());
+        let mut clip = EditableAnimationClip::new(0);
         let track = clip.add_track(0, "Spine".to_string());
         thyllore_anim_core::editable::curve_add_keyframe(&mut track.rotation_x, 0.0, 1.0);
 

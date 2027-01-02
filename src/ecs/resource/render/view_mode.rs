@@ -58,7 +58,8 @@ impl DebugViewMode {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct DebugViewState {
     pub debug_view_mode: DebugViewMode,
     pub billboard_click_rect: Option<[f32; 4]>,

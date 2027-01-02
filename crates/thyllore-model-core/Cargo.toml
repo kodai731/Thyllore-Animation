@@ -13,4 +13,5 @@ workspace = true
 
 [dependencies]
 thyllore-math-core = { path = "../thyllore-math-core" }
+thyllore-history-core = { path = "../thyllore-history-core" }
 glam = "0.34"

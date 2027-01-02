@@ -13,6 +13,8 @@ pub struct BatchRow {
 }
 
 /// Helm batch state stored as an ECS resource.
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct HelmBatchState {
     pub rows: Vec<BatchRow>,
     pub next: usize,

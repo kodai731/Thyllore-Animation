@@ -35,7 +35,8 @@ impl HeatDistortion {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct HeatDistortionSource {
     pub active: Option<HeatDistortion>,
 }

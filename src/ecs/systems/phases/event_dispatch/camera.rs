@@ -15,7 +15,7 @@ use crate::hooks::batch_capture::BatchCapture;
 use std::rc::Rc;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum CameraEvent {
     LoadModel {
         path: String,

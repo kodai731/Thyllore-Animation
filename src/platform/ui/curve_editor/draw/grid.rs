@@ -1,4 +1,5 @@
 use crate::ecs::resource::{CurveValueDisplay, PoseLibrary};
+use thyllore_anim_core::editable::SourceClipId;
 
 use super::super::view::{
     calculate_y_tick_count, compute_nice_step, format_value_label, ViewTransform,
@@ -119,13 +120,14 @@ pub(in crate::platform::ui::curve_editor) fn draw_pose_markers(
     vt: &ViewTransform,
     curve_area_height: f32,
     pose_library: &PoseLibrary,
+    selected_pose_id: Option<SourceClipId>,
 ) {
     let unselected_color = [0.8, 0.7, 0.2, 0.35];
     let selected_color = [1.0, 0.85, 0.0, 0.9];
 
     for entry in &pose_library.poses {
         let x = vt.time_to_x(entry.captured_time);
-        let is_selected = pose_library.selected_pose_id == Some(entry.id);
+        let is_selected = selected_pose_id == Some(entry.id);
         let top = vt.curve_origin[1];
         let bottom = top + curve_area_height;
 

@@ -7,7 +7,6 @@ use crate::ecs::systems::{
 };
 use crate::ecs::world::World;
 
-use super::history::ClipSnapshot;
 use super::TimelineEvent;
 
 pub(super) fn dispatch_bone_set_key_events(
@@ -40,11 +39,9 @@ pub(super) fn dispatch_bone_set_key_events(
     };
     let skeleton = skeleton.clone();
 
-    let snapshot;
     let modified = {
         let timeline_state = world.resource::<TimelineState>();
         let mut clip_library = world.resource_mut::<ClipLibrary>();
-        snapshot = ClipSnapshot::capture(&timeline_state, &clip_library);
         process_bone_set_key(
             &pending_edits,
             &mut clip_library,
@@ -57,8 +54,5 @@ pub(super) fn dispatch_bone_set_key_events(
         return;
     }
 
-    if let Some(snapshot) = snapshot {
-        snapshot.record(world, "bone set key");
-    }
     discard_pending_bone_edits(world, assets, owner, skel_id);
 }

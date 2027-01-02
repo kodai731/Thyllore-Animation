@@ -30,6 +30,7 @@ mod camera_switch_systems;
 mod camera_systems;
 mod clip_delete_systems;
 mod clip_library_systems;
+mod clip_schedule_history;
 mod clip_schedule_systems;
 mod clip_track_systems;
 pub mod constraint_bake_systems;
@@ -44,7 +45,8 @@ pub mod debug_constraint_systems;
 mod debug_primitive_systems;
 pub mod debug_spring_bone_systems;
 mod ecs_world_systems;
-mod edit_history_systems;
+pub(crate) mod edit_history_systems;
+mod edit_scope;
 mod effect_debug_dump;
 mod effect_edit;
 pub mod effect_time;
@@ -61,6 +63,7 @@ mod grid_systems;
 pub mod helm;
 mod hierarchy_navigation;
 mod hierarchy_systems;
+mod history_budget_systems;
 mod humanoid_bake_systems;
 mod humanoid_import_systems;
 mod humanoid_rig_systems;
@@ -134,10 +137,10 @@ pub use avatar_submesh_role_systems::*;
 pub use batch_run_systems::*;
 pub use billboard_systems::*;
 pub use bone_entity_systems::{
-    bone_model_transforms, bone_world_transforms, find_bone_entity, find_skeleton_owner,
-    rebuild_bone_entities, rebuild_model_bone_entities, renumber_bone_state, rest_bone_transform,
-    restore_bone_state, skeleton_owner_world_transform, take_bone_state, write_bone_pose,
-    CarriedBoneState,
+    bone_model_transforms, bone_world_transforms, copy_bone_state, find_bone_entity,
+    find_skeleton_owner, rebuild_bone_entities, rebuild_model_bone_entities, renumber_bone_state,
+    rest_bone_transform, restore_bone_state, skeleton_owner_world_transform, take_bone_state,
+    write_bone_pose, CarriedBoneState,
 };
 pub use bone_gizmo_systems::*;
 pub use bone_selection_systems::*;
@@ -152,6 +155,7 @@ pub use camera_switch_systems::*;
 pub use camera_systems::*;
 pub use clip_delete_systems::*;
 pub use clip_library_systems::*;
+pub use clip_schedule_history::*;
 pub use clip_schedule_systems::*;
 pub use clip_track_systems::*;
 pub use constraint_gizmo_systems::*;
@@ -163,6 +167,7 @@ pub use curve_editor_systems::*;
 pub use debug_primitive_systems::*;
 pub use ecs_world_systems::*;
 pub use edit_history_systems::*;
+pub use edit_scope::*;
 pub use effect_debug_dump::*;
 pub use effect_edit::*;
 pub use entity_removal_systems::*;
@@ -174,6 +179,7 @@ pub use gizmo_systems::*;
 pub use grid_systems::*;
 pub use hierarchy_navigation::*;
 pub use hierarchy_systems::*;
+pub use history_budget_systems::limit_history_memory;
 pub use humanoid_bake_systems::*;
 pub use humanoid_import_systems::*;
 pub use humanoid_rig_systems::*;
@@ -206,7 +212,7 @@ pub use selection_bounds::*;
 pub use skeleton_batch_actions::resolve_named_skeleton_edit;
 pub use skeleton_edit_systems::{
     add_skeleton_bone, refresh_after_skeleton_edit, remove_skeleton_bones, reparent_skeleton_bones,
-    restore_skeleton_snapshot, set_skeleton_bone_offset,
+    restore_skeleton_snapshot, set_skeleton_bone_offset, RecordedSkeletonEdit,
 };
 pub(crate) use skeleton_edit_systems::{
     begin_skeleton_edit, record_skeleton_edit, remove_bone_subtree, revert_skeleton_edit,

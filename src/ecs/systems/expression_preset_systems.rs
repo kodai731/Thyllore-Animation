@@ -12,7 +12,10 @@ use crate::ecs::systems::model_load_systems::{
     find_active_model_component, find_active_model_entity, find_model_entity_holding,
     loaded_model_entities, model_sidecar_base,
 };
-use crate::ecs::systems::morph_weight_systems::for_each_morph_sibling;
+use crate::ecs::systems::morph_weight_systems::{
+    for_each_morph_sibling, set_morph_channel_weights,
+};
+use crate::ecs::systems::without_history;
 use crate::ecs::world::{Entity, World};
 use thyllore_model_core::MeshMorph;
 use thyllore_vulkan_core::resource::GraphicsResources;
@@ -24,11 +27,13 @@ pub fn sync_expression_library(world: &mut World) {
         .filter(|entity| !world.has_component::<ModelExpressionLibrary>(*entity))
         .collect();
 
-    for model_entity in unsynced_models {
-        let library =
-            load_expression_library_or_templates(&model_sidecar_base(world, model_entity));
-        world.insert_component(model_entity, ModelExpressionLibrary { library });
-    }
+    without_history(world, |world| {
+        for model_entity in unsynced_models {
+            let library =
+                load_expression_library_or_templates(&model_sidecar_base(world, model_entity));
+            world.insert_component(model_entity, ModelExpressionLibrary { library });
+        }
+    });
 }
 
 fn find_active_expression_library_mut(world: &mut World) -> Option<&mut ExpressionLibrary> {
@@ -89,19 +94,23 @@ pub fn apply_expression_preset(
         );
     }
 
-    let Some(morph_weights) = world.get_component_mut::<MorphWeights>(entity) else {
+    let Some(channel_count) = world
+        .get_component::<MorphWeights>(entity)
+        .map(|authored| authored.weights.len())
+    else {
         return;
     };
-    if morph_weights.weights.len() != application.weights.len() {
+    if channel_count != application.weights.len() {
         log_warn!(
             "Cannot apply expression preset {}: {} weights for {} channels",
             preset_index,
-            morph_weights.weights.len(),
+            channel_count,
             application.weights.len()
         );
         return;
     }
-    morph_weights.weights = application.weights;
+    let preset_weights: Vec<(usize, f32)> = application.weights.into_iter().enumerate().collect();
+    set_morph_channel_weights(world, entity, &preset_weights);
 }
 
 pub fn capture_expression_preset(
@@ -109,13 +118,8 @@ pub fn capture_expression_preset(
     entity: Entity,
     name: &str,
     channel_names: &[String],
+    weights: &[f32],
 ) {
-    let Some(weights) = world
-        .get_component::<MorphWeights>(entity)
-        .map(|morph_weights| morph_weights.weights.clone())
-    else {
-        return;
-    };
     if weights.len() != channel_names.len() {
         log_warn!(
             "Cannot capture expression preset {}: {} weights for {} channels",
@@ -126,7 +130,7 @@ pub fn capture_expression_preset(
         return;
     }
 
-    let preset = capture_preset(name, channel_names, &weights);
+    let preset = capture_preset(name, channel_names, weights);
     let Some(library) = find_model_entity_holding(world, entity)
         .and_then(|model_entity| world.get_component_mut::<ModelExpressionLibrary>(model_entity))
         .map(|model_library| &mut model_library.library)
@@ -193,7 +197,7 @@ pub fn apply_expression_preset_on_siblings(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::resource::HierarchyState;
+    use crate::ecs::resource::EntitySelection;
     use crate::ecs::systems::model_load_systems::spawn_loaded_model_for_test;
 
     fn spawn_model_with_morph_mesh(world: &mut World, model_file: &str) -> (Entity, Entity) {
@@ -204,7 +208,13 @@ mod tests {
             .with_name("face")
             .with_parent(model_entity)
             .build();
-        world.insert_component(morph_mesh, MorphWeights { weights: vec![1.0] });
+        world.insert_component(
+            morph_mesh,
+            MorphWeights {
+                weights: vec![1.0],
+                clip_override: None,
+            },
+        );
 
         (model_entity, morph_mesh)
     }
@@ -224,12 +234,18 @@ mod tests {
         let mut world = World::new();
         let (first_model, _) = spawn_model_with_morph_mesh(&mut world, "first.fbx");
         let (second_model, second_mesh) = spawn_model_with_morph_mesh(&mut world, "second.fbx");
-        world.insert_resource(HierarchyState {
+        world.insert_resource(EntitySelection {
             selected_entity: Some(first_model),
             ..Default::default()
         });
 
-        capture_expression_preset(&mut world, second_mesh, "smile", &["Smile".to_string()]);
+        capture_expression_preset(
+            &mut world,
+            second_mesh,
+            "smile",
+            &["Smile".to_string()],
+            &[1.0],
+        );
 
         assert!(preset_names(&world, first_model).is_empty());
         assert_eq!(preset_names(&world, second_model), ["smile"]);

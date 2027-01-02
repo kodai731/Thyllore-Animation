@@ -14,14 +14,17 @@ pub(super) struct MaterialView {
 }
 
 impl MaterialView {
-    pub(super) fn from_state(state: &MaterialTextureState) -> Self {
+    pub(super) fn from_state(
+        state: &MaterialTextureState,
+        save_state: MaterialTextureSaveState,
+    ) -> Self {
         Self {
             slots: state
                 .slots
                 .iter()
                 .map(|s| (s.material.clone(), s.texture.clone()))
                 .collect(),
-            save_state: state.save_state.clone(),
+            save_state,
         }
     }
 }

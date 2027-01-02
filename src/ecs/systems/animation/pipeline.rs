@@ -31,10 +31,6 @@ pub fn run_animation_pipeline(
         "pipeline.collect".to_string(),
         t.elapsed().as_secs_f32() * 1000.0,
     );
-    if entity_infos.is_empty() {
-        return AnimationEvalResult::default();
-    }
-
     evaluate_blended_animations(&entity_infos, world, assets, dt, sub)
 }
 
@@ -196,6 +192,34 @@ mod tests {
     }
 
     #[test]
+    fn scene_without_an_animated_model_keeps_no_simulation() {
+        use crate::ecs::component::SpringBoneSetup;
+        use crate::ecs::resource::SpringBoneState;
+
+        let mut world = World::new();
+        let removed_model = world.spawn();
+        let mut spring_state = SpringBoneState::default();
+        spring_state.simulation_of(
+            removed_model,
+            &SpringBoneSetup::default(),
+            &Skeleton::default(),
+            Default::default,
+        );
+        world.insert_resource(spring_state);
+
+        run_animation_pipeline(
+            &world,
+            &GraphicsResources::default(),
+            &ClipLibrary::default(),
+            &AssetStorage::default(),
+            1.0 / 60.0,
+            &mut HashMap::new(),
+        );
+
+        assert!(world.resource::<SpringBoneState>().simulations.is_empty());
+    }
+
+    #[test]
     fn every_model_with_spring_bones_runs_its_own_simulation() {
         use crate::ecs::resource::SpringBoneState;
 
@@ -225,6 +249,40 @@ mod tests {
             .collect();
         assert_eq!(simulated_entities, model_entities);
         assert_eq!(result.skeleton_poses.len(), 2);
+    }
+
+    #[test]
+    fn a_model_that_starts_playing_a_bake_drops_its_running_simulation() {
+        use crate::ecs::component::{SpringBake, SpringBakeSource};
+        use crate::ecs::resource::SpringBoneState;
+
+        let mut world = World::new();
+        world.insert_resource(SpringBoneState::default());
+        let mut assets = AssetStorage::new();
+        let model = playing_spring_model(&mut world, &mut assets, 3);
+        let model_entity = model.entity;
+        let models = [model];
+        let evaluate = |world: &World| {
+            evaluate_blended_animations(&models, world, &assets, 0.016, &mut HashMap::new());
+            world
+                .resource::<SpringBoneState>()
+                .simulations
+                .contains_key(&model_entity)
+        };
+
+        let is_simulated_before_bake = evaluate(&world);
+        world.insert_component(
+            model_entity,
+            SpringBake {
+                baked_clip_id: 1,
+                source: SpringBakeSource::Clip(0),
+                baked_bone_ids: Vec::new(),
+            },
+        );
+        let is_simulated_while_baked = evaluate(&world);
+
+        assert!(is_simulated_before_bake);
+        assert!(!is_simulated_while_baked);
     }
 
     #[test]

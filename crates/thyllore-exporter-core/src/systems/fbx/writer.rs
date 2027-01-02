@@ -833,6 +833,7 @@ pub(crate) fn write_full_fbx_binary<W: Write + Seek>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::components::exported_clip::ExportedClip;
     use crate::systems::fbx::build::build_full_export_data;
     use fbxcel::low::FbxVersion;
     use thyllore_anim_core::editable::EditableAnimationClip;
@@ -871,7 +872,7 @@ mod tests {
                 .bone_name_to_id
                 .get("Hips")
                 .expect("skeleton has no Hips bone");
-            let mut clip = EditableAnimationClip::new(1, "idle".to_string());
+            let mut clip = EditableAnimationClip::new(1);
             clip.add_track(*hips_bone_id, "Hips".to_string());
             clip
         };
@@ -884,7 +885,11 @@ mod tests {
         let (fbx_model, skeleton, clip) = load_test_humanoid_for_roundtrip();
 
         let export_path = std::path::Path::new("assets/exports/test_file_id.fbx");
-        let data = build_full_export_data(&fbx_model, Some(&clip), &skeleton, export_path)
+        let exported_clip = ExportedClip {
+            name: "take".to_string(),
+            clip,
+        };
+        let data = build_full_export_data(&fbx_model, Some(&exported_clip), &skeleton, export_path)
             .expect("build_full_export_data failed");
 
         let mut buf = Vec::new();

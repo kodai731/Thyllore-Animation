@@ -1,13 +1,13 @@
 use thyllore_anim_core::{ConstraintId, ConstraintType};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct ConstraintEntry {
     pub id: ConstraintId,
     pub constraint: ConstraintType,
     pub priority: u32,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, thyllore_history_core::Recorded)]
 pub struct ConstraintSet {
     pub constraints: Vec<ConstraintEntry>,
     pub next_id: ConstraintId,

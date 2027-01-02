@@ -789,7 +789,7 @@ fn gizmo_display_scale(world: &World, target: Entity) -> f32 {
 
 /// The selected entity owns the transform gizmo; a bone only while the bone gizmo is visible.
 fn transform_gizmo_target(ctx: &EcsContext) -> Option<Entity> {
-    let selected_entity = ctx.hierarchy_state().selected_entity?;
+    let selected_entity = ctx.entity_selection().selected_entity?;
     if !ctx.world.has_component::<BoneEntity>(selected_entity) {
         return Some(crate::ecs::systems::resolve_transform_entity(
             ctx.world,
@@ -946,7 +946,7 @@ fn apply_camera_focus_pick(ctx: &EcsContext, readback: &mut ObjectIdReadback) {
 mod tests {
     use super::*;
     use crate::asset::AssetStorage;
-    use crate::ecs::resource::HierarchyState;
+    use crate::ecs::resource::EntitySelection;
     use crate::ecs::systems::hierarchy_select;
     use crate::ecs::systems::scalar_clip_systems::test_support::spawn_probe;
     use crate::ecs::world::World;
@@ -958,7 +958,7 @@ mod tests {
 
         world.insert_resource(TransformGizmoData::default());
         world.insert_resource(BoneGizmoData::default());
-        let mut hierarchy = HierarchyState::default();
+        let mut hierarchy = EntitySelection::default();
         hierarchy_select(&mut hierarchy, probe);
         world.insert_resource(hierarchy);
         (world, probe)

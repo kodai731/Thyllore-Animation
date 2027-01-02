@@ -1,8 +1,9 @@
 use crate::asset::AssetStorage;
+use crate::ecs::component::EffectClock;
 use crate::ecs::events::UiCommand;
-use crate::ecs::resource::HierarchyState;
+use crate::ecs::resource::EntitySelection;
 use crate::ecs::storage::Component;
-use crate::ecs::world::{Entity, Transform, World};
+use crate::ecs::world::{Entity, Resource, Transform, World};
 use crate::hooks::scene::SceneOwner;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
@@ -12,10 +13,12 @@ pub trait EffectPreset: SceneOwner + Clone {
     fn applied(name: &str) -> Self::Applied;
 }
 
+/// The clock of the entity restarts at the time the written effect holds.
 pub fn apply_effect_update<E: SceneOwner>(world: &mut World, entity: Entity, effect: E) {
     if !world.has_component::<E>(entity) {
         return;
     }
+    world.remove_component::<EffectClock>(entity);
 
     let (translation, rotation) = effect.placement();
     if let Some(transform) = world.get_component_mut::<Transform>(entity) {
@@ -39,7 +42,7 @@ pub fn apply_effect_preset<E: EffectPreset>(world: &mut World, target: Entity, n
 
 pub fn resolve_selected_effect<C: Component>(world: &World) -> Option<Entity> {
     let selected = world
-        .get_resource::<HierarchyState>()
+        .get_resource::<EntitySelection>()
         .and_then(|state| state.selected_entity);
 
     if let Some(entity) = selected {
@@ -51,14 +54,14 @@ pub fn resolve_selected_effect<C: Component>(world: &World) -> Option<Entity> {
     world.entities_with::<C>().first().copied()
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum EffectEdit<E, R> {
     UpdateEffect { entity: Entity, effect: Box<E> },
     ApplyPreset(String),
     UpdateRenderSettings(R),
 }
 
-impl<E: EffectPreset + 'static + std::fmt::Debug, R: 'static + Clone + std::fmt::Debug> UiCommand
+impl<E: EffectPreset + 'static + std::fmt::Debug, R: Resource + Clone + std::fmt::Debug> UiCommand
     for EffectEdit<E, R>
 {
     fn apply(self: Box<Self>, world: &mut World, _: &mut AssetStorage, _: &GraphicsResources) {
@@ -86,7 +89,7 @@ mod tests {
     use super::{resolve_selected_effect, EffectEdit, EffectPreset};
     use crate::asset::AssetStorage;
     use crate::ecs::events::UiCommand;
-    use crate::ecs::resource::HierarchyState;
+    use crate::ecs::resource::EntitySelection;
     use crate::ecs::world::{Entity, World};
     use crate::scene::test_support::ProbeOwner;
     use thyllore_vulkan_core::resource::GraphicsResources;
@@ -98,7 +101,7 @@ mod tests {
     }
 
     fn select(world: &mut World, entity: Option<Entity>) {
-        world.insert_resource(HierarchyState {
+        world.insert_resource(EntitySelection {
             selected_entity: entity,
             ..Default::default()
         });
@@ -135,7 +138,10 @@ mod tests {
         assert_eq!(resolve_selected_effect::<ProbeOwner>(&world), Some(first));
     }
 
-    #[derive(Debug, PartialEq)]
+    #[derive(
+        Debug, PartialEq, thyllore_history_core::Unrecorded, thyllore_history_core::HeldMemory,
+    )]
+    #[unrecorded(transient)]
     pub(crate) struct AppliedProbePreset(String);
 
     impl EffectPreset for ProbeOwner {
@@ -151,7 +157,8 @@ mod tests {
         }
     }
 
-    #[derive(Clone, Debug, PartialEq)]
+    #[derive(Clone, Debug, PartialEq, thyllore_history_core::Unrecorded)]
+    #[unrecorded(transient)]
     struct ProbeRenderSettings {
         exposure: f32,
     }

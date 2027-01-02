@@ -7,7 +7,8 @@ use thyllore_vulkan_core::pipeline::RRPipeline;
 use thyllore_vulkan_core::resource::{GpuResource, RRImage, UniformBuffer};
 
 #[must_use]
-#[derive(Debug, Default, GpuResource)]
+#[derive(Debug, Default, GpuResource, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct FlameGpuState {
     pub shading_pipeline: Option<RRPipeline>,
     pub descriptor: Option<RRFlameDescriptorSet>,

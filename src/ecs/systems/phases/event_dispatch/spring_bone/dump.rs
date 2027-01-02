@@ -5,7 +5,7 @@ use crate::ecs::world::World;
 use std::path::PathBuf;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::EditLabel)]
 pub struct DumpSpringTails {
     pub path: PathBuf,
     pub sample_rate: f32,
@@ -48,7 +48,7 @@ impl UiCommand for DumpSpringTails {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::EditLabel)]
 pub struct DumpSkinnedVertices {
     pub path: PathBuf,
     pub sample_rate: f32,
@@ -140,7 +140,7 @@ impl UiCommand for DumpSkinnedVertices {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::EditLabel)]
 pub struct FitSpringParams {
     pub reference: PathBuf,
     pub sample_rate: f32,
@@ -150,7 +150,6 @@ pub struct FitSpringParams {
 impl UiCommand for FitSpringParams {
     fn apply(self: Box<Self>, world: &mut World, assets: &mut AssetStorage, _: &GraphicsResources) {
         use crate::ecs::systems::spring_bone_bake_systems::BakeConfig;
-        use crate::ecs::systems::spring_bone_edit_systems::reset_spring_bone_state;
         use crate::ecs::systems::spring_bone_fit_systems::{fit_spring_params, SpringFitInputs};
 
         let Some(reference) = read_spring_reference(&self.reference) else {
@@ -198,7 +197,6 @@ impl UiCommand for FitSpringParams {
         }
 
         world.insert_component(inputs.entity, fitted_setup);
-        reset_spring_bone_state(world);
     }
 }
 

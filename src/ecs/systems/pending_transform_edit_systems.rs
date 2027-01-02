@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::asset::AssetStorage;
-use crate::ecs::component::{BoneEntity, PendingTransformEdit, SkeletonBones};
+use crate::ecs::component::{BoneEntity, PendingTransformEdit, PosedByPendingEdit, SkeletonBones};
 use crate::ecs::systems::spring_bone_systems::is_spring_simulated_bone;
 use crate::ecs::systems::{find_bone_entity, rest_bone_transform};
 use crate::ecs::world::{Entity, Transform, World};
@@ -110,6 +110,17 @@ pub fn pending_bone_edits(
         .collect()
 }
 
+/// The pending edit of every bone entity, under the bone it belongs to.
+pub fn copy_pending_bone_edits(world: &World) -> Vec<(BoneEntity, PendingTransformEdit)> {
+    world
+        .iter_components::<PendingTransformEdit>()
+        .filter_map(|(entity, edit)| {
+            let bone = world.get_component::<BoneEntity>(entity)?;
+            Some((bone.clone(), edit.clone()))
+        })
+        .collect()
+}
+
 /// Removes the pending edit of every bone entity and returns it under the bone it belongs to.
 pub fn take_pending_bone_edits(world: &mut World) -> Vec<(BoneEntity, PendingTransformEdit)> {
     let edits: Vec<(Entity, BoneEntity, PendingTransformEdit)> = world
@@ -207,9 +218,11 @@ pub fn discard_pending_bone_edits(
     }
 }
 
-/// A bone no pose was evaluated for this frame is not animation-driven: its pending edit is its transform.
+/// A bone no pose was evaluated for this frame is not animation-driven: its pending edit is its
+/// transform, and a bone whose edit is gone (discarded, or taken back by an undo) rests.
 pub fn write_pending_edits_of_unposed_bones(
     world: &mut World,
+    assets: &AssetStorage,
     posed_skeletons: &[(Entity, SkeletonId)],
 ) {
     let posed_bones: HashSet<Entity> = posed_skeletons
@@ -221,6 +234,8 @@ pub fn write_pending_edits_of_unposed_bones(
         .flatten()
         .collect();
 
+    rest_bones_that_lost_their_edit(world, assets, &posed_bones);
+
     let unposed_edits: Vec<(Entity, Transform)> = world
         .iter_components::<PendingTransformEdit>()
         .filter(|(entity, _)| !posed_bones.contains(entity))
@@ -231,6 +246,33 @@ pub fn write_pending_edits_of_unposed_bones(
     for (entity, edited) in unposed_edits {
         if let Some(transform) = world.get_component_mut::<Transform>(entity) {
             *transform = edited;
+        }
+        world.insert_component(entity, PosedByPendingEdit);
+    }
+}
+
+fn rest_bones_that_lost_their_edit(
+    world: &mut World,
+    assets: &AssetStorage,
+    posed_bones: &HashSet<Entity>,
+) {
+    let bones_without_their_edit: Vec<Entity> = world
+        .component_entities::<PosedByPendingEdit>()
+        .into_iter()
+        .filter(|entity| !world.has_component::<PendingTransformEdit>(*entity))
+        .collect();
+
+    for entity in bones_without_their_edit {
+        world.remove_component::<PosedByPendingEdit>(entity);
+        if posed_bones.contains(&entity) {
+            continue;
+        }
+
+        let Some(rest) = rest_bone_transform(world, assets, entity) else {
+            continue;
+        };
+        if let Some(transform) = world.get_component_mut::<Transform>(entity) {
+            *transform = rest;
         }
     }
 }
@@ -284,6 +326,7 @@ mod tests {
                     skeleton_id: SKELETON,
                     root: owner,
                     entities: vec![bone],
+                    spare_entities: Vec::new(),
                 }],
             },
         );
@@ -379,6 +422,7 @@ mod tests {
             skeleton_id,
             root: owner,
             entities: vec![bone],
+            spare_entities: Vec::new(),
         });
         world.insert_component(owner, skeleton_bones);
         bone
@@ -403,7 +447,7 @@ mod tests {
         let (mut world, _, bone) = world_with_one_bone();
         write_edited_transform(&mut world, bone, moved_transform());
 
-        write_pending_edits_of_unposed_bones(&mut world, &[]);
+        write_pending_edits_of_unposed_bones(&mut world, &AssetStorage::new(), &[]);
 
         let transform = world.get_component::<Transform>(bone).unwrap();
         assert_eq!(transform.translation, Vec3::new(1.0, 2.0, 3.0));
@@ -415,7 +459,11 @@ mod tests {
         let (mut world, owner, bone) = world_with_one_bone();
         write_edited_transform(&mut world, bone, moved_transform());
 
-        write_pending_edits_of_unposed_bones(&mut world, &[(owner, SKELETON)]);
+        write_pending_edits_of_unposed_bones(
+            &mut world,
+            &AssetStorage::new(),
+            &[(owner, SKELETON)],
+        );
 
         let transform = world.get_component::<Transform>(bone).unwrap();
         assert_eq!(transform.translation, Vec3::ZERO);
@@ -469,7 +517,7 @@ mod tests {
         let assets = assets_with_one_bone_resting_at(rest_translation);
         let (mut world, _, bone) = world_with_one_bone();
         write_edited_transform(&mut world, bone, moved_transform());
-        write_pending_edits_of_unposed_bones(&mut world, &[]);
+        write_pending_edits_of_unposed_bones(&mut world, &assets, &[]);
 
         discard_pending_transform_edits(&mut world, &assets);
 
@@ -483,7 +531,7 @@ mod tests {
         let assets = assets_with_one_bone_resting_at(rest_translation);
         let (mut world, owner, bone) = world_with_one_bone();
         write_edited_transform(&mut world, bone, moved_transform());
-        write_pending_edits_of_unposed_bones(&mut world, &[]);
+        write_pending_edits_of_unposed_bones(&mut world, &assets, &[]);
 
         discard_pending_bone_edits(&mut world, &assets, owner, SKELETON);
 

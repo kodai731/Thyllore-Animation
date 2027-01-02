@@ -1,17 +1,26 @@
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use crate::asset::AssetId;
 use crate::ecs::world::Entity;
-use thyllore_anim_core::editable::{EditableAnimationClip, SourceClip, SourceClipId};
+use thyllore_anim_core::editable::{
+    clip_name_of_file, EditableAnimationClip, SourceClip, SourceClipId,
+};
 
 /// One load of a model entity; the clips it brought are that model's until the entity loads again or leaves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub struct ModelLoad {
     owner: Entity,
     serial: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+impl ModelLoad {
+    pub fn owner(&self) -> Entity {
+        self.owner
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum ClipOrigin {
     Model(ModelLoad),
     /// A bake produced the clip and it is still as baked.
@@ -19,25 +28,45 @@ pub enum ClipOrigin {
     User,
 }
 
-#[derive(Clone, Debug)]
+/// The file of a clip. A load or a save decides it and the name of the clip, never an edit, so no
+/// revision of the clip holds either.
+#[derive(Clone, Debug, PartialEq, Eq, thyllore_history_core::HeldMemory)]
+pub enum ClipFile {
+    Read(String),
+    /// The user saved the clip to this file, which makes the clip the user's from then on.
+    SavedByUser(String),
+}
+
+impl ClipFile {
+    pub fn path(&self) -> &str {
+        match self {
+            ClipFile::Read(path) | ClipFile::SavedByUser(path) => path,
+        }
+    }
+}
+
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct RemovedClip {
     pub source: SourceClip,
     pub origin: ClipOrigin,
+    pub file: Option<ClipFile>,
 }
 
 /// A clip and whose clip it is, as an edit found it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct ClipRevision {
     pub clip: EditableAnimationClip,
     pub origin: ClipOrigin,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(asset)]
 pub struct ClipLibrary {
     pub source_clips: HashMap<SourceClipId, SourceClip>,
     pub dirty_sources: HashSet<SourceClipId>,
     pub next_source_id: SourceClipId,
     pub source_to_asset_id: HashMap<SourceClipId, AssetId>,
+    clip_files: HashMap<SourceClipId, ClipFile>,
     model_clip_loads: HashMap<SourceClipId, ModelLoad>,
     unedited_bake_clips: HashSet<SourceClipId>,
     live_model_loads: HashMap<Entity, ModelLoad>,
@@ -45,16 +74,34 @@ pub struct ClipLibrary {
     released_asset_ids: Vec<AssetId>,
     /// The clips each live load brought, in the order of the file and under the names of the file.
     brought_clips: HashMap<Entity, Vec<(SourceClipId, String)>>,
-    /// The clips a model's release took, until the model's next load.
-    released_model_clips: HashMap<Entity, Vec<ReleasedModelClip>>,
+    journal: Option<ClipJournal>,
 }
 
-/// A clip a release took, named as the next load of its model finds it again.
-#[derive(Clone, Debug)]
-struct ReleasedModelClip {
-    id: SourceClipId,
-    name: String,
-    same_name_position: usize,
+/// The clips an edit scope wrote, as the scope found them; `None` for a clip the library did not hold.
+#[derive(Clone, Debug, Default)]
+struct ClipJournal {
+    clips_before: Vec<(SourceClipId, Option<RemovedClip>)>,
+    pause_depth: u32,
+}
+
+/// The clips of one model and the load that owns them, taken out of the library under their ids.
+#[must_use]
+#[derive(Debug, thyllore_history_core::HeldMemory)]
+pub struct DetachedModelClips {
+    owner: Entity,
+    live_load: Option<ModelLoad>,
+    brought_clips: Option<Vec<(SourceClipId, String)>>,
+    clips: Vec<(SourceClipId, RemovedClip)>,
+}
+
+impl DetachedModelClips {
+    pub fn clip_ids(&self) -> impl Iterator<Item = SourceClipId> + '_ {
+        self.clips.iter().map(|(id, _)| *id)
+    }
+
+    pub fn holds_nothing(&self) -> bool {
+        self.live_load.is_none() && self.brought_clips.is_none() && self.clips.is_empty()
+    }
 }
 
 impl ClipLibrary {
@@ -64,14 +111,75 @@ impl ClipLibrary {
             dirty_sources: HashSet::new(),
             next_source_id: 1,
             source_to_asset_id: HashMap::new(),
+            clip_files: HashMap::new(),
             model_clip_loads: HashMap::new(),
             unedited_bake_clips: HashSet::new(),
             live_model_loads: HashMap::new(),
             last_model_load_serial: 0,
             released_asset_ids: Vec::new(),
             brought_clips: HashMap::new(),
-            released_model_clips: HashMap::new(),
+            journal: None,
         }
+    }
+
+    /// Until the journal is closed, the first write of every clip keeps the clip it replaces.
+    pub fn open_journal(&mut self) {
+        self.journal = Some(ClipJournal::default());
+    }
+
+    pub fn pause_journal(&mut self) {
+        if let Some(journal) = &mut self.journal {
+            journal.pause_depth += 1;
+        }
+    }
+
+    pub fn resume_journal(&mut self) {
+        if let Some(journal) = &mut self.journal {
+            journal.pause_depth = journal.pause_depth.saturating_sub(1);
+        }
+    }
+
+    /// The clips written since the journal was opened, in the order of their first write.
+    pub fn close_journal(&mut self) -> Vec<(SourceClipId, Option<RemovedClip>)> {
+        self.journal
+            .take()
+            .map(|journal| journal.clips_before)
+            .unwrap_or_default()
+    }
+
+    fn capture_before_write(&mut self, id: SourceClipId) {
+        let is_captured = match &self.journal {
+            Some(journal) if journal.pause_depth == 0 => journal
+                .clips_before
+                .iter()
+                .any(|(captured_id, _)| *captured_id == id),
+            Some(_) | None => return,
+        };
+        if is_captured {
+            return;
+        }
+
+        let clip_before = self.copy_for_history(id);
+        if let Some(journal) = &mut self.journal {
+            journal.clips_before.push((id, clip_before));
+        }
+    }
+
+    /// The clip as `restore` takes it.
+    fn copy_for_history(&self, id: SourceClipId) -> Option<RemovedClip> {
+        let source = self.source_clips.get(&id)?.clone();
+
+        Some(RemovedClip {
+            source,
+            origin: self.origin(id),
+            file: self.clip_files.get(&id).cloned(),
+        })
+    }
+
+    /// Puts a clip into the library under `id`, in place of the clip the library held there.
+    pub fn insert_source(&mut self, id: SourceClipId, source: SourceClip) {
+        self.capture_before_write(id);
+        self.source_clips.insert(id, source);
     }
 
     pub fn clear(&mut self) {
@@ -82,6 +190,7 @@ impl ClipLibrary {
         self.source_clips.clear();
         self.dirty_sources.clear();
         self.source_to_asset_id.clear();
+        self.clip_files.clear();
         self.unedited_bake_clips.clear();
     }
 
@@ -109,7 +218,7 @@ impl ClipLibrary {
     }
 
     fn note_brought_clip(&mut self, id: SourceClipId, owner: Entity) {
-        let Some(name) = self.get(id).map(|clip| clip.name.clone()) else {
+        let Some(name) = self.clip_name(id).map(str::to_string) else {
             return;
         };
 
@@ -146,8 +255,6 @@ impl ClipLibrary {
     }
 
     /// Removes the clips `owner`'s file brought and ends its load; a clip the user edited stays.
-    /// A release that takes no clip leaves what an earlier release of a model that has not loaded
-    /// since recorded.
     pub fn release_model_clips(&mut self, owner: Entity) -> Vec<SourceClipId> {
         self.live_model_loads.remove(&owner);
 
@@ -158,19 +265,6 @@ impl ClipLibrary {
             .map(|(id, _)| *id)
             .collect();
         released_ids.sort_unstable();
-        let released_clips: Vec<ReleasedModelClip> = released_ids
-            .iter()
-            .filter_map(|id| {
-                Some(ReleasedModelClip {
-                    id: *id,
-                    name: self.get(*id)?.name.clone(),
-                    same_name_position: self.same_name_position(*id)?,
-                })
-            })
-            .collect();
-        if !released_clips.is_empty() {
-            self.released_model_clips.insert(owner, released_clips);
-        }
         self.brought_clips.remove(&owner);
 
         for id in &released_ids {
@@ -179,24 +273,47 @@ impl ClipLibrary {
         released_ids
     }
 
-    /// The ids `owner`'s clips had before its last release, each with the id the clip of that name
-    /// has now; clips of one name are paired by their position in the file. Asked once per load:
-    /// the ids are forgotten afterwards.
-    pub fn take_reloaded_model_clips(
-        &mut self,
-        owner: Entity,
-    ) -> Vec<(SourceClipId, Option<SourceClipId>)> {
-        let released_clips = self.released_model_clips.remove(&owner).unwrap_or_default();
-
-        released_clips
+    /// The clips `owner`'s file brought that are still what the file brought, in id order.
+    pub fn model_clip_ids(&self, owner: Entity) -> Vec<SourceClipId> {
+        let mut clip_ids: Vec<SourceClipId> = self
+            .model_clip_loads
             .iter()
-            .map(|released| {
-                let reloaded_id =
-                    self.find_model_clip_at(owner, &released.name, released.same_name_position);
+            .filter(|(_, load)| load.owner == owner)
+            .map(|(id, _)| *id)
+            .collect();
+        clip_ids.sort_unstable();
+        clip_ids
+    }
 
-                (released.id, reloaded_id)
-            })
-            .collect()
+    /// Takes `owner`'s model clips and its load out, to be given back by `attach_model_clips`; a clip
+    /// the user edited stays.
+    pub fn detach_model_clips(&mut self, owner: Entity) -> DetachedModelClips {
+        let clips = self
+            .model_clip_ids(owner)
+            .into_iter()
+            .filter_map(|id| Some((id, self.remove(id)?)))
+            .collect();
+
+        DetachedModelClips {
+            owner,
+            live_load: self.live_model_loads.remove(&owner),
+            brought_clips: self.brought_clips.remove(&owner),
+            clips,
+        }
+    }
+
+    pub fn attach_model_clips(&mut self, detached: DetachedModelClips) {
+        let owner = detached.owner;
+        if let Some(live_load) = detached.live_load {
+            self.live_model_loads.insert(owner, live_load);
+        }
+        if let Some(brought_clips) = detached.brought_clips {
+            self.brought_clips.insert(owner, brought_clips);
+        }
+
+        for (id, removed) in detached.clips {
+            self.restore(id, removed);
+        }
     }
 
     /// Which of the clips of its name the file of its model brings the clip is, counted in the order
@@ -233,12 +350,6 @@ impl ClipLibrary {
             .map(|(clip_id, _)| *clip_id)?;
 
         (self.model_clip_owner(clip_id) == Some(owner)).then_some(clip_id)
-    }
-
-    /// Forgets the released clips of every model that cannot load again.
-    pub fn keep_released_clips_of(&mut self, can_load_again: impl Fn(Entity) -> bool) {
-        self.released_model_clips
-            .retain(|owner, _| can_load_again(*owner));
     }
 
     #[cfg(test)]
@@ -285,6 +396,7 @@ impl ClipLibrary {
 
     /// Editing a model clip or a bake clip makes it the user's clip.
     pub fn get_mut(&mut self, id: SourceClipId) -> Option<&mut EditableAnimationClip> {
+        self.capture_before_write(id);
         self.model_clip_loads.remove(&id);
         self.unedited_bake_clips.remove(&id);
         self.dirty_sources.insert(id);
@@ -293,8 +405,13 @@ impl ClipLibrary {
 
     /// Binding a clip's tracks to a changed skeleton is not an edit: the clip keeps its origin.
     pub fn rebind_mut(&mut self, id: SourceClipId) -> Option<&mut EditableAnimationClip> {
+        self.capture_before_write(id);
         self.dirty_sources.insert(id);
         self.source_clips.get_mut(&id).map(|s| &mut s.editable_clip)
+    }
+
+    pub fn clip_name(&self, id: SourceClipId) -> Option<&str> {
+        self.source_clips.get(&id).map(SourceClip::name)
     }
 
     pub fn get_source(&self, id: SourceClipId) -> Option<&SourceClip> {
@@ -302,6 +419,7 @@ impl ClipLibrary {
     }
 
     pub fn get_source_mut(&mut self, id: SourceClipId) -> Option<&mut SourceClip> {
+        self.capture_before_write(id);
         self.source_clips.get_mut(&id)
     }
 
@@ -324,8 +442,44 @@ impl ClipLibrary {
         Some(ClipRevision { clip, origin })
     }
 
+    pub fn clip_file(&self, id: SourceClipId) -> Option<&str> {
+        self.clip_files.get(&id).map(ClipFile::path)
+    }
+
+    pub fn bind_read_file(&mut self, id: SourceClipId, path: &Path) {
+        if self.source_clips.contains_key(&id) {
+            self.clip_files
+                .insert(id, ClipFile::Read(path.to_string_lossy().into_owned()));
+        }
+    }
+
+    /// A clip saved to a file of its own takes the name of the file and is the user's clip, whether a
+    /// model brought it or a bake produced it.
+    pub fn bind_saved_file(&mut self, id: SourceClipId, path: &Path) {
+        let Some(source) = self.source_clips.get_mut(&id) else {
+            return;
+        };
+
+        let saved_name = clip_name_of_file(path);
+        if source.name != saved_name {
+            source.name = saved_name;
+            self.dirty_sources.insert(id);
+        }
+
+        self.clip_files.insert(
+            id,
+            ClipFile::SavedByUser(path.to_string_lossy().into_owned()),
+        );
+        self.set_origin(id, ClipOrigin::User);
+    }
+
+    fn is_saved_by_user(&self, id: SourceClipId) -> bool {
+        matches!(self.clip_files.get(&id), Some(ClipFile::SavedByUser(_)))
+    }
+
     /// Undoing the edit that made a model clip or a bake clip the user's gives the clip its origin back.
     pub fn restore_revision(&mut self, id: SourceClipId, revision: ClipRevision) {
+        self.capture_before_write(id);
         let Some(source) = self.source_clips.get_mut(&id) else {
             return;
         };
@@ -335,7 +489,8 @@ impl ClipLibrary {
         self.set_origin(id, revision.origin);
     }
 
-    /// A clip of a model the scene no longer holds has no model to go back to and stays the user's.
+    /// A clip of a model the scene no longer holds has no model to go back to, and a clip the user saved
+    /// to a file of its own is no longer what a model or a bake made: both stay the user's.
     pub fn set_origin(&mut self, id: SourceClipId, origin: ClipOrigin) {
         if !self.source_clips.contains_key(&id) {
             return;
@@ -343,6 +498,9 @@ impl ClipLibrary {
 
         self.model_clip_loads.remove(&id);
         self.unedited_bake_clips.remove(&id);
+        if self.is_saved_by_user(id) {
+            return;
+        }
 
         match origin {
             ClipOrigin::Model(load) if self.is_live_load(load) => {
@@ -357,6 +515,7 @@ impl ClipLibrary {
 
     /// The playable asset of the removed clip is released by the next playable asset sync.
     pub fn remove(&mut self, id: SourceClipId) -> Option<RemovedClip> {
+        self.capture_before_write(id);
         let origin = self.origin(id);
 
         self.dirty_sources.remove(&id);
@@ -365,15 +524,23 @@ impl ClipLibrary {
         self.released_asset_ids
             .extend(self.source_to_asset_id.remove(&id));
 
-        self.source_clips
-            .remove(&id)
-            .map(|source| RemovedClip { source, origin })
+        let file = self.clip_files.remove(&id);
+        self.source_clips.remove(&id).map(|source| RemovedClip {
+            source,
+            origin,
+            file,
+        })
     }
 
     /// The restored clip gets its playable asset from the next playable asset sync.
     pub fn restore(&mut self, id: SourceClipId, removed: RemovedClip) {
+        self.capture_before_write(id);
         self.source_clips.insert(id, removed.source);
         self.dirty_sources.insert(id);
+        match removed.file {
+            Some(file) => self.clip_files.insert(id, file),
+            None => self.clip_files.remove(&id),
+        };
         self.set_origin(id, removed.origin);
     }
 
@@ -410,7 +577,7 @@ impl ClipLibrary {
     pub fn find_source_by_name(&self, name: &str) -> Option<SourceClipId> {
         self.source_clips
             .iter()
-            .find(|(_, s)| s.editable_clip.name == name)
+            .find(|(_, source)| source.name == name)
             .map(|(id, _)| *id)
     }
 
@@ -418,7 +585,7 @@ impl ClipLibrary {
         let mut clip_ids: Vec<SourceClipId> = self
             .source_clips
             .iter()
-            .filter(|(_, source)| source.editable_clip.name == name)
+            .filter(|(_, source)| source.name == name)
             .map(|(id, _)| *id)
             .collect();
         clip_ids.sort_unstable();
@@ -436,10 +603,10 @@ mod tests {
 
     fn library_with_model_clip() -> ClipLibrary {
         let mut library = ClipLibrary::new();
-        let clip = EditableAnimationClip::new(CLIP_ID, "clip".to_string());
+        let clip = EditableAnimationClip::new(CLIP_ID);
         library
             .source_clips
-            .insert(CLIP_ID, SourceClip::new(CLIP_ID, clip));
+            .insert(CLIP_ID, SourceClip::new(CLIP_ID, "clip".to_string(), clip));
         library.source_to_asset_id.insert(CLIP_ID, ASSET_ID);
         let load = library.begin_model_load(MODEL);
         library.adopt_model_clip(CLIP_ID, load);
@@ -494,6 +661,65 @@ mod tests {
     }
 
     #[test]
+    fn restoring_a_revision_keeps_the_file_the_clip_was_saved_to_since() {
+        let mut library = library_with_model_clip();
+        let before = library.revision(CLIP_ID).expect("revision");
+        let saved_file = "animations/clip.anim.ron";
+        library.bind_saved_file(CLIP_ID, Path::new(saved_file));
+
+        library.restore_revision(CLIP_ID, before);
+
+        assert_eq!(library.clip_file(CLIP_ID), Some(saved_file));
+        assert_eq!(library.origin(CLIP_ID), ClipOrigin::User);
+    }
+
+    #[test]
+    fn restoring_a_revision_keeps_a_bake_clip_saved_since_the_users() {
+        let mut library = library_with_bake_clip();
+        let before = library.revision(CLIP_ID).expect("revision");
+        library.bind_saved_file(CLIP_ID, Path::new("animations/clip.anim.ron"));
+
+        library.restore_revision(CLIP_ID, before);
+
+        assert_eq!(library.origin(CLIP_ID), ClipOrigin::User);
+    }
+
+    #[test]
+    fn saving_a_clip_under_another_name_asks_for_its_playable_asset_again() {
+        let mut library = library_with_model_clip();
+        library.mark_clean(CLIP_ID);
+
+        library.bind_saved_file(CLIP_ID, Path::new("animations/saved.anim.ron"));
+
+        assert!(library.is_dirty(CLIP_ID));
+    }
+
+    #[test]
+    fn saving_a_clip_under_its_own_name_keeps_its_playable_asset() {
+        let mut library = library_with_model_clip();
+        let own_file = format!(
+            "animations/{}.anim.ron",
+            library.clip_name(CLIP_ID).expect("clip")
+        );
+        library.mark_clean(CLIP_ID);
+
+        library.bind_saved_file(CLIP_ID, Path::new(&own_file));
+
+        assert!(!library.is_dirty(CLIP_ID));
+    }
+
+    #[test]
+    fn restoring_a_revision_keeps_the_name_the_clip_was_saved_under_since() {
+        let mut library = library_with_model_clip();
+        let before = library.revision(CLIP_ID).expect("revision");
+        library.bind_saved_file(CLIP_ID, Path::new("animations/saved.anim.ron"));
+
+        library.restore_revision(CLIP_ID, before);
+
+        assert_eq!(library.clip_name(CLIP_ID), Some("saved"));
+    }
+
+    #[test]
     fn restoring_a_revision_after_the_model_was_replaced_keeps_the_clip_the_users() {
         let mut library = library_with_model_clip();
         let before = library.revision(CLIP_ID).expect("revision");
@@ -529,10 +755,11 @@ mod tests {
 
     fn library_with_bake_clip() -> ClipLibrary {
         let mut library = ClipLibrary::new();
-        let clip = EditableAnimationClip::new(CLIP_ID, "clip_spring_baked".to_string());
-        library
-            .source_clips
-            .insert(CLIP_ID, SourceClip::new(CLIP_ID, clip));
+        let clip = EditableAnimationClip::new(CLIP_ID);
+        library.source_clips.insert(
+            CLIP_ID,
+            SourceClip::new(CLIP_ID, "clip_spring_baked".to_string(), clip),
+        );
         library.adopt_bake_clip(CLIP_ID);
         library
     }
@@ -618,75 +845,23 @@ mod tests {
         assert!(library.is_dirty(CLIP_ID));
     }
 
-    #[test]
-    fn a_reload_pairs_the_released_ids_with_the_clips_of_the_same_name() {
-        let mut library = library_with_model_clip();
-        let clip_name = library.get(CLIP_ID).expect("clip").name.clone();
-        let reloaded_clip_id = CLIP_ID + 1;
-
-        library.release_model_clips(MODEL);
-        let reloaded_clip = EditableAnimationClip::new(reloaded_clip_id, clip_name);
-        library.source_clips.insert(
-            reloaded_clip_id,
-            SourceClip::new(reloaded_clip_id, reloaded_clip),
-        );
-        library.adopt_clip_of_model(reloaded_clip_id, MODEL);
-
-        assert_eq!(
-            library.take_reloaded_model_clips(MODEL),
-            vec![(CLIP_ID, Some(reloaded_clip_id))]
-        );
-        assert!(library.take_reloaded_model_clips(MODEL).is_empty());
-    }
-
     fn adopt_model_clip_named(library: &mut ClipLibrary, clip_id: SourceClipId, name: &str) {
-        let clip = EditableAnimationClip::new(clip_id, name.to_string());
+        let clip = EditableAnimationClip::new(clip_id);
         library
             .source_clips
-            .insert(clip_id, SourceClip::new(clip_id, clip));
+            .insert(clip_id, SourceClip::new(clip_id, name.to_string(), clip));
         library.adopt_clip_of_model(clip_id, MODEL);
     }
 
     #[test]
-    fn a_reload_pairs_clips_of_one_name_in_the_order_the_file_brings_them() {
+    fn a_clip_keeps_its_place_in_the_file_after_an_edit_of_an_earlier_one_of_its_name() {
         let mut library = ClipLibrary::new();
         adopt_model_clip_named(&mut library, 5, "Take 001");
         adopt_model_clip_named(&mut library, 6, "Take 001");
 
-        library.release_model_clips(MODEL);
-        adopt_model_clip_named(&mut library, 8, "Take 001");
-        adopt_model_clip_named(&mut library, 9, "Take 001");
-
-        assert_eq!(
-            library.take_reloaded_model_clips(MODEL),
-            vec![(5, Some(8)), (6, Some(9))]
-        );
-    }
-
-    #[test]
-    fn the_released_clips_of_a_model_that_cannot_load_again_are_forgotten() {
-        let mut library = library_with_model_clip();
-        library.release_model_clips(MODEL);
-
-        library.keep_released_clips_of(|owner| owner != MODEL);
-
-        assert!(library.released_model_clips.is_empty());
-    }
-
-    #[test]
-    fn a_reload_pairs_a_clip_with_its_place_in_the_file_after_an_edit_of_an_earlier_one() {
-        let mut library = ClipLibrary::new();
-        adopt_model_clip_named(&mut library, 5, "Take 001");
-        adopt_model_clip_named(&mut library, 6, "Take 001");
         library.get_mut(5).expect("first take");
 
-        let position_of_second_take = library.same_name_position(6);
-        library.release_model_clips(MODEL);
-        adopt_model_clip_named(&mut library, 8, "Take 001");
-        adopt_model_clip_named(&mut library, 9, "Take 001");
-
-        assert_eq!(position_of_second_take, Some(1));
-        assert_eq!(library.take_reloaded_model_clips(MODEL), vec![(6, Some(9))]);
+        assert_eq!(library.same_name_position(6), Some(1));
     }
 
     #[test]
@@ -699,30 +874,5 @@ mod tests {
 
         assert_eq!(library.find_model_clip_at(MODEL, "Take 001", 0), None);
         assert_eq!(library.find_model_clip_at(MODEL, "Take 001", 1), Some(6));
-    }
-
-    #[test]
-    fn a_release_without_clips_keeps_no_record() {
-        let mut library = ClipLibrary::new();
-        library.begin_model_load(MODEL);
-
-        library.release_model_clips(MODEL);
-
-        assert!(library.released_model_clips.is_empty());
-    }
-
-    #[test]
-    fn a_release_of_a_model_that_has_not_loaded_since_keeps_the_released_clips() {
-        let mut library = library_with_model_clip();
-        let clip_name = library.get(CLIP_ID).expect("clip").name.clone();
-        library.release_model_clips(MODEL);
-
-        library.release_model_clips(MODEL);
-        adopt_model_clip_named(&mut library, CLIP_ID + 1, &clip_name);
-
-        assert_eq!(
-            library.take_reloaded_model_clips(MODEL),
-            vec![(CLIP_ID, Some(CLIP_ID + 1))]
-        );
     }
 }

@@ -17,7 +17,8 @@ pub struct CameraTransition {
     pub duration_seconds: f32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct Camera {
     pub pivot: Vec3,
     pub yaw: f32,

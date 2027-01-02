@@ -1,7 +1,15 @@
 use super::SubmeshSelector;
 
 #[derive(
-    Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, strum::VariantArray,
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    strum::VariantArray,
+    thyllore_history_core::HeldMemory,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum RootAttachment {
@@ -26,7 +34,7 @@ impl RootAttachment {
 }
 
 /// Where a spring chain came from: hand-authored, or generated on a submesh by the chain generator.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, thyllore_history_core::HeldMemory)]
 pub enum ChainOrigin {
     #[default]
     Authored,

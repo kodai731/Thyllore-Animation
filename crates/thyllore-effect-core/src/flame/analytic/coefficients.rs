@@ -39,7 +39,7 @@ fn biweight_radial_falloff(radius01: f64, radial_sharpness: f32, support_margin:
     inside * inside
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct FlameCoefficients {
     pub height_primitive: [[f32; 4]; 3],
     pub radial: [[f32; 4]; 2],

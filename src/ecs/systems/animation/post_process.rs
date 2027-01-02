@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use glam::Mat4;
 
@@ -35,7 +35,23 @@ pub(crate) fn compute_spring_bone_poses(
         }
     }
 
+    if let Some(mut spring_state) = world.get_resource_mut::<SpringBoneState>() {
+        spring_state.keep_simulations_of(&collect_simulated_models(entities, world));
+    }
+
     spring_poses
+}
+
+fn collect_simulated_models(entities: &[AnimatedEntityInfo], world: &World) -> HashSet<Entity> {
+    entities
+        .iter()
+        .map(|info| info.entity)
+        .filter(|model_entity| {
+            world.has_component::<WithSpringBone>(*model_entity)
+                && world.has_component::<SpringBoneSetup>(*model_entity)
+                && !world.has_component::<SpringBake>(*model_entity)
+        })
+        .collect()
 }
 
 fn compute_spring_bone_pose(
@@ -107,16 +123,13 @@ fn apply_spring_bone_simulation(
         return;
     };
 
-    let simulation = spring_state
-        .simulations
-        .entry(model_entity)
-        .or_insert_with(|| {
-            let rest_globals =
-                compute_pose_global_transforms(skeleton, &create_pose_from_rest(skeleton));
-            let mut simulation = spring_bone_initialize(setup, skeleton, &rest_globals, space);
-            spring_bone_reseat_tails(setup, &mut simulation, skeleton, globals);
-            simulation
-        });
+    let simulation = spring_state.simulation_of(model_entity, setup, skeleton, || {
+        let rest_globals =
+            compute_pose_global_transforms(skeleton, &create_pose_from_rest(skeleton));
+        let mut simulation = spring_bone_initialize(setup, skeleton, &rest_globals, space);
+        spring_bone_reseat_tails(setup, &mut simulation, skeleton, globals);
+        simulation
+    });
     spring_bone_update(setup, simulation, skeleton, globals, pose, dt, space);
 
     let affected_ids = collect_affected_bone_ids(setup);

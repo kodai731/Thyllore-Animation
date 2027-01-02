@@ -271,6 +271,14 @@ instance as a `GpuPrimitive`, plus `effect_data_address(world, ordinal)` for the
 instance block its closest hit shader reads through the hit record), the `gpu_primitive_source!`
 registration and `collect_all(world)`, which the acceleration structure build and the per-frame TLAS
 refresh both call so the instance order is one list (hooks sorted by type name, entities sorted by id).
+`BuiltGpuPrimitives` holds the bounds of each primitive the structures hold an instance of. `App` rebuilds the
+structures after the frame's commands only when a primitive joined or left the scene
+(`SceneAcceleration::follow_gpu_primitives`); a primitive whose bounds changed keeps its instance, and render prep
+asks for a refit of its BLAS and of its hit record in the frame's command buffer (`queue_procedural_refits`,
+`PendingAnimatedMeshUploads::procedural_refits`), so a spawn hook or a parameter edit requests nothing and a
+keyed parameter costs no rebuild. The refits are found again every frame by comparing each box with
+`BuiltGpuPrimitives`, which takes the new box only once the frame is submitted
+(`note_frame_uploads_submitted`); nothing carries a refit from one frame to the next.
 The effect trace pass (`shaders/raytracing/`, `raytracing_systems.rs::ensure_effect_trace_pipeline`) is
 shared by every effect: its descriptor set is effect independent and an effect's own data reaches its hit
 shader only through that address, never through an extra descriptor set or push constant.
@@ -284,10 +292,8 @@ one hook constant from its `spawn.rs`, and every generic creator goes through th
 `ScalarCurveEvent::AddEffect(key)` / `OverlayEvent::SelectEffectInstance { key, index }`, the batch `add_<key>`
 action sends the same command, `src/ecs/systems/phases/event_dispatch/scalar_curve.rs` calls `spawn_effect_instance`, and `apply_startup_scene` (`src/ecs/systems/world/startup_scene.rs`) calls
 `spawn_empty_scene_defaults` when no scene is loaded. Nothing outside the effect knows its component,
-its instance limit or its placement. `entity_removal.rs` holds the `KeptComponent` contract and the
-`kept_across_removal!(C)` macro: a component a feature keeps on its entity at runtime, which the scene form
-does not hold, is registered next to its definition, and `src/ecs/systems/entity_removal_systems.rs` keeps
-every registered component of a removed entity for the undo without naming one. `frame_prep.rs` holds the `FramePrepHook` contract (name, `FramePrepStage`, run taking
+its instance limit or its placement. A removed entity needs no hook: `src/ecs/systems/entity_removal_systems.rs` detaches its tree with every
+component into the undo history, whatever feature attached them. `frame_prep.rs` holds the `FramePrepHook` contract (name, `FramePrepStage`, run taking
 `&mut FrameContext`) and the `frame_prep_hook!` macro: the per-frame work an effect does before the passes
 record (time advance, bone attachment, trails at `Advance`; history accumulation and dump sinks at
 `Accumulate`, which runs after the previous frame's GPU timings are written) is registered from
@@ -406,7 +412,10 @@ Concretely:
   reaches the frame (`ScheduledBatchActions`, applied in the First phase), which is how a headless run
   performs steps that must follow the model load or each other (avatar edits:
   `src/ecs/systems/avatar_batch_actions.rs`). A batch run (`BatchRun`, `src/ecs/resource/batch/run.rs`, driven by
-  `src/ecs/systems/world/batch_run.rs`) is only a capture schedule and its completion state.
+  `src/ecs/systems/world/batch_run.rs`) is only a capture schedule and its state. The run starts as
+  `BatchRunState::Preparing` and the `batch_anim_edits` dispatch prep hook is the one place that ends the
+  preparation: once no startup command and no model load is waiting it applies the run's animation edits
+  and calls `BatchRun::finish_preparation`. The capture schedule reads only the state.
 - A readback at the capture frame is a **request resource** under `src/ecs/resource/<effect>/batch.rs`
   (`WaterProbeCapture { path }`, `WindDebugCapture`, ...): inserting it is the request, there is no flag to
   check. The effect's `cli.rs` hook inserts it for a startup flag; a `dump_*` action is the generic
@@ -543,7 +552,7 @@ mesh children, `replace.rs` attachment of a read file to the model entity and ad
 (`resolve_mesh_texture`); the acceleration structure build is `RayTracingData::build_acceleration_structures`
 in `thyllore-vulkan-core`, called by `raytracing_systems.rs::rebuild_scene_acceleration` for startup and
 every rebuild; GPU mesh creation and vertex upload are `GraphicsResources::push_mesh` /
-`upload_mesh_vertices` in `thyllore-vulkan-core`.
+`upload_stale_mesh_vertices` in `thyllore-vulkan-core`.
 
 `src/app/*.rs` is the core loop only. Optional capabilities that extend `App` but are not needed to drive a
 frame live in `src/app/features/<feature>.rs` (Unreal's modular features, bevy's optional plugins):

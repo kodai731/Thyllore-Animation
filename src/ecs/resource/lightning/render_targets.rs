@@ -8,7 +8,8 @@ use crate::gpu_resource;
 
 /// Pipeline, descriptor set and the per-instance UBOs of the lightning resolve pass.
 #[must_use]
-#[derive(Debug, Default, GpuResource)]
+#[derive(Debug, Default, GpuResource, thyllore_history_core::Unrecorded)]
+#[unrecorded(derived)]
 pub struct LightningGpuState {
     pub ubo: Option<UniformBuffer<LightningUBO>>,
     pub segments_ubo: Option<UniformBuffer<LightningSegmentsUBO>>,

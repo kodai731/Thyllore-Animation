@@ -12,6 +12,8 @@ pub enum TextToAnimationStatus {
     Error,
 }
 
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct TextToAnimationState {
     pub status: TextToAnimationStatus,
     pub target_entity: Option<Entity>,

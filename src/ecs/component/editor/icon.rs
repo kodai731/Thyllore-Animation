@@ -1,5 +1,5 @@
 /// A glyph of the editor's icon font.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thyllore_history_core::HeldMemory)]
 pub enum Icon {
     Play,
     Pause,

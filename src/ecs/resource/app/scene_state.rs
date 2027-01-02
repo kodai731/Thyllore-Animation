@@ -4,7 +4,8 @@ use crate::scene::{is_scene_in_assets_tree, scene_assets_dir, SceneMetadata};
 
 const DEFAULT_ASSETS_DIR: &str = "assets";
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct SceneState {
     pub current_scene_path: Option<PathBuf>,
     pub previous_metadata: Option<SceneMetadata>,

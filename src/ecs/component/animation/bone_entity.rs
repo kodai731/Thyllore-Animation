@@ -1,7 +1,8 @@
 use crate::ecs::world::{Entity, Visibility};
 use thyllore_anim_core::{BoneId, SkeletonId};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded, thyllore_history_core::HeldMemory)]
+#[unrecorded(derived)]
 pub struct BoneEntity {
     pub skeleton_id: SkeletonId,
     pub bone_id: BoneId,
@@ -26,7 +27,8 @@ impl BoneEntity {
 }
 
 /// Whether the bone gizmo shows the bone; derived every frame, never a user value like `Visible`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::Unrecorded, thyllore_history_core::HeldMemory)]
+#[unrecorded(derived)]
 pub struct BoneGizmoVisible(pub Visibility);
 
 impl Default for BoneGizmoVisible {
@@ -35,12 +37,15 @@ impl Default for BoneGizmoVisible {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct SkeletonBoneTable {
     pub skeleton_id: SkeletonId,
     /// Carries `Skeleton::root_transform`; every root bone is its child.
     pub root: Entity,
     pub entities: Vec<Entity>,
+    /// The entities of the bones past the last one the skeleton has now, in bone order: a bone that
+    /// takes such an id again takes its entity again.
+    pub spare_entities: Vec<Entity>,
 }
 
 impl SkeletonBoneTable {
@@ -49,7 +54,10 @@ impl SkeletonBoneTable {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(
+    Clone, Debug, Default, thyllore_history_core::Unrecorded, thyllore_history_core::HeldMemory,
+)]
+#[unrecorded(derived)]
 pub struct SkeletonBones {
     pub tables: Vec<SkeletonBoneTable>,
 }

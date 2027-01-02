@@ -1,10 +1,10 @@
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct SparseDelta {
     pub vertex_index: u32,
     pub delta: [f32; 3],
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::HeldMemory)]
 pub struct MorphChannel {
     pub name: String,
     pub default_weight: f32,
@@ -21,7 +21,7 @@ impl MorphChannel {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::HeldMemory)]
 pub struct MeshMorph {
     pub source_mesh: String,
     pub channels: Vec<MorphChannel>,

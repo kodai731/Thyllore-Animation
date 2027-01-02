@@ -416,6 +416,11 @@ pub(crate) unsafe fn create_image(
     Ok((image, image_memory))
 }
 
+/// The size of the device memory `create_image` allocated for `image`.
+pub(crate) unsafe fn image_memory_bytes(rrdevice: &RRDevice, image: vk::Image) -> u64 {
+    rrdevice.device().get_image_memory_requirements(image).size
+}
+
 pub(crate) unsafe fn create_image_3d(
     instance: &Instance,
     rrdevice: &RRDevice,
@@ -959,6 +964,7 @@ pub struct Rgba8Texture {
     pub(crate) view: vk::ImageView,
     pub(crate) sampler: vk::Sampler,
     pub mip_levels: u32,
+    pub(crate) memory_bytes: u64,
 }
 
 impl Rgba8Texture {
@@ -1017,6 +1023,7 @@ pub unsafe fn create_rgba8_texture(
         view,
         sampler,
         mip_levels,
+        memory_bytes: image_memory_bytes(rrdevice, image),
     })
 }
 

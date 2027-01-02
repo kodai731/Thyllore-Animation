@@ -5,14 +5,14 @@ use glam::Vec3;
 
 use thyllore_avatar_core::cloth_setup::ChainGenRequest;
 
-use crate::ecs::resource::SkeletonSnapshot;
 use crate::ecs::world::Entity;
 use crate::hooks::batch_capture::BatchCapture;
 use thyllore_anim_core::editable::SourceClipId;
 use thyllore_anim_core::{BoneId, SkeletonId};
-use thyllore_model_core::BoneRemap;
 
 /// Commands recorded during event dispatch and applied by `App`, one queue per stage of the apply order.
+#[derive(thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct CommandQueue<C> {
     commands: Vec<C>,
 }
@@ -33,26 +33,26 @@ impl<C> CommandQueue<C> {
     pub fn take(&mut self) -> Vec<C> {
         std::mem::take(&mut self.commands)
     }
-
-    pub fn retain(&mut self, keeps: impl FnMut(&C) -> bool) {
-        self.commands.retain(keeps);
-    }
 }
 
 pub type EntityRemovalQueue = CommandQueue<EntityRemovalCommand>;
 pub type SceneLoadQueue = CommandQueue<SceneLoadCommand>;
 pub type AssetEditQueue = CommandQueue<AssetEditCommand>;
+pub type HistoryQueue = CommandQueue<HistoryCommand>;
 pub type OutputQueue = CommandQueue<OutputCommand>;
 
 crate::startup_resource!(EntityRemovalQueue, Editor);
+
 crate::startup_resource!(SceneLoadQueue, Editor);
 crate::startup_resource!(AssetEditQueue, Editor);
+crate::startup_resource!(HistoryQueue, Editor);
 crate::startup_resource!(OutputQueue, Editor);
 
-/// Applied first: the entity ids were collected from the scene as it was before any load.
+/// Applied before the loads: the entity ids were collected from the scene as it was before any load.
 #[derive(Clone, Debug)]
 pub enum EntityRemovalCommand {
-    DeleteEntities { entities: Vec<u64> },
+    /// Each root leaves with the entities under it.
+    DeleteEntities { roots: Vec<Entity> },
 }
 
 #[derive(Clone, Debug)]
@@ -73,7 +73,7 @@ pub enum SceneLoadCommand {
 }
 
 /// Applied after the loads: these edit assets of the model that is loaded.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thyllore_history_core::EditLabel)]
 pub enum AssetEditCommand {
     LoadClipFromFile {
         path: PathBuf,
@@ -107,14 +107,11 @@ pub enum AssetEditCommand {
     /// Names bones of the displayed skeleton; they are resolved when the edit runs, after the edits queued
     /// before it.
     EditSkeletonByName(NamedSkeletonEdit),
-    /// `bones_in_snapshot` tells where each bone of the current skeleton is in the snapshot's.
-    RestoreSkeletonSnapshot {
-        snapshot: Box<SkeletonSnapshot>,
-        bones_in_snapshot: BoneRemap,
-    },
     ApplyModelScale {
         edit: ModelScaleEdit,
-        history: ScaleHistory,
+    },
+    GenerateChainBones {
+        request: ChainGenRequest,
     },
 }
 
@@ -140,7 +137,7 @@ pub enum NamedSkeletonEdit {
 }
 
 /// A uniform factor baked into the lengths of one model and of the clips that model brought or baked.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, thyllore_history_core::HeldMemory)]
 pub struct ModelScaleEdit {
     pub model: Entity,
     pub factor: f32,
@@ -157,12 +154,11 @@ impl ModelScaleEdit {
     }
 }
 
-/// Whether a model scale is a new edit, its redo, or its undo that puts the model's entity scale back.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ScaleHistory {
-    Record,
-    Replay,
-    Revert { entity_scale: Vec3 },
+/// Applied once every edit of the frame is in the scene, in the order they were sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryCommand {
+    Undo,
+    Redo,
 }
 
 /// Applied last: these only read the scene the earlier stages produced.
@@ -201,11 +197,5 @@ pub enum OutputCommand {
     },
     ExportModelFbx {
         path: PathBuf,
-    },
-    GenerateChainBones {
-        request: ChainGenRequest,
-    },
-    ApplyHiddenTriangles {
-        meshes: Vec<(usize, Vec<u32>)>,
     },
 }

@@ -7,7 +7,7 @@ use crate::ecs::world::World;
 use thyllore_anim_core::BoneId;
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-#[derive(Debug)]
+#[derive(Debug, thyllore_history_core::EditLabel)]
 pub struct EnsureBoneTrack {
     pub bone_id: BoneId,
 }
@@ -74,11 +74,12 @@ mod tests {
 
         let clip_id: SourceClipId = 1;
         let mut clip_library = ClipLibrary::new();
-        clip_library.source_clips.insert(
+        clip_library.insert_source(
             clip_id,
             SourceClip::new(
                 clip_id,
-                EditableAnimationClip::new(clip_id, "empty".to_string()),
+                "empty".to_string(),
+                EditableAnimationClip::new(clip_id),
             ),
         );
         world.insert_resource(clip_library);

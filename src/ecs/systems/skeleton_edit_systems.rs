@@ -1,3 +1,6 @@
+use std::any::TypeId;
+use std::collections::HashSet;
+
 use glam::{Mat4, UVec4, Vec3, Vec4};
 use thyllore_model_core::{BoneRemap, SkinData, INFLUENCES_PER_VERTEX};
 
@@ -7,24 +10,31 @@ use crate::ecs::component::{
     WithSpringBone,
 };
 use crate::ecs::resource::{
-    BoneGizmoData, ClipLibrary, CurveEditorState, CurveEditorTarget, EditHistory, SkeletonSnapshot,
+    BoneGizmoData, ClipLibrary, CurveEditorState, CurveEditorTarget, SkeletonSnapshot,
     SkinSnapshot, TimelineState,
 };
 use crate::ecs::storage::Component;
 use crate::ecs::systems::avatar_setup_systems::{
     refresh_avatar_validation, skeleton_to_bone_inputs,
 };
-use crate::ecs::systems::humanoid_rig_systems::{find_model_rig, rebuild_humanoid_rig};
-use crate::ecs::systems::spring_bone_edit_systems::reset_model_spring_simulation;
+use crate::ecs::systems::humanoid_rig_systems::{
+    find_model_rig, rebuild_humanoid_rig, rebuild_humanoid_rig_of_kept_bones,
+};
 use crate::ecs::systems::{
-    find_bone_entity, find_clip_scheduler, find_skeleton_owner, pending_edit_change_parent_frame,
-    rebuild_model_bone_entities, renumber_bone_state, restore_bone_state, take_bone_state,
+    copy_bone_state, find_bone_entity, find_clip_scheduler, find_skeleton_owner,
+    pending_edit_change_parent_frame, rebuild_model_bone_entities, renumber_bone_state,
+    restore_bone_state, take_bone_state, CarriedBoneState,
+};
+use crate::ecs::systems::{
+    find_gesture_key, note_edit, pause_history, resume_history, without_history,
 };
 use crate::ecs::world::{Entity, World};
+use crate::ecs::{SceneEdit, SceneEditFamily};
 use thyllore_anim_core::editable::{track_change_parent_frame, ParentFrameChange, SourceClipId};
 use thyllore_anim_core::{BoneId, ConstraintType, Skeleton, SkeletonId};
 use thyllore_avatar_core::humanoid::HumanoidMapping;
 use thyllore_exporter_core::fbx::clusters_from_skin_data;
+use thyllore_history_core::{EditTarget, GestureKey, HistoryEntry};
 use thyllore_vulkan_core::resource::{GraphicsResources, MeshBuffer};
 
 fn skeleton_mut(
@@ -46,42 +56,161 @@ fn bone_name(skeleton: &Skeleton, bone_id: BoneId) -> anyhow::Result<String> {
         .ok_or_else(|| anyhow::anyhow!("bone {bone_id} not found"))
 }
 
-/// A skeleton edit in progress: the state before it and where its steps have moved every bone so far.
-pub(crate) struct SkeletonEdit {
-    skeleton_id: SkeletonId,
-    before: SkeletonSnapshot,
-    remap: BoneRemap,
+/// One side of a skeleton edit: the skeleton with what its model holds for it, and what the user
+/// left on its bones (selection, expansion, pending edits), which a bone the other side lacks loses.
+#[derive(Debug, thyllore_history_core::HeldMemory)]
+struct SkeletonRevision {
+    snapshot: SkeletonSnapshot,
+    bone_state: CarriedBoneState,
 }
 
-pub(crate) fn begin_skeleton_edit(
+fn capture_skeleton_revision(
     world: &World,
     assets: &AssetStorage,
     graphics: &GraphicsResources,
     skeleton_id: SkeletonId,
+) -> Option<SkeletonRevision> {
+    let snapshot = capture_skeleton_snapshot(world, assets, graphics, skeleton_id)?;
+    let bone_state = copy_bone_state(world).of_bones(|bone| bone.skeleton_id == skeleton_id);
+
+    Some(SkeletonRevision {
+        snapshot,
+        bone_state,
+    })
+}
+
+/// Restores the snapshot, then gives the bones the scene did not hold the state the revision kept for them.
+fn restore_skeleton_revision(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    graphics: &mut GraphicsResources,
+    revision: SkeletonRevision,
+    bones_in_revision: &BoneRemap,
+) {
+    let bones_the_scene_held: HashSet<BoneId> = (0..bones_in_revision.old_bone_count())
+        .filter_map(|bone_id| bones_in_revision.map(bone_id as BoneId))
+        .collect();
+
+    restore_skeleton_snapshot(
+        world,
+        assets,
+        graphics,
+        revision.snapshot,
+        bones_in_revision,
+    );
+
+    let state_of_returned_bones = revision
+        .bone_state
+        .of_bones(|bone| !bones_the_scene_held.contains(&bone.bone_id));
+    restore_bone_state(world, state_of_returned_bones);
+}
+
+/// A skeleton edit in progress: the state before it and where its steps have moved every bone so far.
+pub(crate) struct SkeletonEdit {
+    skeleton_id: SkeletonId,
+    before: SkeletonRevision,
+    remap: BoneRemap,
+    gesture: Option<GestureKey>,
+}
+
+pub(crate) fn begin_skeleton_edit(
+    world: &mut World,
+    assets: &AssetStorage,
+    graphics: &GraphicsResources,
+    skeleton_id: SkeletonId,
 ) -> anyhow::Result<SkeletonEdit> {
-    let before = capture_skeleton_snapshot(world, assets, graphics, skeleton_id)
+    pause_history(world);
+    let before = capture_skeleton_revision(world, assets, graphics, skeleton_id)
         .ok_or_else(|| anyhow::anyhow!("skeleton {skeleton_id} is not loaded"))?;
-    let remap = BoneRemap::identity(before.skeleton.bone_count());
+    let remap = BoneRemap::identity(before.snapshot.skeleton.bone_count());
 
     Ok(SkeletonEdit {
         skeleton_id,
         before,
         remap,
+        gesture: None,
     })
 }
 
 pub(crate) fn record_skeleton_edit(
     world: &mut World,
     assets: &AssetStorage,
-    graphics: &GraphicsResources,
     edit: SkeletonEdit,
     description: &'static str,
 ) {
-    let Some(after) = capture_skeleton_snapshot(world, assets, graphics, edit.skeleton_id) else {
+    let Some(skeleton) = assets.get_skeleton_by_skeleton_id(edit.skeleton_id) else {
         return;
     };
-    if let Some(mut history) = world.get_resource_mut::<EditHistory>() {
-        history.push_skeleton_edit(edit.before, after, edit.remap, description);
+    let bones_before_edit = edit.remap.inverse(skeleton.bone_count());
+
+    note_edit(
+        world,
+        RecordedSkeletonEdit {
+            other: edit.before,
+            bones_in_other: bones_before_edit,
+            description,
+            gesture: edit.gesture,
+        },
+    );
+    resume_history(world);
+}
+
+/// A finished skeleton edit: holds the skeleton on the other side of the edit.
+#[derive(Debug, thyllore_history_core::HeldMemory)]
+pub struct RecordedSkeletonEdit {
+    other: SkeletonRevision,
+    /// Where each bone of the skeleton in the scene is in `other`.
+    bones_in_other: BoneRemap,
+    description: &'static str,
+    gesture: Option<GestureKey>,
+}
+
+impl RecordedSkeletonEdit {
+    pub fn skeleton_id(&self) -> SkeletonId {
+        self.other.snapshot.skeleton_id
+    }
+}
+
+impl HistoryEntry<SceneEditFamily> for RecordedSkeletonEdit {
+    fn description(&self) -> &'static str {
+        self.description
+    }
+
+    fn check(&self, scene: &SceneEdit) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            scene
+                .assets
+                .get_skeleton_by_skeleton_id(self.skeleton_id())
+                .is_some(),
+            "skeleton {} is not loaded",
+            self.skeleton_id()
+        );
+        Ok(())
+    }
+
+    fn swap(&mut self, scene: &mut SceneEdit) -> anyhow::Result<()> {
+        let skeleton_id = self.skeleton_id();
+        let current =
+            capture_skeleton_revision(scene.world, scene.assets, scene.graphics, skeleton_id)
+                .ok_or_else(|| anyhow::anyhow!("skeleton {skeleton_id} is not loaded"))?;
+        let bones_in_current = self
+            .bones_in_other
+            .inverse(self.other.snapshot.skeleton.bone_count());
+
+        let other = std::mem::replace(&mut self.other, current);
+        let bones_in_other = std::mem::replace(&mut self.bones_in_other, bones_in_current);
+        restore_skeleton_revision(
+            scene.world,
+            scene.assets,
+            scene.graphics,
+            other,
+            &bones_in_other,
+        );
+        Ok(())
+    }
+
+    fn gesture(&self) -> Option<&GestureKey> {
+        self.gesture.as_ref()
     }
 }
 
@@ -97,7 +226,7 @@ pub(crate) fn revert_skeleton_edit(
         .map_or(0, |skeleton| skeleton.bone_count());
     let bones_before_edit = edit.remap.inverse(bone_count);
 
-    restore_skeleton_snapshot(world, assets, graphics, edit.before, &bones_before_edit);
+    restore_skeleton_revision(world, assets, graphics, edit.before, &bones_before_edit);
 }
 
 pub fn add_skeleton_bone(
@@ -116,7 +245,7 @@ pub fn add_skeleton_bone(
     let bone_id = skeleton.add_child_bone(parent, name, local_offset)?;
 
     refresh_after_skeleton_edit(world, assets, graphics, skeleton_id);
-    record_skeleton_edit(world, assets, graphics, edit, "Add bone");
+    record_skeleton_edit(world, assets, edit, "Add bone");
     msg_info!("Added bone \"{}\" under \"{}\"", name, parent_name);
     Ok(bone_id)
 }
@@ -129,11 +258,101 @@ pub fn set_skeleton_bone_offset(
     bone_id: BoneId,
     local_offset: Vec3,
 ) -> anyhow::Result<()> {
-    let skeleton = skeleton_mut(assets, skeleton_id)?;
-    skeleton.set_bone_local_offset(bone_id, local_offset)?;
+    let rest_before = copy_subtree_rest(skeleton_mut(assets, skeleton_id)?, bone_id);
 
-    refresh_after_skeleton_edit(world, assets, graphics, skeleton_id);
+    without_history(world, |world| -> anyhow::Result<()> {
+        skeleton_mut(assets, skeleton_id)?.set_bone_local_offset(bone_id, local_offset)?;
+        refresh_after_bone_offset_edit(world, assets, graphics, skeleton_id);
+        Ok(())
+    })?;
+
+    let gesture = find_gesture_key(world, bone_offset_target(skeleton_id, bone_id));
+    note_edit(
+        world,
+        RecordedBoneOffset {
+            skeleton_id,
+            other: rest_before,
+            gesture,
+        },
+    );
     Ok(())
+}
+
+/// The rest transforms of one bone, which an offset edit of it or of an ancestor rewrites.
+#[derive(Debug, thyllore_history_core::HeldMemory)]
+struct BoneRest {
+    bone_id: BoneId,
+    local_transform: Mat4,
+    inverse_bind_pose: Mat4,
+}
+
+fn copy_subtree_rest(skeleton: &Skeleton, bone_id: BoneId) -> Vec<BoneRest> {
+    std::iter::once(bone_id)
+        .chain(skeleton.collect_descendants(bone_id))
+        .filter_map(|id| skeleton.get_bone(id))
+        .map(|bone| BoneRest {
+            bone_id: bone.id,
+            local_transform: bone.local_transform,
+            inverse_bind_pose: bone.inverse_bind_pose,
+        })
+        .collect()
+}
+
+/// A moved bone: holds the rest transforms its subtree has on the other side of the edit. An offset
+/// changes no bone id, skin weight or clip, so the entry holds nothing else of the skeleton.
+#[derive(Debug, thyllore_history_core::HeldMemory)]
+struct RecordedBoneOffset {
+    skeleton_id: SkeletonId,
+    other: Vec<BoneRest>,
+    gesture: Option<GestureKey>,
+}
+
+impl HistoryEntry<SceneEditFamily> for RecordedBoneOffset {
+    fn description(&self) -> &'static str {
+        "Move bone"
+    }
+
+    fn check(&self, scene: &SceneEdit) -> anyhow::Result<()> {
+        let skeleton = scene
+            .assets
+            .get_skeleton_by_skeleton_id(self.skeleton_id)
+            .ok_or_else(|| anyhow::anyhow!("skeleton {} is not loaded", self.skeleton_id))?;
+
+        for rest in &self.other {
+            anyhow::ensure!(
+                skeleton.get_bone(rest.bone_id).is_some(),
+                "bone {} not found",
+                rest.bone_id
+            );
+        }
+        Ok(())
+    }
+
+    fn swap(&mut self, scene: &mut SceneEdit) -> anyhow::Result<()> {
+        let skeleton = skeleton_mut(scene.assets, self.skeleton_id)?;
+
+        for rest in &mut self.other {
+            let bone = skeleton
+                .get_bone_mut(rest.bone_id)
+                .ok_or_else(|| anyhow::anyhow!("bone {} not found", rest.bone_id))?;
+            std::mem::swap(&mut bone.local_transform, &mut rest.local_transform);
+            std::mem::swap(&mut bone.inverse_bind_pose, &mut rest.inverse_bind_pose);
+        }
+
+        refresh_after_bone_offset_edit(scene.world, scene.assets, scene.graphics, self.skeleton_id);
+        Ok(())
+    }
+
+    fn gesture(&self) -> Option<&GestureKey> {
+        self.gesture.as_ref()
+    }
+}
+
+fn bone_offset_target(skeleton_id: SkeletonId, bone_id: BoneId) -> EditTarget {
+    EditTarget {
+        owner: (u64::from(skeleton_id) << u32::BITS) | u64::from(bone_id),
+        kind: TypeId::of::<Skeleton>(),
+    }
 }
 
 /// Removes each bone with its subtree as one edit; `bones` are ids of the skeleton before the edit.
@@ -153,7 +372,7 @@ pub fn remove_skeleton_bones(
     }
 
     refresh_after_skeleton_edit(world, assets, graphics, skeleton_id);
-    record_skeleton_edit(world, assets, graphics, edit, "Remove bone");
+    record_skeleton_edit(world, assets, edit, "Remove bone");
     Ok(())
 }
 
@@ -199,7 +418,7 @@ pub fn reparent_skeleton_bones(
     }
 
     refresh_after_skeleton_edit(world, assets, graphics, skeleton_id);
-    record_skeleton_edit(world, assets, graphics, edit, "Reparent bone");
+    record_skeleton_edit(world, assets, edit, "Reparent bone");
     Ok(())
 }
 
@@ -809,19 +1028,38 @@ pub fn refresh_after_skeleton_edit(
     graphics: &GraphicsResources,
     skeleton_id: SkeletonId,
 ) {
-    let Some(model_entity) = find_skeleton_owner(world, skeleton_id) else {
-        return;
-    };
-    reset_model_spring_simulation(world, model_entity);
+    if let Some(model_entity) = refresh_skeleton_mirrors(world, assets, graphics, skeleton_id) {
+        rebuild_humanoid_rig(world, assets, model_entity);
+    }
+}
 
-    let Some(skeleton) = assets.get_skeleton_by_skeleton_id(skeleton_id) else {
-        return;
-    };
+/// An offset keeps every bone id and name, so the clips bound to the bones are left as they are.
+fn refresh_after_bone_offset_edit(
+    world: &mut World,
+    assets: &AssetStorage,
+    graphics: &GraphicsResources,
+    skeleton_id: SkeletonId,
+) {
+    if let Some(model_entity) = refresh_skeleton_mirrors(world, assets, graphics, skeleton_id) {
+        rebuild_humanoid_rig_of_kept_bones(world, assets, model_entity);
+    }
+}
+
+/// Brings what mirrors the skeleton asset up to date and returns the model that owns the skeleton.
+fn refresh_skeleton_mirrors(
+    world: &mut World,
+    assets: &AssetStorage,
+    graphics: &GraphicsResources,
+    skeleton_id: SkeletonId,
+) -> Option<Entity> {
+    let model_entity = find_skeleton_owner(world, skeleton_id)?;
+    let skeleton = assets.get_skeleton_by_skeleton_id(skeleton_id)?;
+
     rebuild_model_bone_entities(world, assets, model_entity);
     sync_fbx_clusters(world, assets, graphics, skeleton_id);
-
     refresh_setup_bone_list(world, model_entity, skeleton);
-    rebuild_humanoid_rig(world, assets, model_entity);
+
+    Some(model_entity)
 }
 
 fn refresh_setup_bone_list(world: &mut World, model_entity: Entity, skeleton: &Skeleton) {

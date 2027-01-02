@@ -1,7 +1,7 @@
 use crate::asset::AssetStorage;
 use crate::ecs::component::{AppliedFlameStyle, FlameEffect};
 use crate::ecs::events::UiCommandQueue;
-use crate::ecs::resource::{BatchRun, ClipLibrary, FlameWallProbeCapture, HierarchyState};
+use crate::ecs::resource::{BatchRun, ClipLibrary, EntitySelection, FlameWallProbeCapture};
 use crate::ecs::systems::effect_edit::resolve_selected_effect;
 use crate::ecs::systems::resolve_engine_cli_overrides;
 use crate::ecs::world::{Transform, World};
@@ -55,7 +55,7 @@ fn spawn_mirrors_the_effect_position_onto_the_transform() {
 #[test]
 fn selection_falls_back_to_the_first_flame_when_nothing_is_selected() {
     let mut world = World::new();
-    world.insert_resource(HierarchyState::default());
+    world.insert_resource(EntitySelection::default());
     let first = spawn_default_flame(&mut world, "Flame 1");
     spawn_default_flame(&mut world, "Flame 2");
 
@@ -65,12 +65,12 @@ fn selection_falls_back_to_the_first_flame_when_nothing_is_selected() {
 #[test]
 fn selection_follows_the_hierarchy_when_a_flame_is_selected() {
     let mut world = World::new();
-    world.insert_resource(HierarchyState::default());
+    world.insert_resource(EntitySelection::default());
     spawn_default_flame(&mut world, "Flame 1");
     let second = spawn_default_flame(&mut world, "Flame 2");
 
     world
-        .get_resource_mut::<HierarchyState>()
+        .get_resource_mut::<EntitySelection>()
         .unwrap()
         .selected_entity = Some(second);
 
@@ -80,12 +80,12 @@ fn selection_follows_the_hierarchy_when_a_flame_is_selected() {
 #[test]
 fn selecting_a_non_flame_entity_keeps_editing_the_first_flame() {
     let mut world = World::new();
-    world.insert_resource(HierarchyState::default());
+    world.insert_resource(EntitySelection::default());
     let first = spawn_default_flame(&mut world, "Flame 1");
     let other = world.entity().with_name("Not a flame").build();
 
     world
-        .get_resource_mut::<HierarchyState>()
+        .get_resource_mut::<EntitySelection>()
         .unwrap()
         .selected_entity = Some(other);
 
@@ -112,7 +112,7 @@ fn apply_effect_update_moves_the_flame_transform() {
 #[test]
 fn resolve_returns_none_without_any_flame() {
     let mut world = World::new();
-    world.insert_resource(HierarchyState::default());
+    world.insert_resource(EntitySelection::default());
 
     assert_eq!(resolve_selected_effect::<FlameEffect>(&world), None);
 }
@@ -143,7 +143,14 @@ fn scene_entities_restore_the_flame_style_and_its_keyed_clip() {
 
     let mut world = crate::scene::world_with_scene_hooks();
     let mut assets = AssetStorage::new();
-    crate::ecs::systems::clip_library_register_loaded(&mut world, &mut assets, clips);
+    for (clip_name, clip) in clips {
+        crate::ecs::systems::clip_library_register_and_activate(
+            &mut world.resource_mut::<ClipLibrary>(),
+            &mut assets,
+            &clip_name,
+            clip,
+        );
+    }
     crate::scene::apply_scene_entities(&mut world, &mut assets, &entities);
 
     let flames = world.entities_with::<FlameEffect>();
@@ -200,7 +207,7 @@ fn reloading_scene_entities_replaces_the_flame_and_its_clip() {
 fn a_batch_run_defers_the_wall_probe_dump_to_the_capture_frame() {
     let overrides = wall_probe_overrides(&["--batch-screenshot", "/tmp/out.png"]);
     let mut world = World::new();
-    crate::ecs::systems::apply_engine_overrides(&mut world, &mut AssetStorage::new(), &overrides);
+    crate::ecs::systems::apply_engine_overrides(&mut world, &overrides);
 
     assert!(world.contains_resource::<BatchRun>());
     assert!(world.contains_resource::<FlameWallProbeCapture>());
@@ -211,7 +218,7 @@ fn without_a_batch_run_the_wall_probe_dump_goes_through_the_event_queue() {
     let overrides = wall_probe_overrides(&[]);
     let mut world = World::new();
     world.insert_resource(UiCommandQueue::default());
-    crate::ecs::systems::apply_engine_overrides(&mut world, &mut AssetStorage::new(), &overrides);
+    crate::ecs::systems::apply_engine_overrides(&mut world, &overrides);
 
     assert!(world.get_resource::<BatchRun>().is_none());
     assert!(world.get_resource::<FlameWallProbeCapture>().is_none());

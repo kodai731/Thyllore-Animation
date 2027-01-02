@@ -1,4 +1,5 @@
 use super::*;
+use crate::ecs::resource::EditHistory;
 use crate::ecs::systems::humanoid_rig_systems::{find_active_skeleton_id, sync_humanoid_rig};
 use glam::{Mat4, UVec4};
 
@@ -240,9 +241,9 @@ fn renumbered_clip_tracks_mark_their_source_dirty_for_the_playback_asset() {
     let (_, remap, _) = remove_middle_of_three();
     let mut world = World::new();
     let mut clips = ClipLibrary::new();
-    let mut clip = EditableAnimationClip::new(7, "walk".to_string());
+    let mut clip = EditableAnimationClip::new(7);
     clip.add_track(3, "side".to_string());
-    clips.source_clips.insert(7, SourceClip::new(7, clip));
+    clips.insert_source(7, SourceClip::new(7, "walk".to_string(), clip));
     clips.mark_clean(7);
     world.insert_resource(clips);
 
@@ -262,9 +263,9 @@ fn renumbering_leaves_the_user_clip_another_model_plays() {
     let (_, remap, _) = remove_middle_of_three();
     let mut world = World::new();
     let mut clips = ClipLibrary::new();
-    let mut clip = EditableAnimationClip::new(7, "walk".to_string());
+    let mut clip = EditableAnimationClip::new(7);
     clip.add_track(3, "side".to_string());
-    clips.source_clips.insert(7, SourceClip::new(7, clip));
+    clips.insert_source(7, SourceClip::new(7, "walk".to_string(), clip));
     clips.mark_clean(7);
     world.insert_resource(clips);
     let other_model = world.spawn();
@@ -300,6 +301,7 @@ fn skeleton_snapshot_carries_the_humanoid_mapping() {
                 skeleton_id: 0,
                 root: skeleton_root,
                 entities: Vec::new(),
+                spare_entities: Vec::new(),
             }],
         },
     );
@@ -412,12 +414,12 @@ fn four_bone_skeleton(skeleton_id: SkeletonId) -> Skeleton {
 fn skeleton_edit_world(skeleton_ids: &[SkeletonId]) -> (World, AssetStorage) {
     use crate::asset::SkeletonAsset;
     use crate::ecs::component::{SkeletonBoneTable, SkeletonBones};
-    use crate::ecs::resource::{AssetEditQueue, HierarchyState, UiToast};
+    use crate::ecs::resource::{AssetEditQueue, EntitySelection, UiToast};
 
     let mut world = World::new();
     world.insert_resource(ClipLibrary::new());
     world.insert_resource(EditHistory::default());
-    world.insert_resource(HierarchyState::default());
+    world.insert_resource(EntitySelection::default());
     world.insert_resource(AssetEditQueue::default());
     world.insert_resource(UiToast::default());
 
@@ -434,6 +436,7 @@ fn skeleton_edit_world(skeleton_ids: &[SkeletonId]) -> (World, AssetStorage) {
             skeleton_id,
             root: world.spawn(),
             entities: Vec::new(),
+            spare_entities: Vec::new(),
         });
     }
     world.insert_component(owner, SkeletonBones { tables });
@@ -454,9 +457,9 @@ fn bone_names(assets: &AssetStorage, skeleton_id: SkeletonId) -> Vec<String> {
 
 fn selected_bone_name(world: &World, assets: &AssetStorage, skeleton_id: SkeletonId) -> String {
     use crate::ecs::component::BoneEntity;
-    use crate::ecs::resource::HierarchyState;
+    use crate::ecs::resource::EntitySelection;
 
-    let selected = world.resource::<HierarchyState>().selected_entity.unwrap();
+    let selected = world.resource::<EntitySelection>().selected_entity.unwrap();
     let bone = world.get_component::<BoneEntity>(selected).unwrap().clone();
     assert_eq!(bone.skeleton_id, skeleton_id);
 
@@ -469,7 +472,7 @@ fn select_bone_named(
     skeleton_id: SkeletonId,
     name: &str,
 ) {
-    use crate::ecs::resource::HierarchyState;
+    use crate::ecs::resource::EntitySelection;
     use crate::ecs::systems::{find_bone_entity, hierarchy_select};
 
     let bone_id = assets
@@ -477,7 +480,7 @@ fn select_bone_named(
         .unwrap()
         .bone_name_to_id[name];
     let entity = find_bone_entity(world, skeleton_id, bone_id).unwrap();
-    hierarchy_select(&mut world.resource_mut::<HierarchyState>(), entity);
+    hierarchy_select(&mut world.resource_mut::<EntitySelection>(), entity);
 }
 
 fn undo_skeleton_edit(
@@ -485,26 +488,12 @@ fn undo_skeleton_edit(
     assets: &mut AssetStorage,
     graphics: &mut GraphicsResources,
 ) {
-    use crate::ecs::events::UiCommand;
-    use crate::ecs::resource::{AssetEditCommand, AssetEditQueue};
-    use crate::ecs::systems::phases::event_dispatch::edit_history::EditHistoryEvent;
+    use crate::ecs::resource::HistoryCommand;
+    use crate::ecs::systems::apply_history_command;
 
-    Box::new(EditHistoryEvent::Undo).apply(world, assets, graphics);
-
-    let queued = world.resource_mut::<AssetEditQueue>().take();
-    let [AssetEditCommand::RestoreSkeletonSnapshot {
-        snapshot,
-        bones_in_snapshot,
-    }] = queued.as_slice()
-    else {
-        panic!("expected one skeleton restore, got {queued:?}");
-    };
-    restore_skeleton_snapshot(
-        world,
-        assets,
-        graphics,
-        (**snapshot).clone(),
-        bones_in_snapshot,
+    apply_history_command(
+        &mut SceneEdit::new(world, assets, graphics),
+        HistoryCommand::Undo,
     );
 }
 
@@ -539,9 +528,253 @@ fn undoing_a_reparent_that_renumbered_bones_keeps_the_same_bone_selected() {
     );
 }
 
+fn bone_offset(assets: &AssetStorage, skeleton_id: SkeletonId, bone_id: BoneId) -> Vec3 {
+    let skeleton = assets.get_skeleton_by_skeleton_id(skeleton_id).unwrap();
+
+    skeleton
+        .get_bone(bone_id)
+        .unwrap()
+        .local_transform
+        .w_axis
+        .truncate()
+}
+
+fn drag_bone_offset_in_scopes(
+    world: &mut World,
+    assets: &mut AssetStorage,
+    graphics: &GraphicsResources,
+    offsets: &[Vec3],
+) {
+    use crate::ecs::systems::{close_edit_scope, open_edit_scope};
+
+    for &offset in offsets {
+        open_edit_scope(world);
+        set_skeleton_bone_offset(world, assets, graphics, EDITED_SKELETON, 3, offset).unwrap();
+        close_edit_scope(world, "Edit asset");
+    }
+}
+
+#[test]
+fn undoing_a_bone_offset_returns_the_offset_and_keeps_the_bone_entities() {
+    use crate::ecs::systems::find_bone_entity;
+
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    drag_bone_offset_in_scopes(&mut world, &mut assets, &graphics, &[Vec3::Z]);
+    let offset_after_edit = bone_offset(&assets, EDITED_SKELETON, 3);
+
+    undo_skeleton_edit(&mut world, &mut assets, &mut graphics);
+
+    assert_eq!(offset_after_edit, Vec3::Z);
+    assert_eq!(bone_offset(&assets, EDITED_SKELETON, 3), Vec3::X);
+    assert!(find_bone_entity(&world, EDITED_SKELETON, 3).is_some());
+    assert!(!world.resource::<EditHistory>().can_undo());
+}
+
+#[test]
+fn a_bone_offset_and_its_undo_leave_the_user_clip_bound_to_another_model() {
+    use crate::ecs::component::ImportedModel;
+    use thyllore_anim_core::editable::{EditableAnimationClip, SourceClip};
+
+    const CLIP_OF_ANOTHER_MODEL: u64 = 7;
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    let edited_model = find_skeleton_owner(&world, EDITED_SKELETON).unwrap();
+    world.insert_component(
+        edited_model,
+        ImportedModel {
+            skeleton_ids: vec![EDITED_SKELETON],
+            ..ImportedModel::default()
+        },
+    );
+    let mut clip = EditableAnimationClip::new(CLIP_OF_ANOTHER_MODEL);
+    clip.add_track(0, "bone of another model".to_string());
+    world.resource_mut::<ClipLibrary>().insert_source(
+        CLIP_OF_ANOTHER_MODEL,
+        SourceClip::new(CLIP_OF_ANOTHER_MODEL, "walk".to_string(), clip.clone()),
+    );
+
+    drag_bone_offset_in_scopes(&mut world, &mut assets, &graphics, &[Vec3::Z]);
+    let clip_after_edit = world
+        .resource::<ClipLibrary>()
+        .get(CLIP_OF_ANOTHER_MODEL)
+        .cloned();
+    undo_skeleton_edit(&mut world, &mut assets, &mut graphics);
+
+    assert_eq!(clip_after_edit.as_ref(), Some(&clip));
+    assert_eq!(
+        world.resource::<ClipLibrary>().get(CLIP_OF_ANOTHER_MODEL),
+        Some(&clip)
+    );
+}
+
+#[test]
+fn the_offsets_of_one_drag_are_one_entry_holding_the_offset_before_the_drag() {
+    use crate::ecs::resource::EditGesture;
+
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    world.insert_resource(EditGesture {
+        is_continuing: true,
+        ..EditGesture::default()
+    });
+    let dragged_offsets = [Vec3::new(1.0, 0.5, 0.0), Vec3::Z];
+    drag_bone_offset_in_scopes(&mut world, &mut assets, &graphics, &dragged_offsets);
+    let entries_of_the_drag = world.resource::<EditHistory>().undo_descriptions().len();
+
+    undo_skeleton_edit(&mut world, &mut assets, &mut graphics);
+
+    assert_eq!(entries_of_the_drag, 1);
+    assert_eq!(bone_offset(&assets, EDITED_SKELETON, 3), Vec3::X);
+}
+
+#[test]
+fn undo_and_redo_of_a_bone_offset_trade_the_rest_transforms_of_its_subtree_exactly() {
+    use crate::ecs::resource::HistoryCommand;
+    use crate::ecs::systems::apply_history_command;
+
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    let skeleton_before = assets
+        .get_skeleton_by_skeleton_id(EDITED_SKELETON)
+        .unwrap()
+        .clone();
+    drag_bone_offset_in_scopes(
+        &mut world,
+        &mut assets,
+        &graphics,
+        &[Vec3::new(0.3, 0.7, 0.1)],
+    );
+    let skeleton_after = assets
+        .get_skeleton_by_skeleton_id(EDITED_SKELETON)
+        .unwrap()
+        .clone();
+
+    undo_skeleton_edit(&mut world, &mut assets, &mut graphics);
+    let skeleton_after_undo = assets
+        .get_skeleton_by_skeleton_id(EDITED_SKELETON)
+        .unwrap()
+        .clone();
+    apply_history_command(
+        &mut SceneEdit::new(&mut world, &mut assets, &mut graphics),
+        HistoryCommand::Redo,
+    );
+
+    assert_ne!(skeleton_after, skeleton_before);
+    assert_eq!(skeleton_after_undo, skeleton_before);
+    assert_eq!(
+        assets.get_skeleton_by_skeleton_id(EDITED_SKELETON).unwrap(),
+        &skeleton_after
+    );
+}
+
+fn select_bone_in_scope(
+    world: &mut World,
+    assets: &AssetStorage,
+    skeleton_id: SkeletonId,
+    name: &str,
+) {
+    use crate::ecs::systems::run_edit_scope;
+
+    run_edit_scope(world, "Select", |world| {
+        select_bone_named(world, assets, skeleton_id, name)
+    });
+}
+
+#[test]
+fn a_selection_made_before_a_skeleton_edit_names_the_same_bones_once_the_edit_is_undone() {
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    select_bone_in_scope(&mut world, &assets, EDITED_SKELETON, "middle");
+    select_bone_in_scope(&mut world, &assets, EDITED_SKELETON, "tip");
+    add_skeleton_bone(
+        &mut world,
+        &mut assets,
+        &graphics,
+        EDITED_SKELETON,
+        3,
+        "extra",
+        Vec3::Z,
+    )
+    .unwrap();
+
+    undo_skeleton_edit(&mut world, &mut assets, &mut graphics);
+    undo_skeleton_edit(&mut world, &mut assets, &mut graphics);
+
+    assert_eq!(
+        selected_bone_name(&world, &assets, EDITED_SKELETON),
+        "middle"
+    );
+}
+
+#[test]
+fn undoing_a_bone_pose_that_was_never_keyed_takes_the_pose_back_and_rests_the_bone() {
+    use crate::ecs::component::PendingTransformEdit;
+    use crate::ecs::systems::{
+        find_bone_entity, rest_bone_transform, run_edit_scope, write_edited_transform,
+        write_pending_edits_of_unposed_bones,
+    };
+    use crate::ecs::world::Transform;
+
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    let bone = find_bone_entity(&world, EDITED_SKELETON, 1).unwrap();
+    let rest = rest_bone_transform(&world, &assets, bone).unwrap();
+    let posed = Transform {
+        translation: rest.translation + Vec3::X,
+        ..rest.clone()
+    };
+
+    run_edit_scope(&mut world, "Move bone", |world| {
+        write_edited_transform(world, bone, posed.clone())
+    });
+    write_pending_edits_of_unposed_bones(&mut world, &assets, &[]);
+    let transform_while_posed = world.get_component::<Transform>(bone).cloned();
+    undo_skeleton_edit(&mut world, &mut assets, &mut graphics);
+    write_pending_edits_of_unposed_bones(&mut world, &assets, &[]);
+
+    assert_eq!(transform_while_posed, Some(posed));
+    assert!(!world.has_component::<PendingTransformEdit>(bone));
+    assert_eq!(world.get_component::<Transform>(bone).cloned(), Some(rest));
+}
+
+#[test]
+fn a_bone_added_again_by_redo_takes_the_entity_it_had() {
+    use crate::ecs::resource::HistoryCommand;
+    use crate::ecs::systems::{apply_history_command, find_bone_entity};
+
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    let added_bone = add_skeleton_bone(
+        &mut world,
+        &mut assets,
+        &graphics,
+        EDITED_SKELETON,
+        3,
+        "extra",
+        Vec3::Z,
+    )
+    .unwrap();
+    let entity_after_add = find_bone_entity(&world, EDITED_SKELETON, added_bone);
+
+    undo_skeleton_edit(&mut world, &mut assets, &mut graphics);
+    let entity_after_undo = find_bone_entity(&world, EDITED_SKELETON, added_bone);
+    apply_history_command(
+        &mut SceneEdit::new(&mut world, &mut assets, &mut graphics),
+        HistoryCommand::Redo,
+    );
+
+    assert!(entity_after_add.is_some());
+    assert_eq!(entity_after_undo, None);
+    assert_eq!(
+        find_bone_entity(&world, EDITED_SKELETON, added_bone),
+        entity_after_add
+    );
+}
+
 #[test]
 fn undoing_an_added_bone_drops_its_selection() {
-    use crate::ecs::resource::HierarchyState;
+    use crate::ecs::resource::EntitySelection;
 
     let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
     let mut graphics = GraphicsResources::default();
@@ -559,7 +792,7 @@ fn undoing_an_added_bone_drops_its_selection() {
 
     undo_skeleton_edit(&mut world, &mut assets, &mut graphics);
 
-    assert_eq!(world.resource::<HierarchyState>().selected_entity, None);
+    assert_eq!(world.resource::<EntitySelection>().selected_entity, None);
 }
 
 #[test]
@@ -617,7 +850,7 @@ fn a_reparented_bone_keeps_its_keyed_motion_in_skeleton_space() {
 
     let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
     let mut graphics = GraphicsResources::default();
-    let mut clip = EditableAnimationClip::new(7, "wave".to_string());
+    let mut clip = EditableAnimationClip::new(7);
     clip.duration = 1.0;
     clip.add_track(2, "tip".to_string());
     for (property, value) in [
@@ -630,13 +863,12 @@ fn a_reparented_bone_keeps_its_keyed_motion_in_skeleton_space() {
     }
     world
         .resource_mut::<ClipLibrary>()
-        .source_clips
-        .insert(7, SourceClip::new(7, clip));
+        .insert_source(7, SourceClip::new(7, "wave".to_string(), clip));
 
     let tip_in_skeleton_space = |world: &World, assets: &AssetStorage| {
         let skeleton = assets.get_skeleton_by_skeleton_id(EDITED_SKELETON).unwrap();
         let clips = world.resource::<ClipLibrary>();
-        let animation = clip_to_animation(clips.get(7).unwrap());
+        let animation = clip_to_animation("clip", clips.get(7).unwrap());
         let mut pose = create_pose_from_rest(skeleton);
         sample_clip_to_pose(&animation, 0.0, skeleton, &mut pose, false);
 
@@ -765,6 +997,57 @@ fn undoing_a_removal_keeps_the_state_of_a_bone_numbered_past_the_remaining_ones(
 }
 
 #[test]
+fn undoing_a_removal_gives_the_removed_bone_its_selection_and_unkeyed_edit_back() {
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    select_bone_named(&mut world, &assets, EDITED_SKELETON, "tip");
+    edit_bone_translation(&mut world, &assets, EDITED_SKELETON, "tip", Vec3::X);
+    remove_skeleton_bones(
+        &mut world,
+        &mut assets,
+        &mut graphics,
+        EDITED_SKELETON,
+        &[2],
+    )
+    .unwrap();
+    let selected_after_removal = world
+        .resource::<crate::ecs::resource::EntitySelection>()
+        .selected_entity;
+
+    undo_skeleton_edit(&mut world, &mut assets, &mut graphics);
+
+    assert_eq!(selected_after_removal, None);
+    assert_eq!(selected_bone_name(&world, &assets, EDITED_SKELETON), "tip");
+    assert_eq!(
+        edited_bone_translation(&world, &assets, EDITED_SKELETON, "tip"),
+        Some(Vec3::X)
+    );
+}
+
+#[test]
+fn a_recorded_skeleton_edit_counts_the_skeleton_it_holds_as_history_memory() {
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    let bones_before_removal = &assets
+        .get_skeleton_by_skeleton_id(EDITED_SKELETON)
+        .unwrap()
+        .bones;
+    let bone_bytes_before_removal = std::mem::size_of_val(bones_before_removal.as_slice()) as u64;
+
+    remove_skeleton_bones(
+        &mut world,
+        &mut assets,
+        &mut graphics,
+        EDITED_SKELETON,
+        &[1],
+    )
+    .unwrap();
+
+    assert!(bone_bytes_before_removal > 0);
+    assert!(world.resource::<EditHistory>().held_bytes().cpu >= bone_bytes_before_removal);
+}
+
+#[test]
 fn an_unkeyed_edit_of_a_reparented_bone_follows_the_change_of_parent_frame() {
     let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
     let mut graphics = GraphicsResources::default();
@@ -834,7 +1117,7 @@ fn key_tip_translation(world: &mut World, translation: Vec3) {
         clip_add_keyframe, EditableAnimationClip, PropertyType, SourceClip,
     };
 
-    let mut clip = EditableAnimationClip::new(7, "wave".to_string());
+    let mut clip = EditableAnimationClip::new(7);
     clip.duration = 1.0;
     clip.add_track(2, "tip".to_string());
     for (property, value) in [
@@ -846,8 +1129,7 @@ fn key_tip_translation(world: &mut World, translation: Vec3) {
     }
     world
         .resource_mut::<ClipLibrary>()
-        .source_clips
-        .insert(7, SourceClip::new(7, clip));
+        .insert_source(7, SourceClip::new(7, "wave".to_string(), clip));
 }
 
 fn keyed_translation(world: &World, bone_id: BoneId) -> Vec3 {

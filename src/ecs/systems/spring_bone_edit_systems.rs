@@ -3,7 +3,7 @@ use crate::ecs::component::{
     SpringChain, SpringChainId, SpringColliderDef, SpringColliderGroup, SpringColliderGroupId,
     SpringColliderId, SpringJointParam,
 };
-use crate::ecs::resource::{SpringBoneInspectorState, SpringBoneState};
+use crate::ecs::resource::SpringBoneInspectorState;
 use crate::ecs::world::{Entity, World};
 use glam::Vec3;
 use thyllore_anim_core::spring_bone::{apply_ramp, set_chain_collider_groups};
@@ -21,8 +21,6 @@ pub fn handle_spring_chain_add(
     };
 
     thyllore_anim_core::spring_bone::add_chain(setup, root_bone_id, chain_length, skeleton);
-
-    reset_spring_bone_state(world);
 }
 
 pub fn handle_spring_chain_remove(world: &mut World, entity: Entity, chain_id: SpringChainId) {
@@ -30,8 +28,6 @@ pub fn handle_spring_chain_remove(world: &mut World, entity: Entity, chain_id: S
         return;
     };
     setup.chains.retain(|c| c.id != chain_id);
-
-    reset_spring_bone_state(world);
 }
 
 pub fn handle_spring_chain_update(
@@ -46,8 +42,6 @@ pub fn handle_spring_chain_update(
     if let Some(existing) = setup.chains.iter_mut().find(|c| c.id == chain_id) {
         *existing = chain;
     }
-
-    reset_spring_bone_state(world);
 }
 
 pub fn handle_spring_joint_update(
@@ -65,8 +59,6 @@ pub fn handle_spring_joint_update(
             chain.joints[joint_index] = joint;
         }
     }
-
-    reset_spring_bone_state(world);
 }
 
 pub fn handle_spring_collider_add(
@@ -89,8 +81,6 @@ pub fn handle_spring_collider_add(
         shape,
     };
     setup.colliders.push(collider);
-
-    reset_spring_bone_state(world);
 }
 
 pub fn handle_spring_collider_remove(
@@ -106,8 +96,6 @@ pub fn handle_spring_collider_remove(
     for group in &mut setup.collider_groups {
         group.collider_ids.retain(|&id| id != collider_id);
     }
-
-    reset_spring_bone_state(world);
 }
 
 pub fn handle_spring_collider_update(
@@ -122,8 +110,6 @@ pub fn handle_spring_collider_update(
     if let Some(existing) = setup.colliders.iter_mut().find(|c| c.id == collider_id) {
         *existing = collider;
     }
-
-    reset_spring_bone_state(world);
 }
 
 pub fn handle_spring_collider_group_add(world: &mut World, entity: Entity, name: String) {
@@ -141,8 +127,6 @@ pub fn handle_spring_collider_group_add(world: &mut World, entity: Entity, name:
         origin: ColliderGroupOrigin::Authored,
     };
     setup.collider_groups.push(group);
-
-    reset_spring_bone_state(world);
 }
 
 pub fn handle_spring_collider_group_remove(
@@ -158,8 +142,6 @@ pub fn handle_spring_collider_group_remove(
     for chain in &mut setup.chains {
         chain.collider_group_ids.retain(|&id| id != group_id);
     }
-
-    reset_spring_bone_state(world);
 }
 
 pub fn handle_spring_collider_group_update(
@@ -173,20 +155,6 @@ pub fn handle_spring_collider_group_update(
     };
     if let Some(existing) = setup.collider_groups.iter_mut().find(|g| g.id == group_id) {
         *existing = group;
-    }
-
-    reset_spring_bone_state(world);
-}
-
-pub(crate) fn reset_spring_bone_state(world: &mut World) {
-    if let Some(mut state) = world.get_resource_mut::<SpringBoneState>() {
-        state.simulations.clear();
-    }
-}
-
-pub(crate) fn reset_model_spring_simulation(world: &mut World, model_entity: Entity) {
-    if let Some(mut state) = world.get_resource_mut::<SpringBoneState>() {
-        state.simulations.remove(&model_entity);
     }
 }
 
@@ -224,8 +192,6 @@ pub fn handle_spring_chain_ramp_apply(
             *chain = new_chain;
         }
     }
-
-    reset_spring_bone_state(world);
 }
 
 pub fn handle_spring_chain_ramp_load(world: &mut World, entity: Entity, chain_id: SpringChainId) {
@@ -263,8 +229,6 @@ pub fn handle_spring_chain_collider_groups_apply(
         return;
     };
     set_chain_collider_groups(setup, chain_ids, group_ids);
-
-    reset_spring_bone_state(world);
 }
 
 pub fn handle_spring_chain_collider_groups_load(

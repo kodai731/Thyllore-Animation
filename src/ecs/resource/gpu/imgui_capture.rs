@@ -1,4 +1,5 @@
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(transient)]
 pub struct ImGuiInputCapture {
     pub wants_mouse: bool,
     pub wants_keyboard: bool,

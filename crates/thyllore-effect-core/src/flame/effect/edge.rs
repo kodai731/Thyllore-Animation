@@ -1,7 +1,14 @@
 use crate::flame::*;
 
 /// Erosion edge window and the tip silhouette of the medium.
-#[derive(Clone, Copy, Debug, PartialEq, thyllore_scene_core::SceneFields)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    thyllore_scene_core::SceneFields,
+    thyllore_history_core::HeldMemory,
+)]
 #[params(tag = ParameterOwner, owner = Style)]
 pub struct FlameEdge {
     #[persist(curve, debug_range = (0.0, 0.4))]

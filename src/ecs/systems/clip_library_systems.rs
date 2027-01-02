@@ -7,13 +7,15 @@ use anyhow::{Context, Result};
 use crate::asset::{AnimationClipAsset, AssetStorage};
 use crate::ecs::resource::{AssetEditCommand, AssetEditQueue, ClipLibrary};
 use crate::ecs::world::{Entity, World};
-use crate::scene::SceneError;
+use crate::scene::{LoadedClip, SceneError};
 use thyllore_anim_core::editable::{
-    clip_remap_bone_ids, clip_to_animation, EditableAnimationClip, SourceClip, SourceClipId,
+    clip_name_of_file, clip_remap_bone_ids, clip_to_animation, EditableAnimationClip, SourceClip,
+    SourceClipId,
 };
 use thyllore_anim_core::{AnimationClip, BoneId};
 
 pub const EMPTY_MODEL_CLIP_DURATION_SECONDS: f32 = 5.0;
+const EMPTY_MODEL_CLIP_NAME: &str = "New Animation";
 
 /// A clip file dropped on the window loads the way the clip browser's Load button does.
 fn load_dropped_clip_file(world: &mut World, path: &str) {
@@ -32,11 +34,12 @@ pub fn clip_library_register_empty_model_clip(
     assets: &mut AssetStorage,
     owner: Entity,
 ) -> SourceClipId {
-    let mut editable = EditableAnimationClip::new(0, "New Animation".to_string());
+    let mut editable = EditableAnimationClip::new(0);
     editable.duration = EMPTY_MODEL_CLIP_DURATION_SECONDS;
     editable.min_duration = EMPTY_MODEL_CLIP_DURATION_SECONDS;
 
-    let source_id = clip_library_register_and_activate(lib, assets, editable);
+    let source_id =
+        clip_library_register_and_activate(lib, assets, EMPTY_MODEL_CLIP_NAME, editable);
     lib.adopt_clip_of_model(source_id, owner);
     source_id
 }
@@ -44,6 +47,7 @@ pub fn clip_library_register_empty_model_clip(
 pub fn clip_library_register_and_activate(
     lib: &mut ClipLibrary,
     assets: &mut AssetStorage,
+    name: &str,
     editable: EditableAnimationClip,
 ) -> SourceClipId {
     let source_id = lib.next_source_id;
@@ -52,15 +56,15 @@ pub fn clip_library_register_and_activate(
     let mut clip = editable;
     clip.id = source_id;
 
-    let playable = clip_to_animation(&clip);
+    let playable = clip_to_animation(name, &clip);
     let asset_id = assets.add_animation_clip(AnimationClipAsset {
         id: 0,
         clip: playable,
     });
     lib.source_to_asset_id.insert(source_id, asset_id);
 
-    let source = SourceClip::new(source_id, clip);
-    lib.source_clips.insert(source_id, source);
+    let source = SourceClip::new(source_id, name.to_string(), clip);
+    lib.insert_source(source_id, source);
 
     source_id
 }
@@ -86,14 +90,16 @@ pub fn clip_library_rebuild_playable_assets(lib: &mut ClipLibrary, assets: &mut 
 pub fn clip_library_register_loaded(
     world: &mut crate::ecs::world::World,
     assets: &mut AssetStorage,
-    clips: Vec<EditableAnimationClip>,
+    clips: Vec<LoadedClip>,
 ) -> Vec<(SourceClipId, String)> {
     let mut clip_library = world.resource_mut::<ClipLibrary>();
     clips
         .into_iter()
-        .map(|clip| {
-            let name = clip.name.clone();
-            let id = clip_library_register_and_activate(&mut clip_library, assets, clip);
+        .map(|loaded| {
+            let name = clip_name_of_file(&loaded.file);
+            let id =
+                clip_library_register_and_activate(&mut clip_library, assets, &name, loaded.clip);
+            clip_library.bind_read_file(id, &loaded.file);
             (id, name)
         })
         .collect()
@@ -102,7 +108,7 @@ pub fn clip_library_register_loaded(
 pub fn clip_library_to_playable(lib: &ClipLibrary, id: SourceClipId) -> Option<AnimationClip> {
     lib.source_clips
         .get(&id)
-        .map(|s| clip_to_animation(&s.editable_clip))
+        .map(|source| clip_to_animation(&source.name, &source.editable_clip))
 }
 
 /// Releases the playable assets of removed clips and rewrites those of edited clips.
@@ -152,23 +158,10 @@ pub fn clip_library_clip_names(lib: &ClipLibrary) -> Vec<(SourceClipId, String)>
     let mut clip_names: Vec<(SourceClipId, String)> = lib
         .source_clips
         .iter()
-        .map(|(&id, s)| (id, s.editable_clip.name.clone()))
+        .map(|(&id, source)| (id, source.name.clone()))
         .collect();
     clip_names.sort_unstable_by_key(|(id, _)| *id);
     clip_names
-}
-
-/// A clip saved to a file of its own is the user's clip, whether a model brought it or a bake produced it.
-pub fn clip_library_update_save_metadata(
-    lib: &mut ClipLibrary,
-    id: SourceClipId,
-    name: String,
-    path: &Path,
-) {
-    if let Some(clip) = lib.get_mut(id) {
-        clip.name = name;
-        clip.source_path = Some(path.to_string_lossy().to_string());
-    }
 }
 
 pub fn clip_library_save_to_file(lib: &ClipLibrary, id: SourceClipId, path: &Path) -> Result<()> {
@@ -176,11 +169,19 @@ pub fn clip_library_save_to_file(lib: &ClipLibrary, id: SourceClipId, path: &Pat
 
     crate::scene::save_animation_clip(path, &source.editable_clip)?;
 
-    log!(
-        "Saved animation clip '{}' to {:?}",
-        source.editable_clip.name,
-        path
-    );
+    log!("Saved animation clip '{}' to {:?}", source.name, path);
+    Ok(())
+}
+
+/// The clip takes the file as its own once the file is written; a save that fails leaves the clip as it was.
+pub fn clip_library_save_as_user_file(
+    lib: &mut ClipLibrary,
+    id: SourceClipId,
+    path: &Path,
+) -> Result<()> {
+    clip_library_save_to_file(lib, id, path)?;
+    lib.bind_saved_file(id, path);
+
     Ok(())
 }
 
@@ -200,11 +201,11 @@ pub fn clip_library_load_from_file(
         clip_remap_bone_ids(&mut clip, name_to_id);
     }
 
-    clip.source_path = Some(path.to_string_lossy().to_string());
+    let name = clip_name_of_file(path);
+    msg_info!("Loaded animation clip '{}' from {:?}", name, path);
 
-    msg_info!("Loaded animation clip '{}' from {:?}", clip.name, path);
-
-    let id = clip_library_register_and_activate(lib, assets, clip);
+    let id = clip_library_register_and_activate(lib, assets, &name, clip);
+    lib.bind_read_file(id, path);
     Ok(id)
 }
 
@@ -229,9 +230,9 @@ pub fn find_clip_schedule_owner(
 
 pub fn query_selected_model_clip_ids(world: &crate::ecs::world::World) -> Vec<SourceClipId> {
     use crate::ecs::component::ClipSchedule;
-    use crate::ecs::resource::HierarchyState;
+    use crate::ecs::resource::EntitySelection;
 
-    let Some(selected) = world.resource::<HierarchyState>().selected_entity else {
+    let Some(selected) = world.resource::<EntitySelection>().selected_entity else {
         return Vec::new();
     };
     let Some(owner) = find_clip_schedule_owner(world, selected) else {
@@ -256,7 +257,6 @@ pub fn clip_library_resample_selected_model(
     assets: &mut AssetStorage,
     fps: f32,
 ) -> Option<usize> {
-    use crate::ecs::resource::EditHistory;
     use thyllore_anim_core::editable::clip_resample_at_fps;
 
     let clip_ids = query_selected_model_clip_ids(world);
@@ -264,17 +264,18 @@ pub fn clip_library_resample_selected_model(
         return None;
     }
 
-    let mut new_sources: Vec<(SourceClipId, SourceClip)> = Vec::new();
+    let mut new_clip_ids: Vec<SourceClipId> = Vec::new();
     {
         let mut lib = world.resource_mut::<ClipLibrary>();
         for source_id in &clip_ids {
-            let Some(mut clip) = lib.get(*source_id).cloned() else {
+            let Some(source) = lib.get_source(*source_id) else {
                 continue;
             };
+            let resampled_name = format!("{} ({}fps)", source.name, fps as i64);
+            let mut clip = source.editable_clip.clone();
             let summary = clip_resample_at_fps(&mut clip, fps);
-            clip.name = format!("{} ({}fps)", clip.name, fps as i64);
-            clip.source_path = None;
-            let new_id = clip_library_register_and_activate(&mut lib, assets, clip);
+            let new_id =
+                clip_library_register_and_activate(&mut lib, assets, &resampled_name, clip);
 
             log!(
                 "Resampled clip (src {}) to new clip {} at {} fps: {} curves, {} keyframes",
@@ -284,20 +285,11 @@ pub fn clip_library_resample_selected_model(
                 summary.resampled_curve_count,
                 summary.total_keyframe_count,
             );
-            if let Some(source) = lib.source_clips.get(&new_id).cloned() {
-                new_sources.push((new_id, source));
-            }
+            new_clip_ids.push(new_id);
         }
     }
 
-    if world.contains_resource::<EditHistory>() {
-        let mut edit_history = world.resource_mut::<EditHistory>();
-        for (new_id, source) in &new_sources {
-            edit_history.push_clip_added(*new_id, source.clone(), "resample clip");
-        }
-    }
-
-    Some(new_sources.len())
+    Some(new_clip_ids.len())
 }
 
 pub fn clip_library_count_references(
@@ -363,18 +355,44 @@ mod tests {
         let baked_clip_id = clip_library_register_and_activate(
             &mut lib,
             &mut assets,
-            crate::ecs::systems::new_empty_clip("take_spring_baked"),
+            "take_spring_baked",
+            crate::ecs::systems::new_empty_clip(),
         );
         lib.adopt_bake_clip(baked_clip_id);
 
-        clip_library_update_save_metadata(
-            &mut lib,
-            baked_clip_id,
-            "saved".to_string(),
-            Path::new("saved.anim.ron"),
-        );
+        lib.bind_saved_file(baked_clip_id, Path::new("saved.anim.ron"));
 
         assert!(!lib.is_unedited_bake_clip(baked_clip_id));
+    }
+
+    #[test]
+    fn a_save_that_fails_leaves_the_name_the_file_and_the_origin_of_the_clip() {
+        let mut lib = ClipLibrary::default();
+        let mut assets = AssetStorage::default();
+        let baked_clip_id = clip_library_register_and_activate(
+            &mut lib,
+            &mut assets,
+            "take_spring_baked",
+            crate::ecs::systems::new_empty_clip(),
+        );
+        lib.adopt_bake_clip(baked_clip_id);
+        let directory = tempfile::tempdir().expect("temp dir");
+        let not_a_directory = directory.path().join("occupied");
+        std::fs::write(&not_a_directory, "").expect("file");
+
+        let saved = clip_library_save_as_user_file(
+            &mut lib,
+            baked_clip_id,
+            &not_a_directory.join("saved.anim.ron"),
+        );
+
+        assert!(saved.is_err());
+        assert!(lib.is_unedited_bake_clip(baked_clip_id));
+        assert_eq!(lib.clip_file(baked_clip_id), None);
+        assert_eq!(
+            lib.get_source(baked_clip_id).map(|source| source.name()),
+            Some("take_spring_baked")
+        );
     }
 
     #[test]
@@ -382,7 +400,7 @@ mod tests {
         use thyllore_anim_core::editable::curve_add_keyframe;
         use thyllore_avatar_core::humanoid::HumanoidRole;
 
-        let mut clip = crate::ecs::systems::new_empty_clip("bow");
+        let mut clip = crate::ecs::systems::new_empty_clip();
         let track = clip.add_track(
             HumanoidRole::Head.index() as BoneId,
             HumanoidRole::Head.unity_name().to_string(),
@@ -401,6 +419,10 @@ mod tests {
         fs::remove_file(&path).ok();
 
         let loaded = lib.get(id).unwrap();
+        assert_eq!(
+            lib.clip_name(id),
+            Some(format!("clip_load_{}", std::process::id()).as_str())
+        );
         assert_eq!(loaded.tracks.len(), 1);
         let head_track = loaded.get_track(model_head_bone).unwrap();
         assert_eq!(head_track.bone_name, "Head");
@@ -412,7 +434,7 @@ mod tests {
     fn loading_a_clip_binds_its_unbound_tracks_to_model_bones() {
         use thyllore_anim_core::editable::{curve_add_keyframe, BoneTrack};
 
-        let mut clip = crate::ecs::systems::new_empty_clip("tail wag");
+        let mut clip = crate::ecs::systems::new_empty_clip();
         let mut tail_track = BoneTrack::new(7, "Tail".to_string(), 1);
         curve_add_keyframe(&mut tail_track.rotation_x, 0.0, 10.0);
         clip.unbound_tracks.push(tail_track);
@@ -438,7 +460,7 @@ mod tests {
     fn loading_a_clip_unbinds_the_tracks_of_bones_the_model_lacks() {
         use thyllore_anim_core::editable::curve_add_keyframe;
 
-        let mut clip = crate::ecs::systems::new_empty_clip("tail wag");
+        let mut clip = crate::ecs::systems::new_empty_clip();
         let tail_track = clip.add_track(12, "Tail".to_string());
         curve_add_keyframe(&mut tail_track.rotation_x, 0.0, 10.0);
         let path =
@@ -463,9 +485,9 @@ mod tests {
         let mut lib = ClipLibrary::default();
         let mut assets = AssetStorage::default();
 
-        let clip = EditableAnimationClip::new(0, "clip".to_string());
+        let clip = EditableAnimationClip::new(0);
 
-        let source_id = clip_library_register_and_activate(&mut lib, &mut assets, clip);
+        let source_id = clip_library_register_and_activate(&mut lib, &mut assets, "clip", clip);
 
         assert!(lib.source_clips.contains_key(&source_id));
         assert!(lib.source_to_asset_id.contains_key(&source_id));
@@ -474,19 +496,20 @@ mod tests {
 
     #[test]
     fn resampled_copy_does_not_own_the_file_of_its_source_clip() {
-        use crate::ecs::resource::HierarchyState;
+        use crate::ecs::resource::EntitySelection;
         use crate::ecs::systems::schedule_entity_clip;
 
         let mut world = crate::ecs::world::World::new();
         let mut assets = AssetStorage::default();
         let mut lib = ClipLibrary::default();
-        let mut saved_clip = EditableAnimationClip::new(0, "saved".to_string());
-        saved_clip.source_path = Some("animations/saved.anim.ron".to_string());
-        let saved_id = clip_library_register_and_activate(&mut lib, &mut assets, saved_clip);
+        let saved_clip = EditableAnimationClip::new(0);
+        let saved_id =
+            clip_library_register_and_activate(&mut lib, &mut assets, "saved", saved_clip);
+        lib.bind_read_file(saved_id, Path::new("animations/saved.anim.ron"));
         world.insert_resource(lib);
         let owner = world.entity().with_name("owner").build();
         schedule_entity_clip(&mut world, owner, saved_id);
-        let mut hierarchy = HierarchyState::default();
+        let mut hierarchy = EntitySelection::default();
         hierarchy.selected_entity = Some(owner);
         world.insert_resource(hierarchy);
 
@@ -497,16 +520,16 @@ mod tests {
             .find_source_by_name("saved (30fps)")
             .expect("resampled copy");
         assert_eq!(resampled_count, Some(1));
-        assert_eq!(lib.get(resampled_id).expect("copy").source_path, None);
-        assert!(lib.get(saved_id).expect("source").source_path.is_some());
+        assert_eq!(lib.clip_file(resampled_id), None);
+        assert!(lib.clip_file(saved_id).is_some());
     }
 
     #[test]
     fn rebuild_restores_the_playable_asset_of_every_clip() {
         let mut lib = ClipLibrary::default();
         let mut assets = AssetStorage::default();
-        let clip = EditableAnimationClip::new(0, "kept".to_string());
-        let source_id = clip_library_register_and_activate(&mut lib, &mut assets, clip);
+        let clip = EditableAnimationClip::new(0);
+        let source_id = clip_library_register_and_activate(&mut lib, &mut assets, "saved", clip);
         assets.clear();
 
         clip_library_rebuild_playable_assets(&mut lib, &mut assets);
@@ -520,8 +543,8 @@ mod tests {
     fn sync_releases_the_playable_asset_of_a_removed_clip() {
         let mut lib = ClipLibrary::default();
         let mut assets = AssetStorage::default();
-        let clip = EditableAnimationClip::new(0, "removed".to_string());
-        let source_id = clip_library_register_and_activate(&mut lib, &mut assets, clip);
+        let clip = EditableAnimationClip::new(0);
+        let source_id = clip_library_register_and_activate(&mut lib, &mut assets, "kept", clip);
 
         lib.remove(source_id);
         clip_library_sync_playable_assets(&mut lib, &mut assets);
@@ -533,8 +556,8 @@ mod tests {
     fn sync_gives_a_restored_clip_a_playable_asset() {
         let mut lib = ClipLibrary::default();
         let mut assets = AssetStorage::default();
-        let clip = EditableAnimationClip::new(0, "restored".to_string());
-        let source_id = clip_library_register_and_activate(&mut lib, &mut assets, clip);
+        let clip = EditableAnimationClip::new(0);
+        let source_id = clip_library_register_and_activate(&mut lib, &mut assets, "removed", clip);
         let removed = lib.remove(source_id).expect("removed clip");
 
         lib.restore(source_id, removed);
@@ -551,11 +574,13 @@ mod tests {
         let mut lib = ClipLibrary::default();
         let mut assets = AssetStorage::default();
 
-        let clip_a = EditableAnimationClip::new(0, "a".to_string());
-        let source_id_a = clip_library_register_and_activate(&mut lib, &mut assets, clip_a);
+        let clip_a = EditableAnimationClip::new(0);
+        let source_id_a =
+            clip_library_register_and_activate(&mut lib, &mut assets, "restored", clip_a);
 
-        let clip_b = EditableAnimationClip::new(0, "b".to_string());
-        let source_id_b = clip_library_register_and_activate(&mut lib, &mut assets, clip_b);
+        let clip_b = EditableAnimationClip::new(0);
+        let source_id_b =
+            clip_library_register_and_activate(&mut lib, &mut assets, "restored", clip_b);
 
         lib.dirty_sources.insert(source_id_a);
         lib.dirty_sources.insert(source_id_b);

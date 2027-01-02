@@ -2,11 +2,11 @@ use super::expression_presets::{
     commit_expression_presets_view, expression_presets_rows, ExpressionPresetsView,
 };
 use crate::asset::AssetStorage;
-use crate::ecs::component::{ModelExpressionLibrary, MorphChannelCatalog, MorphWeights};
+use crate::ecs::component::{ModelExpressionLibrary, MorphChannelCatalog};
 use crate::ecs::resource::{BlendShapeInspectorState, ExpressionCaptureState};
 use crate::ecs::systems::model_load_systems::find_active_model_component;
 use crate::ecs::systems::phases::event_dispatch::morph::MorphEvent;
-use crate::ecs::systems::{find_expression_morph_entity, find_mesh_morph};
+use crate::ecs::systems::{find_expression_morph_entity, find_mesh_morph, shown_morph_weights};
 use crate::ecs::world::{Entity, World};
 use crate::platform::ui::form_window::{rows_section, FormSection};
 use crate::platform::ui::ui_rows::{ListRows, NamedValue, UiRow};
@@ -130,10 +130,10 @@ pub(super) fn format_section_title(
 
 pub(super) fn channel_source(world: &World, entity: Entity) -> Option<ChannelSource> {
     let catalog = world.get_component::<MorphChannelCatalog>(entity)?;
-    let weights = world.get_component::<MorphWeights>(entity)?;
+    let weights = shown_morph_weights(world, entity)?;
     Some(ChannelSource {
         names: catalog.names.clone(),
-        weights: weights.weights.clone(),
+        weights,
         deforming_channels: catalog.deforming_channels.clone(),
     })
 }

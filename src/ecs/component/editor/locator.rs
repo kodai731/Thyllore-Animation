@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use thyllore_scene_core::SceneComponent;
 
 /// An empty entity whose only data is its placement; other features point at it by name.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, thyllore_history_core::Recorded)]
 pub struct Locator {
     pub position: [f32; 3],
     pub rotation: [f32; 4],

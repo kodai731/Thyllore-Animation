@@ -3,7 +3,8 @@ use std::collections::HashMap;
 use thyllore_anim_core::editable::PropertyType;
 use thyllore_anim_core::BoneId;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, thyllore_history_core::Unrecorded)]
+#[unrecorded(view)]
 pub struct CurveEditorBuffer {
     pub snapshots: HashMap<(BoneId, PropertyType), Vec<(f32, f32)>>,
 }

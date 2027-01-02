@@ -94,10 +94,38 @@ pub fn find_stale_hidden_masks(
         return Vec::new();
     }
 
-    loaded_model_entities(world)
-        .into_iter()
-        .flat_map(|model_entity| find_stale_model_masks(world, assets, graphics, model_entity))
-        .collect()
+    select_meshes_by_mask(world, assets, graphics, |mesh, hidden_by_setup| {
+        let is_applied = mesh.hidden_triangles == hidden_by_setup;
+        let is_refused = mesh.refused_hidden_triangles.as_deref() == Some(hidden_by_setup);
+
+        (!is_applied && !is_refused).then(|| hidden_by_setup.to_vec())
+    })
+}
+
+/// The mesh slots that keep a refused mask although their index buffer hides what their setup hides.
+/// The setup no longer asks for that mask, so the device is asked again when the setup returns to it.
+pub fn find_withdrawn_mask_refusals(
+    world: &World,
+    assets: &AssetStorage,
+    graphics: &GraphicsResources,
+) -> Vec<usize> {
+    let is_any_mask_refused = graphics
+        .meshes
+        .iter()
+        .any(|mesh| mesh.refused_hidden_triangles.is_some());
+    if !is_any_mask_refused {
+        return Vec::new();
+    }
+
+    select_meshes_by_mask(world, assets, graphics, |mesh, hidden_by_setup| {
+        let is_withdrawn =
+            mesh.refused_hidden_triangles.is_some() && mesh.hidden_triangles == hidden_by_setup;
+
+        is_withdrawn.then_some(())
+    })
+    .into_iter()
+    .map(|(mesh_index, ())| mesh_index)
+    .collect()
 }
 
 fn is_any_triangle_hidden(world: &World, graphics: &GraphicsResources) -> bool {
@@ -112,12 +140,29 @@ fn is_any_triangle_hidden(world: &World, graphics: &GraphicsResources) -> bool {
     is_hidden_by_a_setup || is_hidden_by_an_index_buffer
 }
 
-fn find_stale_model_masks(
+/// What `select` gives for the mesh slots of every loaded model, from the mesh and the triangles the
+/// setup of its model hides.
+fn select_meshes_by_mask<T>(
+    world: &World,
+    assets: &AssetStorage,
+    graphics: &GraphicsResources,
+    select: impl Fn(&MeshBuffer, &[u32]) -> Option<T>,
+) -> Vec<(usize, T)> {
+    loaded_model_entities(world)
+        .into_iter()
+        .flat_map(|model_entity| {
+            select_model_meshes_by_mask(world, assets, graphics, model_entity, &select)
+        })
+        .collect()
+}
+
+fn select_model_meshes_by_mask<T>(
     world: &World,
     assets: &AssetStorage,
     graphics: &GraphicsResources,
     model_entity: Entity,
-) -> MeshMasks {
+    select: &impl Fn(&MeshBuffer, &[u32]) -> Option<T>,
+) -> Vec<(usize, T)> {
     let state = world.get_component::<AvatarSetupState>(model_entity);
     let no_triangles = Vec::new();
 
@@ -130,10 +175,7 @@ fn find_stale_model_masks(
                 .unwrap_or(&no_triangles);
             let mesh = graphics.meshes.get(mesh_index)?;
 
-            let is_applied = mesh.hidden_triangles == *hidden_by_setup;
-            let is_refused = mesh.refused_hidden_triangles.as_ref() == Some(hidden_by_setup);
-
-            (!is_applied && !is_refused).then(|| (mesh_index, hidden_by_setup.clone()))
+            select(mesh, hidden_by_setup).map(|selected| (mesh_index, selected))
         })
         .collect()
 }
@@ -296,6 +338,10 @@ mod tests {
         fn stale_masks(&self) -> MeshMasks {
             find_stale_hidden_masks(&self.world, &self.assets, &self.graphics)
         }
+
+        fn withdrawn_refusals(&self) -> Vec<usize> {
+            find_withdrawn_mask_refusals(&self.world, &self.assets, &self.graphics)
+        }
     }
 
     #[test]
@@ -318,6 +364,19 @@ mod tests {
 
         assert!(stale_after_the_refusal.is_empty());
         assert_eq!(model.stale_masks(), [(MESH_SLOT, vec![5])]);
+    }
+
+    #[test]
+    fn a_refusal_is_withdrawn_once_the_setup_hides_what_the_mesh_hides() {
+        let mut model = MaskedModel::new();
+        model.hide_in_setup(&[3, 4]);
+        model.graphics.meshes[MESH_SLOT].refused_hidden_triangles = Some(vec![3, 4]);
+        let withdrawn_while_the_setup_asks_for_it = model.withdrawn_refusals();
+
+        model.hide_in_setup(&[]);
+
+        assert!(withdrawn_while_the_setup_asks_for_it.is_empty());
+        assert_eq!(model.withdrawn_refusals(), [MESH_SLOT]);
     }
 
     #[test]

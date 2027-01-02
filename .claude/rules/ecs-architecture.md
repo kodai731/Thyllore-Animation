@@ -497,7 +497,9 @@ write the input the same way, and none of them knows what was computed from it; 
   acceleration structures were given (`BuiltGpuPrimitives`, advanced only when a frame is submitted).
 - A rebuild that can fail keeps the input the device refused next to the input it was built from, and is
   not asked again until the needed input differs from both: `MeshBuffer::refused_hidden_triangles`, the
-  refused rest revision behind `owes_vertex_upload`, `AccelerationDebt::Refused`. A refusal is reported
+  refused rest revision behind `owes_vertex_upload`, `AccelerationDebt::Refused`. A refusal is dropped
+  where it is used once the needed input is the applied one again (`find_withdrawn_mask_refusals`), so
+  returning to the refused input asks the device again. A refusal is reported
   once, and a stage that follows a refused one still runs (the acceleration structures are rebuilt after
   a refused vertex upload). Never retry a refused input every frame, and never mark an input applied
   before the device took it.

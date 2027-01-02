@@ -73,6 +73,15 @@ unsafe fn bring_scene_gpu_state_up_to_date(app: &mut App) {
 
 /// The index buffers follow the avatar setups as the commands of the frame left them.
 unsafe fn rewrite_stale_hidden_masks(app: &mut App) {
+    let withdrawn_refusals = crate::ecs::systems::find_withdrawn_mask_refusals(
+        &app.data.ecs_world,
+        &app.data.ecs_assets,
+        &app.data.graphics_resources,
+    );
+    for mesh_index in withdrawn_refusals {
+        app.data.graphics_resources.meshes[mesh_index].refused_hidden_triangles = None;
+    }
+
     let stale_masks = crate::ecs::systems::find_stale_hidden_masks(
         &app.data.ecs_world,
         &app.data.ecs_assets,

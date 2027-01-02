@@ -94,8 +94,8 @@ fn dispatch_text_to_animation_events(
                     assets,
                 );
 
+                ensure_mesh_server_running(world);
                 if !world.contains_resource::<GrpcThreadHandle>() {
-                    ensure_mesh_server_running(world);
                     let handle = GrpcThreadHandle::spawn(DEFAULT_ENDPOINT);
                     world.insert_resource(handle);
                     log!(
@@ -503,8 +503,8 @@ fn dispatch_text_to_mesh_events(events: &[AutoRigEvent], world: &mut crate::ecs:
                 model_type,
                 t2i_model_type,
             } => {
+                ensure_mesh_server_running(world);
                 if !world.contains_resource::<GrpcThreadHandle>() {
-                    ensure_mesh_server_running(world);
                     let handle = GrpcThreadHandle::spawn(DEFAULT_ENDPOINT);
                     world.insert_resource(handle);
                     log!("TextToMesh: spawned gRPC thread ({})", DEFAULT_ENDPOINT);
@@ -707,8 +707,8 @@ fn dispatch_auto_rig_events(events: &[AutoRigEvent], world: &mut crate::ecs::wor
                     None => continue,
                 };
 
+                ensure_mesh_server_running(world);
                 if !world.contains_resource::<GrpcThreadHandle>() {
-                    ensure_mesh_server_running(world);
                     let handle = GrpcThreadHandle::spawn(DEFAULT_ENDPOINT);
                     world.insert_resource(handle);
                     log!("AutoRig: spawned gRPC thread ({})", DEFAULT_ENDPOINT);

@@ -66,17 +66,17 @@ impl Drop for TrainingServerProcess {
 /// the caller never waits longer than that for a server that does not answer.
 fn stop_process_tree(child: &mut Child, grace_period: Duration) {
     request_process_tree_exit(child);
-    if !has_exited_within(child, grace_period) {
+    if !has_process_tree_exited_within(child, grace_period) {
         kill_process_tree(child);
     }
     let _ = child.wait();
 }
 
-fn has_exited_within(child: &mut Child, timeout: Duration) -> bool {
+fn has_process_tree_exited_within(child: &mut Child, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
 
     loop {
-        if !matches!(child.try_wait(), Ok(None)) {
+        if !is_process_tree_running(child) {
             return true;
         }
         if Instant::now() >= deadline {
@@ -121,6 +121,14 @@ fn kill_process_tree(child: &mut Child) {
     }
 }
 
+// A worker can outlive uv, and an exited uv that is not reaped would keep its group alive as a zombie.
+#[cfg(unix)]
+fn is_process_tree_running(child: &mut Child) -> bool {
+    let is_launcher_running = matches!(child.try_wait(), Ok(None));
+
+    is_launcher_running || signal_process_group(child, "-0")
+}
+
 // uv and the model workers are separate processes, so the signal goes to the whole group.
 #[cfg(unix)]
 fn signal_process_group(child: &Child, signal: &str) -> bool {
@@ -138,6 +146,12 @@ fn signal_process_group(child: &Child, signal: &str) -> bool {
 #[cfg(not(unix))]
 fn request_process_tree_exit(child: &mut Child) {
     kill_process_tree(child);
+}
+
+// taskkill /T has already ended the descendants, so the launcher is the one process left to wait for.
+#[cfg(not(unix))]
+fn is_process_tree_running(child: &mut Child) -> bool {
+    matches!(child.try_wait(), Ok(None))
 }
 
 // uv and the model workers are separate processes: taskkill /T ends the launcher with its descendants.
@@ -297,6 +311,22 @@ mod tests {
         stop_process_tree(&mut child, Duration::from_millis(200));
 
         assert!(stop_started.elapsed() < Duration::from_secs(10));
+        assert!(matches!(child.try_wait(), Ok(Some(_))));
+        assert!(has_process_group_left_within(
+            group_leader,
+            Duration::from_secs(5)
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_worker_that_outlives_its_launcher_is_killed_when_the_grace_period_ends() {
+        let mut child = spawn_in_own_group("(trap '' TERM; sleep 60) & echo ready; wait");
+        wait_for_ready_line(&mut child);
+        let group_leader = child.id();
+
+        stop_process_tree(&mut child, Duration::from_millis(200));
+
         assert!(matches!(child.try_wait(), Ok(Some(_))));
         assert!(has_process_group_left_within(
             group_leader,

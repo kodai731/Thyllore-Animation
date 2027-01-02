@@ -78,25 +78,61 @@ unsafe fn rewrite_stale_hidden_masks(app: &mut App) {
         &app.data.ecs_assets,
         &app.data.graphics_resources,
     );
-    if stale_masks.is_empty() {
+    app.data
+        .refused_hidden_masks
+        .retain(|refused| stale_masks.contains(refused));
+
+    let masks_to_apply: MeshMasks = stale_masks
+        .into_iter()
+        .filter(|mask| !app.data.refused_hidden_masks.contains(mask))
+        .collect();
+    if masks_to_apply.is_empty() {
         return;
     }
 
-    if let Err(e) = hide_triangles_of_meshes(app, &stale_masks) {
+    if let Err(e) = hide_triangles_of_meshes(app, masks_to_apply) {
         msg_error!("Failed to apply hidden triangles: {:?}", e);
     }
 }
 
-unsafe fn hide_triangles_of_meshes(app: &mut App, masks: &MeshMasks) -> anyhow::Result<()> {
+/// Orders the index buffer of each mesh so that its hidden triangles are past the drawn range.
+unsafe fn hide_triangles_of_meshes(app: &mut App, masks: MeshMasks) -> anyhow::Result<()> {
+    use thyllore_avatar_core::cloth_setup::order_visible_triangles_first;
+
     app.rrdevice.wait_idle()?;
     let pool = app
         .resource::<thyllore_vulkan_core::core::CommandState>()
         .pool
         .clone();
-    overwrite_hidden_triangle_indices(app, &pool, masks)?;
 
-    let (mut gpu, world, assets) = app.data.scene_parts(&app.instance, &app.rrdevice, &pool);
-    crate::ecs::systems::rebuild_scene_acceleration(&mut gpu, world, assets)
+    let mut first_refusal = Ok(());
+    for (mesh_index, hidden) in masks {
+        let mesh = &mut app.data.graphics_resources.meshes[mesh_index];
+        let (ordered, visible_count) =
+            order_visible_triangles_first(&mesh.vertex_data.indices, &hidden);
+        let overwritten = mesh.index_buffer.overwrite(
+            &app.instance,
+            &app.rrdevice,
+            &pool,
+            &ordered,
+            visible_count,
+        );
+
+        match overwritten {
+            Ok(()) => {
+                mesh.hidden_triangles = hidden;
+                app.data.acceleration = app
+                    .data
+                    .acceleration
+                    .max(AccelerationState::MeshesRewritten);
+            }
+            Err(e) => {
+                app.data.refused_hidden_masks.push((mesh_index, hidden));
+                first_refusal = first_refusal.and(Err(e));
+            }
+        }
+    }
+    first_refusal
 }
 
 unsafe fn apply_entity_removal_commands(app: &mut App, commands: Vec<EntityRemovalCommand>) {
@@ -123,20 +159,29 @@ unsafe fn apply_entity_removal_commands(app: &mut App, commands: Vec<EntityRemov
     }
 }
 
-/// What left the history for good kept meshes alive on the device; they are destroyed here.
+/// What left the history for good kept meshes alive on the device; they are destroyed once it is idle.
 unsafe fn destroy_released_detached_entities(app: &mut App) {
+    if !app
+        .data
+        .ecs_world
+        .resource::<EditHistory>()
+        .has_released_detached()
+    {
+        return;
+    }
+    if let Err(e) = app.rrdevice.wait_idle() {
+        log_error!(
+            "Device did not become idle, released meshes are kept: {:?}",
+            e
+        );
+        return;
+    }
+
     let released = app
         .data
         .ecs_world
         .resource_mut::<EditHistory>()
         .take_released_detached();
-    if released.is_empty() {
-        return;
-    }
-
-    if let Err(e) = app.rrdevice.wait_idle() {
-        log_error!("Device did not become idle: {:?}", e);
-    }
     for detached in released {
         destroy_detached_entities(&mut app.data.graphics_resources, &app.rrdevice, detached);
     }
@@ -453,18 +498,27 @@ unsafe fn apply_history_commands(app: &mut App, commands: Vec<HistoryCommand>) {
 }
 
 /// Uploads the vertices of the meshes whose rest geometry was rewritten and rebuilds the acceleration
-/// structures once.
+/// structures once. A rebuild that did not happen stays owed to the next call.
 unsafe fn finish_scene_gpu_work(
     app: &mut App,
     acceleration: AccelerationState,
 ) -> anyhow::Result<()> {
-    let owes_vertex_upload = app.data.graphics_resources.owes_vertex_upload();
-    if !owes_vertex_upload && acceleration == AccelerationState::Current {
+    let acceleration_after_upload = if app.data.graphics_resources.owes_vertex_upload() {
+        AccelerationState::MeshesRewritten
+    } else {
+        AccelerationState::Current
+    };
+    app.data.acceleration = app
+        .data
+        .acceleration
+        .max(acceleration)
+        .max(acceleration_after_upload);
+    if app.data.acceleration == AccelerationState::Current {
         return Ok(());
     }
 
     app.rrdevice.wait_idle()?;
-    if acceleration == AccelerationState::Stale {
+    if app.data.acceleration == AccelerationState::Stale {
         if let Some(mut onion_skin) = app.data.onion_skin_gpu.take() {
             onion_skin.destroy(&app.rrdevice);
         }
@@ -474,12 +528,16 @@ unsafe fn finish_scene_gpu_work(
         .resource::<thyllore_vulkan_core::core::CommandState>()
         .pool
         .clone();
-    app.data
-        .graphics_resources
-        .upload_stale_mesh_vertices(&app.instance, &app.rrdevice, &pool)?;
+    let uploaded =
+        app.data
+            .graphics_resources
+            .upload_stale_mesh_vertices(&app.instance, &app.rrdevice, &pool);
 
     let (mut gpu, world, assets) = app.data.scene_parts(&app.instance, &app.rrdevice, &pool);
-    crate::ecs::systems::rebuild_scene_acceleration(&mut gpu, world, assets)
+    crate::ecs::systems::rebuild_scene_acceleration(&mut gpu, world, assets)?;
+    app.data.acceleration = AccelerationState::Current;
+
+    uploaded
 }
 
 unsafe fn apply_model_scale_command(app: &mut App, edit: ModelScaleEdit) -> anyhow::Result<()> {
@@ -497,24 +555,5 @@ unsafe fn apply_model_scale_command(app: &mut App, edit: ModelScaleEdit) -> anyh
     finish_scene_gpu_work(app, AccelerationState::Current)?;
 
     msg_info!("Applied model scale {}", edit.factor);
-    Ok(())
-}
-
-/// Orders the index buffer of each mesh so that its hidden triangles are past the drawn range.
-unsafe fn overwrite_hidden_triangle_indices(
-    app: &mut App,
-    pool: &std::rc::Rc<thyllore_vulkan_core::command::RRCommandPool>,
-    meshes: &MeshMasks,
-) -> anyhow::Result<()> {
-    use thyllore_avatar_core::cloth_setup::order_visible_triangles_first;
-
-    for (mesh_index, hidden) in meshes {
-        let mesh = &mut app.data.graphics_resources.meshes[*mesh_index];
-        let (ordered, visible_count) =
-            order_visible_triangles_first(&mesh.vertex_data.indices, hidden);
-        mesh.index_buffer
-            .overwrite(&app.instance, &app.rrdevice, pool, &ordered, visible_count)?;
-        mesh.hidden_triangles = hidden.clone();
-    }
     Ok(())
 }

@@ -12,7 +12,9 @@ use crate::ecs::systems::model_load_systems::{
     find_active_model_component, find_active_model_entity, find_model_entity_holding,
     loaded_model_entities, model_sidecar_base,
 };
-use crate::ecs::systems::morph_weight_systems::for_each_morph_sibling;
+use crate::ecs::systems::morph_weight_systems::{
+    edit_morph_weights, for_each_morph_sibling, shown_morph_weights,
+};
 use crate::ecs::systems::without_history;
 use crate::ecs::world::{Entity, World};
 use thyllore_model_core::MeshMorph;
@@ -92,19 +94,22 @@ pub fn apply_expression_preset(
         );
     }
 
-    let Some(morph_weights) = world.get_component_mut::<MorphWeights>(entity) else {
+    let Some(channel_count) = world
+        .get_component::<MorphWeights>(entity)
+        .map(|authored| authored.weights.len())
+    else {
         return;
     };
-    if morph_weights.weights.len() != application.weights.len() {
+    if channel_count != application.weights.len() {
         log_warn!(
             "Cannot apply expression preset {}: {} weights for {} channels",
             preset_index,
-            morph_weights.weights.len(),
+            channel_count,
             application.weights.len()
         );
         return;
     }
-    morph_weights.weights = application.weights;
+    edit_morph_weights(world, entity, |weights| *weights = application.weights);
 }
 
 pub fn capture_expression_preset(
@@ -113,10 +118,7 @@ pub fn capture_expression_preset(
     name: &str,
     channel_names: &[String],
 ) {
-    let Some(weights) = world
-        .get_component::<MorphWeights>(entity)
-        .map(|morph_weights| morph_weights.weights.clone())
-    else {
+    let Some(weights) = shown_morph_weights(world, entity) else {
         return;
     };
     if weights.len() != channel_names.len() {
@@ -207,7 +209,13 @@ mod tests {
             .with_name("face")
             .with_parent(model_entity)
             .build();
-        world.insert_component(morph_mesh, MorphWeights { weights: vec![1.0] });
+        world.insert_component(
+            morph_mesh,
+            MorphWeights {
+                weights: vec![1.0],
+                edited_at: None,
+            },
+        );
 
         (model_entity, morph_mesh)
     }

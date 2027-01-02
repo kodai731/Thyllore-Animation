@@ -1,5 +1,6 @@
 use std::sync::mpsc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use super::request::{
     GrpcRequest, GrpcResponse, RawAnimationCurve, RawCurveKeyframe, TextToMotionRequest,
@@ -123,76 +124,96 @@ type MeshGrpcClient =
 type RiggingGrpcClient =
     proto::auto_rigging_service_client::AutoRiggingServiceClient<tonic::transport::Channel>;
 
+const SERVER_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
+const CONNECT_RETRY_INTERVAL: Duration = Duration::from_millis(500);
+
+/// How long a request waits for the server to accept a connection.
+#[derive(Clone, Copy)]
+enum ConnectPatience {
+    SingleAttempt,
+    /// A server launched for the request loads its models before it listens.
+    UntilServerStarted,
+}
+
+impl ConnectPatience {
+    fn timeout(self) -> Duration {
+        match self {
+            ConnectPatience::SingleAttempt => Duration::ZERO,
+            ConnectPatience::UntilServerStarted => SERVER_STARTUP_TIMEOUT,
+        }
+    }
+}
+
+async fn connect_channel(
+    endpoint: &str,
+    patience: ConnectPatience,
+    res_tx: &mpsc::Sender<GrpcResponse>,
+) -> Option<tonic::transport::Channel> {
+    let channel_builder = match tonic::transport::Channel::from_shared(endpoint.to_string()) {
+        Ok(channel_builder) => channel_builder,
+        Err(e) => {
+            let _ = res_tx.send(GrpcResponse::Error {
+                message: format!("Invalid endpoint '{}': {}", endpoint, e),
+            });
+            return None;
+        }
+    };
+    let deadline = Instant::now() + patience.timeout();
+
+    loop {
+        match channel_builder.connect().await {
+            Ok(channel) => return Some(channel),
+            Err(e) if Instant::now() >= deadline => {
+                let _ = res_tx.send(GrpcResponse::Error {
+                    message: format!("Failed to connect to {}: {}", endpoint, e),
+                });
+                return None;
+            }
+            Err(_) => thread::sleep(CONNECT_RETRY_INTERVAL),
+        }
+    }
+}
+
 async fn ensure_connected(
     endpoint: &str,
     client: &mut Option<MotionGrpcClient>,
+    patience: ConnectPatience,
     res_tx: &mpsc::Sender<GrpcResponse>,
 ) -> bool {
     if client.is_some() {
         return true;
     }
+    let Some(channel) = connect_channel(endpoint, patience, res_tx).await else {
+        return false;
+    };
 
-    match tonic::transport::Channel::from_shared(endpoint.to_string()) {
-        Ok(channel_builder) => match channel_builder.connect().await {
-            Ok(channel) => {
-                *client = Some(
-                    proto::text_to_motion_service_client::TextToMotionServiceClient::new(channel)
-                        .max_encoding_message_size(64 * 1024 * 1024)
-                        .max_decoding_message_size(64 * 1024 * 1024),
-                );
-                true
-            }
-            Err(e) => {
-                let _ = res_tx.send(GrpcResponse::Error {
-                    message: format!("Failed to connect to {}: {}", endpoint, e),
-                });
-                false
-            }
-        },
-        Err(e) => {
-            let _ = res_tx.send(GrpcResponse::Error {
-                message: format!("Invalid endpoint '{}': {}", endpoint, e),
-            });
-            false
-        }
-    }
+    *client = Some(
+        proto::text_to_motion_service_client::TextToMotionServiceClient::new(channel)
+            .max_encoding_message_size(64 * 1024 * 1024)
+            .max_decoding_message_size(64 * 1024 * 1024),
+    );
+    true
 }
 
 #[cfg(feature = "auto-rig")]
 async fn ensure_mesh_connected(
     endpoint: &str,
     client: &mut Option<MeshGrpcClient>,
+    patience: ConnectPatience,
     res_tx: &mpsc::Sender<GrpcResponse>,
 ) -> bool {
     if client.is_some() {
         return true;
     }
+    let Some(channel) = connect_channel(endpoint, patience, res_tx).await else {
+        return false;
+    };
 
-    match tonic::transport::Channel::from_shared(endpoint.to_string()) {
-        Ok(channel_builder) => match channel_builder.connect().await {
-            Ok(channel) => {
-                *client = Some(
-                    proto::mesh_generation_service_client::MeshGenerationServiceClient::new(
-                        channel,
-                    )
-                    .max_decoding_message_size(64 * 1024 * 1024),
-                );
-                true
-            }
-            Err(e) => {
-                let _ = res_tx.send(GrpcResponse::Error {
-                    message: format!("Failed to connect to {}: {}", endpoint, e),
-                });
-                false
-            }
-        },
-        Err(e) => {
-            let _ = res_tx.send(GrpcResponse::Error {
-                message: format!("Invalid endpoint '{}': {}", endpoint, e),
-            });
-            false
-        }
-    }
+    *client = Some(
+        proto::mesh_generation_service_client::MeshGenerationServiceClient::new(channel)
+            .max_decoding_message_size(64 * 1024 * 1024),
+    );
+    true
 }
 
 async fn handle_check_status(
@@ -200,7 +221,7 @@ async fn handle_check_status(
     client: &mut Option<MotionGrpcClient>,
     res_tx: &mpsc::Sender<GrpcResponse>,
 ) {
-    if !ensure_connected(endpoint, client, res_tx).await {
+    if !ensure_connected(endpoint, client, ConnectPatience::SingleAttempt, res_tx).await {
         return;
     }
 
@@ -233,7 +254,14 @@ async fn handle_generate_motion(
     res_tx: &mpsc::Sender<GrpcResponse>,
     req: TextToMotionRequest,
 ) {
-    if !ensure_connected(endpoint, client, res_tx).await {
+    if !ensure_connected(
+        endpoint,
+        client,
+        ConnectPatience::UntilServerStarted,
+        res_tx,
+    )
+    .await
+    {
         return;
     }
 
@@ -279,7 +307,7 @@ async fn handle_check_mesh_status(
     client: &mut Option<MeshGrpcClient>,
     res_tx: &mpsc::Sender<GrpcResponse>,
 ) {
-    if !ensure_mesh_connected(endpoint, client, res_tx).await {
+    if !ensure_mesh_connected(endpoint, client, ConnectPatience::SingleAttempt, res_tx).await {
         return;
     }
 
@@ -311,7 +339,14 @@ async fn handle_generate_mesh(
     res_tx: &mpsc::Sender<GrpcResponse>,
     req: super::request::TextToMeshRequest,
 ) {
-    if !ensure_mesh_connected(endpoint, client, res_tx).await {
+    if !ensure_mesh_connected(
+        endpoint,
+        client,
+        ConnectPatience::UntilServerStarted,
+        res_tx,
+    )
+    .await
+    {
         return;
     }
 
@@ -385,35 +420,21 @@ async fn handle_generate_mesh(
 async fn ensure_rigging_connected(
     endpoint: &str,
     client: &mut Option<RiggingGrpcClient>,
+    patience: ConnectPatience,
     res_tx: &mpsc::Sender<GrpcResponse>,
 ) -> bool {
     if client.is_some() {
         return true;
     }
+    let Some(channel) = connect_channel(endpoint, patience, res_tx).await else {
+        return false;
+    };
 
-    match tonic::transport::Channel::from_shared(endpoint.to_string()) {
-        Ok(channel_builder) => match channel_builder.connect().await {
-            Ok(channel) => {
-                *client = Some(
-                    proto::auto_rigging_service_client::AutoRiggingServiceClient::new(channel)
-                        .max_decoding_message_size(64 * 1024 * 1024),
-                );
-                true
-            }
-            Err(e) => {
-                let _ = res_tx.send(GrpcResponse::Error {
-                    message: format!("Failed to connect to {}: {}", endpoint, e),
-                });
-                false
-            }
-        },
-        Err(e) => {
-            let _ = res_tx.send(GrpcResponse::Error {
-                message: format!("Invalid endpoint '{}': {}", endpoint, e),
-            });
-            false
-        }
-    }
+    *client = Some(
+        proto::auto_rigging_service_client::AutoRiggingServiceClient::new(channel)
+            .max_decoding_message_size(64 * 1024 * 1024),
+    );
+    true
 }
 
 #[cfg(feature = "auto-rig")]
@@ -422,7 +443,7 @@ async fn handle_check_rigging_status(
     client: &mut Option<RiggingGrpcClient>,
     res_tx: &mpsc::Sender<GrpcResponse>,
 ) {
-    if !ensure_rigging_connected(endpoint, client, res_tx).await {
+    if !ensure_rigging_connected(endpoint, client, ConnectPatience::SingleAttempt, res_tx).await {
         return;
     }
 
@@ -456,7 +477,14 @@ async fn handle_generate_rig(
     res_tx: &mpsc::Sender<GrpcResponse>,
     req: super::request::RiggingRequest,
 ) {
-    if !ensure_rigging_connected(endpoint, client, res_tx).await {
+    if !ensure_rigging_connected(
+        endpoint,
+        client,
+        ConnectPatience::UntilServerStarted,
+        res_tx,
+    )
+    .await
+    {
         return;
     }
 
@@ -525,4 +553,29 @@ fn convert_proto_curves(proto_curves: &[proto::AnimationCurve]) -> Vec<RawAnimat
                 .collect(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn closed_local_endpoint() -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+        let port = listener.local_addr().expect("bound address").port();
+
+        format!("http://127.0.0.1:{port}")
+    }
+
+    #[tokio::test]
+    async fn a_single_attempt_reports_the_refused_connection_without_waiting() {
+        let endpoint = closed_local_endpoint();
+        let (res_tx, res_rx) = mpsc::channel();
+        let attempt_started = Instant::now();
+
+        let channel = connect_channel(&endpoint, ConnectPatience::SingleAttempt, &res_tx).await;
+
+        assert!(channel.is_none());
+        assert!(matches!(res_rx.try_recv(), Ok(GrpcResponse::Error { .. })));
+        assert!(attempt_started.elapsed() < SERVER_STARTUP_TIMEOUT);
+    }
 }

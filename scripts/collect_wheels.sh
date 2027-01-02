@@ -47,19 +47,13 @@ if ! command -v "$HOST_PYTHON" >/dev/null 2>&1; then
     exit 1
 fi
 
-venv_can_run_pip() {
-    "$1/bin/python" -m pip --version >/dev/null 2>&1
-}
-
 if [[ -n "${VIRTUAL_ENV:-}" ]]; then
     PYTHON_BIN="$HOST_PYTHON"
     echo "[collect_wheels] Using active venv: $VIRTUAL_ENV"
 else
     VENV_DIR="${THYLLORE_COLLECT_WHEELS_VENV:-$REPO_ROOT/.venv-collect-wheels}"
-    if ! venv_can_run_pip "$VENV_DIR"; then
-        echo "[collect_wheels] Creating venv at $VENV_DIR"
-        create_python_venv "$HOST_PYTHON" "$VENV_DIR"
-    fi
+    echo "[collect_wheels] Using venv at $VENV_DIR"
+    ensure_python_venv_with_pip "$HOST_PYTHON" "$VENV_DIR"
     PYTHON_BIN="$VENV_DIR/bin/python"
     PATH="$VENV_DIR/bin:$PATH"
 fi

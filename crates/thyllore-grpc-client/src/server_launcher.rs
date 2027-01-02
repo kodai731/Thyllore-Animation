@@ -54,6 +54,11 @@ impl TrainingServerProcess {
     pub fn poll_exit_status(&mut self) -> std::io::Result<Option<ExitStatus>> {
         self.child.try_wait()
     }
+
+    /// Stops the server on a thread of its own, so the caller does not wait out the grace period.
+    pub fn stop_in_background(self) {
+        std::thread::spawn(move || drop(self));
+    }
 }
 
 impl Drop for TrainingServerProcess {

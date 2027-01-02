@@ -50,8 +50,20 @@ fn test_morph_weight_reaches_every_morph_entity_by_channel_name() {
     world.insert_resource(UiCommandQueue::default());
     let first = world.entity().with_name("first").build();
     let second = world.entity().with_name("second").build();
-    world.insert_component(first, MorphWeights { weights: vec![0.0] });
-    world.insert_component(second, MorphWeights { weights: vec![0.0] });
+    world.insert_component(
+        first,
+        MorphWeights {
+            weights: vec![0.0],
+            edited_at: None,
+        },
+    );
+    world.insert_component(
+        second,
+        MorphWeights {
+            weights: vec![0.0],
+            edited_at: None,
+        },
+    );
 
     SetMorphWeight {
         channel: "smile".to_string(),

@@ -36,9 +36,8 @@ impl GrpcServerProcess {
 
     pub fn stop(&mut self) {
         if let Some(process) = self.process.take() {
-            let pid = process.id();
-            drop(process);
-            log!("gRPC server stopped (pid={})", pid);
+            log!("gRPC server asked to stop (pid={})", process.id());
+            process.stop_in_background();
         }
     }
 

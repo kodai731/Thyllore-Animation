@@ -2,15 +2,15 @@ use thyllore_anim_core::editable::sample_morph_tracks;
 use thyllore_anim_core::editable::MorphTrackSample;
 
 use crate::asset::AssetStorage;
-use crate::ecs::component::{ClipSchedule, MorphWeights};
-use crate::ecs::resource::{ClipLibrary, MorphTrackPlayback, TimelineState};
+use crate::ecs::component::{ClipSchedule, MorphWeights, ShownMorphWeights};
+use crate::ecs::resource::{ClipLibrary, TimelineState};
 use crate::ecs::world::{Entity, Parent, World};
 use thyllore_anim_core::editable::{
     clip_recalculate_duration, curve_set_key, EditableAnimationClip,
 };
 use thyllore_vulkan_core::resource::GraphicsResources;
 
-use super::morph_weight_systems::find_mesh_morph;
+use super::morph_weight_systems::{find_mesh_morph, shown_morph_weights};
 use super::scalar_clip_systems::{ensure_entity_clip_named, find_entity_clip_id};
 use super::timeline::keyframe_edit::edit_clip;
 
@@ -34,10 +34,7 @@ pub fn key_morph_weights(
         .iter()
         .map(|channel| channel.name.clone())
         .collect();
-    let Some(weights) = world
-        .get_component::<MorphWeights>(entity)
-        .map(|morph_weights| morph_weights.weights.clone())
-    else {
+    let Some(weights) = shown_morph_weights(world, entity) else {
         return;
     };
     let time = world
@@ -87,29 +84,37 @@ fn insert_morph_key(
     curve_set_key(curve, time, weight);
 }
 
-pub fn evaluate_morph_tracks(
-    world: &mut World,
-    assets: &AssetStorage,
-    graphics: &GraphicsResources,
-) {
+/// Derives the weights every morph mesh shows at the timeline's time.
+pub fn pose_morph_weights(world: &mut World, assets: &AssetStorage, graphics: &GraphicsResources) {
     let Some((time, playing)) = world
         .get_resource::<TimelineState>()
         .map(|timeline| (timeline.current_time, timeline.playing))
     else {
         return;
     };
-    {
-        let Some(mut playback) = world.get_resource_mut::<MorphTrackPlayback>() else {
-            return;
-        };
-        if !playing && playback.last_time == Some(time) {
-            return;
-        }
-        playback.last_time = Some(time);
-    }
+    let samples_by_root = collect_morph_samples_by_root(world, time);
 
-    for (root, samples) in collect_morph_samples_by_root(world, time) {
-        apply_morph_samples_to_children(world, assets, graphics, root, &samples);
+    let shown_weights: Vec<(Entity, ShownMorphWeights)> = world
+        .iter_components::<MorphWeights>()
+        .map(|(entity, authored)| {
+            let shows_edit = !playing && authored.edited_at == Some(time);
+            let mut weights = authored.weights.clone();
+            if !shows_edit {
+                let sampled =
+                    sample_channel_weights(world, assets, graphics, entity, &samples_by_root);
+                overwrite_channel_weights(&mut weights, &sampled);
+            }
+            (entity, ShownMorphWeights { weights })
+        })
+        .collect();
+
+    for (entity, shown) in shown_weights {
+        let is_unchanged = world
+            .get_component::<ShownMorphWeights>(entity)
+            .is_some_and(|current| *current == shown);
+        if !is_unchanged {
+            world.insert_component(entity, shown);
+        }
     }
 }
 
@@ -127,42 +132,41 @@ fn collect_morph_samples_by_root(world: &World, time: f32) -> Vec<(Entity, Vec<M
         .collect()
 }
 
-fn apply_morph_samples_to_children(
-    world: &mut World,
+fn sample_channel_weights(
+    world: &World,
     assets: &AssetStorage,
     graphics: &GraphicsResources,
-    root: Entity,
-    samples: &[MorphTrackSample],
-) {
-    let children: Vec<Entity> = world
-        .iter_components::<MorphWeights>()
-        .map(|(child, _)| child)
-        .filter(|&child| world.get_component::<Parent>(child).map(|parent| parent.0) == Some(root))
-        .collect();
+    entity: Entity,
+    samples_by_root: &[(Entity, Vec<MorphTrackSample>)],
+) -> Vec<(usize, f32)> {
+    let Some(root) = world.get_component::<Parent>(entity).map(|parent| parent.0) else {
+        return Vec::new();
+    };
+    let Some((_, samples)) = samples_by_root
+        .iter()
+        .find(|(sampled_root, _)| *sampled_root == root)
+    else {
+        return Vec::new();
+    };
+    let Some(morph) = find_mesh_morph(world, entity, assets, graphics) else {
+        return Vec::new();
+    };
 
-    for child in children {
-        let Some(morph) = find_mesh_morph(world, child, assets, graphics) else {
-            continue;
-        };
-        let channel_weights: Vec<(usize, f32)> = samples
-            .iter()
-            .filter(|sample| sample.source_mesh == morph.source_mesh)
-            .filter_map(|sample| {
-                morph
-                    .channels
-                    .iter()
-                    .position(|channel| channel.name == sample.channel)
-                    .map(|index| (index, sample.weight.clamp(0.0, 1.0)))
-            })
-            .collect();
+    samples
+        .iter()
+        .filter(|sample| sample.source_mesh == morph.source_mesh)
+        .filter_map(|sample| {
+            morph
+                .channel_index(&sample.channel)
+                .map(|index| (index, sample.weight.clamp(0.0, 1.0)))
+        })
+        .collect()
+}
 
-        let Some(morph_weights) = world.get_component_mut::<MorphWeights>(child) else {
-            continue;
-        };
-        for (index, weight) in channel_weights {
-            if let Some(slot) = morph_weights.weights.get_mut(index) {
-                *slot = weight;
-            }
+fn overwrite_channel_weights(weights: &mut [f32], channel_weights: &[(usize, f32)]) {
+    for &(index, weight) in channel_weights {
+        if let Some(slot) = weights.get_mut(index) {
+            *slot = weight;
         }
     }
 }
@@ -170,9 +174,137 @@ fn apply_morph_samples_to_children(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ecs::systems::morph_weight_systems::{edit_morph_weights, set_morph_weight};
 
     fn names(channels: &[&str]) -> Vec<String> {
         channels.iter().map(|name| name.to_string()).collect()
+    }
+
+    struct SmilingFace {
+        world: World,
+        assets: AssetStorage,
+        graphics: GraphicsResources,
+        face: Entity,
+    }
+
+    impl SmilingFace {
+        fn new() -> Self {
+            let mut world = World::new();
+            world.insert_resource(ClipLibrary::default());
+            world.insert_resource(TimelineState::default());
+            let mut assets = AssetStorage::default();
+            let mut graphics = GraphicsResources::default();
+
+            let mut mesh = thyllore_vulkan_core::resource::MeshBuffer::default();
+            mesh.morph = thyllore_model_core::MeshMorph {
+                source_mesh: "face".to_string(),
+                channels: vec![thyllore_model_core::MorphChannel {
+                    name: "smile".to_string(),
+                    default_weight: 0.0,
+                    position_deltas: Vec::new(),
+                    normal_deltas: Vec::new(),
+                }],
+            };
+            graphics.meshes.push(mesh);
+            let mesh_asset = assets.add_mesh(crate::asset::MeshAsset {
+                id: 0,
+                name: "face".to_string(),
+                graphics_mesh_index: 0,
+                object_index: 0,
+                material_id: None,
+                skeleton_id: None,
+                node_index: None,
+                render_to_gbuffer: true,
+            });
+
+            let model = world.entity().with_name("model").build();
+            let face = world
+                .entity()
+                .with_name("face")
+                .with_parent(model)
+                .with_mesh(mesh_asset, 0)
+                .build();
+            world.insert_component(face, MorphWeights::from_defaults(&graphics.meshes[0].morph));
+
+            Self {
+                world,
+                assets,
+                graphics,
+                face,
+            }
+        }
+
+        fn scrub_to(&mut self, time: f32) {
+            self.world.resource_mut::<TimelineState>().current_time = time;
+            pose_morph_weights(&mut self.world, &self.assets, &self.graphics);
+        }
+
+        fn set_smile(&mut self, weight: f32) {
+            set_morph_weight(&mut self.world, self.face, 0, weight, &names(&["smile"]));
+            pose_morph_weights(&mut self.world, &self.assets, &self.graphics);
+        }
+
+        fn key_smile_at(&mut self, time: f32, weight: f32) {
+            self.scrub_to(time);
+            self.set_smile(weight);
+            key_morph_weights(&mut self.world, &mut self.assets, &self.graphics, self.face);
+        }
+
+        fn shown_smile(&self) -> f32 {
+            shown_morph_weights(&self.world, self.face).expect("face has weights")[0]
+        }
+
+        fn authored(&self) -> MorphWeights {
+            self.world
+                .get_component::<MorphWeights>(self.face)
+                .expect("face has weights")
+                .clone()
+        }
+    }
+
+    #[test]
+    fn a_keyed_channel_shows_the_clip_away_from_the_time_of_its_edit() {
+        let mut face = SmilingFace::new();
+        face.key_smile_at(0.0, 1.0);
+        face.key_smile_at(1.0, 0.0);
+
+        face.scrub_to(0.5);
+        face.set_smile(0.9);
+        assert_eq!(face.shown_smile(), 0.9);
+
+        face.scrub_to(0.0);
+        assert_eq!(face.shown_smile(), 1.0);
+
+        face.scrub_to(0.5);
+        assert_eq!(face.shown_smile(), 0.9);
+    }
+
+    #[test]
+    fn posing_a_keyed_channel_leaves_the_weights_the_user_set() {
+        let mut face = SmilingFace::new();
+        face.key_smile_at(0.0, 1.0);
+        face.key_smile_at(1.0, 0.0);
+        face.scrub_to(0.5);
+        face.set_smile(0.9);
+        let authored_at_the_edit = face.authored();
+
+        face.scrub_to(0.0);
+
+        assert_eq!(face.authored(), authored_at_the_edit);
+        assert_eq!(authored_at_the_edit.edited_at, Some(0.5));
+    }
+
+    #[test]
+    fn an_edit_at_another_time_starts_from_the_weights_on_display() {
+        let mut face = SmilingFace::new();
+        face.key_smile_at(0.0, 1.0);
+        face.scrub_to(2.0);
+        let smile_posed_by_the_clip = face.shown_smile();
+
+        edit_morph_weights(&mut face.world, face.face, |_weights| {});
+
+        assert_eq!(face.authored().weights, vec![smile_posed_by_the_clip]);
+        assert_eq!(face.authored().edited_at, Some(2.0));
     }
 
     #[test]

@@ -13,10 +13,13 @@ pub struct SceneEdit<'a> {
     pub acceleration: AccelerationState,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Ordered by how much of the structures a rebuild replaces, so `max` is the state after both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AccelerationState {
     #[default]
     Current,
+    /// The vertices or the drawn triangles of a mesh changed.
+    MeshesRewritten,
     /// Meshes left or joined the scene.
     Stale,
 }

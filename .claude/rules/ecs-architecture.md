@@ -461,6 +461,10 @@ data-blocks: "only data is stored, not UI changes") put on their undo stacks. Th
   frame), so an undo that puts the effect back does not rewind it. `apply_effect_update` removes the clock,
   which restarts at the time the user's edit holds. A flame's trail is split the same way: `FlameTrail`
   holds what the user sets (enabled, fade time) and `FlameTrailRun` the samples and the time last advanced.
+- What a clip poses is never written into the authored value it poses. `MorphWeights` holds the weights the
+  user set and the timeline time of that edit (`edit_morph_weights`); `ShownMorphWeights` is derived from it
+  every frame (`pose_morph_weights`): a channel the clip keys shows the clip, except at the time of the edit
+  while the timeline is stopped. The Inspector, a key, a captured preset and the mesh read the shown weights.
 
 ### Derived state follows its inputs
 

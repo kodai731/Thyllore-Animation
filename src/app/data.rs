@@ -2,8 +2,9 @@ use std::rc::Rc;
 
 use crate::app::viewport::ViewportState;
 use crate::asset::AssetStorage;
+use crate::ecs::systems::MeshMasks;
 use crate::ecs::world::World;
-use crate::ecs::GpuSceneContext;
+use crate::ecs::{AccelerationState, GpuSceneContext};
 use crate::hooks::effect::EffectHooks;
 use crate::hooks::pass::PassGraph;
 use crate::platform::ImguiData;
@@ -37,6 +38,12 @@ pub struct AppData {
     #[gpu_resource(skip)]
     pub frame_transients: FrameTransients,
     pub onion_skin_gpu: Option<OnionSkinGpuState>,
+    /// What the acceleration structures owe the scene until a rebuild succeeds.
+    #[gpu_resource(skip)]
+    pub acceleration: AccelerationState,
+    /// The stale hidden masks the device refused, left alone until their setup asks for other triangles.
+    #[gpu_resource(skip)]
+    pub refused_hidden_masks: MeshMasks,
 }
 
 impl AppData {

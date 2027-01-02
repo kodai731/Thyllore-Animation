@@ -6,8 +6,10 @@ use thyllore_avatar_core::expression::ExpressionGrouping;
 use thyllore_model_core::MeshMorph;
 
 use crate::asset::AssetStorage;
-use crate::ecs::component::{AppliedMorphWeights, MorphChannelCatalog, MorphWeights};
-use crate::ecs::resource::BlendShapeInspectorState;
+use crate::ecs::component::{
+    AppliedMorphWeights, MorphChannelCatalog, MorphWeights, ShownMorphWeights,
+};
+use crate::ecs::resource::{BlendShapeInspectorState, TimelineState};
 use crate::ecs::world::{Entity, MeshRef, Parent, World};
 use thyllore_vulkan_core::resource::GraphicsResources;
 use thyllore_vulkan_core::resource::MeshBuffer;
@@ -117,14 +119,54 @@ pub fn set_morph_weight(
         None
     };
 
-    let Some(morph_weights) = world.get_component_mut::<MorphWeights>(entity) else {
+    edit_morph_weights(world, entity, |weights| {
+        for target in std::iter::once(channel).chain(mirror_channel) {
+            if let Some(slot) = weights.get_mut(target) {
+                *slot = clamped;
+            }
+        }
+    });
+}
+
+/// The weights on display, which are the user's own until the first frame derived them.
+pub fn shown_morph_weights(world: &World, entity: Entity) -> Option<Vec<f32>> {
+    if let Some(shown) = world.get_component::<ShownMorphWeights>(entity) {
+        return Some(shown.weights.clone());
+    }
+
+    world
+        .get_component::<MorphWeights>(entity)
+        .map(|authored| authored.weights.clone())
+}
+
+/// An edit changes the weights on display and belongs to the timeline's time, so the channels a clip
+/// poses keep the value the user saw.
+pub(crate) fn edit_morph_weights(
+    world: &mut World,
+    entity: Entity,
+    edit: impl FnOnce(&mut Vec<f32>),
+) {
+    let edited_at = world
+        .get_resource::<TimelineState>()
+        .map(|timeline| timeline.current_time);
+    let is_edited_at_this_time = world
+        .get_component::<MorphWeights>(entity)
+        .is_some_and(|authored| authored.edited_at == edited_at);
+    let weights_before = if is_edited_at_this_time {
+        world
+            .get_component::<MorphWeights>(entity)
+            .map(|authored| authored.weights.clone())
+    } else {
+        shown_morph_weights(world, entity)
+    };
+    let Some(mut weights) = weights_before else {
         return;
     };
 
-    for target in std::iter::once(channel).chain(mirror_channel) {
-        if let Some(slot) = morph_weights.weights.get_mut(target) {
-            *slot = clamped;
-        }
+    edit(&mut weights);
+
+    if let Some(authored) = world.get_component_mut::<MorphWeights>(entity) {
+        *authored = MorphWeights { weights, edited_at };
     }
 }
 
@@ -218,18 +260,16 @@ pub fn reset_morph_weights(world: &mut World, entity: Entity, morph: &MeshMorph)
             .flat_map(|group| group.channel_indices)
             .collect();
 
-    let Some(morph_weights) = world.get_component_mut::<MorphWeights>(entity) else {
-        return;
-    };
-
-    for (channel, weight) in morph_weights.weights.iter_mut().enumerate() {
-        if !preserved_channels.contains(&channel) {
-            *weight = morph
-                .channels
-                .get(channel)
-                .map_or(0.0, |c| c.default_weight);
+    edit_morph_weights(world, entity, |weights| {
+        for (channel, weight) in weights.iter_mut().enumerate() {
+            if !preserved_channels.contains(&channel) {
+                *weight = morph
+                    .channels
+                    .get(channel)
+                    .map_or(0.0, |c| c.default_weight);
+            }
         }
-    }
+    });
 }
 
 fn collect_pending_morph_updates(
@@ -238,8 +278,8 @@ fn collect_pending_morph_updates(
     graphics: &GraphicsResources,
 ) -> Vec<(Entity, usize, Vec<f32>)> {
     world
-        .iter_components::<MorphWeights>()
-        .filter_map(|(entity, morph_weights)| {
+        .iter_components::<ShownMorphWeights>()
+        .filter_map(|(entity, shown)| {
             let mesh_ref = world.get_component::<MeshRef>(entity)?;
             let mesh_idx = assets.get_mesh(mesh_ref.mesh_asset_id)?.graphics_mesh_index;
             let mesh = graphics.meshes.get(mesh_idx)?;
@@ -249,12 +289,12 @@ fn collect_pending_morph_updates(
 
             let is_unchanged = world
                 .get_component::<AppliedMorphWeights>(entity)
-                .is_some_and(|applied| applied.weights == morph_weights.weights);
+                .is_some_and(|applied| applied.weights == shown.weights);
             if is_unchanged {
                 return None;
             }
 
-            Some((entity, mesh_idx, morph_weights.weights.clone()))
+            Some((entity, mesh_idx, shown.weights.clone()))
         })
         .collect()
 }
@@ -344,6 +384,7 @@ mod tests {
             entity,
             MorphWeights {
                 weights: vec![0.0; channel_count],
+                edited_at: None,
             },
         );
         (world, entity)
@@ -482,6 +523,7 @@ mod tests {
             entity,
             MorphWeights {
                 weights: vec![0.5, 1.0, 0.3],
+                edited_at: None,
             },
         );
 
@@ -498,6 +540,7 @@ mod tests {
             entity,
             MorphWeights {
                 weights: vec![0.2, 0.7],
+                edited_at: None,
             },
         );
 

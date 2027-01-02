@@ -66,6 +66,10 @@ impl EditHistory {
         }
     }
 
+    pub fn has_released_detached(&self) -> bool {
+        !self.released_detached.is_empty()
+    }
+
     pub fn take_released_detached(&mut self) -> Vec<DetachedEntities> {
         std::mem::take(&mut self.released_detached)
     }

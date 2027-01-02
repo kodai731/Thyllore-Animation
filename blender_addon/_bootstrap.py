@@ -145,8 +145,13 @@ def insert_wheels_to_sys_path() -> None:
 
 def _remove_extractions_without_wheel(extracted_root: Path, wheel_stems: set) -> None:
     for extracted_dir in extracted_root.iterdir():
-        if extracted_dir.is_dir() and extracted_dir.name not in wheel_stems:
+        if not extracted_dir.is_dir() or extracted_dir.name in wheel_stems:
+            continue
+
+        try:
             shutil.rmtree(extracted_dir)
+        except OSError as e:
+            print(f"[Thyllore] WARNING: could not remove {extracted_dir.name}: {e}")
 
 
 def insert_extracted_wheels() -> None:

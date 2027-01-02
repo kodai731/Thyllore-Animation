@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use crate::ecs::resource::{ClipLibrary, PhaseSubTimings, PoseApplyCache, WeightHeatmapState};
 use crate::ecs::systems::{
-    apply_morph_weights, evaluate_morph_tracks, run_animation_pipeline, sync_avatar_setup,
+    apply_morph_weights, pose_morph_weights, run_animation_pipeline, sync_avatar_setup,
     sync_expression_library, sync_humanoid_rig, sync_material_textures, update_weight_heatmap,
     without_history, write_bone_pose, write_pending_edits_of_unposed_bones, PosedNodeMesh,
     PosedSkinnedMesh,
@@ -55,9 +55,9 @@ pub fn run_animation_phase_ecs(ctx: &mut FrameContext) -> AnimationUpdates {
     );
 
     let t = Instant::now();
-    evaluate_morph_tracks(ctx.world, ctx.assets, ctx.graphics);
+    pose_morph_weights(ctx.world, ctx.assets, ctx.graphics);
     sub.insert(
-        "evaluate_morph_tracks".to_string(),
+        "pose_morph_weights".to_string(),
         t.elapsed().as_secs_f32() * 1000.0,
     );
 

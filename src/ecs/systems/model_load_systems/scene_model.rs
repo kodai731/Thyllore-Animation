@@ -126,15 +126,31 @@ unsafe fn load_model_file(
         return Ok(());
     };
 
-    release_model_contents(load.model_entity, gpu, world, assets)?;
+    report_failed_cleanup(
+        "releasing the loaded contents",
+        release_model_contents(load.model_entity, gpu, world, assets),
+    );
     if load.record != LoadRecord::Reload {
         fail_model_load(world, load.model_entity, load.origin);
     }
     if load.record != LoadRecord::Unrecorded {
-        roll_back_edit_scope(&mut SceneEdit::new(world, assets, gpu.graphics))?;
+        report_failed_cleanup(
+            "taking back the edit scope",
+            roll_back_edit_scope(&mut SceneEdit::new(world, assets, gpu.graphics)),
+        );
     }
-    rebuild_scene_acceleration(gpu, world, assets)?;
+    report_failed_cleanup(
+        "rebuilding the acceleration structures",
+        rebuild_scene_acceleration(gpu, world, assets),
+    );
     Err(load_error)
+}
+
+/// Every step of the cleanup after a failed load runs, and the error the caller gets is the load's own.
+fn report_failed_cleanup(step: &str, outcome: Result<()>) {
+    if let Err(error) = outcome {
+        log_error!("After a failed model load, {} failed: {:#}", step, error);
+    }
 }
 
 /// The contents of the file stand where the contents of the last load stood, in the acceleration structures.
@@ -181,9 +197,15 @@ unsafe fn take_back_failed_load(
     gpu: &mut GpuSceneContext,
     world: &mut World,
     assets: &mut AssetStorage,
-) -> Result<()> {
-    roll_back_edit_scope(&mut SceneEdit::new(world, assets, gpu.graphics))?;
-    rebuild_scene_acceleration(gpu, world, assets)
+) {
+    report_failed_cleanup(
+        "taking back the edit scope",
+        roll_back_edit_scope(&mut SceneEdit::new(world, assets, gpu.graphics)),
+    );
+    report_failed_cleanup(
+        "rebuilding the acceleration structures",
+        rebuild_scene_acceleration(gpu, world, assets),
+    );
 }
 
 /// A model entity without mesh children counts as not loaded, so a file without meshes is refused.
@@ -247,7 +269,7 @@ pub unsafe fn load_generated_mesh(
         assets,
     );
     if generated.is_err() {
-        take_back_failed_load(gpu, world, assets)?;
+        take_back_failed_load(gpu, world, assets);
     }
 
     generated
@@ -294,7 +316,10 @@ unsafe fn attach_generated_model(
             Ok(model_entity)
         }
         Err(error) => {
-            release_model_contents(model_entity, gpu, world, assets)?;
+            report_failed_cleanup(
+                "releasing the generated contents",
+                release_model_contents(model_entity, gpu, world, assets),
+            );
             world.despawn(model_entity);
             Err(error)
         }

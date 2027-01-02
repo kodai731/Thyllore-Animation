@@ -36,16 +36,20 @@ fn find_shown_clip(world: &World) -> Option<SourceClipId> {
     world.get_resource::<TimelineState>()?.current_clip_id
 }
 
-/// `None` when the scope left the timeline on the clip it showed.
+/// The clip on display at both ends of the scope, also when they are the same clip: the timeline may
+/// show another one by the time the entry is undone. `None` in a world without a timeline.
 fn build_shown_clip_entry(
     world: &World,
     shown_at_open: Option<SourceClipId>,
     description: &'static str,
 ) -> Option<ShownClip> {
-    let shown_at_close = find_shown_clip(world);
+    let shown_at_close = world.get_resource::<TimelineState>()?.current_clip_id;
 
-    (shown_at_close != shown_at_open)
-        .then(|| ShownClip::across(shown_at_open, shown_at_close, description))
+    Some(ShownClip::across(
+        shown_at_open,
+        shown_at_close,
+        description,
+    ))
 }
 
 /// Turns what the scope wrote into one entry; a scope that changed nothing leaves the history as it is.
@@ -55,17 +59,18 @@ pub fn close_edit_scope(world: &mut World, description: &'static str) {
     };
 
     let targets = written.targets;
-    let is_gesture_step = written.is_gesture_step;
-    let mut entries = written.entries;
-    let entry = match entries.len() {
-        1 if written.has_noted_entries => entries.remove(0),
-        _ => {
-            let group = HistoryGroup::of_entries(description, entries);
-            match take_gesture_id(world).filter(|_| is_gesture_step) {
-                Some(gesture) => Box::new(group.with_gesture(GestureKey { gesture, targets })),
-                None => Box::new(group),
-            }
-        }
+    let scope_gesture = take_gesture_id(world)
+        .filter(|_| written.is_gesture_step)
+        .map(|gesture| GestureKey { gesture, targets });
+    let (description, gesture) = match written.lone_noted_entry {
+        Some(noted) => (noted.description, noted.gesture),
+        None => (description, scope_gesture),
+    };
+
+    let group = HistoryGroup::of_entries(description, written.entries);
+    let entry: SceneEntry = match gesture {
+        Some(gesture) => Box::new(group.with_gesture(gesture)),
+        None => Box::new(group),
     };
     record_entry(world, entry);
 }
@@ -105,8 +110,29 @@ pub fn roll_back_edit_scope(scene: &mut SceneEdit) -> anyhow::Result<()> {
 struct WrittenByScope {
     entries: Vec<SceneEntry>,
     targets: BTreeSet<EditTarget>,
-    has_noted_entries: bool,
+    lone_noted_entry: Option<NotedEntryIdentity>,
     is_gesture_step: bool,
+}
+
+/// What the history calls an entry an edit noted and the gesture it is a step of; the entry of a scope
+/// that wrote nothing else keeps both.
+struct NotedEntryIdentity {
+    description: &'static str,
+    gesture: Option<GestureKey>,
+}
+
+fn find_lone_noted_entry(
+    entries: &[SceneEntry],
+    has_noted_entries: bool,
+) -> Option<NotedEntryIdentity> {
+    let [entry] = entries else {
+        return None;
+    };
+
+    has_noted_entries.then(|| NotedEntryIdentity {
+        description: entry.description(),
+        gesture: entry.gesture().cloned(),
+    })
 }
 
 /// `None` for a scope that is not open or that changed nothing.
@@ -153,6 +179,7 @@ fn close_scope_journals(world: &mut World, description: &'static str) -> Option<
     if entries.is_empty() {
         return None;
     }
+    let lone_noted_entry = find_lone_noted_entry(&entries, closed.has_noted_entries);
     let shown_clip_entry = shown_at_open
         .and_then(|shown_at_open| build_shown_clip_entry(world, shown_at_open.0, description));
     if let Some(shown_clip_entry) = shown_clip_entry {
@@ -162,7 +189,7 @@ fn close_scope_journals(world: &mut World, description: &'static str) -> Option<
     Some(WrittenByScope {
         entries,
         targets,
-        has_noted_entries: closed.has_noted_entries,
+        lone_noted_entry,
         is_gesture_step,
     })
 }
@@ -591,6 +618,42 @@ mod tests {
         assert_eq!(clip_library.get(edited_clip).map(|c| c.duration), Some(2.0));
         assert!(clip_library.get(added_clip).is_some());
         assert_eq!(undo_count(&world), 1);
+    }
+
+    #[test]
+    fn undo_and_redo_of_an_edit_show_the_clip_it_was_made_on_after_another_clip_was_shown() {
+        let (mut world, mut assets) = scope_world();
+        world.insert_resource(TimelineState::default());
+        let register_clip = |world: &World, assets: &mut AssetStorage, name: &str| {
+            clip_library_register_and_activate(
+                &mut world.resource_mut::<ClipLibrary>(),
+                assets,
+                name,
+                EditableAnimationClip::new(0),
+            )
+        };
+        let edited_clip = register_clip(&world, &mut assets, "edited");
+        let clip_shown_later = register_clip(&world, &mut assets, "shown later");
+        let show = |world: &World, clip_id: SourceClipId| {
+            world
+                .resource_mut::<TimelineState>()
+                .replace_shown_clip(Some(clip_id));
+        };
+        let shown = |world: &World| world.resource::<TimelineState>().current_clip_id;
+        show(&world, edited_clip);
+
+        run_edit_scope(&mut world, "edit clip", |world| {
+            let mut clip_library = world.resource_mut::<ClipLibrary>();
+            clip_library.get_mut(edited_clip).expect("clip").duration = 2.0;
+        });
+        show(&world, clip_shown_later);
+        apply_history(&mut world, &mut assets, HistoryCommand::Undo);
+        let shown_after_undo = shown(&world);
+        show(&world, clip_shown_later);
+        apply_history(&mut world, &mut assets, HistoryCommand::Redo);
+
+        assert_eq!(shown_after_undo, Some(edited_clip));
+        assert_eq!(shown(&world), Some(edited_clip));
     }
 
     fn roll_back(world: &mut World, assets: &mut AssetStorage) {

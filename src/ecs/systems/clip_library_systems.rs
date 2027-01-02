@@ -173,6 +173,18 @@ pub fn clip_library_save_to_file(lib: &ClipLibrary, id: SourceClipId, path: &Pat
     Ok(())
 }
 
+/// The clip takes the file as its own once the file is written; a save that fails leaves the clip as it was.
+pub fn clip_library_save_as_user_file(
+    lib: &mut ClipLibrary,
+    id: SourceClipId,
+    path: &Path,
+) -> Result<()> {
+    clip_library_save_to_file(lib, id, path)?;
+    lib.bind_saved_file(id, path);
+
+    Ok(())
+}
+
 pub fn clip_library_load_from_file(
     lib: &mut ClipLibrary,
     assets: &mut AssetStorage,
@@ -351,6 +363,36 @@ mod tests {
         lib.bind_saved_file(baked_clip_id, Path::new("saved.anim.ron"));
 
         assert!(!lib.is_unedited_bake_clip(baked_clip_id));
+    }
+
+    #[test]
+    fn a_save_that_fails_leaves_the_name_the_file_and_the_origin_of_the_clip() {
+        let mut lib = ClipLibrary::default();
+        let mut assets = AssetStorage::default();
+        let baked_clip_id = clip_library_register_and_activate(
+            &mut lib,
+            &mut assets,
+            "take_spring_baked",
+            crate::ecs::systems::new_empty_clip(),
+        );
+        lib.adopt_bake_clip(baked_clip_id);
+        let directory = tempfile::tempdir().expect("temp dir");
+        let not_a_directory = directory.path().join("occupied");
+        std::fs::write(&not_a_directory, "").expect("file");
+
+        let saved = clip_library_save_as_user_file(
+            &mut lib,
+            baked_clip_id,
+            &not_a_directory.join("saved.anim.ron"),
+        );
+
+        assert!(saved.is_err());
+        assert!(lib.is_unedited_bake_clip(baked_clip_id));
+        assert_eq!(lib.clip_file(baked_clip_id), None);
+        assert_eq!(
+            lib.get_source(baked_clip_id).map(|source| source.name()),
+            Some("take_spring_baked")
+        );
     }
 
     #[test]

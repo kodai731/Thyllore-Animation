@@ -572,6 +572,43 @@ fn undoing_a_bone_offset_returns_the_offset_and_keeps_the_bone_entities() {
 }
 
 #[test]
+fn a_bone_offset_and_its_undo_leave_the_user_clip_bound_to_another_model() {
+    use crate::ecs::component::ImportedModel;
+    use thyllore_anim_core::editable::{EditableAnimationClip, SourceClip};
+
+    const CLIP_OF_ANOTHER_MODEL: u64 = 7;
+    let (mut world, mut assets) = skeleton_edit_world(&[EDITED_SKELETON]);
+    let mut graphics = GraphicsResources::default();
+    let edited_model = find_skeleton_owner(&world, EDITED_SKELETON).unwrap();
+    world.insert_component(
+        edited_model,
+        ImportedModel {
+            skeleton_ids: vec![EDITED_SKELETON],
+            ..ImportedModel::default()
+        },
+    );
+    let mut clip = EditableAnimationClip::new(CLIP_OF_ANOTHER_MODEL);
+    clip.add_track(0, "bone of another model".to_string());
+    world.resource_mut::<ClipLibrary>().insert_source(
+        CLIP_OF_ANOTHER_MODEL,
+        SourceClip::new(CLIP_OF_ANOTHER_MODEL, "walk".to_string(), clip.clone()),
+    );
+
+    drag_bone_offset_in_scopes(&mut world, &mut assets, &graphics, &[Vec3::Z]);
+    let clip_after_edit = world
+        .resource::<ClipLibrary>()
+        .get(CLIP_OF_ANOTHER_MODEL)
+        .cloned();
+    undo_skeleton_edit(&mut world, &mut assets, &mut graphics);
+
+    assert_eq!(clip_after_edit.as_ref(), Some(&clip));
+    assert_eq!(
+        world.resource::<ClipLibrary>().get(CLIP_OF_ANOTHER_MODEL),
+        Some(&clip)
+    );
+}
+
+#[test]
 fn the_offsets_of_one_drag_are_one_entry_holding_the_offset_before_the_drag() {
     use crate::ecs::resource::EditGesture;
 

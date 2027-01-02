@@ -134,6 +134,22 @@ pub(crate) fn sync_model_humanoid_rig(
     assets: &AssetStorage,
     model_entity: Entity,
 ) {
+    if build_missing_humanoid_rig(world, assets, model_entity) == RigBuild::Built {
+        remap_user_clips_to_model(world, assets, model_entity);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RigBuild {
+    Built,
+    Kept,
+}
+
+fn build_missing_humanoid_rig(
+    world: &mut World,
+    assets: &AssetStorage,
+    model_entity: Entity,
+) -> RigBuild {
     let model_path = model_sidecar_base(world, model_entity)
         .to_string_lossy()
         .into_owned();
@@ -141,10 +157,10 @@ pub(crate) fn sync_model_humanoid_rig(
         .get_component::<ModelHumanoidRig>(model_entity)
         .is_some_and(|model_rig| model_rig.source_model_path == model_path);
     if is_synced {
-        return;
+        return RigBuild::Kept;
     }
     let Some(skeleton) = find_model_skeleton(world, assets, model_entity) else {
-        return;
+        return RigBuild::Kept;
     };
 
     let imported = world
@@ -161,7 +177,7 @@ pub(crate) fn sync_model_humanoid_rig(
         },
     );
 
-    remap_user_clips_to_model(world, assets, model_entity);
+    RigBuild::Built
 }
 
 /// The skeleton a model's file brought; a file brings at most one skeleton the rig can describe.
@@ -249,6 +265,17 @@ pub fn invalidate_humanoid_rig(world: &mut World, model_entity: Entity) {
 pub fn rebuild_humanoid_rig(world: &mut World, assets: &AssetStorage, model_entity: Entity) {
     invalidate_humanoid_rig(world, model_entity);
     sync_model_humanoid_rig(world, assets, model_entity);
+}
+
+/// For a skeleton whose bones kept their ids and names (a moved bone): the tracks bound to them stay
+/// bound, so no clip is touched.
+pub fn rebuild_humanoid_rig_of_kept_bones(
+    world: &mut World,
+    assets: &AssetStorage,
+    model_entity: Entity,
+) {
+    invalidate_humanoid_rig(world, model_entity);
+    build_missing_humanoid_rig(world, assets, model_entity);
 }
 
 fn model_bone_name_to_id(

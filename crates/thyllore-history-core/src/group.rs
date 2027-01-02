@@ -51,6 +51,12 @@ impl<Family: SceneFamily> HistoryGroup<Family> {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+
+    fn swap_entries_from(&mut self, first: usize, scene: &mut Family::Scene<'_>) -> Result<()> {
+        self.entries[first..]
+            .iter_mut()
+            .try_for_each(|entry| entry.swap(scene))
+    }
 }
 
 impl<Family: SceneFamily> HistoryEntry<Family> for HistoryGroup<Family> {
@@ -62,9 +68,19 @@ impl<Family: SceneFamily> HistoryEntry<Family> for HistoryGroup<Family> {
         self.entries.iter().try_for_each(|entry| entry.check(scene))
     }
 
+    /// A group whose entry fails takes back the entries swapped before it, so the scene stays on one side.
     fn swap(&mut self, scene: &mut Family::Scene<'_>) -> Result<()> {
-        for entry in self.entries.iter_mut().rev() {
-            entry.swap(scene)?;
+        for position in (0..self.entries.len()).rev() {
+            let Err(error) = self.entries[position].swap(scene) else {
+                continue;
+            };
+
+            return Err(match self.swap_entries_from(position + 1, scene) {
+                Ok(()) => error,
+                Err(take_back_error) => error.context(format!(
+                    "the entries swapped before it were not taken back: {take_back_error:#}"
+                )),
+            });
         }
         self.entries.reverse();
         Ok(())
@@ -120,6 +136,23 @@ mod tests {
         }
     }
 
+    #[derive(Debug, thyllore_history_derive::HeldMemory)]
+    struct StepWithoutTarget;
+
+    impl HistoryEntry<Log> for StepWithoutTarget {
+        fn description(&self) -> &'static str {
+            "step without target"
+        }
+
+        fn check(&self, _: &Vec<&'static str>) -> Result<()> {
+            Ok(())
+        }
+
+        fn swap(&mut self, _: &mut Vec<&'static str>) -> Result<()> {
+            anyhow::bail!("the target left the scene")
+        }
+    }
+
     fn group_of(steps: &[(&'static str, bool)]) -> HistoryGroup<Log> {
         let mut group = HistoryGroup::new("group");
         for &(name, is_applicable) in steps {
@@ -147,6 +180,27 @@ mod tests {
         let group = group_of(&[("first", true), ("second", false)]);
 
         assert!(group.check(&Vec::new()).is_err());
+    }
+
+    #[test]
+    fn a_group_whose_entry_fails_takes_back_the_entries_it_swapped_and_keeps_their_order() {
+        let mut group = group_of(&[("first", true)]);
+        group.push(StepWithoutTarget);
+        group.push(Step {
+            name: "second",
+            is_applicable: true,
+        });
+        group.push(Step {
+            name: "third",
+            is_applicable: true,
+        });
+        let mut log = Vec::new();
+
+        let swapped = group.swap(&mut log);
+
+        assert!(swapped.is_err());
+        assert_eq!(log, ["third", "second", "second", "third"]);
+        assert_eq!(group.take_detached(), ["first", "second", "third"]);
     }
 
     #[test]

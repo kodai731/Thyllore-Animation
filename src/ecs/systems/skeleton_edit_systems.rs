@@ -17,7 +17,9 @@ use crate::ecs::storage::Component;
 use crate::ecs::systems::avatar_setup_systems::{
     refresh_avatar_validation, skeleton_to_bone_inputs,
 };
-use crate::ecs::systems::humanoid_rig_systems::{find_model_rig, rebuild_humanoid_rig};
+use crate::ecs::systems::humanoid_rig_systems::{
+    find_model_rig, rebuild_humanoid_rig, rebuild_humanoid_rig_of_kept_bones,
+};
 use crate::ecs::systems::{
     copy_bone_state, find_bone_entity, find_clip_scheduler, find_skeleton_owner,
     pending_edit_change_parent_frame, rebuild_model_bone_entities, renumber_bone_state,
@@ -260,7 +262,7 @@ pub fn set_skeleton_bone_offset(
 
     without_history(world, |world| -> anyhow::Result<()> {
         skeleton_mut(assets, skeleton_id)?.set_bone_local_offset(bone_id, local_offset)?;
-        refresh_after_skeleton_edit(world, assets, graphics, skeleton_id);
+        refresh_after_bone_offset_edit(world, assets, graphics, skeleton_id);
         Ok(())
     })?;
 
@@ -337,7 +339,7 @@ impl HistoryEntry<SceneEditFamily> for RecordedBoneOffset {
             std::mem::swap(&mut bone.inverse_bind_pose, &mut rest.inverse_bind_pose);
         }
 
-        refresh_after_skeleton_edit(scene.world, scene.assets, scene.graphics, self.skeleton_id);
+        refresh_after_bone_offset_edit(scene.world, scene.assets, scene.graphics, self.skeleton_id);
         Ok(())
     }
 
@@ -1026,17 +1028,38 @@ pub fn refresh_after_skeleton_edit(
     graphics: &GraphicsResources,
     skeleton_id: SkeletonId,
 ) {
-    let Some(model_entity) = find_skeleton_owner(world, skeleton_id) else {
-        return;
-    };
-    let Some(skeleton) = assets.get_skeleton_by_skeleton_id(skeleton_id) else {
-        return;
-    };
+    if let Some(model_entity) = refresh_skeleton_mirrors(world, assets, graphics, skeleton_id) {
+        rebuild_humanoid_rig(world, assets, model_entity);
+    }
+}
+
+/// An offset keeps every bone id and name, so the clips bound to the bones are left as they are.
+fn refresh_after_bone_offset_edit(
+    world: &mut World,
+    assets: &AssetStorage,
+    graphics: &GraphicsResources,
+    skeleton_id: SkeletonId,
+) {
+    if let Some(model_entity) = refresh_skeleton_mirrors(world, assets, graphics, skeleton_id) {
+        rebuild_humanoid_rig_of_kept_bones(world, assets, model_entity);
+    }
+}
+
+/// Brings what mirrors the skeleton asset up to date and returns the model that owns the skeleton.
+fn refresh_skeleton_mirrors(
+    world: &mut World,
+    assets: &AssetStorage,
+    graphics: &GraphicsResources,
+    skeleton_id: SkeletonId,
+) -> Option<Entity> {
+    let model_entity = find_skeleton_owner(world, skeleton_id)?;
+    let skeleton = assets.get_skeleton_by_skeleton_id(skeleton_id)?;
+
     rebuild_model_bone_entities(world, assets, model_entity);
     sync_fbx_clusters(world, assets, graphics, skeleton_id);
-
     refresh_setup_bone_list(world, model_entity, skeleton);
-    rebuild_humanoid_rig(world, assets, model_entity);
+
+    Some(model_entity)
 }
 
 fn refresh_setup_bone_list(world: &mut World, model_entity: Entity, skeleton: &Skeleton) {

@@ -1,13 +1,15 @@
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const TRAINING_REPO_ENV: &str = "ANIMATION_TRAINING_PATH";
 const TRAINING_REPO_FALLBACK: &str = "../AnimationModelTraining";
 const SERVER_CONFIG_PATH: &str = "configs/env/server.yaml";
 const SERVER_PORT: u16 = 50051;
 const PORT_PROBE_TIMEOUT: Duration = Duration::from_millis(200);
+const STOP_GRACE_PERIOD: Duration = Duration::from_secs(3);
+const EXIT_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 pub struct TrainingServerProcess {
     child: Child,
@@ -56,8 +58,31 @@ impl TrainingServerProcess {
 
 impl Drop for TrainingServerProcess {
     fn drop(&mut self) {
-        terminate_process_group(&mut self.child);
-        let _ = self.child.wait();
+        stop_process_tree(&mut self.child, STOP_GRACE_PERIOD);
+    }
+}
+
+/// Asks the launched processes to exit and kills the ones still running once `grace_period` is over, so
+/// the caller never waits longer than that for a server that does not answer.
+fn stop_process_tree(child: &mut Child, grace_period: Duration) {
+    request_process_tree_exit(child);
+    if !has_exited_within(child, grace_period) {
+        kill_process_tree(child);
+    }
+    let _ = child.wait();
+}
+
+fn has_exited_within(child: &mut Child, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+
+    loop {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(EXIT_POLL_INTERVAL);
     }
 }
 
@@ -82,24 +107,52 @@ fn isolate_process_group(command: &mut Command) {
 #[cfg(not(unix))]
 fn isolate_process_group(_command: &mut Command) {}
 
-// uv and the model workers are separate processes, so the signal goes to the whole group.
 #[cfg(unix)]
-fn terminate_process_group(child: &mut Child) {
-    let group = format!("-{}", child.id());
-    let signalled = Command::new("kill")
-        .args(["-TERM", "--", &group])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-
-    if !matches!(signalled, Ok(status) if status.success()) {
+fn request_process_tree_exit(child: &mut Child) {
+    if !signal_process_group(child, "-TERM") {
         let _ = child.kill();
     }
 }
 
+#[cfg(unix)]
+fn kill_process_tree(child: &mut Child) {
+    if !signal_process_group(child, "-KILL") {
+        let _ = child.kill();
+    }
+}
+
+// uv and the model workers are separate processes, so the signal goes to the whole group.
+#[cfg(unix)]
+fn signal_process_group(child: &Child, signal: &str) -> bool {
+    let group = format!("-{}", child.id());
+    let signalled = Command::new("kill")
+        .args([signal, "--", &group])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+
+    matches!(signalled, Ok(status) if status.success())
+}
+
+// Windows has no signal a console-less process tree answers, so the request is already the kill.
 #[cfg(not(unix))]
-fn terminate_process_group(child: &mut Child) {
-    let _ = child.kill();
+fn request_process_tree_exit(child: &mut Child) {
+    kill_process_tree(child);
+}
+
+// uv and the model workers are separate processes: taskkill /T ends the launcher with its descendants.
+#[cfg(not(unix))]
+fn kill_process_tree(child: &mut Child) {
+    let process_id = child.id().to_string();
+    let killed = Command::new("taskkill")
+        .args(["/PID", &process_id, "/T", "/F"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+
+    if !matches!(killed, Ok(status) if status.success()) {
+        let _ = child.kill();
+    }
 }
 
 fn write_mesh_debug_setting(config_path: &Path, debug: bool) -> Result<(), String> {
@@ -187,6 +240,81 @@ mod tests {
             result,
             "mesh:\n  debug: true\n  model_name: trellis\n  device: cuda\n"
         );
+    }
+
+    #[cfg(unix)]
+    fn spawn_in_own_group(script: &str) -> Child {
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", script])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        isolate_process_group(&mut command);
+
+        command.spawn().expect("sh starts")
+    }
+
+    #[cfg(unix)]
+    fn wait_for_ready_line(child: &mut Child) {
+        use std::io::{BufRead, BufReader};
+
+        let stdout = child.stdout.take().expect("piped stdout");
+        let mut ready_line = String::new();
+        BufReader::new(stdout)
+            .read_line(&mut ready_line)
+            .expect("the script reports that it runs");
+    }
+
+    // A killed grandchild stays in its group until the init process reaps it, which the kill does not wait for.
+    #[cfg(unix)]
+    fn has_process_group_left_within(group_leader: u32, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let is_group_alive = || {
+            Command::new("kill")
+                .args(["-0", "--", &format!("-{group_leader}")])
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        };
+
+        while is_group_alive() {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(EXIT_POLL_INTERVAL);
+        }
+        true
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_tree_that_ignores_the_exit_request_is_killed_when_the_grace_period_ends() {
+        let mut child = spawn_in_own_group("trap '' TERM; sleep 60 & echo ready; wait");
+        wait_for_ready_line(&mut child);
+        let group_leader = child.id();
+        let stop_started = Instant::now();
+
+        stop_process_tree(&mut child, Duration::from_millis(200));
+
+        assert!(stop_started.elapsed() < Duration::from_secs(10));
+        assert!(matches!(child.try_wait(), Ok(Some(_))));
+        assert!(has_process_group_left_within(
+            group_leader,
+            Duration::from_secs(5)
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_tree_that_answers_the_exit_request_is_not_waited_for_longer() {
+        let mut child = spawn_in_own_group("sleep 60 & echo ready; wait");
+        wait_for_ready_line(&mut child);
+        let stop_started = Instant::now();
+
+        stop_process_tree(&mut child, Duration::from_secs(30));
+
+        assert!(stop_started.elapsed() < Duration::from_secs(10));
+        assert!(matches!(child.try_wait(), Ok(Some(_))));
     }
 
     #[test]
